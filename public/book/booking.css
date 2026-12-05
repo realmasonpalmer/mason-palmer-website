@@ -1,0 +1,12 @@
+.booking-wrap{width:min(100% - 2.5rem,66rem);margin-inline:auto}
+.booking-header{display:flex;align-items:center;justify-content:space-between;gap:.6rem 1rem;flex-wrap:wrap;min-height:4.5rem;border-bottom:1px solid var(--line)}
+.booking-link{display:inline-flex;align-items:center;min-height:44px;font-size:.86rem;text-underline-offset:.22em}
+.booking-intro{padding-block:clamp(2.1rem,6vw,5rem) 1rem}
+.booking-intro .eyebrow{margin-bottom:.75rem;color:var(--muted)}
+.booking-intro h1{font-family:var(--serif);font-weight:400;font-size:clamp(2.6rem,7.5vw,6.15rem);line-height:1.02;letter-spacing:-.055em;margin:0 0 .45em}
+.booking-lede{color:var(--muted);max-width:46ch;margin:0}
+.booking-calendar{margin-bottom:3rem}
+.booking-direct{margin-bottom:.25rem}
+#booking-frame{display:block;width:100%;height:48rem;background:#fff;border:1px solid var(--line);border-radius:.5rem}
+.booking-notice{border-top:1px solid var(--line);padding-top:1rem;color:var(--muted)}
+@media(max-width:560px){.booking-wrap{width:calc(100% - 2rem)}#booking-frame{height:52rem}.booking-header{min-height:3.7rem}}

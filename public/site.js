@@ -1,8 +1,5 @@
 const routes = new Set(['bodywork', 'music', 'business']);
-const booking = document.querySelector('#booking');
 const titles = {'bodywork':'Restore · Structural bodywork','music':'Inner Expression · Music','business':'Growth OS · Business Consulting'};
-// Add approved HTTPS links here when scheduling is ready.
-const scheduling = {};
 function route(initial = false) {
   const key = location.hash.slice(1);
   const active = routes.has(key);
@@ -23,9 +20,3 @@ function route(initial = false) {
 }
 window.addEventListener('hashchange', () => route());
 route(true);
-document.querySelectorAll('[data-service]').forEach(button => button.addEventListener('click', () => {
-  const name = button.dataset.service;
-  if (scheduling[name]) { location.assign(scheduling[name]); return; }
-  document.querySelector('#booking-title').textContent = name + ' discovery call';
-  booking.showModal();
-}));
