@@ -1,6 +1,6 @@
 const routes = new Set(['bodywork', 'music', 'business']);
 const booking = document.querySelector('#booking');
-const titles = {'bodywork':'Restore · Structural bodywork','music':'Inner Expression · Music','business':'Accelepreneur · Growth OS'};
+const titles = {'bodywork':'Restore · Structural bodywork','music':'Inner Expression · Music','business':'Growth OS · Business Consulting'};
 // Add approved HTTPS links here when scheduling is ready.
 const scheduling = {};
 function route(initial = false) {
