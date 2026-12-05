@@ -1,7 +1,7 @@
 const programs = new Map([
  ['restore',{name:'Embody',route:'bodywork',guide:'The Embody first-session guide',intro:'What a first bodywork session looks like, how ongoing sessions work, and what to notice between visits.'}],
  ['music',{name:'Inner Expression Music',route:'music',guide:'From loop to track',intro:'A short Ableton checklist for taking a loop into a full arrangement.'}],
- ['business',{name:'Somatic Business Consulting',route:'business',guide:'The business health check worksheet',intro:'A short worksheet to find where leads, handoffs, or repetitive work get stuck.'}],
+ ['business',{name:'The Embodied Business Intensive',route:'business',guide:'The business health check worksheet',intro:'A short worksheet to find where leads, handoffs, or repetitive work get stuck.'}],
 ]);
 const program = programs.get(new URLSearchParams(location.search).get('offer'));
 const form = document.querySelector('#enrollment-form');
