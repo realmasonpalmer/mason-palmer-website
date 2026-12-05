@@ -11,7 +11,7 @@ details and review status, plus booked and canceled discovery calls.
    public Worker and preview URLs disabled.
 2. Create two hostnames: one for the private owner workspace and one for public
    intake; set `CRM_HOST` and `INGRESS_HOST`. Configure Cloudflare Access with an
-   allow policy for the owner's account on the CRM hostname. Configure
+   allow policy for exactly one owner identity on the CRM hostname's /admin/ path and its descendants. Configure
    `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, and `OWNER_EMAIL`. Each private route
    also checks the signed Access token. Use real owner sign-in to verify the
    workspace and test that a signed-out visitor cannot read records.
@@ -45,3 +45,12 @@ intake activation, and CRM deployment are separate, unconfigured steps.
 `node test/integration.mjs` uses an in-memory database and synthetic providers,
 then verifies signed-out behavior, two enrollments for one email, review status,
 search/filtering, a calendar booking, reschedule and cancellation.
+
+## Future checkout
+
+Use the application UUID and program as the stable enrollment reference when
+creating a hosted checkout, only after acceptance. Store processor references
+and payment state beside that application; credit card data stays with the
+processor. Verify payment events at the server and deduplicate by event ID before
+marking any amount paid. Do not trust browser redirects to mark someone paid.
+No checkout or payment endpoints are enabled in v1.

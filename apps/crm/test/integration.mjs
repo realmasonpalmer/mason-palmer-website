@@ -35,10 +35,12 @@ const fixture=async(url,opts={})=>{
  throw new Error('Unexpected fixture host');
 };
 const app=createWorker(fixture);
-const ownerReq=(p,opts={},authorization=signed)=>new Request('https://'+cfg.CRM_HOST+p,{...opts,headers:{'Cf-Access-Jwt-Assertion':authorization,...opts.headers}});
+const ownerReq=(p,opts={},authorization=signed)=>new Request('https://'+cfg.CRM_HOST+'/admin'+p,{...opts,headers:{'Cf-Access-Jwt-Assertion':authorization,...opts.headers}});
 const post=(id,program,origin=cfg.PUBLIC_SITE_ORIGIN,challenge='stub-ok')=>new Request('https://'+cfg.INGRESS_HOST+'/api/applications',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({name:'Test Learner',email:'Learner@example.test',program,goal:'Practice using my own material',requestId:id,challenge})});
 const request=async(r,env=cfg)=>app.fetch(r,env);
-assert.equal((await request(new Request('https://'+cfg.CRM_HOST+'/api/people'))).status,401);
+assert.equal((await request(new Request('https://'+cfg.CRM_HOST+'/admin/api/people'))).status,401);
+assert.equal((await request(new Request('https://'+cfg.CRM_HOST+'/'))).status,404);
+assert.equal((await request(ownerReq('/'))).status,200);
 assert.equal((await request(ownerReq('/api/people',{},await sign({email:'someone@example.test'})))).status,401);
 assert.equal((await request(ownerReq('/api/people',{},await sign({aud:['another-app']})))).status,401);
 assert.equal((await request(ownerReq('/api/people',{},signed.slice(0,-12)+'AAAAAAAAAAAA'))).status,401);

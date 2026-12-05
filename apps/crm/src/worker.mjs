@@ -56,20 +56,21 @@ return {
   const url=new URL(req.url);
   try{
     if(url.pathname==='/api/applications' && env.INGRESS_HOST && url.hostname===env.INGRESS_HOST)return await publicApplication(req,env,io);
-    if(!env.CRM_HOST || url.hostname!==env.CRM_HOST)return reply({error:'Not found'},404);
+    if(!env.CRM_HOST || url.hostname!==env.CRM_HOST || !url.pathname.startsWith('/admin/'))return reply({error:'Not found'},404);
+    const route=url.pathname.slice('/admin'.length);
     if(!await isOwner(req,env,io))return reply({error:'Private workspace'},401);
     if(!env.DB)return reply({error:'Workspace not configured'},503);
     if(req.method!=='GET'&&req.method!=='HEAD'&&req.headers.get('origin')!==url.origin)return reply({error:'Not allowed'},403);
-    if(req.method==='GET'&&url.pathname==='/api/people')return await people(env.DB,url);
-    if(req.method==='GET'&&url.pathname==='/api/calendar'){
+    if(req.method==='GET'&&route==='/api/people')return await people(env.DB,url);
+    if(req.method==='GET'&&route==='/api/calendar'){
       const sync=await env.DB.prepare("SELECT value FROM integrations WHERE key='calendar_updated'").first();
       return reply({connected:configured(env),lastSync:sync?.value??null});
     }
-    if(req.method==='POST'&&url.pathname==='/api/calendar/sync'){
+    if(req.method==='POST'&&route==='/api/calendar/sync'){
       if(!configured(env))return reply({error:'Calendar is not connected'},409);
       try{return reply(await syncCalendar(env,io));}catch{return reply({error:'Calendar sync failed. Check the connection and retry.'},502);}
     }
-    const person=url.pathname.match(/^\/api\/people\/([0-9a-f-]{36})$/i);
+    const person=route.match(/^\/api\/people\/([0-9a-f-]{36})$/i);
     if(req.method==='GET'&&person){
       const db=env.DB, id=person[1];
       const p=await db.prepare('SELECT id,name,email FROM people WHERE id=?').bind(id).first();
@@ -80,16 +81,18 @@ return {
       ]);
       return reply({person:p,applications:applications.results,bookings:bookings.results});
     }
-    const application=url.pathname.match(/^\/api\/applications\/([0-9a-f-]{36})$/i);
+    const application=route.match(/^\/api\/applications\/([0-9a-f-]{36})$/i);
     if(req.method==='PATCH'&&application){
       let data;try{data=await input(req)}catch{return reply({error:'Invalid status'},400)}
       if(!states.has(data.status))return reply({error:'Invalid status'},400);
       const res=await env.DB.prepare('UPDATE applications SET status=? WHERE id=?').bind(data.status,application[1]).run();
       return res.meta.changes?reply({status:data.status}):reply({error:'Application not found'},404);
     }
-    if(url.pathname.startsWith('/api/'))return reply({error:'Not found'},404);
+    if(route.startsWith('/api/'))return reply({error:'Not found'},404);
     if(!['GET','HEAD'].includes(req.method))return reply({error:'Not allowed'},405);
-    const res=await env.ASSETS.fetch(req), headers=new Headers(res.headers);
+    if(!['/','/style.css','/app.js'].includes(route))return reply({error:'Not found'},404);
+    const assetUrl=new URL(req.url);assetUrl.pathname=route;
+    const res=await env.ASSETS.fetch(new Request(assetUrl,req)), headers=new Headers(res.headers);
     for(const [k,v] of Object.entries(safeHeaders))headers.set(k,v);
     return new Response(res.body,{status:res.status,headers});
   }catch{return reply({error:'The workspace is temporarily unavailable'},503);}

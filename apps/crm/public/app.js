@@ -5,7 +5,7 @@ const date=n=>n?new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeStyle:'s
 const e=(tag,txt,cls)=>{const x=document.createElement(tag);if(txt!==undefined)x.textContent=txt;if(cls)x.className=cls;return x;};
 let selected=null, offset=0, listSeq=0, profileSeq=0, timer, syncing=false;
 async function api(path,options){
- const r=await fetch('/api/'+path,options);const data=await r.json();
+ const r=await fetch('/admin/api/'+path,options);const data=await r.json();
  if(!r.ok)throw new Error(data.error||'Could not load');return data;
 }
 const tag=(txt,cls='')=>e('span',txt,'tag '+cls);
