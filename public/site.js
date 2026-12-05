@@ -1,5 +1,5 @@
 const routes = new Set(['bodywork', 'music', 'business']);
-const titles = {'bodywork':'Restore · Structural bodywork','music':'Inner Expression · Music','business':'Growth OS · Business Consulting'};
+const titles = {'bodywork':'Embody · Massage & Movement','music':'Inner Expression Music','business':'Growth OS · Somatic Business Consulting'};
 function route(initial = false) {
   const key = location.hash.slice(1);
   const active = routes.has(key);
@@ -9,7 +9,7 @@ function route(initial = false) {
     if (a.hash === location.hash) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
-  document.title = active ? titles[key] + ' | Mason Palmer' : 'Mason Palmer | Restore. Create. Grow.';
+  document.title = active ? titles[key] + ' | Inner Expression' : 'Inner Expression by Mason Palmer';
   if (key === 'services') requestAnimationFrame(() => document.getElementById('services').scrollIntoView());
   else if (active || !key || key === 'home') window.scrollTo(0,0);
   if (active && !initial) {
