@@ -1,5 +1,5 @@
 const routes = new Set(['bodywork', 'music', 'business']);
-const titles = {'bodywork':'Embody · Massage & Movement','music':'Inner Expression Music','business':'Growth OS · Somatic Business Consulting'};
+const titles = {'bodywork':'Embody · Massage & Movement','music':'Inner Expression Music','business':'Somatic Business Consulting'};
 function route(initial = false) {
   const key = location.hash.slice(1);
   const active = routes.has(key);
