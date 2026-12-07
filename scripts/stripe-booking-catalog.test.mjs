@@ -34,6 +34,8 @@ test('sandbox provisioning reuses matching prices, rejects drift and sends no ch
  const first=await provisionSandbox('rk_test_notarealkey',fetcher);
  assert.equal(first.length,7);assert.equal(posts,7);
  assert.deepEqual(await provisionSandbox('rk_test_notarealkey',fetcher),first);assert.equal(posts,7);
+ for (const p of seen.values()) p.metadata = {}; // Stripe Dashboard creates prices without script metadata.
+ assert.deepEqual(await provisionSandbox('rk_test_notarealkey',fetcher),first);assert.equal(posts,7);
  seen.values().next().value.unit_amount=1;
  await assert.rejects(provisionSandbox('rk_test_notarealkey',fetcher),/differs/);
 });
