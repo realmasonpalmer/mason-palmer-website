@@ -1,7 +1,7 @@
 const zone = "America/Los_Angeles";
 const calendar = "c_a46c051f3318a9c412dc4146b015d7b554b7957708f9e76133aa2635244e87a1@group.calendar.google.com";
 const ADDRESS = "1311 SE Miller St, Portland, OR 97202";
-const SLOT = 1800000, LENGTH = 5400000, DAYS = 30, HOLD_SECONDS = 1800;
+const SLOT = 1800000, LENGTH = 5400000, DAYS = 30, HOLD_SECONDS = 1920;
 
 // One entry per Stripe price. installments > 1 means a monthly plan that stops after that many payments.
 const PLANS = {
@@ -13,6 +13,48 @@ const PLANS = {
   "12-2": { price: "price_1Uk9Eb1iTSsvutijiOuoAsnI", name: "12 sessions", sessions: 12, label: "2 monthly payments", amount: "$1,200/mo", installments: 2 },
   "12-3": { price: "price_1Uk9Eg1iTSsvutijKLVosQUg", name: "12 sessions", sessions: 12, label: "3 monthly payments", amount: "$800/mo", installments: 3 },
 };
+
+const EXPECTED_CENTS = {
+  single: 22500, "6-full": 108000, "6-2": 60000, "6-3": 40000,
+  "12-full": 216000, "12-2": 120000, "12-3": 80000,
+};
+const isLiveKey = (key) => /^(?:sk|rk)_live_/.test(key || "");
+const isTestKey = (key) => /^(?:sk|rk)_test_/.test(key || "");
+
+function checkoutConfig(env) {
+  if (!env.BOOKING_LOCK || !/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET || "")) return null;
+  if (env.STRIPE_BOOKING_MODE === "sandbox" && isTestKey(env.STRIPE_SECRET_KEY)) {
+    return { live: false, priceIds: Object.fromEntries(Object.entries(PLANS).map(([k, p]) => [k, p.price])) };
+  }
+  if (env.STRIPE_BOOKING_MODE !== "live" || !isLiveKey(env.STRIPE_SECRET_KEY)) return null;
+  let priceIds;
+  try { priceIds = JSON.parse(env.STRIPE_LIVE_PRICE_IDS); } catch { return null; }
+  if (!priceIds || Array.isArray(priceIds) || typeof priceIds !== "object") return null;
+  const ids = Object.keys(PLANS).map((k) => priceIds[k]);
+  if (ids.some((id) => typeof id !== "string" || !/^price_[A-Za-z0-9]+$/.test(id))
+      || new Set(ids).size !== ids.length
+      || ids.some((id) => Object.values(PLANS).some((p) => p.price === id))) return null;
+  return { live: true, priceIds };
+}
+
+function validStripePrice(price, planId, config) {
+  const recurring = PLANS[planId].installments > 1;
+  return price?.active === true && price.livemode === config.live && price.currency === "usd"
+    && price.unit_amount === EXPECTED_CENTS[planId]
+    && (recurring ? price.type === "recurring" && price.recurring?.interval === "month" && price.recurring.interval_count === 1
+      : price.type === "one_time" && !price.recurring);
+}
+
+function installmentStop(anchor, count) {
+  const date = new Date(anchor * 1000);
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + count);
+  const monthEnd = new Date(date);
+  monthEnd.setUTCMonth(date.getUTCMonth() + 1, 0);
+  date.setUTCDate(Math.min(day, monthEnd.getUTCDate()));
+  return Math.floor(date / 1000) - 3600;
+}
 
 const b64 = x => btoa(String.fromCharCode(...new Uint8Array(x))).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 const enc = x => b64(new TextEncoder().encode(JSON.stringify(x)));
@@ -56,7 +98,7 @@ async function busyTimes(env, from, to) {
 
 const partsFmt = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 function slotOk(t, busy, now) {
-  if (t % SLOT || t < now + SLOT || t + LENGTH > now + DAYS * 86400000) return false;
+  if (t % SLOT || t < now + LENGTH / 2 || t + LENGTH > now + DAYS * 86400000) return false;
   const p = Object.fromEntries(partsFmt.formatToParts(new Date(t)).map(x => [x.type, x.value]));
   const m = Number(p.hour) * 60 + Number(p.minute);
   if (!["Mon", "Tue", "Wed"].includes(p.weekday) || m < 540 || m + 90 > 1020) return false;
@@ -103,9 +145,7 @@ async function confirm(env, session) {
   if (session.subscription && plan?.installments > 1) {
     const sub = await stripe(env, "subscriptions/" + session.subscription);
     if (!sub.cancel_at) {
-      const end = new Date(sub.billing_cycle_anchor * 1000);
-      end.setUTCMonth(end.getUTCMonth() + plan.installments);
-      await stripe(env, "subscriptions/" + sub.id, { cancel_at: Math.floor(end / 1000) - 3600, proration_behavior: "none" });
+      await stripe(env, "subscriptions/" + sub.id, { cancel_at: installmentStop(sub.billing_cycle_anchor, plan.installments), proration_behavior: "none" });
     }
   }
   return { status: "confirmed", start: m.start, name: m.name, email: m.email, plan: m.plan, address: ADDRESS };
@@ -142,37 +182,49 @@ const routes = {
     const now = Date.now(), end = now + DAYS * 86400000, busy = await busyTimes(env, now, end), slots = [];
     for (let t = Math.ceil(now / SLOT) * SLOT; t + LENGTH <= end; t += SLOT) if (slotOk(t, busy, now)) slots.push(new Date(t).toISOString());
     const plans = Object.entries(PLANS).map(([id, p]) => ({ id, name: p.name, label: p.label, amount: p.amount }));
-    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(env.STRIPE_SECRET_KEY) });
+    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(checkoutConfig(env)) });
   },
 
   "POST /api/booking/checkout": async (req, env, u) => {
     const b = await req.json().catch(() => ({}));
-    const plan = PLANS[b.plan], start = Date.parse(b.start), now = Date.now();
-    const m = { plan: b.plan, start: new Date(start).toISOString(), name: clean(b.name, 80), email: clean(b.email, 120), phone: clean(b.phone, 30), note: clean(b.note, 400) };
-    if (!plan || !m.name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m.email) || !Number.isFinite(start)) return reply({ error: "Please check your details." }, 400);
-    if (!env.STRIPE_SECRET_KEY) throw new Fail("missing_stripe_key");
+    const plan = typeof b.plan === "string" && Object.hasOwn(PLANS, b.plan) && PLANS[b.plan];
+    const start = Date.parse(b.start), now = Date.now(), name = clean(b.name, 80), email = clean(b.email, 120);
+    if (!plan || !name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !Number.isFinite(start)) return reply({ error: "Please check your details." }, 400);
+    const config = checkoutConfig(env);
+    if (!config) throw new Fail("checkout_not_configured");
+    const priceId = config.priceIds[b.plan];
+    const price = await stripe(env, "prices/" + priceId);
+    if (!validStripePrice(price, b.plan, config)) throw new Fail("stripe_price_mismatch");
+    const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: clean(b.phone, 30), note: clean(b.note, 400) };
     if (!slotOk(start, await busyTimes(env, start - LENGTH, start + 2 * LENGTH), now)) return reply({ error: "taken" }, 409);
 
     m.event = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join("");
-    await gcal(env, "", "POST", { id: m.event, ...eventBody(m, "tentative") });
+    const held = await gcal(env, "", "POST", { id: m.event, ...eventBody(m, "tentative") });
+    if (held?.id !== m.event) throw new Fail("calendar_hold_not_created");
 
     try {
-      const price = await stripe(env, "prices/" + plan.price);
-      const recurring = Boolean(price.recurring);
+      const recurring = plan.installments > 1;
       const params = {
         mode: recurring ? "subscription" : "payment",
-        "line_items[0][price]": plan.price, "line_items[0][quantity]": "1",
+        "payment_method_types[0]": "card",
+        "line_items[0][price]": priceId, "line_items[0][quantity]": "1",
         customer_email: m.email,
-        expires_at: String(Math.floor(now / 1000) + HOLD_SECONDS),
+        expires_at: String(Math.floor(Date.now() / 1000) + HOLD_SECONDS),
         success_url: `${u.origin}/book/?session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${u.origin}/book/?release=${m.event}&plan=${b.plan}`,
-        "custom_text[submit][message]": `${whenFmt.format(start)} Pacific · ${ADDRESS}. Your time is held for 30 minutes.`,
+        "custom_text[submit][message]": `${whenFmt.format(start)} Pacific · ${ADDRESS}. Your time is held for about 30 minutes.`,
       };
       for (const [k, v] of Object.entries(m)) params[`metadata[${k}]`] = v;
       if (recurring) params["subscription_data[description]"] = `${plan.name} · ${plan.label}`;
       else { params["payment_intent_data[description]"] = `${plan.name} · ${whenFmt.format(start)} Pacific`; params.customer_creation = "always"; }
       const session = await stripe(env, "checkout/sessions", params);
-      await gcal(env, "/" + m.event, "PATCH", { extendedProperties: { private: { booking: "hold", stripe: session.id } } });
+      try {
+        const updated = await gcal(env, "/" + m.event, "PATCH", { extendedProperties: { private: { booking: "hold", stripe: session.id } } });
+        if (!updated) throw new Fail("calendar_hold_missing");
+      } catch (e) {
+        await stripe(env, "checkout/sessions/" + session.id + "/expire", {}).catch(() => {});
+        throw e;
+      }
       return reply({ url: session.url });
     } catch (e) {
       await gcal(env, "/" + m.event, "DELETE").catch(() => {});
@@ -200,17 +252,38 @@ const routes = {
   },
 };
 
+// One coordinator per Worker environment serializes availability checks and holds
+// for the dedicated booking calendar, including overlapping start times.
+export class BookingLock {
+  constructor(_state, env) {
+    this.env = env;
+    this.tail = Promise.resolve();
+  }
+  fetch(req) {
+    const task = this.tail.then(() => routes["POST /api/booking/checkout"](req, this.env, new URL(req.url)));
+    this.tail = task.then(() => undefined, () => undefined);
+    return task.catch(e => bookingError(e, "/api/booking/checkout"));
+  }
+}
+
+function bookingError(e, path) {
+  const code = e instanceof Fail ? e.message : "unexpected_error";
+  console.error("Booking failed", path, code);
+  return reply({ error: "Something went wrong. Please try again." }, e instanceof Fail && e.status < 500 ? e.status : 503);
+}
+
 export default {
   async fetch(req, env) {
     const u = new URL(req.url);
     if (!u.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
     const route = routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
-    try { return await route(req, env, u); }
-    catch (e) {
-      const code = e instanceof Fail ? e.message : "unexpected_error";
-      console.error("Booking failed", u.pathname, code);
-      return reply({ error: "Something went wrong. Please try again." }, e instanceof Fail && e.status < 500 ? e.status : 503);
-    }
+    try {
+      if (u.pathname === "/api/booking/checkout") {
+        if (!checkoutConfig(env)) throw new Fail("checkout_not_configured");
+        return await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(req);
+      }
+      return await route(req, env, u);
+    } catch (e) { return bookingError(e, u.pathname); }
   },
 };
