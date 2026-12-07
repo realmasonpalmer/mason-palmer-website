@@ -1,7 +1,7 @@
 const zone = "America/Los_Angeles";
 const calendar = "c_a46c051f3318a9c412dc4146b015d7b554b7957708f9e76133aa2635244e87a1@group.calendar.google.com";
 const ADDRESS = "1311 SE Miller St, Portland, OR 97202";
-const SLOT = 1800000, LENGTH = 5400000, DAYS = 30, HOLD_SECONDS = 1920;
+const SLOT = 1800000, LENGTH = 5400000, BUFFER = 1800000, DAYS = 30, HOLD_SECONDS = 1920;
 
 // One entry per Stripe price. installments > 1 means a monthly plan that stops after that many payments.
 const PLANS = {
@@ -102,8 +102,9 @@ function slotOk(t, busy, now) {
   if (t % SLOT || t < now + LENGTH / 2 || t + LENGTH > now + DAYS * 86400000) return false;
   const p = Object.fromEntries(partsFmt.formatToParts(new Date(t)).map(x => [x.type, x.value]));
   const m = Number(p.hour) * 60 + Number(p.minute);
-  if (!["Mon", "Tue", "Wed"].includes(p.weekday) || m < 540 || m + 90 > 1020) return false;
-  return !busy.some(([s, e]) => s < t + LENGTH && e > t);
+  // Sessions start every 2 hours from 9 AM: 90 minutes of massage plus 30 minutes to reset.
+  if (!["Mon", "Tue", "Wed"].includes(p.weekday) || m < 540 || (m - 540) % 120 || m + 120 > 1020) return false;
+  return !busy.some(([s, e]) => s < t + LENGTH + BUFFER && e > t);
 }
 
 async function stripe(env, path, params, method = params ? "POST" : "GET") {

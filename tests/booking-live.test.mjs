@@ -52,11 +52,12 @@ test("checkout retains the first overlapping Calendar hold and rejects the other
     throw new Error("Unexpected mock route");
   };
   const now=Date.now();
-  const start=Array.from({length:8},(_,i)=>new Date(Math.floor(now/86400000)*86400000+(i+2)*86400000+18*3600000)).find(t=>[1,2,3].includes(t.getUTCDay()));
+  const la=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"short",hour:"numeric",hourCycle:"h23"});
+  const start=Array.from({length:8*24},(_,i)=>new Date(Math.floor(now/3600000)*3600000+48*3600000+i*3600000)).find(t=>{const p=Object.fromEntries(la.formatToParts(t).map(x=>[x.type,x.value]));return ["Mon","Tue","Wed"].includes(p.weekday)&&p.hour==="11";});
   const req=(ms)=>new Request("https://example.invalid/api/booking/checkout",{method:"POST",body:JSON.stringify({plan:"single",name:"Sample",email:"sample@example.invalid",start:new Date(+start+ms).toISOString()})});
   try {
     const lock=new BookingLock(null,env);
-    const resp=await Promise.all([lock.fetch(req(0)),lock.fetch(req(30*60000))]);
+    const resp=await Promise.all([lock.fetch(req(0)),lock.fetch(req(0))]);
     assert.deepEqual(resp.map(r=>r.status),[200,409]);
     assert.equal(stripeSessions,1);
     assert.equal(holds.length,1);
