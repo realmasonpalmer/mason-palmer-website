@@ -62,12 +62,13 @@ const enc = x => b64(new TextEncoder().encode(JSON.stringify(x)));
 const reply = (x, status = 200) => Response.json(x, { status, headers: { "Cache-Control": "no-store" } });
 class Fail extends Error { constructor(code, status = 500) { super(code); this.status = status; } }
 
-async function googleToken(env) {
+async function googleToken(env, scope = "https://www.googleapis.com/auth/calendar", sub) {
   if (!env.GOOGLE_SERVICE_ACCOUNT_JSON) throw new Fail("missing_secret");
   let s; try { s = JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON); } catch { throw new Fail("invalid_secret_json"); }
   if (!s.client_email || !s.private_key) throw new Fail("missing_service_account_fields");
   const now = Math.floor(Date.now() / 1000);
-  const msg = enc({ alg: "RS256", typ: "JWT" }) + "." + enc({ iss: s.client_email, scope: "https://www.googleapis.com/auth/calendar", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 300 });
+  const claims = { iss: s.client_email, scope, aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 300, ...(sub ? { sub } : {}) };
+  const msg = enc({ alg: "RS256", typ: "JWT" }) + "." + enc(claims);
   const key = await crypto.subtle.importKey("pkcs8", Uint8Array.from(atob(s.private_key.replace(/-----[^-]+-----|\s/g, "")), c => c.charCodeAt(0)), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
   const assertion = msg + "." + b64(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(msg)));
   const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }) });
@@ -133,17 +134,81 @@ function eventBody(m, status) {
   };
 }
 
+
+const SENDER = "hello@masonpalmer.co";
+const wrap76 = x => x.replace(/(.{76})/g, "$1\r\n");
+const b64utf = x => wrap76(btoa(String.fromCharCode(...new TextEncoder().encode(x))));
+const esc = x => String(x ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const firstName = n => String(n || "").trim().split(/\s+/)[0] || "there";
+
+function icsFor(m) {
+  const s = new Date(m.start), e = new Date(s.getTime() + LENGTH), z = d => d.toISOString().replace(/[-:]|\.\d{3}/g, "");
+  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Mason Palmer//Booking//EN", "METHOD:REQUEST", "BEGIN:VEVENT",
+    `UID:${m.event}@masonpalmer.co`, `DTSTAMP:${z(new Date())}`, `DTSTART:${z(s)}`, `DTEND:${z(e)}`,
+    "SUMMARY:Massage with Mason Palmer", `LOCATION:${ADDRESS}`, `ORGANIZER;CN=Mason Palmer:mailto:${SENDER}`,
+    `ATTENDEE;CN=${m.name.replace(/[;:,]/g, " ")};RSVP=FALSE:mailto:${m.email}`, "STATUS:CONFIRMED", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+}
+
+async function sendMail(env, { to, subject, text, html, ics }) {
+  const token = await googleToken(env, "https://www.googleapis.com/auth/gmail.send", SENDER);
+  const B1 = "mixed-" + crypto.randomUUID(), B2 = "alt-" + crypto.randomUUID();
+  const parts = [
+    `From: Mason Palmer <${SENDER}>`, `To: ${to}`, `Reply-To: ${SENDER}`,
+    `Subject: =?UTF-8?B?${btoa(String.fromCharCode(...new TextEncoder().encode(subject)))}?=`,
+    "MIME-Version: 1.0", `Content-Type: multipart/mixed; boundary="${B1}"`, "",
+    `--${B1}`, `Content-Type: multipart/alternative; boundary="${B2}"`, "",
+    `--${B2}`, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64utf(text), "",
+    `--${B2}`, "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64utf(html), "",
+    `--${B2}--`, `--${B1}`,
+    'Content-Type: text/calendar; method=REQUEST; charset=UTF-8', "Content-Transfer-Encoding: base64", "", b64utf(ics), "",
+    `--${B1}--`, "",
+  ].join("\r\n");
+  const raw = b64(new TextEncoder().encode(parts));
+  const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+    method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ raw }),
+  });
+  if (!r.ok) throw new Fail("gmail_send_" + r.status);
+}
+
+// Client confirmation plus a copy to Mason. A failed email never blocks the booking; it is logged.
+async function notify(env, m) {
+  const when = `${whenFmt.format(new Date(m.start))} Pacific`;
+  const plan = PLANS[m.plan];
+  const map = "https://maps.apple.com/?q=" + encodeURIComponent(ADDRESS);
+  const text = [
+    `Hi ${firstName(m.name)},`, "",
+    "You're booked for a 90-minute session with Mason.", "",
+    `When: ${when}`, `Where: ${ADDRESS}`, `Map: ${map}`, `Plan: ${plan.name}, ${plan.label.toLowerCase()}`, "",
+    "Need to change your time? Just reply to this email.", "", "See you soon,", "Mason",
+  ].join("\n");
+  const html = `<div style="font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;color:#1d1d1f">
+<p>Hi ${esc(firstName(m.name))},</p><p>You're booked for a 90-minute session with Mason.</p>
+<p><b>When:</b> ${esc(when)}<br><b>Where:</b> ${esc(ADDRESS)}<br><b>Plan:</b> ${esc(plan.name + ", " + plan.label.toLowerCase())}</p>
+<p><a href="${map}">Open directions</a> · Need to change your time? Just reply to this email.</p><p>See you soon,<br>Mason</p></div>`;
+  const ics = icsFor(m);
+  try {
+    await sendMail(env, { to: m.email, subject: `You're booked: ${when}`, text, html, ics });
+  } catch (e) { console.error("Client email failed", e instanceof Fail ? e.message : "unexpected_error"); }
+  try {
+    const alert = `New booking: ${m.name}\n${when}\n${m.email}${m.phone ? "\n" + m.phone : ""}\n${plan.name}, ${plan.label}${m.note ? "\n\nNote: " + m.note : ""}`;
+    await sendMail(env, { to: SENDER, subject: `New booking: ${m.name}, ${when}`, text: alert, html: `<pre style="font-family:inherit;white-space:pre-wrap">${esc(alert)}</pre>`, ics });
+  } catch (e) { console.error("Owner alert failed", e instanceof Fail ? e.message : "unexpected_error"); }
+}
+
 // Make a paid session's calendar event final. Safe to run more than once.
 async function confirm(env, session) {
   if (session.metadata?.flow !== BOOKING_FLOW) return { status: "not_found" };
   if (session.status !== "complete" || session.payment_status !== "paid") return { status: "pending" };
   const m = { ...session.metadata, session: session.id };
   const existing = m.event && await gcal(env, "/" + m.event);
+  let firstConfirm = true;
   if (existing && existing.status !== "cancelled") {
-    if (existing.extendedProperties?.private?.booking !== "paid") await gcal(env, "/" + m.event, "PATCH", eventBody(m, "confirmed"));
+    firstConfirm = existing.extendedProperties?.private?.booking !== "paid";
+    if (firstConfirm) await gcal(env, "/" + m.event, "PATCH", eventBody(m, "confirmed"));
   } else {
     await gcal(env, "", "POST", eventBody(m, "confirmed"));
   }
+  if (firstConfirm) await notify(env, m);
   const plan = PLANS[m.plan];
   if (session.subscription && plan?.installments > 1) {
     const sub = await stripe(env, "subscriptions/" + session.subscription);

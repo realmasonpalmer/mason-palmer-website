@@ -31,10 +31,11 @@ test("checkout retains the first overlapping Calendar hold and rejects the other
   const private_key = "-----BEGIN PRIVATE KEY-----\n"+Buffer.from(await crypto.subtle.exportKey("pkcs8",pair.privateKey)).toString("base64")+"\n-----END PRIVATE KEY-----";
   const env={...config,GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key,client_email:"sample@example.invalid"})};
   const holds=[];
-  let stripeSessions=0;
+  let stripeSessions=0; const sentMail=[];
   const originalFetch=globalThis.fetch;
   globalThis.fetch=async (url,init={})=>{
     if(url.includes("oauth2.googleapis.com")) return Response.json({access_token:"FAKE"});
+    if(url.includes("gmail.googleapis.com")) { sentMail.push(JSON.parse(init.body).raw); return Response.json({id:"m1"}); }
     if(url.endsWith("/freeBusy")) {
       const {items}=JSON.parse(init.body);
       return Response.json({calendars:{[items[0].id]:{busy:holds.map(x=>({start:x.start.dateTime,end:x.end.dateTime}))}}});
