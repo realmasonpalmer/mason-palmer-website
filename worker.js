@@ -14,6 +14,7 @@ const PLANS = {
   "12-3": { price: "price_1Uk9Eg1iTSsvutijKLVosQUg", name: "12 sessions", sessions: 12, label: "3 monthly payments", amount: "$800/mo", installments: 3 },
 };
 
+const BOOKING_FLOW = "masonpalmer-co-massage-v1";
 const EXPECTED_CENTS = {
   single: 22500, "6-full": 108000, "6-2": 60000, "6-3": 40000,
   "12-full": 216000, "12-2": 120000, "12-3": 80000,
@@ -133,8 +134,9 @@ function eventBody(m, status) {
 
 // Make a paid session's calendar event final. Safe to run more than once.
 async function confirm(env, session) {
+  if (session.metadata?.flow !== BOOKING_FLOW) return { status: "not_found" };
+  if (session.status !== "complete" || session.payment_status !== "paid") return { status: "pending" };
   const m = { ...session.metadata, session: session.id };
-  if (session.status !== "complete" || !["paid", "no_payment_required"].includes(session.payment_status)) return { status: "pending" };
   const existing = m.event && await gcal(env, "/" + m.event);
   if (existing && existing.status !== "cancelled") {
     if (existing.extendedProperties?.private?.booking !== "paid") await gcal(env, "/" + m.event, "PATCH", eventBody(m, "confirmed"));
@@ -214,6 +216,7 @@ const routes = {
         cancel_url: `${u.origin}/book/?release=${m.event}&plan=${b.plan}`,
         "custom_text[submit][message]": `${whenFmt.format(start)} Pacific · ${ADDRESS}. Your time is held for about 30 minutes.`,
       };
+      params["metadata[flow]"] = BOOKING_FLOW;
       for (const [k, v] of Object.entries(m)) params[`metadata[${k}]`] = v;
       if (recurring) params["subscription_data[description]"] = `${plan.name} · ${plan.label}`;
       else { params["payment_intent_data[description]"] = `${plan.name} · ${whenFmt.format(start)} Pacific`; params.customer_creation = "always"; }
@@ -246,6 +249,7 @@ const routes = {
 
   "POST /api/stripe/webhook": async (req, env) => {
     const evt = await verifyWebhook(req, env), s = evt.data?.object;
+    if (s?.metadata?.flow !== BOOKING_FLOW) return reply({ received: true });
     if (evt.type === "checkout.session.completed" || evt.type === "checkout.session.async_payment_succeeded") await confirm(env, s);
     if (evt.type === "checkout.session.expired" && s.metadata?.event) await release(env, s.metadata.event);
     return reply({ received: true });
