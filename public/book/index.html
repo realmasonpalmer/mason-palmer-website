@@ -6,7 +6,7 @@
 <title>Book a session | Mason Palmer</title>
 <style>
 :root{--ink:#1d1d1f;--soft:#6e6e73;--line:#d9d4cc;--bg:#f6f2eb;--card:#fff;--accent:#1d1d1f;--r:16px}
-*{box-sizing:border-box}
+*{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 main{max-width:680px;margin:auto;padding:28px 20px 160px}
 a{color:inherit}
@@ -23,8 +23,31 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .opt b{display:block;font-weight:600}
 .opt span{font-size:14px;color:var(--soft)}
 .opt[aria-pressed=true],.day[aria-pressed=true],.time[aria-pressed=true]{border-color:var(--accent);box-shadow:none}
-.plans{display:grid;gap:10px;margin-top:10px}
-.plans .opt{display:flex;justify-content:space-between;align-items:center}
+.seg.step{animation-name:inL}
+.plans{animation-name:inR}
+@keyframes inR{from{opacity:0;transform:translateX(40px)}}
+@keyframes inL{from{opacity:0;transform:translateX(-40px)}}
+.back-link{font-size:16px;font-weight:500;color:var(--ink);text-decoration:none;padding:6px 0}
+.plans-title{font-weight:600;font-size:19px;margin:10px 0 14px}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);background:var(--card);border-radius:var(--r);box-shadow:0 0 0 1px var(--line);overflow:hidden}
+.col{appearance:none;border:0;background:none;font:inherit;color:inherit;cursor:pointer;padding:32px 12px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;transition:background .15s}
+.col+.col{border-left:1px solid var(--line)}
+.col:hover{background:#faf8f4}
+.col small{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--soft)}
+.col strong{font-size:clamp(28px,6vw,38px);font-weight:600;letter-spacing:-.02em;line-height:1}
+.col strong sub{font-size:15px;font-weight:400;color:var(--soft);vertical-align:baseline}
+.col em{font-style:normal;font-size:13px;color:var(--soft);min-height:1.6em;display:flex;align-items:center}
+.col em.save{color:#1f7a4d;font-weight:700;border:1.5px solid #1f7a4d;border-radius:980px;padding:2px 10px;letter-spacing:.04em;text-transform:uppercase;font-size:12px}
+.col .pick{margin-top:4px;font-size:14px;font-weight:600;border-radius:980px;padding:9px 16px;box-shadow:inset 0 0 0 1.5px var(--line)}
+.col.best{background:#1d1d1f;color:#fff;position:relative}
+.col.best:hover{background:#2c2c2e}
+.col.best small,.col.best strong sub{color:#c7c7cc}
+.col.best em.save{color:#7ee0a8;border-color:#7ee0a8}
+.col.best .pick{background:#fff;color:#1d1d1f;box-shadow:none}
+.col .tag{position:absolute;top:10px;left:0;right:0;font-size:11px;font-weight:700;letter-spacing:.14em;color:#7ee0a8}
+
+.chosen{display:flex;justify-content:space-between;align-items:center;background:var(--card);border-radius:var(--r);box-shadow:0 0 0 1px var(--line);padding:16px 18px}
+.chosen b{display:block}.chosen span{color:var(--soft);font-size:15px}
 .days{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding:2px 2px 8px;margin:0 -20px;padding-inline:20px;scrollbar-width:none}
 .days::-webkit-scrollbar{display:none}
 .day{flex:0 0 74px;padding:12px 0;text-align:center;scroll-snap-align:start}
@@ -54,7 +77,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .card small{display:block;color:var(--soft);font-size:13px;text-transform:uppercase;letter-spacing:.04em}
 .skel{height:84px;border-radius:var(--r);background:linear-gradient(90deg,#ece6dc,#f3eee6,#ece6dc);background-size:200% 100%;animation:sh 1.2s infinite}
 @keyframes sh{to{background-position:-200% 0}}
-@media(max-width:520px){.seg{grid-template-columns:1fr}.cta{padding:16px 20px}}
+@media(max-width:520px){.seg{grid-template-columns:1fr}.cta{padding:16px 20px}.cols{grid-template-columns:1fr}.col+.col{border-left:0;border-top:1px solid var(--line)}.col{flex-direction:row;flex-wrap:wrap;justify-content:space-between;text-align:left;padding:18px}.col .pick{display:none}.col.best{order:-1}.col .tag{position:static;width:100%}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -70,12 +93,19 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
   <section>
     <h2>Choose your option</h2>
     <div class="seg" id="kinds">
-      <button class="opt" data-kind="single" aria-pressed="true"><b>1 session</b><span>$225</span></button>
+      <button class="opt" data-kind="single" aria-pressed="false"><b>1 session</b><span>$225</span></button>
       <button class="opt" data-kind="6" aria-pressed="false"><b>6 sessions</b><span>Every other week</span></button>
       <button class="opt" data-kind="12" aria-pressed="false"><b>12 sessions</b><span>Weekly</span></button>
     </div>
-    <div class="plans" id="plans" hidden></div>
+    <div class="plans step" id="plans" hidden>
+      <button type="button" class="link back-link" id="plansBack">‹ Back</button>
+      <p class="plans-title" id="plansTitle"></p>
+      <div class="cols" id="cols"></div>
+    </div>
+    <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span></div><button type="button" class="link" id="change">Change</button></div>
   </section>
+
+  <div id="rest" hidden>
 
   <section>
     <h2>Pick a day</h2>
@@ -95,6 +125,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
     <button type="button" class="link" id="addNote">Add a note for Mason</button>
     <label class="field" id="noteField" hidden><span>Anything I should know?</span><textarea id="note" rows="3" maxlength="400"></textarea></label>
   </form>
+  </div>
 </div>
 
 <div id="confirmed" class="done" hidden>
@@ -129,23 +160,36 @@ const state = { kind: "single", plan: "single", day: null, start: null, plans: [
 function press(group, btn) { for (const b of group.children) b.setAttribute("aria-pressed", String(b === btn)); }
 function notice(text) { $("#notice").textContent = text; $("#notice").hidden = !text; }
 
-function renderPlans() {
-  const box = $("#plans");
-  box.replaceChildren();
-  box.hidden = state.kind === "single";
-  if (box.hidden) { state.plan = "single"; return update(); }
-  const list = state.plans.filter(p => p.id.startsWith(state.kind + "-"));
-  if (!list.some(p => p.id === state.plan)) state.plan = list[0]?.id;
-  for (const p of list) {
-    const b = document.createElement("button");
-    b.className = "opt"; b.type = "button";
-    b.innerHTML = `<b></b><span></span>`;
-    b.children[0].textContent = p.label; b.children[1].textContent = p.amount;
-    b.setAttribute("aria-pressed", String(p.id === state.plan));
-    b.onclick = () => { state.plan = p.id; press(box, b); update(); };
-    box.append(b);
+function view(v) {
+  $("#kinds").hidden = v !== "kinds"; $("#plans").hidden = v !== "plans"; $("#chosen").hidden = v !== "chosen";
+  $("#rest").hidden = v !== "chosen";
+  if (v === "chosen") {
+    const p = state.plans.find(x => x.id === state.plan);
+    $("#chosenName").textContent = p.id === "single" ? "1 session" : `${p.name} · ${p.label}`;
+    $("#chosenPrice").textContent = p.installments > 1 ? `${p.amount}/mo · ${p.note}` : p.amount;
   }
   update();
+}
+
+function renderPlans() {
+  if (state.kind === "single") { state.plan = "single"; return view("chosen"); }
+  const list = state.plans.filter(p => p.id.startsWith(state.kind + "-")).sort((a, b) => b.installments - a.installments);
+  $("#plansTitle").textContent = `${state.kind} sessions`;
+  const box = $("#cols"); box.replaceChildren();
+  for (const p of list) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "col";
+    const full = p.installments === 1;
+    b.innerHTML = `<small></small><strong></strong><em></em>`;
+    b.children[0].textContent = full ? "Pay in full" : `${p.installments} monthly payments`;
+    b.children[1].innerHTML = full ? "" : "<sub>/mo</sub>";
+    b.children[1].prepend(p.amount);
+    b.children[2].textContent = p.note;
+    if (full) { b.children[2].className = "save"; b.classList.add("best"); }
+    b.onclick = () => { state.plan = p.id; view("chosen"); };
+    box.append(b);
+  }
+  view("plans");
 }
 
 function renderDays() {
@@ -203,14 +247,16 @@ async function load(keepChoice) {
   for (const t of d.slots) { const k = dayKey.format(new Date(t)); if (!state.groups.has(k)) state.groups.set(k, []); state.groups.get(k).push(t); }
   if (!keepChoice || !state.groups.has(state.day)) state.day = state.groups.keys().next().value || null;
   if (!state.groups.get(state.day)?.includes(state.start)) state.start = null;
-  renderDays(); renderTimes(); renderPlans();
+  renderDays(); renderTimes(); if (state.preset) { state.preset = false; renderPlans(); } else update();
 }
 
 $("#kinds").onclick = e => {
   const b = e.target.closest(".opt"); if (!b) return;
-  state.kind = b.dataset.kind; press($("#kinds"), b); renderPlans();
+  state.kind = b.dataset.kind; renderPlans();
 };
 $("#details").oninput = update;
+$("#plansBack").onclick = () => view("kinds");
+$("#change").onclick = () => view(state.kind === "single" ? "kinds" : "plans");
 $("#addNote").onclick = () => { $("#addNote").hidden = true; $("#noteField").hidden = false; $("#note").focus(); };
 
 $("#pay").onclick = async () => {
@@ -259,7 +305,7 @@ async function showConfirmation(id) {
 if (q.get("session_id")) showConfirmation(q.get("session_id"));
 else {
   const plan = q.get("plan");
-  if (plan) { state.kind = plan.split("-")[0]; state.plan = plan.includes("-") ? plan : plan + "-full"; if (plan === "single") state.plan = "single"; press($("#kinds"), $(`[data-kind="${state.kind}"]`) || $("[data-kind=single]")); }
+  if (["single", "6", "12"].includes(plan)) { state.kind = plan; state.preset = true; }
   if (q.get("release")) {
     fetch("/api/booking/release", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: q.get("release") }) }).finally(() => load());
     notice("Payment canceled. Your time was released, so pick any open time.");
