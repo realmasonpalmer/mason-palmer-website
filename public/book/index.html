@@ -138,7 +138,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
     <p><small>Session</small>90 minutes</p>
   </div>
   <a class="cta" id="ics" download="massage-session.ics">Add to calendar</a>
-  <p class="note">A receipt is on its way to your email.</p>
+  <p class="note">Save this page for your appointment details.</p>
 </div>
 </main>
 
@@ -299,7 +299,7 @@ async function showConfirmation(id) {
     }
     await new Promise(r => setTimeout(r, 1500));
   }
-  $("#cWho").textContent = "Payment received. Your confirmation will arrive by email shortly.";
+  $("#cWho").textContent = "We couldn’t verify your booking yet. If you paid, email hello@masonpalmer.co before trying again.";
 }
 
 if (q.get("session_id")) showConfirmation(q.get("session_id"));
