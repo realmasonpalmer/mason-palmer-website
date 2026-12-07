@@ -199,6 +199,28 @@
 
   reducedMotion.addEventListener("change", applyMotionPreference);
   applyMotionPreference();
+
+  // Mobile reviews drift slowly sideways. Pauses while touched and respects reduced motion.
+  const reviews = document.querySelector(".review-grid");
+  const mobile = matchMedia("(max-width: 760px)");
+  let frame = 0, paused = false, resumeTimer = 0, pos = 0;
+  function drift() {
+    if (!reviews || !mobile.matches || reducedMotion.matches || paused) { frame = 0; return; }
+    const max = reviews.scrollWidth - reviews.clientWidth;
+    pos = pos >= max - 1 ? 0 : pos + 0.35;
+    reviews.scrollLeft = pos;
+    frame = requestAnimationFrame(drift);
+  }
+  function pause() {
+    paused = true; cancelAnimationFrame(frame); clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(() => { paused = false; if (!frame) { pos = reviews.scrollLeft; reviews.style.scrollSnapType = "none"; frame = requestAnimationFrame(drift); } }, 4000);
+  }
+  if (reviews) {
+    ["touchstart", "pointerdown", "wheel", "keydown", "focusin"].forEach(e => reviews.addEventListener(e, pause, { passive: true }));
+    reviews.addEventListener("mouseenter", pause);
+    mobile.addEventListener("change", () => { reviews.style.scrollSnapType = ""; frame = 0; if (mobile.matches) { reviews.style.scrollSnapType = "none"; frame = requestAnimationFrame(drift); } });
+    if (mobile.matches) { reviews.style.scrollSnapType = "none"; frame = requestAnimationFrame(drift); }
+  }
 </script>
 </body>
 </html>
