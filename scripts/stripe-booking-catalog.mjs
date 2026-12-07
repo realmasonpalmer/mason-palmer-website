@@ -70,7 +70,8 @@ export async function provisionSandbox(key, fetchImpl = fetch) {
     if (price.livemode !== false || !price.active || price.lookup_key !== lookup ||
         price.currency !== "usd" || price.unit_amount !== o.cents ||
         (o.recurring ? price.recurring?.interval !== "month" || price.recurring?.interval_count !== 1 : price.recurring != null) ||
-        price.metadata?.payment_count !== String(o.payments) || price.metadata?.total_cents !== String(o.total)) {
+        (price.metadata?.payment_count != null && price.metadata.payment_count !== String(o.payments)) ||
+        (price.metadata?.total_cents != null && price.metadata.total_cents !== String(o.total))) {
       throw new Error("Existing catalog price differs from specification: " + lookup);
     }
     results.push({ option: o.key, priceId: price.id, paymentCount: o.payments });
