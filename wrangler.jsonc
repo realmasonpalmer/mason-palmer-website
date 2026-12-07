@@ -8,5 +8,21 @@
   "main": "worker.js",
   "observability": {
     "enabled": true
-  }
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "BOOKING_LOCK",
+        "class_name": "BookingLock"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "booking-lock-v1",
+      "new_sqlite_classes": [
+        "BookingLock"
+      ]
+    }
+  ]
 }
