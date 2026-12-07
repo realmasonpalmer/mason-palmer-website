@@ -8,7 +8,7 @@ const {BookingLock,checkoutConfig,validStripePrice,installmentStop}=await import
 globalThis.crypto ??= webcrypto;
 const ids = Object.fromEntries(["single","6-full","6-2","6-3","12-full","12-2","12-3"].map((k,i)=>[k,"price_FAKE"+i]));
 const config = { STRIPE_BOOKING_MODE:"live", STRIPE_SECRET_KEY:"rk_live_FAKE", STRIPE_WEBHOOK_SECRET:"whsec_FAKE", STRIPE_LIVE_PRICE_IDS:JSON.stringify(ids), BOOKING_LOCK:{} };
-const single = {active:true, livemode:true, currency:"usd", unit_amount:22500, type:"one_time", recurring:null};
+const single = {active:true, livemode:true, currency:"usd", unit_amount:25000, type:"one_time", recurring:null};
 test("production requires all seven unique live references, webhook, lock and an explicitly live key",()=>{
   assert.deepEqual(checkoutConfig(config),{live:true,priceIds:ids});
   for (const patch of [{BOOKING_LOCK:null},{STRIPE_SECRET_KEY:"sk_test_FAKE"},{STRIPE_BOOKING_MODE:null},{STRIPE_WEBHOOK_SECRET:null},{STRIPE_LIVE_PRICE_IDS:"{}"},{STRIPE_LIVE_PRICE_IDS:JSON.stringify({...ids,"6-2":ids.single})}]) assert.equal(checkoutConfig({...config,...patch}),null);
@@ -16,8 +16,8 @@ test("production requires all seven unique live references, webhook, lock and an
 });
 test("Stripe cannot be sent a wrong amount, mode, currency or interval",()=>{
   assert.equal(validStripePrice(single,"single",checkoutConfig(config)),true);
-  for (const patch of [{unit_amount:22499},{livemode:false},{active:false},{currency:"eur"}]) assert.equal(validStripePrice({...single,...patch},"single",checkoutConfig(config)),false);
-  const monthly={...single,unit_amount:120000,type:"recurring",recurring:{interval:"month",interval_count:1}};
+  for (const patch of [{unit_amount:24999},{livemode:false},{active:false},{currency:"eur"}]) assert.equal(validStripePrice({...single,...patch},"single",checkoutConfig(config)),false);
+  const monthly={...single,unit_amount:123000,type:"recurring",recurring:{interval:"month",interval_count:1}};
   assert.equal(validStripePrice(monthly,"12-2",checkoutConfig(config)),true);
   assert.equal(validStripePrice({...monthly,recurring:{interval:"year",interval_count:1}},"12-2",checkoutConfig(config)),false);
 });

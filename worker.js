@@ -5,19 +5,19 @@ const SLOT = 1800000, LENGTH = 5400000, BUFFER = 1800000, DAYS = 30, HOLD_SECOND
 
 // One entry per Stripe price. installments > 1 means a monthly plan that stops after that many payments.
 const PLANS = {
-  "single": { price: "price_1Uk9Du1iTSsvutijll9W4woO", name: "Single session", sessions: 1, label: "Pay once", amount: "$225", note: "", installments: 1 },
-  "6-full": { price: "price_1Uk9EC1iTSsvutijDOQpHPXI", name: "6 sessions", sessions: 6, label: "Pay in full", amount: "$1,080", note: "Save $120", installments: 1 },
-  "6-2": { price: "price_1Uk9EI1iTSsvutijsL4UAaDS", name: "6 sessions", sessions: 6, label: "2 monthly payments", amount: "$600", note: "$1,200 total", installments: 2 },
-  "6-3": { price: "price_1Uk9EN1iTSsvutijSmWBzKut", name: "6 sessions", sessions: 6, label: "3 monthly payments", amount: "$400", note: "$1,200 total", installments: 3 },
-  "12-full": { price: "price_1Uk9EW1iTSsvutijCCBwL6mI", name: "12 sessions", sessions: 12, label: "Pay in full", amount: "$2,160", note: "Save $240", installments: 1 },
-  "12-2": { price: "price_1Uk9Eb1iTSsvutijiOuoAsnI", name: "12 sessions", sessions: 12, label: "2 monthly payments", amount: "$1,200", note: "$2,400 total", installments: 2 },
-  "12-3": { price: "price_1Uk9Eg1iTSsvutijKLVosQUg", name: "12 sessions", sessions: 12, label: "3 monthly payments", amount: "$800", note: "$2,400 total", installments: 3 },
+  "single": { price: "price_1Uk9Du1iTSsvutijll9W4woO", name: "Single session", sessions: 1, label: "Pay once", amount: "$250", note: "", installments: 1 },
+  "6-full": { price: "price_1Uk9EC1iTSsvutijDOQpHPXI", name: "6 sessions", sessions: 6, label: "Pay in full", amount: "$1,200", note: "$200 a session", installments: 1 },
+  "6-2": { price: "price_1Uk9EI1iTSsvutijsL4UAaDS", name: "6 sessions", sessions: 6, label: "2 monthly payments", amount: "$645", note: "$215 a session", installments: 2 },
+  "6-3": { price: "price_1Uk9EN1iTSsvutijSmWBzKut", name: "6 sessions", sessions: 6, label: "3 monthly payments", amount: "$450", note: "$225 a session", installments: 3 },
+  "12-full": { price: "price_1Uk9EW1iTSsvutijCCBwL6mI", name: "12 sessions", sessions: 12, label: "Pay in full", amount: "$2,280", note: "$190 a session", installments: 1 },
+  "12-2": { price: "price_1Uk9Eb1iTSsvutijiOuoAsnI", name: "12 sessions", sessions: 12, label: "2 monthly payments", amount: "$1,230", note: "$205 a session", installments: 2 },
+  "12-3": { price: "price_1Uk9Eg1iTSsvutijKLVosQUg", name: "12 sessions", sessions: 12, label: "3 monthly payments", amount: "$860", note: "$215 a session", installments: 3 },
 };
 
 const BOOKING_FLOW = "masonpalmer-co-massage-v1";
 const EXPECTED_CENTS = {
-  single: 22500, "6-full": 108000, "6-2": 60000, "6-3": 40000,
-  "12-full": 216000, "12-2": 120000, "12-3": 80000,
+  single: 25000, "6-full": 120000, "6-2": 64500, "6-3": 45000,
+  "12-full": 228000, "12-2": 123000, "12-3": 86000,
 };
 const isLiveKey = (key) => /^(?:sk|rk)_live_/.test(key || "");
 const isTestKey = (key) => /^(?:sk|rk)_test_/.test(key || "");
