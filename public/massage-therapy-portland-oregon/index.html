@@ -43,17 +43,11 @@
   .embody-hero .eyebrow { color: #f1d4ab; }
   .embody-hero .primary { background: var(--paper); border-color: var(--paper); color: var(--ink); }
   .embody-header :focus-visible, .embody-hero :focus-visible { outline-color: var(--paper); }
-  .embody-video-toggle {
-    position: absolute;
-    right: var(--edge);
-    bottom: 1rem;
-    background: #211b16b3;
-  }
   @media (max-width: 700px) {
     .embody-hero { padding-top: 11rem; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .embody-hero-video, .embody-video-toggle { display: none; }
+    .embody-hero-video { display: none; }
   }
  .massage-content {max-width: 1180px; margin-inline:auto;}
 .massage-section {padding-block:clamp(3rem,7vw,6rem);border-bottom:1px solid #a89b8b55;}
@@ -118,7 +112,6 @@
     <p class="hero-subtitle">All good massage is <em>rooted in anatomy</em></p>
     <div class="offer-actions"><a class="btn primary" href="/book/">BOOK NOW</a></div>
   </div>
-  <button class="btn embody-video-toggle" type="button" hidden>Pause video</button>
 </section>
 <div class="wrap massage-content">
 <section class="massage-section" aria-labelledby="benefits"><p class="eyebrow">Therapeutic massage &amp; functional movement education</p><h2 id="benefits">Targeted massage therapy, tailored to what your body needs.</h2><div class="massage-grid"><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3-7 5 14 3-7h5"/></svg><span>Relieve discomfort</span></h3><p>Personalized hands-on work focused on pain, muscular tension and everyday discomfort.</p></article><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span>Build body awareness</span></h3><p>Notice how you move, where you brace and what contributes to patterns of tension.</p></article><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4" r="2"/><path d="m7 21 4-6 3 2 3 4M5 12l4-4 4 1 3 4 4 1M11 15l2-6"/></svg><span>Move with confidence</span></h3><p>Explore movement and stretching tailored to your needs and everyday life.</p></article></div></section>
@@ -147,31 +140,14 @@
   window.addEventListener("resize", fitHeadline);
   document.fonts?.ready.then(fitHeadline);
   const video = document.querySelector(".embody-hero-video");
-  const toggle = document.querySelector(".embody-video-toggle");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
-  function updatePlaybackLabel() {
-    toggle.textContent = video.paused ? "Play video" : "Pause video";
-  }
-
-  function playBackground() {
-    video.play().catch(updatePlaybackLabel);
-  }
-
   function applyMotionPreference() {
-    toggle.hidden = reducedMotion.matches;
     if (reducedMotion.matches) video.pause();
-    else playBackground();
+    else video.play().catch(() => {});
   }
 
-  video.addEventListener("play", updatePlaybackLabel);
-  video.addEventListener("pause", updatePlaybackLabel);
-  toggle.addEventListener("click", () => {
-    if (video.paused) playBackground();
-    else video.pause();
-  });
   reducedMotion.addEventListener("change", applyMotionPreference);
-  updatePlaybackLabel();
   applyMotionPreference();
 </script>
 </body>
