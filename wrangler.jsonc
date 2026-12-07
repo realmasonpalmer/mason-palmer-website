@@ -5,5 +5,8 @@
     "directory": "./public",
     "binding": "ASSETS"
   },
-  "main": "worker.js"
+  "main": "worker.js",
+  "observability": {
+    "enabled": true
+  }
 }
