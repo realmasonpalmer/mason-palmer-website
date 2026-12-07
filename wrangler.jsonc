@@ -24,5 +24,6 @@
         "BookingLock"
       ]
     }
-  ]
+  ],
+  "keep_vars": true
 }
