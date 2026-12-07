@@ -55,6 +55,26 @@
   @media (prefers-reduced-motion: reduce) {
     .embody-hero-video, .embody-video-toggle { display: none; }
   }
+ .massage-content {max-width: 1180px; margin-inline:auto;}
+.massage-section {padding-block:clamp(3rem,7vw,6rem);border-bottom:1px solid #a89b8b55;}
+.massage-section h2 {max-width: 24ch; margin-bottom:1.25rem;}
+.massage-section p {max-width:65ch;}
+.massage-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.25rem;margin-top:2rem;}
+.massage-grid article {border:1px solid #a89b8b66;padding:clamp(1rem,2.5vw,2rem);border-radius:4px;}
+.massage-grid h3 {margin-top:0;}
+.massage-split {display:grid;grid-template-columns:minmax(0, 0.8fr) minmax(0,1fr);gap:clamp(2rem,6vw,6rem);align-items:center;}
+.massage-portrait {width:100%;height:auto;max-height:540px;object-fit:cover;}
+.education-section {background:#e9e1d5;padding-inline:clamp(1.25rem,5vw,4rem);}
+.massage-price {font-size:clamp(2rem,4vw,3rem);line-height:1.1;margin-block:1rem;}
+.massage-section details {border-top:1px solid #a89b8b66;padding-block:1rem;}
+.massage-section summary {cursor:pointer;font-weight:600;}
+.pricing-grid .payment-options {margin:1rem 0;display:block;}
+.pricing-grid .payment-options div {display:block;padding-block:.75rem;}
+.pricing-grid .payment-options dd {margin:0;}
+.massage-note {font-size:.9rem;margin-top:1.5rem;}
+.massage-final {text-align:center;border:0;}
+.massage-final h2,.massage-final p {margin-inline:auto;}
+@media(max-width:760px){.massage-grid,.massage-split{grid-template-columns:1fr;}.massage-portrait{max-height:440px;}}
 </style>
 
 </head>
@@ -74,14 +94,15 @@
   </div>
   <button class="btn embody-video-toggle" type="button" hidden>Pause video</button>
 </section>
-<div class="wrap">
-  <section class="detail restore" aria-label="Embody program details">
-  <div class="offer-copy"><div class="investment"><p class="eyebrow">Investment</p><h2>Massage &amp; movement packages</h2><p>Choose a six- or twelve-session package. All sessions are one-on-one and 90 minutes. Single sessions are $225. Package pricing starts at $200 per session before the pay-in-full discount.</p><h3>12-session package · Weekly</h3><dl class="payment-options"><div><dt>Pay in full · Save 10%</dt><dd><strong>$2,160</strong></dd></div><div><dt>2 monthly payments</dt><dd><strong>$1,200/month</strong><span>$2,400 total</span></dd></div><div><dt>3 monthly payments</dt><dd><strong>$800/month</strong><span>$2,400 total</span></dd></div></dl><h3>6-session package · Every other week</h3><dl class="payment-options"><div><dt>Pay in full · Save 10%</dt><dd><strong>$1,080</strong></dd></div><div><dt>2 monthly payments</dt><dd><strong>$600/month</strong><span>$1,200 total</span></dd></div><div><dt>3 monthly payments</dt><dd><strong>$400/month</strong><span>$1,200 total</span></dd></div></dl><p>Both packages expire three months after the first session. All sessions must be used within that period. Payment plans do not extend the package expiration.</p><div class="offer-actions"><a class="btn primary" href="/apply/?offer=restore">Apply for Embody</a><a class="btn" href="/info/?offer=restore">Request more info</a></div></div><table class="offer-facts"><caption>Embody at a glance</caption><tbody><tr><th scope="row">Length</th><td>Three months</td></tr><tr><th scope="row">Format</th><td>In person · one-on-one</td></tr><tr><th scope="row">Weekly commitment</th><td>90 minutes per session, weekly or every other week</td></tr><tr><th scope="row">Between sessions</th><td>Personalized movement or stretching between sessions</td></tr><tr><th scope="row">Size</th><td>Private sessions; limited by appointment availability</td></tr></tbody></table>
-    <h2>Work with your whole body.</h2><p>We’ll look at how you stand and move, where you tend to brace, and what you want to feel different in daily life. I’ll tailor the hands-on work, movement, and stretches to you, with attention to posture, mobility, and patterns of tension.</p>
-    <h2>How the program works</h2><p>We’ll meet for 90 minutes each week or every other week for three months. Between sessions, notice what changes in ordinary moments: sitting at your desk, walking, or reaching overhead. What you notice helps shape the next session.</p>
-    
-  </div>
-</section>
+<div class="wrap massage-content">
+<section class="massage-section" aria-labelledby="benefits"><p class="eyebrow">Therapeutic massage &amp; functional movement education</p><h2 id="benefits">Feel better. Move with greater ease.</h2><div class="massage-grid"><article><h3>Relieve discomfort</h3><p>Personalized hands-on work focused on pain, muscular tension and everyday discomfort.</p></article><article><h3>Build body awareness</h3><p>Notice how you move, where you brace and what contributes to patterns of tension.</p></article><article><h3>Move with confidence</h3><p>Explore movement and stretching tailored to your needs and everyday life.</p></article></div></section>
+<section class="massage-section education-section" aria-labelledby="education"><div><p class="eyebrow">Beyond the massage table</p><h2 id="education">Don’t just get bodywork. Learn how your body works.</h2><p>Through therapeutic massage and functional movement education, explore how your body moves, holds tension and responds to daily life. The goal is to help you understand your body and care for it between sessions.</p></div><!-- Anatomy poster video: insert supplied asset here, then enable two-column layout. --></section>
+<section class="massage-section massage-split" aria-labelledby="meet"><img src="/images/restore-820.webp" width="820" height="1230" loading="lazy" alt="Mason Palmer" class="massage-portrait"><div><p class="eyebrow">Your practitioner</p><h2 id="meet">Meet Mason Palmer.</h2><p>I take a whole-body approach to massage and movement. We’ll look at how you stand and move, where you tend to brace, and what you want to feel different in daily life.</p><p>I’ll tailor the hands-on work, movement and stretches to you, with attention to posture, mobility and patterns of tension.</p><!-- Verified credentials and experience to be supplied. --></div></section>
+<section class="massage-section" aria-labelledby="session"><p class="eyebrow">Your experience</p><h2 id="session">What to expect.</h2><div class="massage-grid"><article><h3>01 / Understand</h3><p>Talk through your goals, discomfort and everyday movement.</p></article><article><h3>02 / Receive</h3><p>Experience personalized hands-on massage and guided movement.</p></article><article><h3>03 / Integrate</h3><p>Explore ways to bring greater body awareness into daily life.</p></article></div></section>
+<!-- Client testimonials: publish only after receiving approved, authentic quotes. -->
+<section class="massage-section" aria-labelledby="pricing"><p class="eyebrow">Investment</p><h2 id="pricing">Choose your experience.</h2><p>All sessions are private, one-on-one and 90 minutes. Package pricing starts at $200 per session before the pay-in-full discount.</p><div class="massage-grid pricing-grid"><article><h3>Single session</h3><p class="massage-price">$225</p><p>One 90-minute session. A simple way to get started.</p><a class="btn primary" href="/apply/?offer=restore">BOOK NOW</a></article><article><h3>6-session package</h3><p>Every other week</p><p class="massage-price">$1,080</p><p>Pay in full · Save 10%</p><details><summary>View payment options</summary><dl class="payment-options"><div><dt>Pay in full · Save 10%</dt><dd><strong>$1,080</strong></dd></div><div><dt>2 monthly payments</dt><dd><strong>$600/month</strong><span>$1,200 total</span></dd></div><div><dt>3 monthly payments</dt><dd><strong>$400/month</strong><span>$1,200 total</span></dd></div></dl></details></article><article><h3>12-session package</h3><p>Weekly</p><p class="massage-price">$2,160</p><p>Pay in full · Save 10%</p><details><summary>View payment options</summary><dl class="payment-options"><div><dt>Pay in full · Save 10%</dt><dd><strong>$2,160</strong></dd></div><div><dt>2 monthly payments</dt><dd><strong>$1,200/month</strong><span>$2,400 total</span></dd></div><div><dt>3 monthly payments</dt><dd><strong>$800/month</strong><span>$2,400 total</span></dd></div></dl></details></article></div><p class="massage-note">Both packages expire three months after the first session. All sessions must be used within that period. Payment plans do not extend the package expiration.</p></section>
+<section class="massage-section massage-faq" aria-labelledby="faq"><p class="eyebrow">Frequently asked questions</p><h2 id="faq">Before your visit.</h2><details><summary>How long is a session?</summary><p>Every session is 90 minutes and one-on-one.</p></details><details><summary>Where are sessions held?</summary><p>Sessions are in person in Portland, Oregon.</p></details><details><summary>Do I need to buy a package?</summary><p>No. You can start with a single session for $225.</p></details><details><summary>Is this physical therapy?</summary><p>No. This offering is therapeutic massage and functional movement education, not physical therapy.</p></details><details><summary>How long do packages last?</summary><p>Both packages expire three months after your first session, regardless of payment plan.</p></details><!-- Add confirmed cancellation and preparation policies. --></section>
+<section class="massage-section massage-final"><h2>Take the first step.</h2><p>Start with a personalized 90-minute session.</p><a class="btn primary" href="/apply/?offer=restore">BOOK NOW</a></section>
 </div>
 </main>
 <footer class="wrap footer"><a class="wordmark brand-lockup" href="/">Mason Palmer</a></footer>
