@@ -30,14 +30,17 @@ function checkoutConfig(env) {
     return { live: false, priceIds: Object.fromEntries(Object.entries(PLANS).filter(([, p]) => p.price).map(([k, p]) => [k, p.price])) };
   }
   if (env.STRIPE_BOOKING_MODE !== "live" || !isLiveKey(env.STRIPE_SECRET_KEY)) return null;
-  let priceIds;
-  try { priceIds = JSON.parse(env.STRIPE_LIVE_PRICE_IDS); } catch { return null; }
-  if (!priceIds || Array.isArray(priceIds) || typeof priceIds !== "object") return null;
-  // Plans with a sandbox price must have a live price. Newer plans are optional until created.
-  const ids = Object.keys(PLANS).filter((k) => PLANS[k].price || k in priceIds).map((k) => priceIds[k]);
-  if (ids.some((id) => typeof id !== "string" || !/^price_[A-Za-z0-9]+$/.test(id))
-      || new Set(ids).size !== ids.length
-      || ids.some((id) => Object.values(PLANS).some((p) => p.price === id))) return null;
+  // Canonical live catalog; sandbox prices remain isolated above.
+  const priceIds = {
+    "single": "price_1UkEOK1iTSsvutijxtyYEIht",
+    "3-full": "price_1UkEQz1iTSsvutijmR6ANVz7",
+    "6-full": "price_1UkEOz1iTSsvutij3Lg40g22",
+    "6-2": "price_1UkEPA1iTSsvutijzTV2Sze5",
+    "6-3": "price_1UkEPM1iTSsvutij1fPoLKOz",
+    "12-full": "price_1UkEPd1iTSsvutijXVfry8aM",
+    "12-2": "price_1UkEQ51iTSsvutijoOPFIuql",
+    "12-3": "price_1UkEQT1iTSsvutijCRjrCCPm"
+  };
   return { live: true, priceIds };
 }
 
