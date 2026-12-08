@@ -121,7 +121,7 @@ function eventBody(m, status) {
   const plan = PLANS[m.plan] || PLANS.single, start = Date.parse(m.start);
   return {
     summary: status === "confirmed" ? `Massage · ${m.name}` : `HOLD · ${m.name} (awaiting payment)`,
-    status, location: ADDRESS,
+    status, visibility: "private", location: ADDRESS,
     description: [`${plan.name} · ${plan.label}`, `Email: ${m.email}`, m.phone && `Phone: ${m.phone}`, m.note && `Note: ${m.note}`].filter(Boolean).join("\n"),
     start: { dateTime: new Date(start).toISOString(), timeZone: zone },
     end: { dateTime: new Date(start + LENGTH).toISOString(), timeZone: zone },
