@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac, generateKeyPairSync, webcrypto } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { createIntakeToken, verifyIntakeToken } from '../src/booking-intake.mjs';
+globalThis.crypto ??= webcrypto;
+const source=(await readFile(new URL('../worker.js',import.meta.url),'utf8')).replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL('../src/'+f,import.meta.url).href+'"');
+const {default:worker,BookingLock,recordSingleBooking}=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {recordSingleBooking};').toString('base64'));
+const migrations=await Promise.all(['0001_practice.sql','0004_single_booking_admin.sql','0006_admin_scheduling.sql','0007_confirmation_copy.sql','0010_booking_intake.sql'].map(x=>readFile(new URL('../migrations/'+x,import.meta.url),'utf8')));
+const origin='https://masonpalmer.co', now=Date.now(), id='a'.repeat(32);
+const session={id:'cs_live_mock', livemode:true, mode:'payment', status:'complete',payment_status:'paid',
+ amount_total:25000,currency:'usd',created:Math.floor(now/1000)-10,payment_intent:'pi_mock',
+ metadata:{flow:'masonpalmer-co-massage-v1',plan:'single',event:id,start:new Date(now+86400000).toISOString(),name:'Fictional Person',email:'test@example.invalid'}};
+function dbMock(){
+ const sql=new DatabaseSync(':memory:');for(const mig of migrations)sql.exec(mig);
+ const run=(st,a)=>st.columns().length?{results:st.all(...a)}:{meta:st.run(...a)};
+ return {sql,prepare(q){const st=sql.prepare(q);return {bind(...a){return {run:async()=>run(st,a),first:async()=>st.get(...a),exec:()=>run(st,a)};}};},async batch(q){return q.map(x=>x.exec());}};
+}
+const answers={visit:'first',focus:'relaxation',pressure:'light'};
+test('only verified paid bookings can save one intake; do not echo answers',async()=>{
+ const db=dbMock(), env={PRACTICE_DB:db,PRACTICE_INTAKE:'enabled',PRACTICE_INTAKE_SECRET:'af'.repeat(32)};
+ const proof=await createIntakeToken(env,id,now);
+ assert.equal(await createIntakeToken({...env,PRACTICE_INTAKE:'off'},id,now),null);
+ assert.equal(await verifyIntakeToken(env,proof,now+61*86400000),null);
+ const submit=(p,a=answers,from=origin)=>worker.fetch(new Request(origin+'/api/booking/intake',{method:'POST',headers:{Origin:from,'Content-Type':'application/json'},body:JSON.stringify({proof:p,answers:a})}),env);
+ assert.equal((await submit(proof,answers,'https://example.invalid')).status,404);
+ assert.equal((await submit(proof.slice(0,-1)+'X')).status,404);
+ assert.equal((await submit(proof,{...answers,medical:'not collected'})).status,400);
+ assert.equal((await submit(proof)).status,409);
+ await recordSingleBooking(db,session,{...session.metadata,createdAt:session.created*1000},'confirmed');
+ const r=await submit(proof);assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true});
+ assert.equal((await submit(proof,{...answers,pressure:'firm'})).status,200);
+ assert.equal(db.sql.prepare('SELECT pressure FROM practice_booking_intake').get().pressure,'light');
+ assert.equal((await worker.fetch(new Request(origin+'/admin'),env)).status,403);
+ assert.equal((await worker.fetch(new Request(origin+'/api/booking/intake'),env)).status,404);
+});
+test('verified paid confirmation page and client email carry same write-only link; owner email has no link',async t=>{
+ const db=dbMock(),{privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
+ const env={PRACTICE_DB:db,PRACTICE_INTAKE:'enabled',PRACTICE_INTAKE_SECRET:'af'.repeat(32),PRACTICE_ADMIN_ACTIONS:'enabled',
+ STRIPE_WEBHOOK_SECRET:'whsec_mock',STRIPE_SECRET_KEY:'sk_live_mock',RESEND_API_KEY:'re_mock',
+ GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:'fake@example.invalid'})};
+ const lock=new BookingLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
+ let event={id,status:'confirmed',extendedProperties:{private:{booking:'paid',stripe:session.id}}};const mail=[];
+ t.mock.method(globalThis,'fetch',async(u,opts={})=>{
+   if(u.includes('oauth2.googleapis.com'))return Response.json({access_token:'mock'});
+   if(u.includes('/events/')){if(opts.method==='PATCH')event={...event,...JSON.parse(opts.body)};return Response.json(event);}
+   if(u.includes('/checkout/sessions/'))return Response.json(session);
+   if(u==='https://api.resend.com/emails'){mail.push(JSON.parse(opts.body));return Response.json({id:'mock-'+mail.length});}
+   throw Error('Unexpected fetch');
+ });
+ const body=JSON.stringify({type:'checkout.session.completed',livemode:true,data:{object:session}});
+ const ts=Math.floor(Date.now()/1000), sig=createHmac('sha256',env.STRIPE_WEBHOOK_SECRET).update(ts+'.'+body).digest('hex');
+ const request=()=>new Request(origin+'/api/stripe/webhook',{method:'POST',headers:{'stripe-signature':`t=${ts},v1=${sig}`},body});
+ assert.equal((await worker.fetch(request(),env)).status,200);
+ assert.equal((await worker.fetch(request(),env)).status,200);
+ assert.equal(mail.length,2);
+ const r=await worker.fetch(new Request(origin+'/api/booking/confirm?session_id='+session.id),env);assert.equal(r.status,200);
+ const x=await r.json();
+ assert.equal(x.status,'confirmed');
+ assert.match(x.intake,/\/book\/intake\/#v1\./);
+ assert.ok(mail[0].text.includes(x.intake));assert.ok(mail[0].html.includes(x.intake));
+ assert.doesNotMatch(mail[0].text,/cs_live/);
+ assert.doesNotMatch(mail[1].text,/\/book\/intake/);
+});

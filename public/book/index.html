@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="same-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Book a massage | Mason Palmer</title>
 <style>
@@ -82,6 +83,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .cta:disabled{opacity:.35;cursor:default}
 .msg{background:var(--card);border-radius:var(--r);padding:14px 16px;box-shadow:0 0 0 1px var(--line);margin:0 0 20px}
 .done{text-align:center;padding-top:40px}
+#intake-frame{display:block;width:100%;min-height:550px;border:1px solid var(--line);border-radius:var(--r);margin:24px 0 0}
 .check{width:72px;height:72px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;margin:0 auto 20px;font-size:34px}
 .card{background:var(--card);border-radius:var(--r);box-shadow:0 0 0 1px var(--line);padding:20px;text-align:left;margin:28px 0}
 .card p{margin:0 0 12px}.card p:last-child{margin:0}
@@ -177,7 +179,8 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
     <p><small>Session</small>90 minutes</p>
   </div>
   <a class="cta" id="ics" download="massage-session.ics">Add to calendar</a>
-  <p class="note">Save this page for your appointment details.</p>
+  <iframe id="intake-frame" title="Optional massage intake" hidden></iframe>
+  <p class="note">Check your booking confirmation email for your appointment details.</p>
 </div>
 </main>
 
@@ -344,6 +347,14 @@ async function showConfirmation(id) {
       $("#cMap").textContent = d.address;
       $("#cMap").href = "https://maps.apple.com/?q=" + encodeURIComponent(d.address);
       $("#ics").href = ics(d.start, d.address);
+      if (typeof d.intake === "string") {
+        const url = new URL(d.intake, location.origin);
+        if (url.origin === location.origin && url.pathname === "/book/intake/" && url.hash) {
+          const frame = $("#intake-frame");
+          frame.src = url.href;
+          frame.hidden = false;
+        }
+      }
       history.replaceState(null, "", "/book/");
       return;
     }

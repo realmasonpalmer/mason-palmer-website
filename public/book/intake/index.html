@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="robots" content="noindex,nofollow">
+<title>Before your massage | Mason Palmer</title>
+<link rel="stylesheet" href="/book/intake.css">
+<script src="/book/intake.js" defer></script>
+</head>
+<body><main>
+<h1>Before your massage</h1>
+<p>Tell Mason what you prefer so he can prepare. You can skip this and talk through it in person. Please don’t send medical details here.</p>
+<form id="intake-form" hidden>
+<label>Have you booked with Mason before?
+<select name="visit"><option value="skip">Prefer not to say</option><option value="first">No, this is my first visit</option><option value="returning">Yes, I’m returning</option></select></label>
+<label>What would you like to get out of this session?
+<select name="focus"><option value="discuss">Discuss in person</option><option value="relaxation">Relaxation</option><option value="movement">Move more comfortably</option><option value="body-awareness">Build body awareness</option></select></label>
+<label>What pressure do you usually prefer?
+<select name="pressure"><option value="discuss">Decide together during the session</option><option value="light">Light</option><option value="medium">Medium</option><option value="firm">Firm</option></select></label>
+<button type="submit">Save intake</button>
+</form>
+<p id="intake-status" role="status" aria-live="polite"></p>
+<noscript>Please enable JavaScript or share your preferences in person.</noscript>
+</main></body>
+</html>

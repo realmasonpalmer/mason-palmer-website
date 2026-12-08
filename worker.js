@@ -1,3 +1,4 @@
+import { intakeReady, createIntakeToken, saveIntake } from "./src/booking-intake.mjs";
 import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
 import { applySchedulingAction } from "./src/admin-scheduling.mjs";
@@ -228,22 +229,32 @@ async function recordConfirmation(db, booking, key, status, providerId = null) {
 }
 
 async function clientMessageForDelivery(env,m,when,fallback) {
+  const link = await intakeLink(env,m).catch(()=>null);
+  const withIntake = message => !link ? message : {...message,
+    text: message.text + "\n\nOptional: Complete your intake before your appointment: " + link,
+    html: message.html + `<p><a href="${esc(link)}">Complete your intake</a> (optional).</p>`,
+  };
   const db=env.PRACTICE_DB;
-  if(!actionsEnabled(env)||!db)return fallback;
+  if(!actionsEnabled(env)||!db)return withIntake(fallback);
   try {
     const read=()=>db.prepare("SELECT payload FROM practice_confirmation_copy WHERE booking_id=?").bind(m.event).first();
     let row=await read();
     if(!row){
       const override=await renderEmailTemplate(db,"booking_confirmation",{first_name:firstName(m.name),appointment_date:when,location:ADDRESS,support_email:SENDER});
       // Preserve the body, subject, and calendar invite under the same provider idempotency key on retries.
-      const message=override?{...fallback,...override}:fallback;
+      const message=withIntake(override?{...fallback,...override}:fallback);
       await db.prepare("INSERT INTO practice_confirmation_copy(booking_id,payload) VALUES(?,?) ON CONFLICT(booking_id) DO NOTHING").bind(m.event,JSON.stringify(message)).run();
       row=await read();
     }
     const saved=JSON.parse(row?.payload||"null");
     if(saved?.to===fallback.to&&typeof saved.subject==="string"&&typeof saved.text==="string"&&typeof saved.html==="string"&&typeof saved.ics==="string")return saved;
   } catch { console.error("Confirmation copy could not be saved; using standard confirmation"); }
+  // If a snapshot could not be read, use stable standard copy as before.
   return fallback;
+}
+async function intakeLink(env,m) {
+  const proof=await createIntakeToken(env,m.event,m.createdAt);
+  return proof ? LIVE_ORIGIN + "/book/intake/#" + proof : null;
 }
 
 // Only transaction details leave the booking app for email. Never send intake notes to Resend.
@@ -332,7 +343,8 @@ async function confirm(env, session, { notifyClient = true } = {}) {
     if (await notify(env, m, event)) throw new Fail("booking_confirmation_email_pending");
     if (ledgerError) throw new Fail("practice_ledger_write_pending");
   }
-  return { status: "confirmed", start: m.start, name: m.name, plan: m.plan, address: ADDRESS };
+  const intake = !notifyClient ? await intakeLink(env,m).catch(()=>null) : null;
+  return { status: "confirmed", start: m.start, name: m.name, plan: m.plan, address: ADDRESS, ...(intake ? {intake} : {}) };
 }
 
 // Free a held time when checkout is abandoned.
@@ -482,6 +494,33 @@ const routes = {
     const id = u.searchParams.get("session_id") || "";
     if (!/^cs_live_[A-Za-z0-9]+$/.test(id)) return reply({ error: "Not found" }, 404);
     return reply(await confirm(env, await stripe(env, "checkout/sessions/" + id), { notifyClient: false }));
+  },
+
+  "POST /api/booking/intake": async (req, env, u) => {
+    if(!intakeReady(env)||u.origin!==LIVE_ORIGIN||req.headers.get("Origin")!==LIVE_ORIGIN||
+      ["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")||"")||
+      !/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||""))
+      return reply({error:"Intake unavailable"},404);
+    if (!req.body) return reply({error:"Invalid intake"},400);
+    const reader=req.body.getReader(), decoder=new TextDecoder();
+    let size=0, text="";
+    try{
+      for(;;){
+        const {value,done}=await reader.read();
+        if(done) break;
+        size+=value.length;
+        if(size>2048){await reader.cancel();return reply({error:"Invalid intake"},413);}
+        text+=decoder.decode(value,{stream:true});
+      }
+      text+=decoder.decode();
+    }catch{return reply({error:"Invalid intake"},400);}
+    let b;
+    try{b=JSON.parse(text);}catch{return reply({error:"Invalid intake"},400);}
+    const result=await saveIntake(env,b?.proof,b?.answers);
+    if(result==="saved"||result==="already_saved")return reply({ok:true});
+    if(result==="invalid_answers")return reply({error:"Invalid intake"},400);
+    if(result==="unavailable")return reply({error:"Intake not available for this booking"},409);
+    return reply({error:"Intake unavailable"},404);
   },
 
   "POST /api/booking/release": async (req, env) => {
@@ -717,6 +756,20 @@ async function ledgerAdmin(req, db, env) {
       '<label>USD, optional <input inputmode="decimal" name="amount" placeholder="Full remaining amount"></label> <button name="kind" value="refund">Review refund</button>'):(editing?"Use Stripe for refunds":"");
     return `<tr><td>${esc(adminWhen(x.paid_at))}</td><td>${esc(x.name)}</td><td>$${esc((x.amount_cents/100).toFixed(2))}${editing&&x.refunded_cents?`<br>Refunded here: $${(x.refunded_cents/100).toFixed(2)}`:""}</td><td>${esc(x.stripe_session_id)}</td>${editing?`<td>${button}</td>`:""}</tr>`;
   }))).join("");
+  let intakeSection="";
+  if(intakeReady(env)){
+    try{
+      const list=await db.prepare(`SELECT b.starts_at,c.name,i.visit,i.focus,i.pressure
+        FROM practice_booking_intake i JOIN practice_bookings b ON b.id=i.booking_id
+        JOIN clients c ON c.id=b.client_id WHERE b.cancelled_at IS NULL
+        ORDER BY i.submitted_at DESC LIMIT 100`).bind().run();
+      const label=x=>({first:"First visit",returning:"Returning",skip:"Not specified",relaxation:"Relaxation",
+        movement:"Move more comfortably","body-awareness":"Body awareness",discuss:"Discuss in person",
+        light:"Light",medium:"Medium",firm:"Firm"})[x]||"Not specified";
+      const rows=(list.results||[]).map(x=>`<tr><td>${esc(adminWhen(x.starts_at))}</td><td>${esc(x.name)}</td><td>${esc(label(x.visit))}</td><td>${esc(label(x.focus))}</td><td>${esc(label(x.pressure))}</td></tr>`).join("");
+      intakeSection=`<section id="intake"><h2>Client intake</h2>${table(["Appointment","Client","Visit","Focus","Pressure"],rows,"No intake responses yet.")}</section>`;
+    }catch{intakeSection='<section id="intake"><h2>Client intake</h2><p>Intake storage isn’t ready.</p></section>';}
+  }
   let emailEditor="", actionEmails="";
   if(editing && actionEmailSettings(env)){
     try {
@@ -739,6 +792,7 @@ async function ledgerAdmin(req, db, env) {
 <h3>Upcoming and calendar exceptions</h3>${table(bookingHeaders,await bookingRows(upcoming),"No upcoming bookings or calendar exceptions.")}<a href="https://calendar.google.com/">Open booking calendar</a></section>
 <section id="clients"><h2>Clients</h2><form action="/admin" method="post"><label for="q">Search by name or email</label> <input id="q" name="q" value="${esc(query)}" maxlength="100"> <button>Search</button></form>${table(["Name","Email","Bookings"],clientRows,"No matching clients.")}</section>
 <section id="payments"><h2>Payments</h2><p>Verified paid checkouts recorded by this portal (latest 100). Refunds, installments, and older purchases must still be checked in Stripe.</p>${table(["Checkout started","Client","USD collected","Stripe session",...(editing?["Actions"]:[])],payRows,"No recorded payments yet.")}<a href="https://dashboard.stripe.com/">Open Stripe</a></section>
+${intakeSection}
 <section id="email"><h2>Email</h2><p>Accepted means Resend accepted the send, not verified inbox delivery. Sequences aren’t available yet.</p>${emailEditor}${actionEmails}</section>`);
 }
 async function adminPage(req,env) {
