@@ -68,12 +68,13 @@ const enc = x => b64(new TextEncoder().encode(JSON.stringify(x)));
 const reply = (x, status = 200) => Response.json(x, { status, headers: { "Cache-Control": "no-store" } });
 class Fail extends Error { constructor(code, status = 500) { super(code); this.status = status; } }
 
-async function googleToken(env, scope = "https://www.googleapis.com/auth/calendar", sub) {
+async function googleToken(env) {
+  const scope = "https://www.googleapis.com/auth/calendar";
   if (!env.GOOGLE_SERVICE_ACCOUNT_JSON) throw new Fail("missing_secret");
   let s; try { s = JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON); } catch { throw new Fail("invalid_secret_json"); }
   if (!s.client_email || !s.private_key) throw new Fail("missing_service_account_fields");
   const now = Math.floor(Date.now() / 1000);
-  const claims = { iss: s.client_email, scope, aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 300, ...(sub ? { sub } : {}) };
+  const claims = { iss: s.client_email, scope, aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 300 };
   const msg = enc({ alg: "RS256", typ: "JWT" }) + "." + enc(claims);
   const key = await crypto.subtle.importKey("pkcs8", Uint8Array.from(atob(s.private_key.replace(/-----[^-]+-----|\s/g, "")), c => c.charCodeAt(0)), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
   const assertion = msg + "." + b64(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(msg)));
@@ -142,6 +143,117 @@ function eventBody(m, status) {
 
 
 const SENDER = "hello@masonpalmer.co";
+
+const GMAIL_SETUP_ORIGIN = "https://draft-booking-sandbox-isolated-mason-palmer-website.realmasonpalmer.workers.dev";
+const GMAIL_SETUP = "/api/booking/email/connect";
+const GMAIL_CALLBACK = "/api/booking/email/callback";
+const GMAIL_REDIRECT = GMAIL_SETUP_ORIGIN + GMAIL_CALLBACK;
+const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+const GMAIL_STORE = "booking-mail-refresh-v1";
+const GMAIL_COOKIE = "__Host-booking-mail";
+const transientCookie = (value, maxAge) => GMAIL_COOKIE + "=" + value
+  + "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=" + maxAge;
+const mailHeaders = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; form-action 'none'",
+  "X-Content-Type-Options": "nosniff" };
+const mailText = (body, status=200, extra={}) => new Response(body, {
+  status, headers: { ...mailHeaders, "Content-Type": "text/plain; charset=utf-8", ...extra },
+});
+const mailRedirect = (url, cookie) => new Response(null, {
+  status: 303, headers: { ...mailHeaders, Location: String(url), "Set-Cookie": cookie },
+});
+function mailConfigured(env) {
+  return env.STRIPE_BOOKING_MODE === "sandbox" && Boolean(env.BOOKING_LOCK)
+    && /^[\w.-]+\.apps\.googleusercontent\.com$/.test(env.GMAIL_OAUTH_CLIENT_ID || "")
+    && Boolean(env.GMAIL_OAUTH_CLIENT_SECRET);
+}
+const b64decode = x => Uint8Array.from(atob(x.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+const shaBytes = x => crypto.subtle.digest("SHA-256", new TextEncoder().encode(x));
+async function mailCipher(env) {
+  return crypto.subtle.importKey("raw", await shaBytes("masonpalmer booking mail v1:" + env.GMAIL_OAUTH_CLIENT_SECRET),
+    "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+async function sealMail(env, value, purpose) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(purpose) },
+    await mailCipher(env), new TextEncoder().encode(value));
+  return b64(iv) + "." + b64(encrypted);
+}
+async function unsealMail(env, value, purpose) {
+  const [iv, bytes, ...rest] = (value || "").split(".");
+  if (rest.length || !iv || !bytes) throw new Fail("gmail_invalid_envelope", 400);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64decode(iv), additionalData: new TextEncoder().encode(purpose) },
+    await mailCipher(env), b64decode(bytes));
+  return new TextDecoder().decode(plain);
+}
+async function mailOAuthToken(env, params) {
+  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", redirect: "error",
+    body: new URLSearchParams({ client_id: env.GMAIL_OAUTH_CLIENT_ID, client_secret: env.GMAIL_OAUTH_CLIENT_SECRET, ...params }) });
+  if (!r.ok) throw new Fail("gmail_oauth_token_" + r.status);
+  const token = await r.json();
+  if (!token.access_token || !String(token.scope || "").split(/\s+/).includes(GMAIL_SCOPE))
+    throw new Fail("gmail_send_scope_missing", 403);
+  const me = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { redirect: "error",
+    headers: { Authorization: "Bearer " + token.access_token } });
+  if (!me.ok) throw new Fail("gmail_identity_" + me.status);
+  const identity = await me.json();
+  if (identity.email !== SENDER || identity.email_verified !== true)
+    throw new Fail("gmail_wrong_mailbox", 403);
+  return token;
+}
+function mailVault(env) {
+  return env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("sandbox-gmail-v1"));
+}
+async function ownerMailFlow(req, env, u) {
+  if (u.origin !== GMAIL_SETUP_ORIGIN || req.method !== "GET") return mailText("Not found.", 404);
+  if (u.pathname === "/api/booking/email/connected") {
+    try {
+      const proof = (req.headers.get("Cookie") || "").split(/;\s*/).find(x => x.startsWith(GMAIL_COOKIE + "="))?.slice(GMAIL_COOKIE.length + 1);
+      if (Number(await unsealMail(env, proof, "connected")) > Date.now())
+        return mailText("Booking email connected. You can close this tab.", 200, { "Set-Cookie": transientCookie("", 0) });
+    } catch {}
+    return mailText("Open the booking email connection link to start.", 400);
+  }
+  if (!mailConfigured(env)) return mailText("Booking email setup is waiting for the Google OAuth client.", 503);
+  if (u.pathname === GMAIL_SETUP) {
+    const verifier = b64(crypto.getRandomValues(new Uint8Array(48)));
+    const state = b64(crypto.getRandomValues(new Uint8Array(32)));
+    const sealed = await sealMail(env, JSON.stringify({ verifier, state, expires: Date.now() + 600000 }), "flow");
+    const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    auth.search = new URLSearchParams({ client_id: env.GMAIL_OAUTH_CLIENT_ID, redirect_uri: GMAIL_REDIRECT, response_type: "code",
+      access_type: "offline", prompt: "consent", login_hint: SENDER, scope: "openid email " + GMAIL_SCOPE,
+      state, code_challenge: b64(await shaBytes(verifier)), code_challenge_method: "S256" }).toString();
+    return mailRedirect(auth, transientCookie(sealed, 600));
+  }
+  if (u.pathname !== GMAIL_CALLBACK) return mailText("Not found.", 404);
+  const clear = { "Set-Cookie": transientCookie("", 0) };
+  try {
+    const rawCookie = (req.headers.get("Cookie") || "").split(/;\s*/).find(x => x.startsWith(GMAIL_COOKIE + "="));
+    const session = JSON.parse(await unsealMail(env, rawCookie?.slice(GMAIL_COOKIE.length + 1), "flow"));
+    const code = u.searchParams.get("code");
+    if (!code || code.length > 4096 || !session.state || session.state !== u.searchParams.get("state") || session.expires < Date.now())
+      return mailText("The connection expired or was canceled. Start again from the booking email link.", 400, clear);
+    const result = await mailVault(env).fetch("https://gmail.internal/internal/mail/connect", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, verifier: session.verifier }) });
+    if (!result.ok) {
+      const { error } = await result.json().catch(() => ({}));
+      return mailText(error === "gmail_wrong_mailbox" ? "Use hello@masonpalmer.co, not another Google account."
+        : "The mailbox could not be connected. Start again or ask Mason’s assistant to check the setup.", 400, clear);
+    }
+    const proof = await sealMail(env, String(Date.now() + 60000), "connected");
+    return mailRedirect(GMAIL_SETUP_ORIGIN + "/api/booking/email/connected", transientCookie(proof, 60));
+  } catch {
+    return mailText("The connection expired or was canceled. Start again from the booking email link.", 400, clear);
+  }
+}
+async function mailboxAccess(env) {
+  if (!mailConfigured(env)) throw new Fail("gmail_mailbox_not_configured");
+  const response = await mailVault(env).fetch("https://gmail.internal/internal/mail/token", { method: "POST" });
+  const data = await response.json();
+  if (!response.ok || !data.token) throw new Fail(data.error || "gmail_mailbox_not_connected");
+  return data.token;
+}
+
 const wrap76 = x => x.replace(/(.{76})/g, "$1\r\n");
 const b64utf = x => wrap76(btoa(String.fromCharCode(...new TextEncoder().encode(x))));
 const esc = x => String(x ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -158,7 +270,7 @@ function icsFor(m) {
 async function sendMail(env, { to, subject, text, html, ics }) {
   if (![SENDER, env.SANDBOX_TEST_EMAIL].some(x => x && x.toLowerCase() === to.toLowerCase())) throw new Fail("sandbox_recipient_denied", 403);
   subject = "[Sandbox] " + subject;
-  const token = await googleToken(env, "https://www.googleapis.com/auth/gmail.send", SENDER);
+  const token = await mailboxAccess(env);
   const B1 = "mixed-" + crypto.randomUUID(), B2 = "alt-" + crypto.randomUUID();
   const parts = [
     `From: Mason Palmer <${SENDER}>`, `To: ${to}`, `Reply-To: ${SENDER}`,
@@ -336,12 +448,42 @@ const routes = {
 // One coordinator per Worker environment serializes availability checks and holds
 // for the dedicated booking calendar, including overlapping start times.
 export class BookingLock {
-  constructor(_state, env) {
+  constructor(state, env) {
+    this.storage = state.storage;
+    this.mailCache = null;
     this.env = env;
     this.tail = Promise.resolve();
   }
+  async handleMail(req, path) {
+    if (req.method !== "POST" || !mailConfigured(this.env)) return reply({ error: "gmail_mailbox_not_configured" }, 503);
+    try {
+      if (path === "/internal/mail/connect") {
+        const { code, verifier } = await req.json();
+        const token = await mailOAuthToken(this.env, { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: GMAIL_REDIRECT });
+        if (!token.refresh_token) throw new Fail("gmail_refresh_not_granted", 400);
+        await this.storage.put(GMAIL_STORE, await sealMail(this.env, token.refresh_token, "refresh"));
+        this.mailCache = null;
+        return reply({ connected: true });
+      }
+      if (path !== "/internal/mail/token") return reply({ error: "not_found" }, 404);
+      if (this.mailCache && this.mailCache.until > Date.now()) return reply({ token: this.mailCache.token });
+      const sealed = await this.storage.get(GMAIL_STORE);
+      if (!sealed) throw new Fail("gmail_mailbox_not_connected", 503);
+      const refresh_token = await unsealMail(this.env, sealed, "refresh");
+      const token = await mailOAuthToken(this.env, { grant_type: "refresh_token", refresh_token });
+      if (token.refresh_token) await this.storage.put(GMAIL_STORE, await sealMail(this.env, token.refresh_token, "refresh"));
+      this.mailCache = { token: token.access_token, until: Date.now() + Math.max(0, (Number(token.expires_in) - 60) * 1000) };
+      return reply({ token: token.access_token });
+    } catch (e) {
+      const error = e instanceof Fail ? e.message : "gmail_connection_failed";
+      console.warn("Sandbox mailbox authorization:", error);
+      return reply({ error }, e instanceof Fail && e.status < 500 ? e.status : 503);
+    }
+  }
   fetch(req) {
-    const task = this.tail.then(() => routes["POST /api/booking/checkout"](req, this.env, new URL(req.url)));
+    const path = new URL(req.url).pathname;
+    const task = this.tail.then(() => path.startsWith("/internal/mail/")
+      ? this.handleMail(req, path) : routes["POST /api/booking/checkout"](req, this.env, new URL(req.url)));
     this.tail = task.then(() => undefined, () => undefined);
     return task.catch(e => bookingError(e, "/api/booking/checkout"));
   }
@@ -390,6 +532,8 @@ export default {
   async fetch(req, env) {
     const u = new URL(req.url);
     if (u.pathname === "/admin" || u.pathname.startsWith("/admin/")) return new Response("Admin is disabled on this booking preview.", { status: 403 });
+    if (u.pathname.startsWith("/internal/")) return mailText("Not found.", 404);
+    if (u.pathname.startsWith("/api/booking/email/")) return ownerMailFlow(req, env, u);
     if (!u.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
     const route = routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
