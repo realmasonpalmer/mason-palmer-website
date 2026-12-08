@@ -350,9 +350,43 @@ function bookingError(e, path) {
   return reply({ error: "Something went wrong. Please try again." }, e instanceof Fail && e.status < 500 ? e.status : 503);
 }
 
+
+async function adminIdentity(req, env) {
+  const issuer = env.ADMIN_ACCESS_ISSUER, audience = env.ADMIN_ACCESS_AUD;
+  if (!issuer || !audience || !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer)) return false;
+  try {
+    const token = req.headers.get("Cf-Access-Jwt-Assertion") || "";
+    const [h,p,sig,...rest] = token.split(".");
+    if (!sig || rest.length) return false;
+    const decode = x => Uint8Array.from(atob(x.replace(/-/g,"+").replace(/_/g,"/").padEnd(Math.ceil(x.length/4)*4,"=")), c=>c.charCodeAt(0));
+    const header = JSON.parse(new TextDecoder().decode(decode(h))), claims = JSON.parse(new TextDecoder().decode(decode(p)));
+    const now = Date.now()/1000;
+    if (header.alg !== "RS256" || claims.iss !== issuer || !Array.isArray(claims.aud) || !claims.aud.includes(audience) || !(claims.exp > now) || (claims.nbf && claims.nbf > now) || claims.email !== SENDER) return false;
+    const keys = await (await fetch(issuer + "/cdn-cgi/access/certs")).json();
+    const jwk = keys.keys.find(k => k.kid === header.kid);
+    if (!jwk) return false;
+    const key = await crypto.subtle.importKey("jwk",jwk,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
+    return await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,decode(sig),new TextEncoder().encode(h+"."+p));
+  } catch { return false; }
+}
+async function adminPage(req,env) {
+  if (!await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
+  const now = new Date(), end = new Date(Date.now()+90*86400000);
+  const results = await Promise.allSettled([
+    gcal(env,"?singleEvents=true&orderBy=startTime&timeMin="+encodeURIComponent(now.toISOString())+"&timeMax="+encodeURIComponent(end.toISOString())+"&maxResults=250"),
+    stripe(env,"checkout/sessions?limit=100")
+  ]);
+  const events = results[0].status==="fulfilled" ? results[0].value?.items || [] : null;
+  const sessions = results[1].status==="fulfilled" ? results[1].value?.data || [] : null;
+  const rows = events === null ? "<p>Calendar unavailable.</p>" : events.filter(e=>e.extendedProperties?.private?.booking==="paid").map(e=>"<tr><td>"+esc(e.summary)+"</td><td>"+esc(whenFmt.format(new Date(e.start.dateTime)))+"</td></tr>").join("");
+  const payments = sessions === null ? "<p>Stripe unavailable.</p>" : sessions.filter(x=>x.metadata?.flow===BOOKING_FLOW && x.payment_status==="paid").map(x=>"<tr><td>"+esc(x.customer_details?.email || x.customer_email)+"</td><td>"+esc(x.metadata?.plan)+"</td><td>$"+esc((x.amount_total/100).toFixed(2))+"</td></tr>").join("");
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Practice admin</title><style>body{background:#f5f0e8;color:#292723;font:16px system-ui;margin:0}main{max-width:960px;margin:auto;padding:32px}section{background:#fffaf3;padding:24px;margin:20px 0;border:1px solid #ddd3c5;border-radius:12px}h1,h2{font-family:Georgia,serif}table{width:100%;text-align:left;border-collapse:collapse}td{padding:12px;border-bottom:1px solid #ddd}a{color:#69452e}</style><main><h1>Practice administration</h1><p>Private practice overview · Pacific time</p><section><h2>Upcoming paid bookings</h2><table>${rows}</table><a href="https://calendar.google.com/">Manage calendar and availability</a></section><section><h2>Recent paid checkout sessions</h2><p>Latest 100 checkout sessions scanned; not a revenue ledger.</p><table>${payments}</table><a href="https://dashboard.stripe.com/">Manage payments, clients and subscriptions</a></section><section><h2>Packages and gift cards</h2><p>Session balances and gift card redemption tracking are not yet implemented.</p></section><section><h2>Email</h2><p>Confirmation sender: hello@masonpalmer.co. Delivery status and template editing are not yet implemented.</p><a href="https://mail.google.com/">Open business email</a></section></main></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'","Referrer-Policy":"no-referrer"}});
+}
+
 export default {
   async fetch(req, env) {
     const u = new URL(req.url);
+    if (u.pathname === "/admin" || u.pathname.startsWith("/admin/")) return adminPage(req, env);
     if (!u.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
     const route = routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
