@@ -13,20 +13,20 @@ export function intakeReady(env){
 async function key(secret){
   return crypto.subtle.importKey("raw",encode.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);
 }
-export async function createIntakeToken(env,bookingId,createdAt,now=Date.now()){
-  if(!intakeReady(env)||!validId.test(bookingId||"")||!Number.isSafeInteger(createdAt)||createdAt>now+60000)return null;
+export async function createIntakeToken(env,bookingId,createdAt,now=Date.now(),purpose="intake"){
+  if(!intakeReady(env)||!["intake","reschedule"].includes(purpose)||!validId.test(bookingId||"")||!Number.isSafeInteger(createdAt)||createdAt>now+60000)return null;
   const expires=Math.floor(createdAt/1000)+ttl;
   if(expires<=Math.floor(now/1000))return null;
   const data=`v1.${bookingId}.${expires}`;
-  const signature=await crypto.subtle.sign("HMAC",await key(env.PRACTICE_INTAKE_SECRET),encode.encode("booking-intake:"+data));
+  const signature=await crypto.subtle.sign("HMAC",await key(env.PRACTICE_INTAKE_SECRET),encode.encode("booking-"+purpose+":"+data));
   return data+"."+hex(signature);
 }
-export async function verifyIntakeToken(env,token,now=Date.now()){
-  if(!intakeReady(env)||typeof token!=="string")return null;
+export async function verifyIntakeToken(env,token,now=Date.now(),purpose="intake"){
+  if(!intakeReady(env)||!["intake","reschedule"].includes(purpose)||typeof token!=="string")return null;
   const m=/^v1\.([0-9a-f]{32})\.(\d{10})\.([0-9a-f]{64})$/.exec(token);
   if(!m||Number(m[2])<=Math.floor(now/1000)||Number(m[2])>Math.floor(now/1000)+ttl+60)return null;
   const signature=Uint8Array.from(m[3].match(/../g),x=>parseInt(x,16));
-  return await crypto.subtle.verify("HMAC",await key(env.PRACTICE_INTAKE_SECRET),signature,encode.encode("booking-intake:"+token.slice(0,-65)))?m[1]:null;
+  return await crypto.subtle.verify("HMAC",await key(env.PRACTICE_INTAKE_SECRET),signature,encode.encode("booking-"+purpose+":"+token.slice(0,-65)))?m[1]:null;
 }
 export function parseIntakeAnswers(input){
   if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).length!==3)return null;

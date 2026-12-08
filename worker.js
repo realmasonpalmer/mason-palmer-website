@@ -1,4 +1,4 @@
-import { intakeReady, createIntakeToken, saveIntake } from "./src/booking-intake.mjs";
+import { intakeReady, createIntakeToken, verifyIntakeToken, saveIntake } from "./src/booking-intake.mjs";
 import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
 import { applySchedulingAction } from "./src/admin-scheduling.mjs";
@@ -230,9 +230,21 @@ async function recordConfirmation(db, booking, key, status, providerId = null) {
 
 async function clientMessageForDelivery(env,m,when,fallback) {
   const link = await intakeLink(env,m).catch(()=>null);
-  const withIntake = message => !link ? message : {...message,
-    text: message.text + "\n\nOptional: Complete your intake before your appointment: " + link,
-    html: message.html + `<p><a href="${esc(link)}">Complete your intake</a> (optional).</p>`,
+  const reschedule = await rescheduleLink(env,m).catch(()=>null);
+  const withIntake = message => {
+    if(!link&&!reschedule)return message;
+    let {text,html}=message;
+    if(reschedule){
+      text=text.replace(/Need to change your time\?[^\n]*/gi,"")+
+        "\n\nReschedule your appointment: "+reschedule+"\nPick an available time. Your current booking stays in place until the change is confirmed.";
+      html=html.replace(/(?: · )?Need to change your time\?[^<]*/gi,"")+
+        `<p><a href="${esc(reschedule)}">Reschedule your appointment</a><br>Pick an available time. Your current booking stays in place until the change is confirmed.</p>`;
+    }
+    if(link){
+      text+="\n\nOptional: Complete your intake before your appointment: "+link;
+      html+=`<p><a href="${esc(link)}">Complete your intake</a> (optional).</p>`;
+    }
+    return {...message,text,html};
   };
   const db=env.PRACTICE_DB;
   if(!actionsEnabled(env)||!db)return withIntake(fallback);
@@ -255,6 +267,58 @@ async function clientMessageForDelivery(env,m,when,fallback) {
 async function intakeLink(env,m) {
   const proof=await createIntakeToken(env,m.event,m.createdAt);
   return proof ? LIVE_ORIGIN + "/book/intake/#" + proof : null;
+}
+
+const rescheduleReady=env=>env.PRACTICE_SELF_RESCHEDULE==="enabled"&&intakeReady(env)&&actionsEnabled(env);
+async function rescheduleLink(env,m){
+  if(!rescheduleReady(env))return null;
+  const proof=await createIntakeToken(env,m.event,m.createdAt,Date.now(),"reschedule");
+  return proof ? LIVE_ORIGIN+"/book/reschedule/#"+proof:null;
+}
+async function rescheduleRequest(req,env,u){
+  if(!rescheduleReady(env)||u.origin!==LIVE_ORIGIN||req.headers.get("Origin")!==LIVE_ORIGIN||
+    ["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")||"")||
+    !/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||""))
+    return reply({error:"Reschedule link unavailable."},404);
+  const length=Number(req.headers.get("Content-Length")||0);
+  if(length>2048||!req.body)return reply({error:"Invalid request."},400);
+  const reader=req.body.getReader(), decoder=new TextDecoder();let size=0,text="";
+  for(;;){
+    const {value,done}=await reader.read();if(done)break;
+    size+=value.length;if(size>2048){await reader.cancel();return reply({error:"Invalid request."},413);}
+    text+=decoder.decode(value,{stream:true});
+  }
+  let a;try{a=JSON.parse(text+decoder.decode());}catch{return reply({error:"Invalid request."},400);}
+  const id=await verifyIntakeToken(env,a?.proof,Date.now(),"reschedule");
+  if(!id)return reply({error:"Reschedule link unavailable."},404);
+  const db=env.PRACTICE_DB,now=Date.now();
+  const b=await db.prepare(`SELECT b.starts_at,b.calendar_status,b.cancelled_at
+    FROM practice_bookings b JOIN practice_payments pay ON pay.booking_id=b.id JOIN purchases p ON p.id=b.purchase_id
+    WHERE b.id=? AND p.plan='single'`).bind(id).first();
+  if(!b||b.cancelled_at||b.calendar_status!=="confirmed")return reply({error:"This booking can’t be changed online."},409);
+  if(a.action==="view"){
+    if(Date.parse(b.starts_at)<now+LENGTH/2)return reply({error:"This appointment is too close to change online."},409);
+    const end=now+DAYS*86400000,busy=await busyTimes(env,now,end),slots=[];
+    for(let t=Math.ceil(now/SLOT)*SLOT;t+LENGTH<=end;t+=SLOT)if(slotOk(t,busy,now))slots.push(new Date(t).toISOString());
+    return reply({current:b.starts_at,slots});
+  }
+  if(a.action!=="change"||!a.expected||!a.target||!a.operation||typeof a.operation!=="string"||
+    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(a.operation))
+    return reply({error:"Select a new time to continue."},400);
+  const replay=await db.prepare("SELECT status FROM practice_schedule_actions WHERE id=? AND booking_id=? AND kind='reschedule' AND expected_start=? AND target_start=?").bind(a.operation,id,a.expected,a.target).first();
+  if(replay?.status==="completed"&&b.starts_at!==a.target)return reply({error:"This appointment has changed again. Open the link to see the current time."},409);
+  if(!replay&&(b.starts_at!==a.expected||Date.parse(b.starts_at)<now+LENGTH/2))
+    return reply({error:"This appointment changed or is too close to reschedule online. Refresh your link."},409);
+  try{
+    const result=await applySchedulingAction({db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes,slotOk,now,length:LENGTH},
+        {actionId:a.operation,action:"reschedule",bookingId:id,expectedStart:a.expected,nextStart:a.target});
+    if(result.status!=="completed")return reply({error:"The change isn’t confirmed yet. Try again shortly."},409);
+    const mail=await actionEmail(env,"reschedule",a.operation);
+    return reply({ok:true,start:result.startsAt,emailAccepted:mail==="accepted"});
+  }catch(e){
+    const status=e?.message==="target_slot_unavailable"?409:503;
+    return reply({error:status===409?"That time is no longer available. Choose another.":"We couldn’t verify the change. Please try again."},status);
+  }
 }
 
 // Only transaction details leave the booking app for email. Never send intake notes to Resend.
@@ -426,6 +490,7 @@ async function launchCheck(req, env, u) {
 }
 
 const routes = {
+  "POST /api/booking/reschedule": rescheduleRequest,
   "POST /api/booking/launch-check": launchCheck,
   "GET /api/booking/availability": async (req, env) => {
     const now = Date.now(), end = now + DAYS * 86400000, busy = await busyTimes(env, now, end), slots = [];
@@ -950,7 +1015,7 @@ export default {
     const route = routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
     try {
-      if (["/api/booking/checkout", "/api/booking/confirm", "/api/booking/release", "/api/stripe/webhook"].includes(u.pathname)) {
+      if (["/api/booking/checkout", "/api/booking/confirm", "/api/booking/release", "/api/booking/reschedule", "/api/stripe/webhook"].includes(u.pathname)) {
         if (u.origin !== LIVE_ORIGIN || !env.BOOKING_LOCK) throw new Fail("booking_runtime_not_available");
         if (u.pathname === "/api/booking/checkout" && !checkoutConfig(env)) throw new Fail("checkout_not_configured");
         return await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(req);
