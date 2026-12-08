@@ -21,7 +21,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .step[hidden]{display:none}
 .step{animation:in .35s ease both}
 @keyframes in{from{opacity:0;transform:translateY(8px)}}
-.seg{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 .single{margin:12px 0 0;font-size:15px;color:var(--soft)}.single button{font-size:15px}
 .opt,.day,.time{appearance:none;font:inherit;color:inherit;background:var(--card);border:1.5px solid transparent;border-radius:var(--r);box-shadow:0 0 0 1px var(--line);cursor:pointer;transition:.15s;text-align:left}
 .opt{padding:14px 16px}
@@ -111,8 +111,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
   <section>
     <h2>Choose your option</h2>
     <div class="seg" id="kinds">
-      <button class="opt" data-kind="3" aria-pressed="false"><b>3-session starter</b><span>Every other week</span><span class="price">$240 a session</span></button>
-      <button class="opt" data-kind="monthly" aria-pressed="false"><b>Monthly membership</b><span>1 session a month</span><span class="price">$230 a month</span></button>
+      <button class="opt" data-kind="3" aria-pressed="false"><b>3 sessions</b><span>Every other week</span><span class="price">$240 a session</span></button>
       <button class="opt" data-kind="6" aria-pressed="false"><b>6 sessions</b><span>Every other week for 3 months</span><span class="price">$200–$225 a session</span></button>
       <button class="opt" data-kind="12" aria-pressed="false"><b>12 sessions</b><span>Weekly for 3 months</span><span class="price">$190–$215 a session</span></button>
     </div>
@@ -190,14 +189,14 @@ const state = { kind: "single", plan: "single", day: null, start: null, plans: [
 function press(group, btn) { for (const b of group.children) b.setAttribute("aria-pressed", String(b === btn)); }
 function notice(text) { $("#notice").textContent = text; $("#notice").hidden = !text; }
 
-const DIRECT = { single: "single", 3: "3-full", monthly: "monthly" };
+const DIRECT = { single: "single", 3: "3-full" };
 
 function view(v) {
   $("#kinds").hidden = v !== "kinds"; $("#singleLine").hidden = v !== "kinds"; $("#plans").hidden = v !== "plans"; $("#chosen").hidden = v !== "chosen";
   $("#rest").hidden = v !== "chosen";
   if (v === "chosen") {
     const p = state.plans.find(x => x.id === state.plan);
-    $("#chosenName").textContent = p.id === "single" ? "1 session" : p.id in { "3-full": 1, monthly: 1 } ? p.name : `${p.name} · ${p.label}`;
+    $("#chosenName").textContent = p.id === "single" ? "1 session" : p.id === "3-full" ? p.name : `${p.name} · ${p.label}`;
     $("#chosenPrice").textContent = p.installments !== 1 ? `${p.amount}/mo · ${p.note}` : p.note ? `${p.amount} · ${p.note}` : p.amount;
   }
   update();
@@ -339,7 +338,7 @@ async function showConfirmation(id) {
 if (q.get("session_id")) showConfirmation(q.get("session_id"));
 else {
   const plan = q.get("plan");
-  if (["single", "3", "monthly", "6", "12"].includes(plan)) { state.kind = plan; state.preset = true; }
+  if (["single", "3", "6", "12"].includes(plan)) { state.kind = plan; state.preset = true; }
   if (q.get("release")) {
     fetch("/api/booking/release", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: q.get("release") }) }).finally(() => load());
     notice("Payment canceled. Your time was released, so pick any open time.");

@@ -4,10 +4,9 @@ const ADDRESS = "1311 SE Miller St, Portland, OR 97202";
 const SLOT = 1800000, LENGTH = 5400000, BUFFER = 1800000, DAYS = 30, HOLD_SECONDS = 1920;
 
 // One entry per Stripe price. installments > 1 means a monthly plan that stops after that many payments.
-// installments 0 means an ongoing monthly membership. price null means the sandbox price is not created yet.
+// price null means the sandbox price is not created yet.
 const PLANS = {
-  "3-full": { price: null, name: "3-session starter", sessions: 3, label: "Pay in full", amount: "$720", note: "$240 a session", installments: 1 },
-  "monthly": { price: null, name: "Monthly membership", sessions: 1, label: "Monthly", amount: "$230", note: "1 session a month", installments: 0 },
+  "3-full": { price: null, name: "3 sessions", sessions: 3, label: "Pay in full", amount: "$720", note: "$240 a session", installments: 1 },
   "single": { price: "price_1Uk9Du1iTSsvutijll9W4woO", name: "Single session", sessions: 1, label: "Pay once", amount: "$250", note: "", installments: 1 },
   "6-full": { price: "price_1Uk9EC1iTSsvutijDOQpHPXI", name: "6 sessions", sessions: 6, label: "Pay in full", amount: "$1,200", note: "$200 a session", installments: 1 },
   "6-2": { price: "price_1Uk9EI1iTSsvutijsL4UAaDS", name: "6 sessions", sessions: 6, label: "2 monthly payments", amount: "$645", note: "$215 a session", installments: 2 },
@@ -19,7 +18,7 @@ const PLANS = {
 
 const BOOKING_FLOW = "masonpalmer-co-massage-v1";
 const EXPECTED_CENTS = {
-  single: 25000, "3-full": 72000, monthly: 23000, "6-full": 120000, "6-2": 64500, "6-3": 45000,
+  single: 25000, "3-full": 72000, "6-full": 120000, "6-2": 64500, "6-3": 45000,
   "12-full": 228000, "12-2": 123000, "12-3": 86000,
 };
 const isLiveKey = (key) => /^(?:sk|rk)_live_/.test(key || "");
