@@ -25,5 +25,18 @@
       ]
     }
   ],
-  "keep_vars": true
+  "keep_vars": true,
+  "previews": {
+    "vars": {
+      "STRIPE_BOOKING_MODE": "sandbox"
+    },
+    "durable_objects": {
+      "bindings": [
+        {
+          "name": "BOOKING_LOCK",
+          "class_name": "BookingLock"
+        }
+      ]
+    }
+  }
 }

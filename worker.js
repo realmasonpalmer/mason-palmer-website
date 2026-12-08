@@ -16,32 +16,25 @@ const PLANS = {
   "12-3": { price: "price_1Uk9Eg1iTSsvutijKLVosQUg", name: "12 sessions", sessions: 12, label: "3 monthly payments", amount: "$860", note: "$215 a session", installments: 3 },
 };
 
-const BOOKING_FLOW = "masonpalmer-co-massage-v1";
+const BOOKING_FLOW = "masonpalmer-co-massage-preview-v1";
 const EXPECTED_CENTS = {
   single: 25000, "3-full": 72000, "6-full": 120000, "6-2": 64500, "6-3": 45000,
   "12-full": 228000, "12-2": 123000, "12-3": 86000,
 };
-const isLiveKey = (key) => /^(?:sk|rk)_live_/.test(key || "");
-const isTestKey = (key) => /^(?:sk|rk)_test_/.test(key || "");
+const isTestKey = (key) => /^(?:sk|rk)_test_\S+$/.test(key || "");
+
+function sandboxCalendarId(env) {
+  const id = (env.GOOGLE_CALENDAR_ID || "").trim();
+  return id && id !== calendar && /^[^\s@]+@group\.calendar\.google\.com$/.test(id) ? id : null;
+}
 
 function checkoutConfig(env) {
-  if (!env.BOOKING_LOCK || !/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET || "")) return null;
-  if (env.STRIPE_BOOKING_MODE === "sandbox" && isTestKey(env.STRIPE_SECRET_KEY)) {
-    return { live: false, priceIds: Object.fromEntries(Object.entries(PLANS).filter(([, p]) => p.price).map(([k, p]) => [k, p.price])) };
-  }
-  if (env.STRIPE_BOOKING_MODE !== "live" || !isLiveKey(env.STRIPE_SECRET_KEY)) return null;
-  // Canonical live catalog; sandbox prices remain isolated above.
-  const priceIds = {
-    "single": "price_1UkEOK1iTSsvutijxtyYEIht",
-    "3-full": "price_1UkEQz1iTSsvutijmR6ANVz7",
-    "6-full": "price_1UkEOz1iTSsvutij3Lg40g22",
-    "6-2": "price_1UkEPA1iTSsvutijzTV2Sze5",
-    "6-3": "price_1UkEPM1iTSsvutij1fPoLKOz",
-    "12-full": "price_1UkEPd1iTSsvutijXVfry8aM",
-    "12-2": "price_1UkEQ51iTSsvutijoOPFIuql",
-    "12-3": "price_1UkEQT1iTSsvutijCRjrCCPm"
-  };
-  return { live: true, priceIds };
+  if (env.STRIPE_BOOKING_MODE !== "sandbox" || !isTestKey(env.STRIPE_SECRET_KEY)
+      || !sandboxCalendarId(env) || !env.GOOGLE_SERVICE_ACCOUNT_JSON || !env.BOOKING_LOCK
+      || !/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET || "")
+      || !/^price_[A-Za-z0-9]+$/.test(env.STRIPE_SANDBOX_SINGLE_PRICE_ID || "")
+      || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.SANDBOX_TEST_EMAIL || "")) return null;
+  return { live: false, priceIds: { single: env.STRIPE_SANDBOX_SINGLE_PRICE_ID } };
 }
 
 function validStripePrice(price, planId, config) {
@@ -83,7 +76,7 @@ async function googleToken(env, scope = "https://www.googleapis.com/auth/calenda
 }
 
 async function gcal(env, path, method = "GET", body) {
-  const id = encodeURIComponent(env.GOOGLE_CALENDAR_ID || calendar);
+  const id = encodeURIComponent(sandboxCalendarId(env));
   const r = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${id}/events${path}`, {
     method, headers: { Authorization: "Bearer " + await googleToken(env), "Content-Type": "application/json" }, body: body && JSON.stringify(body),
   });
@@ -93,7 +86,7 @@ async function gcal(env, path, method = "GET", body) {
 }
 
 async function busyTimes(env, from, to) {
-  const id = env.GOOGLE_CALENDAR_ID || calendar;
+  const id = sandboxCalendarId(env);
   const r = await fetch("https://www.googleapis.com/calendar/v3/freeBusy", {
     method: "POST", headers: { Authorization: "Bearer " + await googleToken(env), "Content-Type": "application/json" },
     body: JSON.stringify({ timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(), items: [{ id }] }),
@@ -156,6 +149,8 @@ function icsFor(m) {
 }
 
 async function sendMail(env, { to, subject, text, html, ics }) {
+  if (![SENDER, env.SANDBOX_TEST_EMAIL].some(x => x && x.toLowerCase() === to.toLowerCase())) throw new Fail("sandbox_recipient_denied", 403);
+  subject = "[Sandbox] " + subject;
   const token = await googleToken(env, "https://www.googleapis.com/auth/gmail.send", SENDER);
   const B1 = "mixed-" + crypto.randomUUID(), B2 = "alt-" + crypto.randomUUID();
   const parts = [
@@ -267,6 +262,7 @@ const routes = {
     if (!plan || !name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !Number.isFinite(start)) return reply({ error: "Please check your details." }, 400);
     const config = checkoutConfig(env);
     if (!config) throw new Fail("checkout_not_configured");
+    if (email.toLowerCase() !== env.SANDBOX_TEST_EMAIL.toLowerCase()) return reply({ error: "Use the designated sandbox test inbox." }, 403);
     const priceId = config.priceIds[b.plan];
     if (!priceId) return reply({ error: "This option opens soon. Please pick another." }, 400);
     const price = await stripe(env, "prices/" + priceId);
@@ -311,7 +307,7 @@ const routes = {
 
   "GET /api/booking/confirm": async (req, env, u) => {
     const id = u.searchParams.get("session_id") || "";
-    if (!/^cs_[A-Za-z0-9_]+$/.test(id)) return reply({ error: "Not found" }, 404);
+    if (!/^cs_test_[A-Za-z0-9_]+$/.test(id)) return reply({ error: "Not found" }, 404);
     return reply(await confirm(env, await stripe(env, "checkout/sessions/" + id)));
   },
 
@@ -323,7 +319,7 @@ const routes = {
 
   "POST /api/stripe/webhook": async (req, env) => {
     const evt = await verifyWebhook(req, env), s = evt.data?.object;
-    if (s?.metadata?.flow !== BOOKING_FLOW) return reply({ received: true });
+    if (evt.livemode !== false || s?.livemode !== false || s?.metadata?.flow !== BOOKING_FLOW) return reply({ received: true });
     if (evt.type === "checkout.session.completed" || evt.type === "checkout.session.async_payment_succeeded") await confirm(env, s);
     if (evt.type === "checkout.session.expired" && s.metadata?.event) await release(env, s.metadata.event);
     return reply({ received: true });
@@ -386,13 +382,14 @@ async function adminPage(req,env) {
 export default {
   async fetch(req, env) {
     const u = new URL(req.url);
-    if (u.pathname === "/admin" || u.pathname.startsWith("/admin/")) return adminPage(req, env);
+    if (u.pathname === "/admin" || u.pathname.startsWith("/admin/")) return new Response("Admin is disabled on this booking preview.", { status: 403 });
     if (!u.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
     const route = routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
     try {
+      if (!sandboxCalendarId(env)) return reply({ error: "Sandbox calendar not configured", bookingEnabled: false }, 503);
+      if (u.pathname !== "/api/booking/availability" && !checkoutConfig(env)) return reply({ error: "Sandbox checkout not configured" }, 503);
       if (u.pathname === "/api/booking/checkout") {
-        if (!checkoutConfig(env)) throw new Fail("checkout_not_configured");
         return await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(req);
       }
       return await route(req, env, u);
