@@ -127,6 +127,21 @@
 .gift-grid .btn {margin-top:auto;min-height:44px;display:inline-flex;align-items:center;text-align:center;}
 .gift-grid p:not(.eyebrow):not(.massage-price) {margin-bottom:1.3rem;}
 .gift-section {scroll-margin-top:1.5rem;}
+
+/* Subtle tonal bands distinguish adjacent sections without changing the brand palette. */
+.massage-section[aria-labelledby="reviews"],
+.massage-section[aria-labelledby="pricing"],
+.massage-section[aria-labelledby="gift-cards"],
+.massage-section[aria-labelledby="faq"] {
+  box-shadow: 0 0 0 100vmax var(--section-tone);
+  clip-path: inset(0 -100vmax);
+  background: var(--section-tone);
+}
+.massage-section[aria-labelledby="reviews"] { --section-tone: #f0e9df; }
+.massage-section[aria-labelledby="pricing"] { --section-tone: #f8f4ed; }
+.massage-section[aria-labelledby="gift-cards"] { --section-tone: #eae0d3; }
+.massage-section[aria-labelledby="faq"] { --section-tone: #f3ede4; }
+
 </style>
 
 </head>
