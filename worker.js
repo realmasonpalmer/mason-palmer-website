@@ -1,3 +1,4 @@
+import { listActivePackages, adjustPackageCredits } from "./src/practice-packages.mjs";
 import { intakeReady, createIntakeToken, verifyIntakeToken, saveIntake } from "./src/booking-intake.mjs";
 import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
@@ -672,6 +673,7 @@ function adminWhen(iso) {
   return Number.isFinite(+date) ? whenFmt.format(date) + " Pacific" : "Unknown";
 }
 const actionsEnabled = env => env.PRACTICE_ADMIN_ACTIONS === "enabled" && Boolean(env.PRACTICE_DB);
+const packageCreditsEnabled=env=>actionsEnabled(env)&&env.PRACTICE_PACKAGE_CREDITS==="enabled";
 const bookingFormat = /^[0-9a-f]{32}$/;
 const ownerFailure = (message,status=400) => practiceHtml(`<p>${esc(message)}</p><a href="/admin">Back to Practice Admin</a>`,status);
 async function actionEmail(env,kind,id,options) {
@@ -695,7 +697,7 @@ async function actionEmailOutcome(req,status,kind,id){
 async function adminAction(req,env,u){
   if (!actionsEnabled(env)||!safeAdminPost(req,LIVE_ORIGIN)||!await adminIdentity(req,env)) return ownerFailure("Admin access required.",403);
   const scope=u.pathname.slice("/admin/actions/".length);
-  if(!["prepare","confirm","template-preview","template-save","template-reset","notice-retry"].includes(scope)) return ownerFailure("Action not found.",404);
+  if(!["prepare","confirm","template-preview","template-save","template-reset","notice-retry","package-credit"].includes(scope)) return ownerFailure("Action not found.",404);
   if(Number(req.headers.get("Content-Length")||0)>22500) return ownerFailure("This form is too long.",413);
   const raw=await req.text();
   if(raw.length>22500) return ownerFailure("This form is too long.",413);
@@ -705,6 +707,25 @@ async function adminAction(req,env,u){
   const refundEnabled = env.PRACTICE_ADMIN_REFUNDS === "enabled" && isLiveKey(env.STRIPE_SECRET_KEY);
   const refundStripe = (path,options={})=>stripe(env,path,options.body,options.method||"GET",options.idempotencyKey);
   try {
+    if(scope==="package-credit"){
+      if(!packageCreditsEnabled(env))return ownerFailure("Package credits are not active.",403);
+      if(f.get("confirm")!=="yes")return ownerFailure("Confirm the session adjustment before submitting.",400);
+      const client=String(a.clientId||"");
+      if(!/^[A-Za-z0-9_-]{1,128}$/.test(client))return ownerFailure("Client not found.",404);
+      const back=`<a href="/admin/clients/${encodeURIComponent(client)}">Back to client</a>`;
+      const delta=f.get("delta")==="-1"?-1:f.get("delta")==="1"?1:null;
+      try{
+        const result=await adjustPackageCredits(db,{clientId:client,packageId:a.packageId,delta,
+          reason:f.get("reason"),actor,idempotencyKey:a.operation});
+        return practiceHtml(`<h1>Package credit updated</h1><p>${result.remaining} remaining. No payment or appointment was changed.</p>${back}`,200,"clients");
+      }catch(e){
+        const message=({package_not_found:"Package not found.",package_inactive:"This package is not active.",
+          credit_limit:"That adjustment would put the balance outside the package allowance.",
+          adjustment_conflict:"This form was already used. Reopen the client before making another change.",
+          invalid_adjustment:"Choose an adjustment and enter a short reason."})[e?.code];
+        return practiceHtml(`<h1>Package credit unchanged</h1><p>${esc(message||"Package credits are temporarily unavailable.")}</p>${back}`,message?409:503,"clients");
+      }
+    }
     const noticeMode=actionEmailSettings(env)?.mode;
     const discloseEmail=noticeMode==="live" ? "After this succeeds, the client will be emailed." :
       noticeMode==="sandbox" ? "Any test email goes only to your configured test address." : "Automatic client email is off.";
@@ -969,8 +990,26 @@ async function adminClientProfile(req, db, id, bookingId, env) {
       if(controls) rowActions.set(b.id,ownerForm("prepare",await signAdminForm(req,{action:"prepare",bookingId:b.id,expectedStart:b.starts_at}),controls));
     }
   }
+  let packageMarkup="";
+  if(profileTab(req)==="overview"&&packageCreditsEnabled(env)){
+    try{
+      const packages=await listActivePackages(db,{clientId:id});
+      packageMarkup=(await Promise.all(packages.map(async p=>{
+        const proof=await signAdminForm(req,{action:"package-credit",clientId:id,packageId:p.packageId,operation:crypto.randomUUID()});
+        const expires=new Intl.DateTimeFormat("en-US",{timeZone:zone,month:"short",day:"numeric",year:"numeric"}).format(new Date(p.expiresAt));
+        return `<section><h2>Package credits</h2><p>${p.sessions}-session package · ${p.remaining} remaining · Expires ${esc(expires)}</p>
+          <details><summary>Adjust session credits</summary>${ownerForm("package-credit",proof,
+            `<label>Change <select name="delta" required><option value="">Choose an adjustment</option>
+              <option value="-1"${p.remaining===0?" disabled":""}>Deduct one session</option>
+              <option value="1"${p.remaining===p.sessions?" disabled":""}>Restore one session</option></select></label>
+              <label>Reason <input name="reason" maxlength="240" required></label>
+              <label><input type="checkbox" name="confirm" value="yes" required> Confirm credit change. No payment or appointment will change.</label>
+              <button>Save credit change</button>`)}</details></section>`;
+      }))).join("");
+    }catch{packageMarkup='<p role="status">Package credits are temporarily unavailable.</p>';}
+  }
   return renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage:has.has("practice_booking_intake"),
-    payments,refunds,scheduleHistory,rowActions,emails:[...confirmationEmails,...refundEmails,...scheduleEmails]});
+    payments,refunds,scheduleHistory,rowActions,packageMarkup,emails:[...confirmationEmails,...refundEmails,...scheduleEmails]});
 }
 const refundLabel=x=>({succeeded:"Succeeded",pending:"Pending",requires_action:"Needs Stripe review",failed:"Failed",canceled:"Canceled"})[x.stripe_status]||(x.attempted_ms?"Needs Stripe review":"Not submitted");
 const scheduleLabel=x=>({completed:"Completed",pending:"Needs verification",rejected:"Rejected"})[x.status]||"Unknown";
@@ -1015,7 +1054,7 @@ function renderIntake(req,client,visit,{base,storage,demo=false}){
     ${demo?'<p class="muted">Demo record · Fictional data.</p>':""}
     <h1>Client intake</h1><p>${esc(client.name)} · ${esc(profileTime(visit.starts_at))}</p><section aria-label="Answers for ${esc(heading)}"><h2>Visit answers</h2>${answers}</section>`,200,"clients");
 }
-function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,rowActions=new Map()}){
+function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,rowActions=new Map(),packageMarkup=""}){
   const tab=profileTab(req);
   const tabs=Object.entries(profileTabs).map(([key,label])=>`<a href="${profileUrl(base,key)}"${tab===key?' aria-current="page"':''}>${label}</a>`).join("");
   const notice=demo
@@ -1044,7 +1083,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     activity:renderActivity(scheduleHistory,emails),
   };
   return practiceHtml(`<p><a href="/admin#clients">← All clients</a></p><h1 class="client-name">${esc(client.name)}</h1><p>${esc(client.email)}</p>${notice}
-    <nav class="profile-nav" aria-label="Client record">${tabs}</nav>${content[tab]}`,200,"clients");
+    <nav class="profile-nav" aria-label="Client record">${tabs}</nav>${content[tab]}${tab==="overview"?packageMarkup:""}`,200,"clients");
 }
 function demoClientProfile(req,bookingId){
   if(!clientReadOnly(req))return practiceHtml("<p>Method not allowed.</p>",405);
