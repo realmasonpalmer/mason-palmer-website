@@ -664,6 +664,8 @@ function practiceHtml(body, status = 200, active = "") {
 h1,h2,h3{line-height:1.25}.client-name{font-family:Georgia,serif}h1{font-size:clamp(2rem,5vw,3rem);margin:.3em 0}h2{margin-top:0}p{overflow-wrap:anywhere}table{width:100%;text-align:left;border-collapse:collapse;overflow-wrap:anywhere}td,th{padding:10px 8px;border-bottom:1px solid #ded7ca;vertical-align:top}
 a{color:#69452e;text-underline-offset:.25em}a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible,.table-scroll:focus-visible{outline:2px solid #755134;outline-offset:3px}input,button{padding:8px;max-width:100%}.side{position:fixed;inset:0 auto 0 0;width:200px;background:#f0ebe2;border-right:1px solid #ded7ca;padding:28px 16px;overflow:auto}.side strong{display:block;font:1.4rem Georgia,serif;padding:0 12px 24px}.side-mark{width:44px;height:42px;border-radius:50%;object-fit:contain;vertical-align:middle}.side strong small{font:12px system-ui;display:block;margin-top:4px}.side a,.profile-nav a{display:block;text-decoration:none;padding:10px 12px;min-height:44px}.side a:hover,.profile-nav a:hover,.side a[aria-current],.profile-nav a[aria-current]{background:#ebe1d4;border-radius:6px}.profile-nav{display:flex;gap:5px;flex-wrap:wrap;border-bottom:1px solid #ded7ca;padding-bottom:8px;margin:22px 0}.profile-nav a[aria-current]{font-weight:700;background:none;border-radius:0;border-bottom:2px solid #755134}.client-section{background:none;border:0;border-top:1px solid #ded7ca;border-radius:0;margin:0;padding:20px 0}.record-list{padding:0;list-style:none}.record-list li{padding:12px 0;border-bottom:1px solid #ded7ca}.record-list summary{cursor:pointer;padding:6px 0}.primary{display:inline-block;background:#69452e;color:#fffdf8;border-radius:6px;padding:10px 16px;margin:0 8px 4px 0;text-decoration:none}.mobile-nav{display:none}.money{white-space:nowrap}.muted{color:#655d51}.tag{display:inline-block;background:#eee8de;padding:3px 9px;border-radius:20px;font-size:.85rem}.table-scroll{overflow:auto}.intake-list dt{font-weight:650;padding-top:14px}.intake-list dd{margin:4px 0 14px}.skip-link{position:fixed;z-index:2;left:12px;top:-4rem;background:#fffdf8;padding:8px}.skip-link:focus{top:8px}
 @media(max-width:680px){.side{position:static;width:auto;padding:8px 14px;border-right:0;border-bottom:1px solid #ded7ca}.side strong{padding:4px 12px}.side .desktop-nav{display:none}.mobile-nav{display:block}.mobile-nav summary{cursor:pointer;padding:8px 12px;font-weight:650}.mobile-nav nav{display:flex;flex-wrap:wrap}main{margin:0;padding-top:20px}.profile-nav a{padding:10px 7px}.table-scroll table{min-width:440px}}
+.booking-records td[data-label="Payment"],.booking-records td[data-label="Intake"]{white-space:nowrap}.booking-records form{display:flex;flex-wrap:wrap;gap:.3rem}.booking-records td[data-label="Actions"]{min-width:9rem}
+@media(max-width:760px){.booking-records,.booking-records tbody,.booking-records tr,.booking-records td{display:block;width:100%}.booking-records thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.booking-records tr{border-bottom:1px solid #ded7ca;padding:10px 0}.booking-records td{border:0;min-width:0;padding:5px 0;white-space:normal!important}.booking-records td::before{content:attr(data-label) " · ";font-weight:650}}
 </style>
 <a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong><nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside><main id="admin-content">${body}</main></html>`, { status, headers: adminHeaders });
 }
@@ -834,20 +836,6 @@ async function ledgerAdmin(req, db, env) {
       '<label>USD, optional <input inputmode="decimal" name="amount" placeholder="Full remaining amount"></label> <button name="kind" value="refund">Review refund</button>'):(editing?"Use Stripe for refunds":"");
     return `<tr><td>${esc(adminWhen(x.paid_at))}</td><td>${esc(x.name)}</td><td>$${esc((x.amount_cents/100).toFixed(2))}${editing&&x.refunded_cents?`<br>Refunded here: $${(x.refunded_cents/100).toFixed(2)}`:""}</td><td>${esc(x.stripe_session_id)}</td>${editing?`<td>${button}</td>`:""}</tr>`;
   }))).join("");
-  let intakeSection="";
-  if(intakeReady(env)){
-    try{
-      const list=await db.prepare(`SELECT b.starts_at,c.name,i.visit,i.focus,i.pressure
-        FROM practice_booking_intake i JOIN practice_bookings b ON b.id=i.booking_id
-        JOIN clients c ON c.id=b.client_id WHERE b.cancelled_at IS NULL
-        ORDER BY i.submitted_at DESC LIMIT 100`).bind().run();
-      const label=x=>({first:"First visit",returning:"Returning",skip:"Not specified",relaxation:"Relaxation",
-        movement:"Move more comfortably","body-awareness":"Body awareness",discuss:"Discuss in person",
-        light:"Light",medium:"Medium",firm:"Firm"})[x]||"Not specified";
-      const rows=(list.results||[]).map(x=>`<tr><td>${esc(adminWhen(x.starts_at))}</td><td>${esc(x.name)}</td><td>${esc(label(x.visit))}</td><td>${esc(label(x.focus))}</td><td>${esc(label(x.pressure))}</td></tr>`).join("");
-      intakeSection=`<section id="intake"><h2>Client intake</h2>${table(["Appointment","Client","Visit","Focus","Pressure"],rows,"No intake responses yet.")}</section>`;
-    }catch{intakeSection='<section id="intake"><h2>Client intake</h2><p>Intake storage isn’t ready.</p></section>';}
-  }
   let emailEditor="", actionEmails="";
   if(editing && actionEmailSettings(env)){
     try {
@@ -870,7 +858,6 @@ async function ledgerAdmin(req, db, env) {
 <h3>Upcoming and calendar exceptions</h3>${table(bookingHeaders,await bookingRows(upcoming),"No upcoming bookings or calendar exceptions.")}<a href="https://calendar.google.com/">Open booking calendar</a></section>
 <section id="clients"><h2>Clients</h2><p><a href="/admin/demo-client">Open demo client</a> · Sample data, separate from your clients.</p><form action="/admin" method="post"><label for="q">Search by name or email</label> <input id="q" name="q" value="${esc(query)}" maxlength="100"> <button>Search</button></form>${table(["Name","Email","Bookings"],clientRows,"No matching clients.")}</section>
 <section id="payments"><h2>Payments</h2><p>Verified paid checkouts recorded by this portal (latest 100). Refunds, installments, and older purchases must still be checked in Stripe.</p>${table(["Checkout started","Client","USD collected","Stripe session",...(editing?["Actions"]:[])],payRows,"No recorded payments yet.")}<a href="https://dashboard.stripe.com/">Open Stripe</a></section>
-${intakeSection}
 <section id="email"><h2>Email</h2><p>Accepted means Resend accepted the send, not verified inbox delivery. Sequences aren’t available yet.</p>${emailEditor}${actionEmails}</section>`);
 }
 const clientProfileId = /^[A-Za-z0-9_-]{1,128}$/;
@@ -1026,10 +1013,12 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     const intakeStatus=!storage?"Intake unavailable":submitted?"Intake submitted":"Intake pending";
     const state=x.cancelled_at?"Canceled":x.calendar_status==="confirmed"?"Confirmed":"Needs calendar review";
     const paid=payments.find(p=>p.id===x.id), change=scheduleHistory.find(h=>h.booking_id===x.id&&h.status==="completed");
-    const charge=paid?` · <span>Paid ${esc(profileMoney(paid.amount_cents,paid.currency))}</span>`:" · No payment recorded";
     const history=change?`<br><span class="muted">${change.kind==="cancel"?"Canceled":"Moved from "+esc(profileTime(change.expected_start))}</span>`:"";
-    return `<li><strong>${esc(profileTime(x.starts_at))}</strong> · ${esc(PLANS[x.plan]?.name||x.plan||"Appointment")} · <span class="tag">${state}</span>${charge}
-      ${history}<br>${submitted?`<a href="${intakeHref(base,x.id,from)}" aria-label="View intake for ${esc(profileTime(x.starts_at))}">View intake</a> · `:""}${intakeStatus}${rowActions.get(x.id)||""}</li>`;
+    return `<tr><td data-label="Appointment"><strong>${esc(profileTime(x.starts_at))}</strong><br>${esc(PLANS[x.plan]?.name||x.plan||"Appointment")}</td>
+      <td data-label="Status"><span class="tag">${state}</span>${history}</td>
+      <td data-label="Payment">${paid?`Paid ${esc(profileMoney(paid.amount_cents,paid.currency))}`:"No payment recorded"}</td>
+      <td data-label="Intake">${submitted?`<a href="${intakeHref(base,x.id,from)}" aria-label="View intake for ${esc(profileTime(x.starts_at))}">View intake</a>`:esc(intakeStatus)}</td>
+      ${demo?"":`<td data-label="Actions">${rowActions.get(x.id)||"—"}</td>`}</tr>`;
   };
   const summary=nextIntake?.schema_version===1
     ? `<dl class="intake-list">${intakeV1.map(([key,,labels],i)=>`<dt>${["Visit type","Stated goal","Pressure preference"][i]}</dt><dd>${esc(Object.hasOwn(labels,nextIntake[key])?labels[nextIntake[key]]:"No answer provided")}</dd>`).join("")}</dl>`:"";
@@ -1039,7 +1028,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
        <p><b>Intake:</b> ${!storage?"Intake storage is not connected yet":nextIntake?"Submitted":"Intake pending"}.</p>${summary}
        ${nextIntake?`<a class="primary" href="${intakeHref(base,next.id,"overview")}">View intake</a>`:""}${demo?"":`<a href="/admin#booking-${encodeURIComponent(next.id)}">Manage appointment</a>`}`)
        :profileSection("Next appointment","<p>No upcoming appointment.</p>"),
-    appointments:profileSection("Appointments",bookings.length?`<ul class="record-list">${bookings.map(x=>appointment(x,"appointments")).join("")}</ul>`:"<p>No appointments recorded.</p>"),
+    appointments:profileSection("Appointments",bookings.length?`<table class="booking-records" role="table"><thead><tr><th scope="col">Appointment</th><th scope="col">Status</th><th scope="col">Payment</th><th scope="col">Intake</th>${demo?"":'<th scope="col">Actions</th>'}</tr></thead><tbody>${bookings.map(x=>appointment(x,"appointments")).join("")}</tbody></table>`:"<p>No appointments recorded.</p>"),
     billing:renderBilling(payments,refunds),
     activity:renderActivity(scheduleHistory,emails),
   };
