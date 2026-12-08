@@ -29,11 +29,18 @@ function sandboxCalendarId(env) {
 }
 
 function checkoutConfig(env) {
-  if (env.STRIPE_BOOKING_MODE !== "sandbox" || !isTestKey(env.STRIPE_SECRET_KEY)
-      || !sandboxCalendarId(env) || !env.GOOGLE_SERVICE_ACCOUNT_JSON || !env.BOOKING_LOCK
-      || !/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET || "")
-      || !/^price_[A-Za-z0-9]+$/.test(env.STRIPE_SANDBOX_SINGLE_PRICE_ID || "")
-      || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.SANDBOX_TEST_EMAIL || "")) return null;
+  const invalid = [];
+  if (env.STRIPE_BOOKING_MODE !== "sandbox") invalid.push("booking_mode");
+  if (!isTestKey(env.STRIPE_SECRET_KEY)) invalid.push("stripe_test_key");
+  if (!sandboxCalendarId(env) || !env.GOOGLE_SERVICE_ACCOUNT_JSON) invalid.push("sandbox_calendar");
+  if (!env.BOOKING_LOCK) invalid.push("booking_lock");
+  if (!/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET || "")) invalid.push("webhook_signing_secret");
+  if (!/^price_[A-Za-z0-9]+$/.test(env.STRIPE_SANDBOX_SINGLE_PRICE_ID || "")) invalid.push("single_price");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.SANDBOX_TEST_EMAIL || "")) invalid.push("test_recipient");
+  if (invalid.length) {
+    console.warn("Booking sandbox config check failed: " + invalid.join(", "));
+    return null;
+  }
   return { live: false, priceIds: { single: env.STRIPE_SANDBOX_SINGLE_PRICE_ID } };
 }
 
