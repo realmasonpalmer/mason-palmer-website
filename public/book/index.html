@@ -21,7 +21,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .step[hidden]{display:none}
 .step{animation:in .35s ease both}
 @keyframes in{from{opacity:0;transform:translateY(8px)}}
-.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.seg{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
 .single{margin:12px 0 0;font-size:15px;color:var(--soft)}.single button{font-size:15px}
 .opt,.day,.time{appearance:none;font:inherit;color:inherit;background:var(--card);border:1.5px solid transparent;border-radius:var(--r);box-shadow:0 0 0 1px var(--line);cursor:pointer;transition:.15s;text-align:left}
 .opt{padding:14px 16px}
@@ -111,11 +111,11 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
   <section>
     <h2>Choose your option</h2>
     <div class="seg" id="kinds">
+      <button class="opt" data-kind="single" aria-pressed="false"><b>1 session</b><span>One visit</span><span class="price">$250</span></button>
       <button class="opt" data-kind="3" aria-pressed="false"><b>3 sessions</b><span>Every other week</span><span class="price">$240 a session</span></button>
       <button class="opt" data-kind="6" aria-pressed="false"><b>6 sessions</b><span>Every other week for 3 months</span><span class="price">$200–$225 a session</span></button>
       <button class="opt" data-kind="12" aria-pressed="false"><b>12 sessions</b><span>Weekly for 3 months</span><span class="price">$190–$215 a session</span></button>
     </div>
-    <p class="single" id="singleLine">Just want one session? <button type="button" class="link" data-kind="single">Book a single session for $250</button></p>
     <div class="plans step" id="plans" hidden>
       <button type="button" class="link back-link" id="plansBack">‹ Back</button>
       <p class="plans-title" id="plansTitle"></p>

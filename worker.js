@@ -6,8 +6,8 @@ const SLOT = 1800000, LENGTH = 5400000, BUFFER = 1800000, DAYS = 30, HOLD_SECOND
 // One entry per Stripe price. installments > 1 means a monthly plan that stops after that many payments.
 // price null means the sandbox price is not created yet.
 const PLANS = {
-  "3-full": { price: null, name: "3 sessions", sessions: 3, label: "Pay in full", amount: "$720", note: "$240 a session", installments: 1 },
   "single": { price: "price_1Uk9Du1iTSsvutijll9W4woO", name: "Single session", sessions: 1, label: "Pay once", amount: "$250", note: "", installments: 1 },
+  "3-full": { price: null, name: "3 sessions", sessions: 3, label: "Pay in full", amount: "$720", note: "$240 a session", installments: 1 },
   "6-full": { price: "price_1Uk9EC1iTSsvutijDOQpHPXI", name: "6 sessions", sessions: 6, label: "Pay in full", amount: "$1,200", note: "$200 a session", installments: 1 },
   "6-2": { price: "price_1Uk9EI1iTSsvutijsL4UAaDS", name: "6 sessions", sessions: 6, label: "2 monthly payments", amount: "$645", note: "$215 a session", installments: 2 },
   "6-3": { price: "price_1Uk9EN1iTSsvutijSmWBzKut", name: "6 sessions", sessions: 6, label: "3 monthly payments", amount: "$450", note: "$225 a session", installments: 3 },
