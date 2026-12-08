@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+const source=await readFile(new URL("../worker.js",import.meta.url),"utf8");
+const { default:worker, BookingLock, recordSingleBooking, recordConfirmation } = await import('data:text/javascript;base64,'+
+ Buffer.from(source+'\nexport {recordSingleBooking,recordConfirmation};').toString('base64'));
+globalThis.crypto ??= webcrypto;
+const migrations=await Promise.all(["0001_practice.sql","0004_single_booking_admin.sql"].map(x=>readFile(new URL("../migrations/"+x,import.meta.url),"utf8")));
+const origin='https://masonpalmer.co';
+function dbMock() {
+ const sql=new DatabaseSync(':memory:');
+ for(const m of migrations) sql.exec(m);
+ const run=(stmt,args)=>stmt.columns().length ? {results:stmt.all(...args)} : {success:true,meta:stmt.run(...args)};
+ return {sql, prepare(query){ const st=sql.prepare(query);return {bind(...args){return {exec:()=>run(st,args),run:async()=>run(st,args)}},exec:()=>run(st,[])}},
+  async batch(items){sql.exec('BEGIN');try{const results=items.map(x=>x.exec());sql.exec('COMMIT');return results;}
+   catch(e){sql.exec('ROLLBACK');throw e;}}};
+}
+const session = { id:'cs_live_mock', livemode:true, mode:'payment', status:'complete', payment_status:'paid',
+ amount_total:25000,currency:'usd',created:1796760000,payment_intent:'pi_mock',
+ metadata:{flow:'masonpalmer-co-massage-v1',plan:'single',event:'a'.repeat(32),start:'2027-01-05T17:00:00Z',
+ name:'Example <Name>',email:'TEST@example.invalid',note:'SECRET DO NOT STORE'} };
+const sample={...session.metadata,createdAt:session.created*1000};
+test('SQLite ledger replays paid pending and confirmed states once, preserving successful email status',async()=>{
+ const db=dbMock();
+ await recordSingleBooking(db,session,sample,'pending');
+ const start=db.sql.prepare('SELECT id,calendar_status FROM practice_bookings').get();
+ assert.equal(start.calendar_status,'pending');
+ await recordSingleBooking(db,session,sample,'confirmed');
+ await recordSingleBooking(db,session,sample,'pending');
+ const x=db.sql.prepare('SELECT * FROM practice_bookings').all();
+ assert.equal(x.length,1);assert.equal(x[0].calendar_status,'confirmed');
+ assert.equal(db.sql.prepare('SELECT email FROM clients').get().email,'test@example.invalid');
+ assert.equal(db.sql.prepare('SELECT amount_cents FROM practice_payments').get().amount_cents,25000);
+ await assert.rejects(recordSingleBooking(db,{...session,id:'cs_live_fork'}, {...sample,event:'b'.repeat(32)},'confirmed'));
+ assert.equal(db.sql.prepare('SELECT count(*) AS n FROM purchases').get().n,1);
+ await recordConfirmation(db,sample.event,'clientSent','failed');
+ await recordConfirmation(db,sample.event,'clientSent','accepted','message-1');
+ await recordConfirmation(db,sample.event,'clientSent','failed');
+ const mail=db.sql.prepare('SELECT status,provider_message_id FROM email_attempts').get();
+ assert.equal(mail.status,'accepted');assert.equal(mail.provider_message_id,'message-1');
+});
+test('authorized admin is private, searchable and escapes user fields',async t=>{
+ const db=dbMock();
+ await recordSingleBooking(db,session,sample,'confirmed');
+ await recordConfirmation(db,sample.event,'clientSent','accepted','message-1');
+ const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+ const issuer='https://test.cloudflareaccess.com', audience='admin-example';
+ const signJWT=(email)=>{
+   const pack=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
+   const p=pack({alg:'RS256',kid:'k'})+'.'+pack({iss:issuer,aud:[audience],email,exp:Date.now()/1000+100});
+   return p+'.'+sign('RSA-SHA256',Buffer.from(p),privateKey).toString('base64url');
+ };
+ const env={PRACTICE_DB:db,ADMIN_ACCESS_ISSUER:issuer,ADMIN_ACCESS_AUD:audience};
+ t.mock.method(globalThis,'fetch',async u=>{
+   assert.equal(u,issuer+'/cdn-cgi/access/certs');
+   return Response.json({keys:[{...publicKey.export({format:'jwk'}),kid:'k'}]});
+ });
+ const own={'Cf-Access-Jwt-Assertion':signJWT('hello@masonpalmer.co')};
+ assert.equal((await worker.fetch(new Request(origin+'/admin'),env)).status,403);
+ assert.equal((await worker.fetch(new Request(origin+'/admin',{headers:{'Cf-Access-Jwt-Assertion':signJWT('other@example.invalid')}}),env)).status,403);
+ assert.equal((await worker.fetch(new Request('https://alt.example.invalid/admin',{headers:own}),env)).status,403);
+ const resp=await worker.fetch(new Request(origin+'/admin',{headers:own}),env);
+ assert.equal(resp.status,200);
+ assert.match(resp.headers.get('cache-control'),/no-store/);
+ const html=await resp.text();
+ assert.match(html,/Example &lt;Name&gt;/); assert.doesNotMatch(html,/<Name>/);
+ assert.match(html,/\$250\.00/); assert.doesNotMatch(html,/SECRET DO NOT STORE/);
+ const r=await worker.fetch(new Request(origin+'/admin',{headers:own,method:'POST',body:new URLSearchParams({q:'nOtFoUnD'})}),env);
+ assert.match(await r.text(),/No matching clients/);
+});
+test('verified duplicate sandbox-shaped mock of live Stripe webhook persists one booking and two accepted receipts',async t=>{
+ const db=dbMock();
+ const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
+ let event={id:sample.event,status:'tentative',extendedProperties:{private:{booking:'hold',stripe:session.id}}};
+ const env={PRACTICE_DB:db,STRIPE_WEBHOOK_SECRET:'whsec_fake',RESEND_API_KEY:'re_fake',
+  GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:'example@example.invalid'})};
+ const lock=new BookingLock(null,env);
+ env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
+ let deliveries=0;
+ t.mock.method(globalThis,'fetch',async (u,i={})=>{
+  if(u.includes('oauth2.googleapis.com'))return Response.json({access_token:'fake'});
+  if(u.includes('/events/')){
+   if(i.method==='PATCH')event={...event,...JSON.parse(i.body)};
+   return Response.json(event);
+  }
+  if(u==='https://api.resend.com/emails'){++deliveries;return Response.json({id:'mock-'+deliveries});}
+  assert.fail('Unexpected outbound call');
+ });
+ const body=JSON.stringify({type:'checkout.session.completed',livemode:true,data:{object:session}});
+ const now=Math.floor(Date.now()/1000);
+ const sig=createHmac('sha256',env.STRIPE_WEBHOOK_SECRET).update(now+'.'+body).digest('hex');
+ const req=()=>new Request(origin+'/api/stripe/webhook',{method:'POST',body,headers:{'stripe-signature':`t=${now},v1=${sig}`}});
+ const rr=await Promise.all([worker.fetch(req(),env),worker.fetch(req(),env)]);
+ assert.deepEqual(rr.map(x=>x.status),[200,200]);
+ assert.equal(db.sql.prepare('SELECT count(*) AS n FROM practice_bookings').get().n,1);
+ assert.equal(db.sql.prepare('SELECT count(*) AS n FROM practice_payments').get().n,1);
+ assert.equal(db.sql.prepare("SELECT count(*) AS n FROM email_attempts WHERE status='accepted'").get().n,2);
+ assert.equal(deliveries,2);
+});

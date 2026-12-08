@@ -157,7 +157,42 @@ async function sendMail(env, idempotency, { to, subject, text, html, ics }) {
     });
   } catch { throw new Fail("resend_request_failed"); }
   if (!r.ok) throw new Fail("resend_send_" + r.status);
-  if (!(await r.json().catch(() => null))?.id) throw new Fail("resend_receipt_missing");
+  const receipt = await r.json().catch(() => null);
+  if (!receipt?.id) throw new Fail("resend_receipt_missing");
+  return receipt.id;
+}
+
+// Reconcile one verified paid checkout without storing intake notes or card details.
+async function recordSingleBooking(db, session, m, status) {
+  if (!db || m.plan !== "single") return;
+  const pi = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
+  const email = String(m.email || "").trim().toLowerCase();
+  if (!/^pi_[A-Za-z0-9]+$/.test(pi || "") || !email || !Number.isFinite(m.createdAt) || m.createdAt <= 0
+      || !Number.isFinite(Date.parse(m.start))) throw new Fail("practice_record_missing_source");
+  const paidAt = new Date(m.createdAt).toISOString(), start = new Date(m.start).toISOString();
+  const plan = "single", booking = m.event, purchaseId = "single:" + session.id;
+  await db.batch([
+    db.prepare("INSERT INTO clients(id,email,name) VALUES(?,?,?) ON CONFLICT(email) DO NOTHING").bind(crypto.randomUUID(),email,m.name),
+    db.prepare("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) SELECT ?,id,?,?,1 FROM clients WHERE email=? ON CONFLICT(stripe_session_id) DO NOTHING").bind(purchaseId,session.id,plan,email),
+    db.prepare(`INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status)
+      SELECT ?,client_id,id,?,? FROM purchases WHERE stripe_session_id=? AND plan='single'
+      ON CONFLICT(id) DO UPDATE SET calendar_status=excluded.calendar_status, updated_at=CURRENT_TIMESTAMP
+      WHERE practice_bookings.purchase_id=excluded.purchase_id AND practice_bookings.calendar_status='pending'
+        AND excluded.calendar_status='confirmed'`).bind(booking,start,status,session.id),
+    // Do not silently accept mismatched stable identifiers on replay.
+    db.prepare(`INSERT INTO practice_payments(stripe_intent_id,booking_id,amount_cents,currency,paid_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(stripe_intent_id) DO UPDATE SET booking_id=CASE WHEN booking_id=excluded.booking_id
+      AND amount_cents=excluded.amount_cents AND currency=excluded.currency THEN booking_id ELSE NULL END`).bind(pi,booking,session.amount_total,session.currency,paidAt),
+  ]);
+}
+
+async function recordConfirmation(db, booking, key, status, providerId = null) {
+  if (!db) return;
+  const template = key === "clientSent" ? "booking_confirmation" : "owner_booking_notice";
+  await db.prepare(`INSERT INTO email_attempts(id,booking_id,template_id,status,provider_message_id) VALUES(?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET status=excluded.status,provider_message_id=COALESCE(excluded.provider_message_id,email_attempts.provider_message_id)
+    WHERE email_attempts.status<>'accepted' OR excluded.status='accepted'`)
+    .bind(booking + ":" + key,booking,template,status,providerId).run();
 }
 
 // Only transaction details leave the booking app for email. Never send intake notes to Resend.
@@ -184,14 +219,21 @@ async function notify(env, m, event) {
       text: `A single session was booked for ${when}. Open your private booking calendar for the details.` }],
   ];
   for (const [key, message] of messages) {
-    if (state[key] === "yes") continue;
     try {
-      await sendMail(env, `live-booking/${m.event}/${key}`, message);
+      if (state[key] === "yes") {
+        await recordConfirmation(env.PRACTICE_DB, m.event, key, "accepted", state[key + "Id"] || null);
+        continue;
+      }
+      await recordConfirmation(env.PRACTICE_DB, m.event, key, "pending").catch(() => console.error("Practice email ledger unavailable"));
+      const receipt = await sendMail(env, `live-booking/${m.event}/${key}`, message);
       state[key] = "yes";
+      state[key + "Id"] = receipt;
       const saved = await gcal(env, "/" + m.event, "PATCH", { extendedProperties: { private: state } });
       if (!saved) throw new Fail("calendar_notification_state_missing");
+      await recordConfirmation(env.PRACTICE_DB, m.event, key, "accepted", receipt);
     } catch (e) {
       failed = true;
+      if (state[key] !== "yes") await recordConfirmation(env.PRACTICE_DB, m.event, key, "failed").catch(() => {});
       console.error("Booking notification failed:", key, e instanceof Fail ? e.message : "unknown");
     }
   }
@@ -206,16 +248,30 @@ async function confirm(env, session, { notifyClient = true } = {}) {
   const m = { ...session.metadata, session: session.id, createdAt: Number(session.created) * 1000 };
   if (m.plan !== "single" || session.mode !== "payment" || session.amount_total !== 25000 || session.currency !== "usd"
       || !/^[0-9a-f]{32}$/.test(m.event || "")) throw new Fail("paid_session_mismatch");
-  let event = await gcal(env, "/" + m.event);
-  const state = event?.extendedProperties?.private;
-  if (!event || event.status === "cancelled" || state?.stripe !== session.id) throw new Fail("paid_calendar_hold_missing");
-  if (state.booking !== "paid") {
-    // Keep the original notes in Calendar, not in Stripe or the email provider.
-    event = await gcal(env, "/" + m.event, "PATCH", { status: "confirmed", summary: `Massage · ${m.name}`,
-      extendedProperties: { private: { ...state, booking: "paid" } } });
-    if (!event) throw new Fail("calendar_confirmation_missing");
+  let event;
+  try {
+    event = await gcal(env, "/" + m.event);
+    const state = event?.extendedProperties?.private;
+    if (!event || event.status === "cancelled" || state?.stripe !== session.id) throw new Fail("paid_calendar_hold_missing");
+    if (state.booking !== "paid") {
+      // Keep the original notes in Calendar, not in Stripe or the email provider.
+      event = await gcal(env, "/" + m.event, "PATCH", { status: "confirmed", summary: `Massage · ${m.name}`,
+        extendedProperties: { private: { ...state, booking: "paid" } } });
+      if (!event) throw new Fail("calendar_confirmation_missing");
+    }
+  } catch (e) {
+    if (notifyClient) await recordSingleBooking(env.PRACTICE_DB, session, m, "pending").catch(() => console.error("Practice ledger write failed"));
+    throw e;
   }
-  if (notifyClient && await notify(env, m, event)) throw new Fail("booking_confirmation_email_pending");
+  // Stripe retries signed webhooks if persistence fails. The public success page
+  // can still confirm the Calendar appointment during a database outage.
+  let ledgerError;
+  if (notifyClient) {
+    try { await recordSingleBooking(env.PRACTICE_DB, session, m, "confirmed"); }
+    catch (e) { ledgerError = e; console.error("Practice ledger write failed"); }
+    if (await notify(env, m, event)) throw new Fail("booking_confirmation_email_pending");
+    if (ledgerError) throw new Fail("practice_ledger_write_pending");
+  }
   return { status: "confirmed", start: m.start, name: m.name, plan: m.plan, address: ADDRESS };
 }
 
@@ -419,8 +475,66 @@ async function adminIdentity(req, env) {
     return await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,decode(sig),new TextEncoder().encode(h+"."+p));
   } catch { return false; }
 }
+const adminHeaders = {
+  "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+};
+function practiceHtml(body, status = 200) {
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Practice admin</title>
+<style>body{background:#f5f0e8;color:#292723;font:16px system-ui;margin:0}main{max-width:960px;margin:auto;padding:20px}section{background:#fffaf3;padding:20px;margin:20px 0;border:1px solid #ddd3c5;border-radius:12px}h1,h2{font-family:Georgia,serif}table{width:100%;text-align:left;border-collapse:collapse;overflow-wrap:anywhere}td,th{padding:8px;border-bottom:1px solid #ddd}a{color:#69452e}input,button{padding:8px;max-width:100%}</style>
+<main><h1>Practice administration</h1><nav aria-label="Admin sections"><a href="/admin#today">Today</a> · <a href="/admin#clients">Clients</a> · <a href="/admin#payments">Payments</a></nav>${body}</main></html>`, { status, headers: adminHeaders });
+}
+function adminWhen(iso) {
+  const date = new Date(iso);
+  return Number.isFinite(+date) ? whenFmt.format(date) + " Pacific" : "Unknown";
+}
+async function ledgerAdmin(req, db) {
+  let query = "";
+  if (req.method === "POST") {
+    const form = await req.formData().catch(() => null);
+    if (!form) return practiceHtml("<p>Invalid search.</p>", 400);
+    query = clean(form.get("q"), 100).toLowerCase();
+  } else if (req.method !== "GET" && req.method !== "HEAD") return practiceHtml("<p>Method not allowed.</p>", 405);
+  const dateFormatter = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
+  const today = dateFormatter.format(new Date());
+  const now = new Date(), window = new Date(now.getTime() - 86400000).toISOString();
+  const [bookingList, clientList, paymentList] = await db.batch([
+    db.prepare(`SELECT b.starts_at,b.calendar_status,c.name,e.status AS email_status
+      FROM practice_bookings b JOIN clients c ON c.id=b.client_id
+      LEFT JOIN email_attempts e ON e.id=b.id || ':clientSent'
+      WHERE b.starts_at>=? OR b.calendar_status='pending' ORDER BY b.starts_at LIMIT 100`).bind(window),
+    db.prepare(`SELECT c.name,c.email,COUNT(b.id) AS bookings
+      FROM clients c JOIN practice_bookings b ON b.client_id=c.id
+      WHERE instr(lower(c.name),?)>0 OR instr(c.email,?)>0
+      GROUP BY c.id ORDER BY lower(c.name),c.email LIMIT 100`).bind(query,query),
+    db.prepare(`SELECT p.amount_cents,p.paid_at,c.name,u.stripe_session_id
+      FROM practice_payments p JOIN practice_bookings b ON b.id=p.booking_id
+      JOIN clients c ON c.id=b.client_id JOIN purchases u ON u.id=b.purchase_id
+      ORDER BY p.paid_at DESC LIMIT 100`),
+  ]);
+  const byDay = (bookingList.results || []).filter(x => dateFormatter.format(new Date(x.starts_at)) === today);
+  const upcoming = (bookingList.results || []).filter(x => dateFormatter.format(new Date(x.starts_at)) > today || x.calendar_status === "pending");
+  const status = x => ({accepted:"Accepted by Resend", failed:"Needs retry", pending:"Queued"})[x] || "Not sent";
+  const bookingRows = a => a.map(x=>`<tr><td>${esc(adminWhen(x.starts_at))}</td><td>${esc(x.name)}</td><td>${x.calendar_status==="confirmed"?"Confirmed":"Needs calendar review"}</td><td>${esc(status(x.email_status))}</td></tr>`).join("");
+  const table = (headers, rows, empty) => rows ? `<table><thead><tr>${headers.map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>` : `<p>${empty}</p>`;
+  const bookingHeaders = ["Appointment","Client","Calendar","Confirmation email"];
+  const clientRows = (clientList.results || []).map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${esc(x.bookings)}</td></tr>`).join("");
+  const payRows = (paymentList.results || []).map(x=>`<tr><td>${esc(adminWhen(x.paid_at))}</td><td>${esc(x.name)}</td><td>$${esc((x.amount_cents/100).toFixed(2))}</td><td>${esc(x.stripe_session_id)}</td></tr>`).join("");
+  return practiceHtml(`<p>Single-session booking records · Pacific time</p>
+<section id="today"><h2>Today</h2>${table(bookingHeaders,bookingRows(byDay),"No bookings today.")}
+<h3>Upcoming and calendar exceptions</h3>${table(bookingHeaders,bookingRows(upcoming),"No upcoming bookings or calendar exceptions.")}<a href="https://calendar.google.com/">Open booking calendar</a></section>
+<section id="clients"><h2>Clients</h2><form action="/admin" method="post"><label for="q">Search by name or email</label> <input id="q" name="q" value="${esc(query)}" maxlength="100"> <button>Search</button></form>${table(["Name","Email","Bookings"],clientRows,"No matching clients.")}</section>
+<section id="payments"><h2>Payments</h2><p>Verified paid checkouts recorded by this portal (latest 100). Refunds, installments, and older purchases must still be checked in Stripe.</p>${table(["Checkout started","Client","USD collected","Stripe session"],payRows,"No recorded payments yet.")}<a href="https://dashboard.stripe.com/">Open Stripe</a></section>
+<section><h2>Email</h2><p>Accepted means Resend accepted the send, not verified inbox delivery. Template editing and sequences aren’t available yet.</p></section>`);
+}
 async function adminPage(req,env) {
-  if (!await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
+  if (new URL(req.url).origin !== LIVE_ORIGIN || !await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
+  if (env.PRACTICE_DB) {
+    try { return await ledgerAdmin(req, env.PRACTICE_DB); }
+    catch { console.error("Practice admin ledger unavailable"); return practiceHtml("<p>Practice records are unavailable. Check the database binding and migrations.</p>", 503); }
+  }
+  if (req.method !== "GET" && req.method !== "HEAD") return practiceHtml("<p>Method not allowed.</p>", 405);
   const now = new Date(), end = new Date(Date.now()+90*86400000);
   const results = await Promise.allSettled([
     gcal(env,"?singleEvents=true&orderBy=startTime&timeMin="+encodeURIComponent(now.toISOString())+"&timeMax="+encodeURIComponent(end.toISOString())+"&maxResults=250"),
@@ -430,7 +544,7 @@ async function adminPage(req,env) {
   const sessions = results[1].status==="fulfilled" ? results[1].value?.data || [] : null;
   const rows = events === null ? "<p>Calendar unavailable.</p>" : events.filter(e=>e.extendedProperties?.private?.booking==="paid").map(e=>"<tr><td>"+esc(e.summary)+"</td><td>"+esc(whenFmt.format(new Date(e.start.dateTime)))+"</td></tr>").join("");
   const payments = sessions === null ? "<p>Stripe unavailable.</p>" : sessions.filter(x=>x.metadata?.flow===BOOKING_FLOW && x.payment_status==="paid").map(x=>"<tr><td>"+esc(x.customer_details?.email || x.customer_email)+"</td><td>"+esc(x.metadata?.plan)+"</td><td>$"+esc((x.amount_total/100).toFixed(2))+"</td></tr>").join("");
-  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Practice admin</title><style>body{background:#f5f0e8;color:#292723;font:16px system-ui;margin:0}main{max-width:960px;margin:auto;padding:32px}section{background:#fffaf3;padding:24px;margin:20px 0;border:1px solid #ddd3c5;border-radius:12px}h1,h2{font-family:Georgia,serif}table{width:100%;text-align:left;border-collapse:collapse}td{padding:12px;border-bottom:1px solid #ddd}a{color:#69452e}</style><main><h1>Practice administration</h1><p>Private practice overview · Pacific time</p><section><h2>Upcoming paid bookings</h2><table>${rows}</table><a href="https://calendar.google.com/">Manage calendar and availability</a></section><section><h2>Recent paid checkout sessions</h2><p>Latest 100 checkout sessions scanned; not a revenue ledger.</p><table>${payments}</table><a href="https://dashboard.stripe.com/">Manage payments, clients and subscriptions</a></section><section><h2>Packages and gift cards</h2><p>Session balances and gift card redemption tracking are not yet implemented.</p></section><section><h2>Email</h2><p>Confirmation sender: hello@bookings.masonpalmer.co. Delivery status and template editing are not yet implemented.</p><a href="https://mail.google.com/">Open business email</a></section></main></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'","Referrer-Policy":"no-referrer"}});
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Practice admin</title><style>body{background:#f5f0e8;color:#292723;font:16px system-ui;margin:0}main{max-width:960px;margin:auto;padding:32px}section{background:#fffaf3;padding:24px;margin:20px 0;border:1px solid #ddd3c5;border-radius:12px}h1,h2{font-family:Georgia,serif}table{width:100%;text-align:left;border-collapse:collapse}td{padding:12px;border-bottom:1px solid #ddd}a{color:#69452e}</style><main><h1>Practice administration</h1><p>Private practice overview · Pacific time. The durable practice database is not connected.</p><section><h2>Upcoming paid bookings</h2><table>${rows}</table><a href="https://calendar.google.com/">Manage calendar and availability</a></section><section><h2>Recent paid checkout sessions</h2><p>Latest 100 checkout sessions scanned; not a revenue ledger.</p><table>${payments}</table><a href="https://dashboard.stripe.com/">Manage payments, clients and subscriptions</a></section><section><h2>Packages and gift cards</h2><p>Session balances and gift card redemption tracking are not yet implemented.</p></section><section><h2>Email</h2><p>Confirmation sender: hello@bookings.masonpalmer.co. Delivery status and template editing are not yet implemented.</p><a href="https://mail.google.com/">Open business email</a></section></main></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'","Referrer-Policy":"no-referrer"}});
 }
 
 export default {

@@ -25,5 +25,12 @@
       ]
     }
   ],
-  "keep_vars": true
+  "keep_vars": true,
+  "d1_databases": [
+    {
+      "binding": "PRACTICE_DB",
+      "database_name": "mason-palmer-practice",
+      "database_id": "eb6e9f17-2f93-4ad2-9cc9-ccdca215a560"
+    }
+  ]
 }
