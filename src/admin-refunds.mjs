@@ -26,7 +26,7 @@ const summary = (row, remainingCents) => ({
   ...(remainingCents == null ? {} : {remainingCents}),
 });
 
-export function createAdminRefundStripe(secret, live, fetchImpl = fetch) {
+export function createAdminRefundStripe(secret, live, fetchImpl = (...args) => fetch(...args)) {
   if (typeof live !== "boolean" || typeof secret !== "string"
       || !(live ? /^(sk|rk)_live_/ : /^(sk|rk)_test_/).test(secret)) fail("refund_stripe_mode_not_configured", 503);
   return async (path, {method = "GET", body, idempotencyKey} = {}) => {
@@ -37,7 +37,11 @@ export function createAdminRefundStripe(secret, live, fetchImpl = fetch) {
         headers: {Authorization: "Bearer " + secret, ...(body ? {"Content-Type": "application/x-www-form-urlencoded"} : {}),
           ...(idempotencyKey ? {"Idempotency-Key": idempotencyKey} : {})},
       });
-    } catch { fail("refund_stripe_unavailable", 502); }
+    } catch (error) {
+      if (error?.name === "TimeoutError") fail("refund_stripe_timeout", 502);
+      if (error instanceof TypeError && /illegal invocation/i.test(error.message || "")) fail("refund_stripe_runtime_binding", 502);
+      fail("refund_stripe_unavailable", 502);
+    }
     if (!response.ok) fail("refund_stripe_request_failed", 502);
     try { return await response.json(); } catch { fail("refund_stripe_response_invalid", 502); }
   };
