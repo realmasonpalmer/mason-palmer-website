@@ -83,6 +83,17 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .skel{height:84px;border-radius:var(--r);background:linear-gradient(90deg,#ece6dc,#f3eee6,#ece6dc);background-size:200% 100%;animation:sh 1.2s infinite}
 @keyframes sh{to{background-position:-200% 0}}
 @media(max-width:520px){.seg{grid-template-columns:1fr}.cta{padding:16px 20px}.cols{grid-template-columns:1fr}.col+.col{border-left:0;border-top:1px solid var(--line)}.col{flex-direction:row;flex-wrap:wrap;justify-content:space-between;text-align:left;padding:18px}.col .pick{display:none}.col.best{order:-1}.col .tag{position:static;width:100%}}
+.gift{margin-top:44px;padding-top:28px;border-top:1px solid var(--line)}
+.gift p.lead{color:var(--soft);margin:0 0 18px}
+.gift-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.gift-grid article{background:var(--card);border-radius:var(--r);box-shadow:0 0 0 1px var(--line);padding:18px;display:flex;flex-direction:column}
+.gift-grid article.feat{background:#eee4d6;box-shadow:0 0 0 1px #92684f}
+.gift-grid h3{font-size:16px;margin:0 0 4px;font-weight:600}
+.gift-grid .amt{font-size:22px;font-weight:600;margin:0 0 6px}
+.gift-grid p.d{font-size:14px;color:var(--soft);margin:0 0 14px;flex:1}
+.gift-grid a{font-size:14px;font-weight:600;text-align:center;text-decoration:none;border-radius:999px;padding:10px 12px;background:var(--ink);color:#fff}
+.gift-grid a.alt{background:transparent;color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+@media(max-width:520px){.gift-grid{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -132,6 +143,16 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
     <label class="field" id="noteField" hidden><span>Anything I should know?</span><textarea id="note" rows="3" maxlength="400"></textarea></label>
   </form>
   </div>
+
+  <section class="gift" aria-labelledby="gift-cards">
+    <h2 id="gift-cards">Give someone time for themselves.</h2>
+    <p class="lead">Gift cards for a private, in-person massage in Portland. Email Mason to arrange your gift. No payment is taken here.</p>
+    <div class="gift-grid">
+      <article><h3>One session</h3><p class="amt">$250</p><p class="d">One personalized 90-minute massage at the current rate.</p><a class="alt" href="mailto:hello@masonpalmer.co?subject=Holiday%20massage%20gift%20card%3A%20%24250">Request a $250 gift card</a></article>
+      <article class="feat"><h3>Two sessions</h3><p class="amt">$500</p><p class="d">Two 90-minute massages at the current rate.</p><a href="mailto:hello@masonpalmer.co?subject=Holiday%20massage%20gift%20card%3A%20%24500">Request a $500 gift card</a></article>
+      <article><h3>Three sessions</h3><p class="amt">$750</p><p class="d">Three 90-minute massages at the current rate.</p><a class="alt" href="mailto:hello@masonpalmer.co?subject=Holiday%20massage%20gift%20card%3A%20%24750">Request a $750 gift card</a></article>
+    </div>
+  </section>
 </div>
 
 <div id="confirmed" class="done" hidden>
