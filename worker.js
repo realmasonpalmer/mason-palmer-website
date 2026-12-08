@@ -21,27 +21,16 @@ const EXPECTED_CENTS = {
   single: 25000, "3-full": 72000, "6-full": 120000, "6-2": 64500, "6-3": 45000,
   "12-full": 228000, "12-2": 123000, "12-3": 86000,
 };
-const isLiveKey = (key) => /^(?:sk|rk)_live_/.test(key || "");
-const isTestKey = (key) => /^(?:sk|rk)_test_/.test(key || "");
-
+const LIVE_ORIGIN = "https://masonpalmer.co";
+const LIVE_SINGLE = "price_1UkEOK1iTSsvutijxtyYEIht";
+const isLiveKey = key => /^(?:sk|rk)_live_\S+$/.test(key || "");
+const resendReady = key => /^re_[A-Za-z0-9_-]+$/.test(key || "");
+const liveServices = env => Boolean(env.BOOKING_LOCK && env.GOOGLE_SERVICE_ACCOUNT_JSON
+  && (env.GOOGLE_CALENDAR_ID || calendar) === calendar && isLiveKey(env.STRIPE_SECRET_KEY)
+  && /^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET || "") && resendReady(env.RESEND_API_KEY));
 function checkoutConfig(env) {
-  if (!env.BOOKING_LOCK || !/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET || "")) return null;
-  if (env.STRIPE_BOOKING_MODE === "sandbox" && isTestKey(env.STRIPE_SECRET_KEY)) {
-    return { live: false, priceIds: Object.fromEntries(Object.entries(PLANS).filter(([, p]) => p.price).map(([k, p]) => [k, p.price])) };
-  }
-  if (env.STRIPE_BOOKING_MODE !== "live" || !isLiveKey(env.STRIPE_SECRET_KEY)) return null;
-  // Canonical live catalog; sandbox prices remain isolated above.
-  const priceIds = {
-    "single": "price_1UkEOK1iTSsvutijxtyYEIht",
-    "3-full": "price_1UkEQz1iTSsvutijmR6ANVz7",
-    "6-full": "price_1UkEOz1iTSsvutij3Lg40g22",
-    "6-2": "price_1UkEPA1iTSsvutijzTV2Sze5",
-    "6-3": "price_1UkEPM1iTSsvutij1fPoLKOz",
-    "12-full": "price_1UkEPd1iTSsvutijXVfry8aM",
-    "12-2": "price_1UkEQ51iTSsvutijoOPFIuql",
-    "12-3": "price_1UkEQT1iTSsvutijCRjrCCPm"
-  };
-  return { live: true, priceIds };
+  if (env.STRIPE_BOOKING_MODE !== "live" || !liveServices(env)) return null;
+  return { live: true, priceIds: { single: LIVE_SINGLE } };
 }
 
 function validStripePrice(price, planId, config) {
@@ -142,42 +131,37 @@ function eventBody(m, status) {
 
 
 const SENDER = "hello@masonpalmer.co";
-const wrap76 = x => x.replace(/(.{76})/g, "$1\r\n");
-const b64utf = x => wrap76(btoa(String.fromCharCode(...new TextEncoder().encode(x))));
+const RESEND_SENDER = "Mason Palmer <hello@bookings.masonpalmer.co>";
 const esc = x => String(x ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const firstName = n => String(n || "").trim().split(/\s+/)[0] || "there";
 
 function icsFor(m) {
   const s = new Date(m.start), e = new Date(s.getTime() + LENGTH), z = d => d.toISOString().replace(/[-:]|\.\d{3}/g, "");
   return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Mason Palmer//Booking//EN", "METHOD:REQUEST", "BEGIN:VEVENT",
-    `UID:${m.event}@masonpalmer.co`, `DTSTAMP:${z(new Date())}`, `DTSTART:${z(s)}`, `DTEND:${z(e)}`,
+    `UID:${m.event}@masonpalmer.co`, `DTSTAMP:${z(new Date(m.createdAt || m.start))}`, `DTSTART:${z(s)}`, `DTEND:${z(e)}`,
     "SUMMARY:Massage with Mason Palmer", `LOCATION:${ADDRESS}`, `ORGANIZER;CN=Mason Palmer:mailto:${SENDER}`,
     `ATTENDEE;CN=${m.name.replace(/[;:,]/g, " ")};RSVP=FALSE:mailto:${m.email}`, "STATUS:CONFIRMED", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
 }
 
-async function sendMail(env, { to, subject, text, html, ics }) {
-  const token = await googleToken(env, "https://www.googleapis.com/auth/gmail.send", SENDER);
-  const B1 = "mixed-" + crypto.randomUUID(), B2 = "alt-" + crypto.randomUUID();
-  const parts = [
-    `From: Mason Palmer <${SENDER}>`, `To: ${to}`, `Reply-To: ${SENDER}`,
-    `Subject: =?UTF-8?B?${btoa(String.fromCharCode(...new TextEncoder().encode(subject)))}?=`,
-    "MIME-Version: 1.0", `Content-Type: multipart/mixed; boundary="${B1}"`, "",
-    `--${B1}`, `Content-Type: multipart/alternative; boundary="${B2}"`, "",
-    `--${B2}`, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64utf(text), "",
-    `--${B2}`, "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64utf(html), "",
-    `--${B2}--`, `--${B1}`,
-    'Content-Type: text/calendar; method=REQUEST; charset=UTF-8', "Content-Transfer-Encoding: base64", "", b64utf(ics), "",
-    `--${B1}--`, "",
-  ].join("\r\n");
-  const raw = b64(new TextEncoder().encode(parts));
-  const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
-    method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ raw }),
-  });
-  if (!r.ok) throw new Fail("gmail_send_" + r.status);
+async function sendMail(env, idempotency, { to, subject, text, html, ics }) {
+  if (!resendReady(env.RESEND_API_KEY)) throw new Fail("resend_key_not_configured");
+  const payload = { from: RESEND_SENDER, to: [to], reply_to: SENDER, subject, text, ...(html ? { html } : {}),
+    ...(ics ? { attachments: [{ filename: "invite.ics", content: btoa(String.fromCharCode(...new TextEncoder().encode(ics))) }] } : {}) };
+  let r;
+  try {
+    r = await fetch("https://api.resend.com/emails", {
+      method: "POST", signal: AbortSignal.timeout(6000),
+      headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json",
+        "Idempotency-Key": idempotency },
+      body: JSON.stringify(payload)
+    });
+  } catch { throw new Fail("resend_request_failed"); }
+  if (!r.ok) throw new Fail("resend_send_" + r.status);
+  if (!(await r.json().catch(() => null))?.id) throw new Fail("resend_receipt_missing");
 }
 
-// Client confirmation plus a copy to Mason. A failed email never blocks the booking; it is logged.
-async function notify(env, m) {
+// Only transaction details leave the booking app for email. Never send intake notes to Resend.
+async function notify(env, m, event) {
   const when = `${whenFmt.format(new Date(m.start))} Pacific`;
   const plan = PLANS[m.plan];
   const map = "https://maps.apple.com/?q=" + encodeURIComponent(ADDRESS);
@@ -192,37 +176,47 @@ async function notify(env, m) {
 <p><b>When:</b> ${esc(when)}<br><b>Where:</b> ${esc(ADDRESS)}<br><b>Plan:</b> ${esc(plan.name + ", " + plan.label.toLowerCase())}</p>
 <p><a href="${map}">Open directions</a> · Need to change your time? Just reply to this email.</p><p>See you soon,<br>Mason</p></div>`;
   const ics = icsFor(m);
-  try {
-    await sendMail(env, { to: m.email, subject: `You're booked: ${when}`, text, html, ics });
-  } catch (e) { console.error("Client email failed", e instanceof Fail ? e.message : "unexpected_error"); }
-  try {
-    const alert = `New booking: ${m.name}\n${when}\n${m.email}${m.phone ? "\n" + m.phone : ""}\n${plan.name}, ${plan.label}${m.note ? "\n\nNote: " + m.note : ""}`;
-    await sendMail(env, { to: SENDER, subject: `New booking: ${m.name}, ${when}`, text: alert, html: `<pre style="font-family:inherit;white-space:pre-wrap">${esc(alert)}</pre>`, ics });
-  } catch (e) { console.error("Owner alert failed", e instanceof Fail ? e.message : "unexpected_error"); }
-}
-
-// Make a paid session's calendar event final. Safe to run more than once.
-async function confirm(env, session) {
-  if (session.metadata?.flow !== BOOKING_FLOW) return { status: "not_found" };
-  if (session.status !== "complete" || session.payment_status !== "paid") return { status: "pending" };
-  const m = { ...session.metadata, session: session.id };
-  const existing = m.event && await gcal(env, "/" + m.event);
-  let firstConfirm = true;
-  if (existing && existing.status !== "cancelled") {
-    firstConfirm = existing.extendedProperties?.private?.booking !== "paid";
-    if (firstConfirm) await gcal(env, "/" + m.event, "PATCH", eventBody(m, "confirmed"));
-  } else {
-    await gcal(env, "", "POST", eventBody(m, "confirmed"));
-  }
-  if (firstConfirm) await notify(env, m);
-  const plan = PLANS[m.plan];
-  if (session.subscription && plan?.installments > 1) {
-    const sub = await stripe(env, "subscriptions/" + session.subscription);
-    if (!sub.cancel_at) {
-      await stripe(env, "subscriptions/" + sub.id, { cancel_at: installmentStop(sub.billing_cycle_anchor, plan.installments), proration_behavior: "none" });
+  const state = { ...event.extendedProperties?.private };
+  let failed = false;
+  const messages = [
+    ["clientSent", { to: m.email, subject: `You're booked: ${when}`, text, html, ics }],
+    ["ownerSent", { to: SENDER, subject: `New paid booking: ${when}`,
+      text: `A single session was booked for ${when}. Open your private booking calendar for the details.` }],
+  ];
+  for (const [key, message] of messages) {
+    if (state[key] === "yes") continue;
+    try {
+      await sendMail(env, `live-booking/${m.event}/${key}`, message);
+      state[key] = "yes";
+      const saved = await gcal(env, "/" + m.event, "PATCH", { extendedProperties: { private: state } });
+      if (!saved) throw new Fail("calendar_notification_state_missing");
+    } catch (e) {
+      failed = true;
+      console.error("Booking notification failed:", key, e instanceof Fail ? e.message : "unknown");
     }
   }
-  return { status: "confirmed", start: m.start, name: m.name, email: m.email, plan: m.plan, address: ADDRESS };
+  return failed;
+}
+
+// Only a paid, correctly priced live session can convert its own Calendar hold.
+async function confirm(env, session, { notifyClient = true } = {}) {
+  if (session.metadata?.flow !== BOOKING_FLOW || session.livemode !== true
+      || !/^cs_live_[A-Za-z0-9]+$/.test(session.id || "")) return { status: "not_found" };
+  if (session.status !== "complete" || session.payment_status !== "paid") return { status: "pending" };
+  const m = { ...session.metadata, session: session.id, createdAt: Number(session.created) * 1000 };
+  if (m.plan !== "single" || session.mode !== "payment" || session.amount_total !== 25000 || session.currency !== "usd"
+      || !/^[0-9a-f]{32}$/.test(m.event || "")) throw new Fail("paid_session_mismatch");
+  let event = await gcal(env, "/" + m.event);
+  const state = event?.extendedProperties?.private;
+  if (!event || event.status === "cancelled" || state?.stripe !== session.id) throw new Fail("paid_calendar_hold_missing");
+  if (state.booking !== "paid") {
+    // Keep the original notes in Calendar, not in Stripe or the email provider.
+    event = await gcal(env, "/" + m.event, "PATCH", { status: "confirmed", summary: `Massage · ${m.name}`,
+      extendedProperties: { private: { ...state, booking: "paid" } } });
+    if (!event) throw new Fail("calendar_confirmation_missing");
+  }
+  if (notifyClient && await notify(env, m, event)) throw new Fail("booking_confirmation_email_pending");
+  return { status: "confirmed", start: m.start, name: m.name, plan: m.plan, address: ADDRESS };
 }
 
 // Free a held time when checkout is abandoned.
@@ -232,7 +226,7 @@ async function release(env, eventId) {
   if (!ev || p?.booking !== "hold") return;
   if (p.stripe) {
     const s = await stripe(env, "checkout/sessions/" + p.stripe);
-    if (s.status === "complete") return confirm(env, s);
+    if (s.status === "complete") return confirm(env, s, { notifyClient: false });
     if (s.status === "open") await stripe(env, `checkout/sessions/${s.id}/expire`, {});
   }
   await gcal(env, "/" + eventId, "DELETE");
@@ -251,7 +245,60 @@ async function verifyWebhook(req, env) {
   return JSON.parse(raw);
 }
 
+const hexSha = async value => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))),
+  n => n.toString(16).padStart(2, "0")).join("");
+async function launchCheck(req, env, u) {
+  // Temporary owner-approved operational check. Off unless explicitly configured, and always disabled once checkout opens.
+  const expected = env.BOOKING_PREFLIGHT_SHA256 || "";
+  const proof = req.headers.get("Authorization") || "";
+  if (env.STRIPE_BOOKING_MODE === "live" || u.origin !== LIVE_ORIGIN || !/^[0-9a-f]{64}$/.test(expected)
+      || !/^Bearer [0-9a-f]{64}$/.test(proof)) return reply({ error: "Not found" }, 404);
+  const hash = await hexSha(proof.slice(7));
+  if ([...hash].reduce((diff, c, i) => diff | (c.charCodeAt(0) ^ expected.charCodeAt(i)), 0)) return reply({ error: "Not found" }, 404);
+  if (!liveServices(env)) return reply({ error: "production_credentials_missing" }, 503);
+  const checks = {};
+  try {
+    const price = await stripe(env, "prices/" + LIVE_SINGLE);
+    checks.stripePrice = validStripePrice(price, "single", { live: true });
+  } catch (e) { checks.stripePrice = e instanceof Fail ? e.message : "failed"; }
+  if (checks.stripePrice === true) {
+    try {
+      const checkout = await stripe(env, "checkout/sessions", { mode: "payment", "payment_method_types[0]": "card",
+        "line_items[0][price]": LIVE_SINGLE, "line_items[0][quantity]": "1",
+        success_url: LIVE_ORIGIN + "/book/", cancel_url: LIVE_ORIGIN + "/book/" });
+      if (checkout?.livemode !== true || !/^cs_live_[A-Za-z0-9]+$/.test(checkout.id || "") || checkout.payment_status !== "unpaid")
+        throw new Fail("stripe_live_session_mismatch");
+      const expired = await stripe(env, "checkout/sessions/" + checkout.id + "/expire", {});
+      checks.stripeCheckout = expired.status === "expired" && expired.payment_status === "unpaid";
+    } catch (e) { checks.stripeCheckout = e instanceof Fail ? e.message : "failed"; }
+  }
+  const id = crypto.randomUUID().replaceAll("-", ""), start = Date.now() + 60 * 86400000;
+  try {
+    const created = await gcal(env, "", "POST", { id, summary: "Booking launch check (no appointment)", visibility: "private",
+      transparency: "transparent", start: { dateTime: new Date(start).toISOString() }, end: { dateTime: new Date(start + 60000).toISOString() } });
+    if (created?.id !== id) throw new Fail("calendar_probe_create_failed");
+    const patched = await gcal(env, "/" + id, "PATCH", { summary: "Booking launch check verified (no appointment)" });
+    checks.calendarWrite = patched?.id === id && patched.transparency === "transparent";
+  } catch (e) { checks.calendarWrite = e instanceof Fail ? e.message : "failed"; }
+  finally {
+    try {
+      await gcal(env, "/" + id, "DELETE");
+      const removed = await gcal(env, "/" + id);
+      checks.calendarCleanup = !removed || removed.status === "cancelled";
+    } catch (e) { checks.calendarCleanup = e instanceof Fail ? e.message : "failed"; }
+  }
+  try {
+    await sendMail(env, "production-launch/" + hash.slice(0, 32), { to: SENDER,
+      subject: "[Test] Production booking email check",
+      text: "The production booking worker can send through Resend. No appointment or payment was made." });
+    checks.resendAccepted = true;
+  } catch (e) { checks.resendAccepted = e instanceof Fail ? e.message : "failed"; }
+  const ok = ["stripePrice", "stripeCheckout", "calendarWrite", "calendarCleanup", "resendAccepted"].every(key => checks[key] === true);
+  return reply({ ok, checks }, ok ? 200 : 503);
+}
+
 const routes = {
+  "POST /api/booking/launch-check": launchCheck,
   "GET /api/booking/availability": async (req, env) => {
     const now = Date.now(), end = now + DAYS * 86400000, busy = await busyTimes(env, now, end), slots = [];
     for (let t = Math.ceil(now / SLOT) * SLOT; t + LENGTH <= end; t += SLOT) if (slotOk(t, busy, now)) slots.push(new Date(t).toISOString());
@@ -264,9 +311,9 @@ const routes = {
     const b = await req.json().catch(() => ({}));
     const plan = typeof b.plan === "string" && Object.hasOwn(PLANS, b.plan) && PLANS[b.plan];
     const start = Date.parse(b.start), now = Date.now(), name = clean(b.name, 80), email = clean(b.email, 120);
-    if (!plan || !name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !Number.isFinite(start)) return reply({ error: "Please check your details." }, 400);
+    if (!plan || !name || !/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email) || !Number.isFinite(start)) return reply({ error: "Please check your details." }, 400);
     const config = checkoutConfig(env);
-    if (!config) throw new Fail("checkout_not_configured");
+    if (!config || u.origin !== LIVE_ORIGIN) throw new Fail("checkout_not_configured");
     const priceId = config.priceIds[b.plan];
     if (!priceId) return reply({ error: "This option opens soon. Please pick another." }, 400);
     const price = await stripe(env, "prices/" + priceId);
@@ -291,7 +338,7 @@ const routes = {
         "custom_text[submit][message]": `${whenFmt.format(start)} Pacific · ${ADDRESS}. Your time is held for about 30 minutes.`,
       };
       params["metadata[flow]"] = BOOKING_FLOW;
-      for (const [k, v] of Object.entries(m)) params[`metadata[${k}]`] = v;
+      for (const k of ["plan", "start", "name", "email", "event"]) params[`metadata[${k}]`] = m[k];
       if (recurring) params["subscription_data[description]"] = `${plan.name} · ${plan.label}`;
       else { params["payment_intent_data[description]"] = `${plan.name} · ${whenFmt.format(start)} Pacific`; params.customer_creation = "always"; }
       const session = await stripe(env, "checkout/sessions", params);
@@ -311,8 +358,8 @@ const routes = {
 
   "GET /api/booking/confirm": async (req, env, u) => {
     const id = u.searchParams.get("session_id") || "";
-    if (!/^cs_[A-Za-z0-9_]+$/.test(id)) return reply({ error: "Not found" }, 404);
-    return reply(await confirm(env, await stripe(env, "checkout/sessions/" + id)));
+    if (!/^cs_live_[A-Za-z0-9]+$/.test(id)) return reply({ error: "Not found" }, 404);
+    return reply(await confirm(env, await stripe(env, "checkout/sessions/" + id), { notifyClient: false }));
   },
 
   "POST /api/booking/release": async (req, env) => {
@@ -323,7 +370,7 @@ const routes = {
 
   "POST /api/stripe/webhook": async (req, env) => {
     const evt = await verifyWebhook(req, env), s = evt.data?.object;
-    if (s?.metadata?.flow !== BOOKING_FLOW) return reply({ received: true });
+    if (evt.livemode !== true || s?.livemode !== true || s?.metadata?.flow !== BOOKING_FLOW) return reply({ received: true });
     if (evt.type === "checkout.session.completed" || evt.type === "checkout.session.async_payment_succeeded") await confirm(env, s);
     if (evt.type === "checkout.session.expired" && s.metadata?.event) await release(env, s.metadata.event);
     return reply({ received: true });
@@ -338,9 +385,12 @@ export class BookingLock {
     this.tail = Promise.resolve();
   }
   fetch(req) {
-    const task = this.tail.then(() => routes["POST /api/booking/checkout"](req, this.env, new URL(req.url)));
+    const u = new URL(req.url);
+    const route = routes[`${req.method} ${u.pathname}`];
+    if (!route) return reply({ error: "Not found" }, 404);
+    const task = this.tail.then(() => route(req, this.env, u));
     this.tail = task.then(() => undefined, () => undefined);
-    return task.catch(e => bookingError(e, "/api/booking/checkout"));
+    return task.catch(e => bookingError(e, u.pathname));
   }
 }
 
@@ -380,7 +430,7 @@ async function adminPage(req,env) {
   const sessions = results[1].status==="fulfilled" ? results[1].value?.data || [] : null;
   const rows = events === null ? "<p>Calendar unavailable.</p>" : events.filter(e=>e.extendedProperties?.private?.booking==="paid").map(e=>"<tr><td>"+esc(e.summary)+"</td><td>"+esc(whenFmt.format(new Date(e.start.dateTime)))+"</td></tr>").join("");
   const payments = sessions === null ? "<p>Stripe unavailable.</p>" : sessions.filter(x=>x.metadata?.flow===BOOKING_FLOW && x.payment_status==="paid").map(x=>"<tr><td>"+esc(x.customer_details?.email || x.customer_email)+"</td><td>"+esc(x.metadata?.plan)+"</td><td>$"+esc((x.amount_total/100).toFixed(2))+"</td></tr>").join("");
-  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Practice admin</title><style>body{background:#f5f0e8;color:#292723;font:16px system-ui;margin:0}main{max-width:960px;margin:auto;padding:32px}section{background:#fffaf3;padding:24px;margin:20px 0;border:1px solid #ddd3c5;border-radius:12px}h1,h2{font-family:Georgia,serif}table{width:100%;text-align:left;border-collapse:collapse}td{padding:12px;border-bottom:1px solid #ddd}a{color:#69452e}</style><main><h1>Practice administration</h1><p>Private practice overview · Pacific time</p><section><h2>Upcoming paid bookings</h2><table>${rows}</table><a href="https://calendar.google.com/">Manage calendar and availability</a></section><section><h2>Recent paid checkout sessions</h2><p>Latest 100 checkout sessions scanned; not a revenue ledger.</p><table>${payments}</table><a href="https://dashboard.stripe.com/">Manage payments, clients and subscriptions</a></section><section><h2>Packages and gift cards</h2><p>Session balances and gift card redemption tracking are not yet implemented.</p></section><section><h2>Email</h2><p>Confirmation sender: hello@masonpalmer.co. Delivery status and template editing are not yet implemented.</p><a href="https://mail.google.com/">Open business email</a></section></main></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'","Referrer-Policy":"no-referrer"}});
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Practice admin</title><style>body{background:#f5f0e8;color:#292723;font:16px system-ui;margin:0}main{max-width:960px;margin:auto;padding:32px}section{background:#fffaf3;padding:24px;margin:20px 0;border:1px solid #ddd3c5;border-radius:12px}h1,h2{font-family:Georgia,serif}table{width:100%;text-align:left;border-collapse:collapse}td{padding:12px;border-bottom:1px solid #ddd}a{color:#69452e}</style><main><h1>Practice administration</h1><p>Private practice overview · Pacific time</p><section><h2>Upcoming paid bookings</h2><table>${rows}</table><a href="https://calendar.google.com/">Manage calendar and availability</a></section><section><h2>Recent paid checkout sessions</h2><p>Latest 100 checkout sessions scanned; not a revenue ledger.</p><table>${payments}</table><a href="https://dashboard.stripe.com/">Manage payments, clients and subscriptions</a></section><section><h2>Packages and gift cards</h2><p>Session balances and gift card redemption tracking are not yet implemented.</p></section><section><h2>Email</h2><p>Confirmation sender: hello@bookings.masonpalmer.co. Delivery status and template editing are not yet implemented.</p><a href="https://mail.google.com/">Open business email</a></section></main></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'","Referrer-Policy":"no-referrer"}});
 }
 
 export default {
@@ -391,8 +441,9 @@ export default {
     const route = routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
     try {
-      if (u.pathname === "/api/booking/checkout") {
-        if (!checkoutConfig(env)) throw new Fail("checkout_not_configured");
+      if (["/api/booking/checkout", "/api/booking/confirm", "/api/booking/release", "/api/stripe/webhook"].includes(u.pathname)) {
+        if (u.origin !== LIVE_ORIGIN || !env.BOOKING_LOCK) throw new Fail("booking_runtime_not_available");
+        if (u.pathname === "/api/booking/checkout" && !checkoutConfig(env)) throw new Fail("checkout_not_configured");
         return await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(req);
       }
       return await route(req, env, u);
