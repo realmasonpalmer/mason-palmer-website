@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {webcrypto} from "node:crypto";
 import {readFile} from "node:fs/promises";
-const source=await readFile(new URL("../worker.js",import.meta.url),"utf8");
+const source=(await readFile(new URL("../worker.js",import.meta.url),"utf8")).replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL("../src/"+f,import.meta.url).href+'"');
 const moduleURL="data:text/javascript;base64,"+Buffer.from(source+"\nexport {checkoutConfig, validStripePrice, installmentStop, confirm, launchCheck};").toString("base64");
 const {BookingLock,checkoutConfig,validStripePrice,installmentStop,confirm,launchCheck}=await import(moduleURL);
 globalThis.crypto ??= webcrypto;

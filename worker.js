@@ -1,3 +1,7 @@
+import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
+import { applySchedulingAction } from "./src/admin-scheduling.mjs";
+import { createAdminRefundStripe, prepareAdminRefund, confirmAdminRefund } from "./src/admin-refunds.mjs";
+import { listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmailTemplate, renderEmailTemplate } from "./src/admin-templates.mjs";
 const zone = "America/Los_Angeles";
 const calendar = "c_a46c051f3318a9c412dc4146b015d7b554b7957708f9e76133aa2635244e87a1@group.calendar.google.com";
 const ADDRESS = "1311 SE Miller St, Portland, OR 97202";
@@ -71,10 +75,10 @@ async function googleToken(env, scope = "https://www.googleapis.com/auth/calenda
   return (await r.json()).access_token;
 }
 
-async function gcal(env, path, method = "GET", body) {
+async function gcal(env, path, method = "GET", body, {ifMatch} = {}) {
   const id = encodeURIComponent(env.GOOGLE_CALENDAR_ID || calendar);
   const r = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${id}/events${path}`, {
-    method, headers: { Authorization: "Bearer " + await googleToken(env), "Content-Type": "application/json" }, body: body && JSON.stringify(body),
+    method, headers: { Authorization: "Bearer " + await googleToken(env), "Content-Type": "application/json", ...(ifMatch?{"If-Match":ifMatch}:{}) }, body: body && JSON.stringify(body),
   });
   if (r.status === 404 || r.status === 410) return null;
   if (!r.ok) throw new Fail("calendar_write_" + r.status);
@@ -195,6 +199,25 @@ async function recordConfirmation(db, booking, key, status, providerId = null) {
     .bind(booking + ":" + key,booking,template,status,providerId).run();
 }
 
+async function clientMessageForDelivery(env,m,when,fallback) {
+  const db=env.PRACTICE_DB;
+  if(!actionsEnabled(env)||!db)return fallback;
+  try {
+    const read=()=>db.prepare("SELECT payload FROM practice_confirmation_copy WHERE booking_id=?").bind(m.event).first();
+    let row=await read();
+    if(!row){
+      const override=await renderEmailTemplate(db,"booking_confirmation",{first_name:firstName(m.name),appointment_date:when,location:ADDRESS,support_email:SENDER});
+      // Preserve the body, subject, and calendar invite under the same provider idempotency key on retries.
+      const message=override?{...fallback,...override}:fallback;
+      await db.prepare("INSERT INTO practice_confirmation_copy(booking_id,payload) VALUES(?,?) ON CONFLICT(booking_id) DO NOTHING").bind(m.event,JSON.stringify(message)).run();
+      row=await read();
+    }
+    const saved=JSON.parse(row?.payload||"null");
+    if(saved?.to===fallback.to&&typeof saved.subject==="string"&&typeof saved.text==="string"&&typeof saved.html==="string"&&typeof saved.ics==="string")return saved;
+  } catch { console.error("Confirmation copy could not be saved; using standard confirmation"); }
+  return fallback;
+}
+
 // Only transaction details leave the booking app for email. Never send intake notes to Resend.
 async function notify(env, m, event) {
   const when = `${whenFmt.format(new Date(m.start))} Pacific`;
@@ -212,9 +235,11 @@ async function notify(env, m, event) {
 <p><a href="${map}">Open directions</a> · Need to change your time? Just reply to this email.</p><p>See you soon,<br>Mason</p></div>`;
   const ics = icsFor(m);
   const state = { ...event.extendedProperties?.private };
+  const defaultClient = { to: m.email, subject: `You're booked: ${when}`, text, html, ics };
+  const client = state.clientSent === "yes" ? defaultClient : await clientMessageForDelivery(env, m, when, defaultClient);
   let failed = false;
   const messages = [
-    ["clientSent", { to: m.email, subject: `You're booked: ${when}`, text, html, ics }],
+    ["clientSent", client],
     ["ownerSent", { to: SENDER, subject: `New paid booking: ${when}`,
       text: `A single session was booked for ${when}. Open your private booking calendar for the details.` }],
   ];
@@ -248,6 +273,11 @@ async function confirm(env, session, { notifyClient = true } = {}) {
   const m = { ...session.metadata, session: session.id, createdAt: Number(session.created) * 1000 };
   if (m.plan !== "single" || session.mode !== "payment" || session.amount_total !== 25000 || session.currency !== "usd"
       || !/^[0-9a-f]{32}$/.test(m.event || "")) throw new Fail("paid_session_mismatch");
+  if(actionsEnabled(env)){
+    const state=await env.PRACTICE_DB.prepare(`SELECT b.cancelled_at,b.starts_at, p.stripe_session_id
+      FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id WHERE b.id=?`).bind(m.event).first().catch(()=>null);
+    if(state?.stripe_session_id===session.id && state.cancelled_at) return {status:"cancelled"};
+  }
   let event;
   try {
     event = await gcal(env, "/" + m.event);
@@ -259,6 +289,7 @@ async function confirm(env, session, { notifyClient = true } = {}) {
         extendedProperties: { private: { ...state, booking: "paid" } } });
       if (!event) throw new Fail("calendar_confirmation_missing");
     }
+    if(Number.isFinite(Date.parse(event?.start?.dateTime))) m.start=new Date(event.start.dateTime).toISOString();
   } catch (e) {
     if (notifyClient) await recordSingleBooking(env.PRACTICE_DB, session, m, "pending").catch(() => console.error("Practice ledger write failed"));
     throw e;
@@ -442,7 +473,7 @@ export class BookingLock {
   }
   fetch(req) {
     const u = new URL(req.url);
-    const route = routes[`${req.method} ${u.pathname}`];
+    const route = u.pathname.startsWith("/admin/actions/") ? adminAction : routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
     const task = this.tail.then(() => route(req, this.env, u));
     this.tail = task.then(() => undefined, () => undefined);
@@ -489,7 +520,90 @@ function adminWhen(iso) {
   const date = new Date(iso);
   return Number.isFinite(+date) ? whenFmt.format(date) + " Pacific" : "Unknown";
 }
-async function ledgerAdmin(req, db) {
+const actionsEnabled = env => env.PRACTICE_ADMIN_ACTIONS === "enabled" && Boolean(env.PRACTICE_DB);
+const bookingFormat = /^[0-9a-f]{32}$/;
+const ownerFailure = (message,status=400) => practiceHtml(`<p>${esc(message)}</p><a href="/admin">Back to Practice Admin</a>`,status);
+async function adminAction(req,env,u){
+  if (!actionsEnabled(env)||!safeAdminPost(req,LIVE_ORIGIN)||!await adminIdentity(req,env)) return ownerFailure("Admin access required.",403);
+  const scope=u.pathname.slice("/admin/actions/".length);
+  if(!["prepare","confirm","template-preview","template-save","template-reset"].includes(scope)) return ownerFailure("Action not found.",404);
+  if(Number(req.headers.get("Content-Length")||0)>22500) return ownerFailure("This form is too long.",413);
+  const raw=await req.text();
+  if(raw.length>22500) return ownerFailure("This form is too long.",413);
+  const f=new URLSearchParams(raw), a=await verifyAdminForm(req,f.get("proof"),scope);
+  if(!a) return ownerFailure("This form expired. Reopen the dashboard and try again.",400);
+  const db=env.PRACTICE_DB, actor=SENDER;
+  const stripe = (path,options) => createAdminRefundStripe(env.STRIPE_SECRET_KEY,true)(path,options);
+  try {
+    if(scope==="template-preview"){
+      const subject=String(f.get("subject")||"").trim(), body=String(f.get("body")||"").trim();
+      const draft=await previewEmailTemplate("booking_confirmation",{subject,body});
+      const proof=await signAdminForm(req,{action:"template-save",subject,body});
+      return practiceHtml(`<h2>Confirmation email preview</h2><p><b>${esc(draft.subject)}</b></p><pre>${esc(draft.text)}</pre><p>Saving only changes future booking confirmations. Nothing will be sent now.</p>${ownerForm("template-save",proof,'<button>Save for future confirmations</button>')}`);
+    }
+    if(scope==="template-reset"){
+      if(f.get("restore")!=="yes") return ownerFailure("Confirm the reset before submitting.");
+      await resetEmailTemplate(db,"booking_confirmation");
+      return practiceHtml('<p>Default template restored. No email was sent.</p><a href="/admin#email">Back to Email</a>');
+    }
+    if(scope==="template-save"){
+      await saveEmailTemplate(db,"booking_confirmation",{subject:a.subject,body:a.body});
+      return practiceHtml('<p>Template saved. No email was sent.</p><a href="/admin#email">Back to Email</a>');
+    }
+    if(scope==="confirm"){
+      if(f.get("confirm")!=="yes") return ownerFailure("Confirm the action before submitting.");
+      if(a.kind==="refund"){
+        const result=await confirmAdminRefund({db,stripe,live:true,operationId:a.operationId,actor});
+        return practiceHtml(`<h2>Refund</h2><p>Stripe status: ${esc(result.status||"Check Stripe for the current status")}.</p><p>The appointment was not canceled.</p><a href="/admin#payments">Back to Payments</a>`);
+      }
+      if(a.kind==="cancel"||a.kind==="reschedule"){
+        const result=await applySchedulingAction({db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes,slotOk,now:Date.now(),length:LENGTH},{
+          actionId:a.actionId,action:a.kind,bookingId:a.bookingId,expectedStart:a.expectedStart,nextStart:a.nextStart,actor});
+        if(result?.status!=="completed") return ownerFailure(result?.status==="pending"?"Calendar change is pending. Check the result before retrying.":"The appointment was not changed. Check the booking and choose an available time.",409);
+        return practiceHtml(`<h2>Appointment ${a.kind==="cancel"?"canceled":"rescheduled"}</h2><p>No automatic refund or client email was sent. Notify the client separately.</p><a href="/admin#today">Back to appointments</a>`);
+      }
+      return ownerFailure("Action not found.",404);
+    }
+    if(!bookingFormat.test(a.bookingId||""))return ownerFailure("Booking not found.",404);
+    const book=await db.prepare(`SELECT b.id,b.starts_at,b.calendar_status,b.cancelled_at,c.name
+        FROM practice_bookings b JOIN clients c ON c.id=b.client_id WHERE b.id=?`).bind(a.bookingId).first();
+    if(!book)return ownerFailure("Booking not found.",404);
+    const kind=f.get("kind");
+    if(kind==="refund"){
+      const rawAmount=f.get("amount");
+      const amountCents=rawAmount===null||String(rawAmount).trim()===""?null:usdToCents(rawAmount);
+      if(amountCents===null&&rawAmount!==null&&String(rawAmount).trim()!=="")return ownerFailure("Enter a positive USD amount with up to two decimal places, or leave it blank to refund the remaining amount.");
+      const result=await prepareAdminRefund({db,stripe,live:true,bookingId:book.id,amountCents,actor});
+      const cents=result.amountCents;
+      if(!Number.isSafeInteger(cents)||cents<=0)return ownerFailure("There is no verified refundable balance.",409);
+      const proof=await signAdminForm(req,{action:"confirm",kind,operationId:result.operationId});
+      return practiceHtml(`<h2>Review refund</h2><p>Refund <b>$${(cents/100).toFixed(2)}</b> to the original payment for ${esc(book.name)}.</p><p>The appointment will stay booked unless you cancel it separately.</p>${confirmForm(proof,"Issue refund")}`);
+    }
+    if(book.cancelled_at||book.calendar_status!=="confirmed"||book.starts_at!==a.expectedStart)return ownerFailure("This appointment changed. Refresh before taking action.",409);
+    if(Date.parse(book.starts_at)<=Date.now())return ownerFailure("Only upcoming appointments can be changed here.",409);
+    if(kind==="cancel"){
+      const proof=await signAdminForm(req,{action:"confirm",kind,bookingId:book.id,actionId:crypto.randomUUID(),expectedStart:book.starts_at});
+      return practiceHtml(`<h2>Review cancellation</h2><p>Cancel ${esc(book.name)}’s appointment on ${esc(adminWhen(book.starts_at))}.</p><p>This releases the time without issuing a refund.</p>${confirmForm(proof,"Cancel appointment")}`);
+    }
+    if(kind==="reschedule"){
+      if(!f.get("nextStart")){
+        const now=Date.now(), end=now+DAYS*86400000, busy=await busyTimes(env,now,end), options=[];
+        for(let t=Math.ceil(now/SLOT)*SLOT;t+LENGTH<=end;t+=SLOT)if(slotOk(t,busy,now))options.push(new Date(t).toISOString());
+        return practiceHtml(`<h2>Choose a new time</h2><p>Currently ${esc(adminWhen(book.starts_at))}.</p>${options.length?ownerForm("prepare",f.get("proof"),`<input name="kind" type="hidden" value="reschedule"><label for="nextStart">Available times (Pacific)</label> <select id="nextStart" name="nextStart" required><option value="">Choose a time</option>${options.map(x=>`<option value="${esc(x)}">${esc(adminWhen(x))}</option>`).join("")}</select> <button>Review new time</button>`):"<p>No open times in the next 30 days.</p>"}`);
+      }
+      const time=Date.parse(f.get("nextStart")), now=Date.now();
+      if(!Number.isFinite(time)||!slotOk(time,await busyTimes(env,time-LENGTH,time+LENGTH+BUFFER),now))return ownerFailure("That time is no longer available.",409);
+      const nextStart=new Date(time).toISOString(), proof=await signAdminForm(req,{action:"confirm",kind,bookingId:book.id,actionId:crypto.randomUUID(),expectedStart:book.starts_at,nextStart});
+      return practiceHtml(`<h2>Review reschedule</h2><p>Move ${esc(book.name)} from ${esc(adminWhen(book.starts_at))} to <b>${esc(adminWhen(nextStart))}</b>.</p><p>The original payment stays with this appointment.</p>${confirmForm(proof,"Reschedule appointment")}`);
+    }
+    return ownerFailure("Action not found.",404);
+  } catch(e){
+    console.error("Private admin action did not complete",scope,e?.code||e?.name||"unknown");
+    return ownerFailure("I couldn’t verify the action. Check the appointment or payment status before retrying.",e?.status>=400&&e.status<500?e.status:503);
+  }
+}
+async function ledgerAdmin(req, db, env) {
+  const editing=actionsEnabled(env);
   let query = "";
   if (req.method === "POST") {
     const form = await req.formData().catch(() => null);
@@ -500,7 +614,7 @@ async function ledgerAdmin(req, db) {
   const today = dateFormatter.format(new Date());
   const now = new Date(), window = new Date(now.getTime() - 86400000).toISOString();
   const [bookingList, clientList, paymentList] = await db.batch([
-    db.prepare(`SELECT b.starts_at,b.calendar_status,c.name,e.status AS email_status
+    db.prepare(`SELECT b.id,b.starts_at,b.calendar_status,${editing?"b.cancelled_at,":""}c.name,e.status AS email_status
       FROM practice_bookings b JOIN clients c ON c.id=b.client_id
       LEFT JOIN email_attempts e ON e.id=b.id || ':clientSent'
       WHERE b.starts_at>=? OR b.calendar_status='pending' ORDER BY b.starts_at LIMIT 100`).bind(window),
@@ -508,7 +622,8 @@ async function ledgerAdmin(req, db) {
       FROM clients c JOIN practice_bookings b ON b.client_id=c.id
       WHERE instr(lower(c.name),?)>0 OR instr(c.email,?)>0
       GROUP BY c.id ORDER BY lower(c.name),c.email LIMIT 100`).bind(query,query),
-    db.prepare(`SELECT p.amount_cents,p.paid_at,c.name,u.stripe_session_id
+    db.prepare(`SELECT b.id,b.starts_at,p.amount_cents,p.paid_at,c.name,u.stripe_session_id
+      ${editing?`,(SELECT COALESCE(SUM(r.amount_cents),0) FROM practice_admin_refunds r WHERE r.booking_id=b.id AND r.stripe_status='succeeded') AS refunded_cents`:""}
       FROM practice_payments p JOIN practice_bookings b ON b.id=p.booking_id
       JOIN clients c ON c.id=b.client_id JOIN purchases u ON u.id=b.purchase_id
       ORDER BY p.paid_at DESC LIMIT 100`),
@@ -516,22 +631,41 @@ async function ledgerAdmin(req, db) {
   const byDay = (bookingList.results || []).filter(x => dateFormatter.format(new Date(x.starts_at)) === today);
   const upcoming = (bookingList.results || []).filter(x => dateFormatter.format(new Date(x.starts_at)) > today || x.calendar_status === "pending");
   const status = x => ({accepted:"Accepted by Resend", failed:"Needs retry", pending:"Queued"})[x] || "Not sent";
-  const bookingRows = a => a.map(x=>`<tr><td>${esc(adminWhen(x.starts_at))}</td><td>${esc(x.name)}</td><td>${x.calendar_status==="confirmed"?"Confirmed":"Needs calendar review"}</td><td>${esc(status(x.email_status))}</td></tr>`).join("");
+  const bookingRows = async a => (await Promise.all(a.map(async x=>{
+    const hasActions=editing && !x.cancelled_at && x.calendar_status==="confirmed" && Date.parse(x.starts_at)>Date.now();
+    const buttons=hasActions?ownerForm("prepare",await signAdminForm(req,{action:"prepare",bookingId:x.id,expectedStart:x.starts_at}),
+      '<button name="kind" value="reschedule">Reschedule</button> <button name="kind" value="cancel">Cancel</button>'):"";
+    return `<tr><td>${esc(adminWhen(x.starts_at))}</td><td>${esc(x.name)}</td><td>${x.cancelled_at?"Canceled":x.calendar_status==="confirmed"?"Confirmed":"Needs calendar review"}</td><td>${esc(status(x.email_status))}</td>${editing?`<td>${buttons}</td>`:""}</tr>`;
+  }))).join("");
   const table = (headers, rows, empty) => rows ? `<table><thead><tr>${headers.map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>` : `<p>${empty}</p>`;
-  const bookingHeaders = ["Appointment","Client","Calendar","Confirmation email"];
+  const bookingHeaders = ["Appointment","Client","Calendar","Confirmation email",...(editing?["Actions"]:[])];
   const clientRows = (clientList.results || []).map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${esc(x.bookings)}</td></tr>`).join("");
-  const payRows = (paymentList.results || []).map(x=>`<tr><td>${esc(adminWhen(x.paid_at))}</td><td>${esc(x.name)}</td><td>$${esc((x.amount_cents/100).toFixed(2))}</td><td>${esc(x.stripe_session_id)}</td></tr>`).join("");
+  const payRows = (await Promise.all((paymentList.results || []).map(async x=>{
+    const button=editing?ownerForm("prepare",await signAdminForm(req,{action:"prepare",bookingId:x.id,expectedStart:x.starts_at}),
+      '<label>USD, optional <input inputmode="decimal" name="amount" placeholder="Full remaining amount"></label> <button name="kind" value="refund">Review refund</button>'):"";
+    return `<tr><td>${esc(adminWhen(x.paid_at))}</td><td>${esc(x.name)}</td><td>$${esc((x.amount_cents/100).toFixed(2))}${editing&&x.refunded_cents?`<br>Refunded here: $${(x.refunded_cents/100).toFixed(2)}`:""}</td><td>${esc(x.stripe_session_id)}</td>${editing?`<td>${button}</td>`:""}</tr>`;
+  }))).join("");
+  let emailEditor="";
+  if(editing){
+    const template=(await listEmailTemplates(db)).find(x=>x.id==="booking_confirmation");
+    if(template)emailEditor=ownerForm("template-preview",await signAdminForm(req,{action:"template-preview"}),
+      `<p>Edit the client booking confirmation. Placeholders: ${esc((template.placeholders||[]).join(", "))}.</p>
+      <label>Subject <input name="subject" maxlength="160" required value="${esc(template.subject)}"></label>
+      <p><label>Body<br><textarea rows="9" cols="60" maxlength="4000" name="body" required>${esc(template.body)}</textarea></label></p><button>Preview changes</button>`);
+    if(template&&!template.isDefault)emailEditor+=ownerForm("template-reset",await signAdminForm(req,{action:"template-reset"}),
+      '<p><label><input type="checkbox" name="restore" value="yes" required> Restore the standard confirmation for future bookings</label> <button>Restore default</button></p>');
+  }
   return practiceHtml(`<p>Single-session booking records · Pacific time</p>
-<section id="today"><h2>Today</h2>${table(bookingHeaders,bookingRows(byDay),"No bookings today.")}
-<h3>Upcoming and calendar exceptions</h3>${table(bookingHeaders,bookingRows(upcoming),"No upcoming bookings or calendar exceptions.")}<a href="https://calendar.google.com/">Open booking calendar</a></section>
+<section id="today"><h2>Today</h2>${table(bookingHeaders,await bookingRows(byDay),"No bookings today.")}
+<h3>Upcoming and calendar exceptions</h3>${table(bookingHeaders,await bookingRows(upcoming),"No upcoming bookings or calendar exceptions.")}<a href="https://calendar.google.com/">Open booking calendar</a></section>
 <section id="clients"><h2>Clients</h2><form action="/admin" method="post"><label for="q">Search by name or email</label> <input id="q" name="q" value="${esc(query)}" maxlength="100"> <button>Search</button></form>${table(["Name","Email","Bookings"],clientRows,"No matching clients.")}</section>
-<section id="payments"><h2>Payments</h2><p>Verified paid checkouts recorded by this portal (latest 100). Refunds, installments, and older purchases must still be checked in Stripe.</p>${table(["Checkout started","Client","USD collected","Stripe session"],payRows,"No recorded payments yet.")}<a href="https://dashboard.stripe.com/">Open Stripe</a></section>
-<section><h2>Email</h2><p>Accepted means Resend accepted the send, not verified inbox delivery. Template editing and sequences aren’t available yet.</p></section>`);
+<section id="payments"><h2>Payments</h2><p>Verified paid checkouts recorded by this portal (latest 100). Refunds, installments, and older purchases must still be checked in Stripe.</p>${table(["Checkout started","Client","USD collected","Stripe session",...(editing?["Actions"]:[])],payRows,"No recorded payments yet.")}<a href="https://dashboard.stripe.com/">Open Stripe</a></section>
+<section id="email"><h2>Email</h2><p>Accepted means Resend accepted the send, not verified inbox delivery. Sequences aren’t available yet.</p>${emailEditor}</section>`);
 }
 async function adminPage(req,env) {
   if (new URL(req.url).origin !== LIVE_ORIGIN || !await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
   if (env.PRACTICE_DB) {
-    try { return await ledgerAdmin(req, env.PRACTICE_DB); }
+    try { return await ledgerAdmin(req, env.PRACTICE_DB, env); }
     catch { console.error("Practice admin ledger unavailable"); return practiceHtml("<p>Practice records are unavailable. Check the database binding and migrations.</p>", 503); }
   }
   if (req.method !== "GET" && req.method !== "HEAD") return practiceHtml("<p>Method not allowed.</p>", 405);
@@ -550,6 +684,10 @@ async function adminPage(req,env) {
 export default {
   async fetch(req, env) {
     const u = new URL(req.url);
+    if(u.pathname.startsWith("/admin/actions/")){
+      if(!actionsEnabled(env)||!env.BOOKING_LOCK||!safeAdminPost(req,LIVE_ORIGIN))return ownerFailure("Admin access required.",403);
+      return await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(req);
+    }
     if (u.pathname === "/admin" || u.pathname.startsWith("/admin/")) return adminPage(req, env);
     if (!u.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
     const route = routes[`${req.method} ${u.pathname}`];

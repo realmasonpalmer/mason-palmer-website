@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHmac, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
-const source=await readFile(new URL("../worker.js",import.meta.url),"utf8");
+const source=(await readFile(new URL("../worker.js",import.meta.url),"utf8")).replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL("../src/"+f,import.meta.url).href+'"');
 const { default:worker, BookingLock, recordSingleBooking, recordConfirmation } = await import('data:text/javascript;base64,'+
  Buffer.from(source+'\nexport {recordSingleBooking,recordConfirmation};').toString('base64'));
 globalThis.crypto ??= webcrypto;
