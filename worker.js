@@ -508,7 +508,7 @@ async function adminIdentity(req, env) {
 }
 const adminHeaders = {
   "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-store",
-  "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
 };
 function practiceHtml(body, status = 200) {
