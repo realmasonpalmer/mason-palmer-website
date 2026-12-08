@@ -128,7 +128,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
       <p class="plans-title" id="plansTitle"></p>
       <div class="cols" id="cols"></div>
     </div>
-    <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span></div><button type="button" class="link" id="change">Change</button></div>
+    <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span><p class="note" id="package-first-visit" hidden>Choose your first appointment below. After booking, reply to your confirmation email to schedule the rest. Your package expires three months after your first session.</p></div><button type="button" class="link" id="change">Change</button></div>
   </section>
 
   <div id="rest" hidden>
@@ -210,6 +210,8 @@ function view(v) {
     const p = state.plans.find(x => x.id === state.plan);
     $("#chosenName").textContent = p.id === "single" ? "1 session" : p.id === "3-full" ? p.name : `${p.name} · ${p.label}`;
     $("#chosenPrice").textContent = p.installments !== 1 ? `${p.amount}/mo · ${p.note}` : p.note ? `${p.amount} · ${p.note}` : p.amount;
+    const packageNote=$("#package-first-visit");
+    if(packageNote)packageNote.hidden=!(p.available&&p.id!=="single"&&p.installments===1);
   }
   update();
 }

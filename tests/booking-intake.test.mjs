@@ -116,3 +116,56 @@ test('paid client reschedules from email without paying again; original visit in
 
 
 });
+
+test('prepaid checkout finalizes a signed payment exactly once, even if sales are switched off before delivery',async t=>{
+ const db=dbMock(),{privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'}});
+ const env={STRIPE_BOOKING_MODE:'live',PRACTICE_PREPAID_MODE:'verified',PRACTICE_PREPAID_PLANS:'3-full,6-full,12-full,6-2',
+ PRACTICE_DB:db,STRIPE_WEBHOOK_SECRET:'whsec_mock',STRIPE_SECRET_KEY:'sk_live_mock',RESEND_API_KEY:'re_mock',
+ GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:'fake@example.invalid'})};
+ const lock=new BookingLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
+ let event,checkout=null;const mail=[];
+ const prices={
+   price_1UkEQz1iTSsvutijmR6ANVz7:72000,
+   price_1UkEOz1iTSsvutij3Lg40g22:120000,
+   price_1UkEPd1iTSsvutijXVfry8aM:228000
+ };
+ t.mock.method(globalThis,'fetch',async(u,opts={})=>{
+   if(u.includes('oauth2.googleapis.com'))return Response.json({access_token:'mock'});
+   if(u.includes('/freeBusy')){const cal=JSON.parse(opts.body).items[0].id;return Response.json({calendars:{[cal]:{busy:[]}}});}
+   if(u.includes('/prices/'))return Response.json({active:true,livemode:true,currency:'usd',type:'one_time',unit_amount:prices[u.split('/').at(-1)]});
+   if(u.endsWith('/events')&&opts.method==='POST'){event=JSON.parse(opts.body);return Response.json(event);}
+   if(u.includes('/events/')){if(opts.method==='PATCH')event={...event,...JSON.parse(opts.body)};return Response.json(event);}
+   if(u.endsWith('/checkout/sessions')){
+     const form=new URLSearchParams(opts.body);assert.equal(form.get('mode'),'payment');
+     assert.equal(form.get('line_items[0][price]'),'price_1UkEOz1iTSsvutij3Lg40g22');
+     const metadata={};for(const [k,v] of form)if(k.startsWith('metadata['))metadata[k.slice(9,-1)]=v;
+     checkout={id:'cs_live_packFixture',livemode:true,status:'complete',payment_status:'paid',currency:'usd',mode:'payment',
+      payment_intent:'pi_packFixture',amount_total:120000,metadata,created:Math.floor(Date.now()/1000)};
+     return Response.json({...checkout,url:'https://checkout.stripe.com/c/pay/fixture'});
+   }
+   if(u.includes('/checkout/sessions/'))return Response.json(checkout);
+   if(u==='https://api.resend.com/emails'){mail.push(JSON.parse(opts.body));return Response.json({id:'mock-'+mail.length});}
+   throw Error('Unexpected fake provider route:'+u);
+ });
+ const av=await(await worker.fetch(new Request(origin+'/api/booking/availability'),env)).json();
+ assert.deepEqual(av.plans.filter(x=>x.available).map(x=>x.id),['single','3-full','6-full','12-full']);
+ const req=new Request(origin+"/api/booking/checkout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+   plan:"6-full",start:av.slots[0],name:"Sample Package",email:"package@example.invalid",phone:"5035550123"
+ })});
+ const r=await worker.fetch(req,env);assert.equal(r.status,200,await r.clone().text());
+ assert.equal(checkout.metadata.plan,'6-full');
+ env.PRACTICE_PREPAID_MODE='off';
+ const body=JSON.stringify({type:'checkout.session.completed',livemode:true,data:{object:checkout}});
+ const ts=Math.floor(Date.now()/1000), sig=createHmac('sha256',env.STRIPE_WEBHOOK_SECRET).update(ts+'.'+body).digest('hex');
+ const webhook=()=>new Request(origin+'/api/stripe/webhook',{method:'POST',headers:{'stripe-signature':`t=${ts},v1=${sig}`},body});
+ assert.equal((await worker.fetch(webhook(),env)).status,200);
+ assert.equal((await worker.fetch(webhook(),env)).status,200);
+ assert.equal(event.status,'confirmed');
+ assert.equal(db.sql.prepare("SELECT sessions FROM purchases").get().sessions,6);
+ assert.equal(db.sql.prepare("SELECT count(*) AS n FROM practice_payments").get().n,1);
+ assert.deepEqual(Array.from(db.sql.prepare("SELECT delta FROM session_ledger").all(),x=>x.delta),[-1]);
+ assert.equal(mail.length,2);
+ assert.match(mail[0].text,/5 session credits/);
+ const confirm=await worker.fetch(new Request(origin+'/api/booking/confirm?session_id='+checkout.id),env);
+ assert.equal((await confirm.json()).status,'confirmed');
+});
