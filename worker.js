@@ -269,7 +269,7 @@ async function intakeLink(env,m) {
   return proof ? LIVE_ORIGIN + "/book/intake/#" + proof : null;
 }
 
-const rescheduleReady=env=>env.PRACTICE_SELF_RESCHEDULE==="enabled"&&intakeReady(env)&&actionsEnabled(env);
+const rescheduleReady=env=>env.PRACTICE_SELF_RESCHEDULE!=="disabled"&&intakeReady(env)&&actionsEnabled(env)&&actionEmailSettings(env)?.mode==="live";
 async function rescheduleLink(env,m){
   if(!rescheduleReady(env))return null;
   const proof=await createIntakeToken(env,m.event,m.createdAt,Date.now(),"reschedule");
