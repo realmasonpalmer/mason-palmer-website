@@ -6,12 +6,15 @@ const source=await readFile(new URL("../worker.js",import.meta.url),"utf8");
 const moduleURL="data:text/javascript;base64,"+Buffer.from(source+"\nexport {checkoutConfig, validStripePrice, installmentStop};").toString("base64");
 const {BookingLock,checkoutConfig,validStripePrice,installmentStop}=await import(moduleURL);
 globalThis.crypto ??= webcrypto;
-const ids = Object.fromEntries(["single","6-full","6-2","6-3","12-full","12-2","12-3"].map((k,i)=>[k,"price_FAKE"+i]));
-const config = { STRIPE_BOOKING_MODE:"live", STRIPE_SECRET_KEY:"rk_live_FAKE", STRIPE_WEBHOOK_SECRET:"whsec_FAKE", STRIPE_LIVE_PRICE_IDS:JSON.stringify(ids), BOOKING_LOCK:{} };
+const config = { STRIPE_BOOKING_MODE:"live", STRIPE_SECRET_KEY:"rk_live_FAKE", STRIPE_WEBHOOK_SECRET:"whsec_FAKE", BOOKING_LOCK:{} };
+const ids = checkoutConfig(config).priceIds;
 const single = {active:true, livemode:true, currency:"usd", unit_amount:25000, type:"one_time", recurring:null};
-test("production requires all seven unique live references, webhook, lock and an explicitly live key",()=>{
-  assert.deepEqual(checkoutConfig(config),{live:true,priceIds:ids});
-  for (const patch of [{BOOKING_LOCK:null},{STRIPE_SECRET_KEY:"sk_test_FAKE"},{STRIPE_BOOKING_MODE:null},{STRIPE_WEBHOOK_SECRET:null},{STRIPE_LIVE_PRICE_IDS:"{}"},{STRIPE_LIVE_PRICE_IDS:JSON.stringify({...ids,"6-2":ids.single})}]) assert.equal(checkoutConfig({...config,...patch}),null);
+test("production uses the canonical unique live catalog and fails closed without required settings",()=>{
+  const live = checkoutConfig(config);
+  assert.equal(live.live,true);
+  assert.equal(live.priceIds.single,"price_1UkEOK1iTSsvutijxtyYEIht");
+  assert.equal(new Set(Object.values(live.priceIds)).size,Object.values(live.priceIds).length);
+  for (const patch of [{BOOKING_LOCK:null},{STRIPE_SECRET_KEY:"sk_test_FAKE"},{STRIPE_BOOKING_MODE:null},{STRIPE_WEBHOOK_SECRET:null}]) assert.equal(checkoutConfig({...config,...patch}),null);
   assert.equal(checkoutConfig({...config,STRIPE_BOOKING_MODE:"sandbox",STRIPE_SECRET_KEY:"sk_test_FAKE"}).live,false);
 });
 test("Stripe cannot be sent a wrong amount, mode, currency or interval",()=>{
