@@ -1,4 +1,4 @@
-import {createAdminRefundStripe, prepareAdminRefund, confirmAdminRefund} from "./src/admin-refunds.mjs";
+import {prepareAdminRefund, confirmAdminRefund} from "./src/admin-refunds.mjs";
 import {applySchedulingAction} from "./src/admin-scheduling.mjs";
 import {listEmailTemplates,previewEmailTemplate,saveEmailTemplate,resetEmailTemplate} from "./src/admin-templates.mjs";
 const zone = "America/Los_Angeles";
@@ -118,10 +118,10 @@ function slotOk(t, busy, now) {
   return !busy.some(([s, e]) => s < t + LENGTH + BUFFER && e > t);
 }
 
-async function stripe(env, path, params, method = params ? "POST" : "GET") {
+async function stripe(env, path, params, method = params ? "POST" : "GET", idempotencyKey) {
   if (!env.STRIPE_SECRET_KEY) throw new Fail("missing_stripe_key");
   const r = await fetch("https://api.stripe.com/v1/" + path, {
-    method, headers: { Authorization: "Bearer " + env.STRIPE_SECRET_KEY, "Content-Type": "application/x-www-form-urlencoded" },
+    method, headers: { Authorization: "Bearer " + env.STRIPE_SECRET_KEY, "Content-Type": "application/x-www-form-urlencoded", ...(idempotencyKey?{"Idempotency-Key":idempotencyKey}:{}) },
     body: params && new URLSearchParams(params),
   });
   const data = await r.json();
@@ -502,7 +502,7 @@ async function verifyPracticeActions(req,env,u) {
     }
     if(task==="refund"){
       marker="refund";
-      const ctx={db,stripe:createAdminRefundStripe(env.STRIPE_SECRET_KEY,false),live:false,actor,bookingId:b.id};
+      const ctx={db,stripe:(path,options={})=>stripe(env,path,options.body,options.method||"GET",options.idempotencyKey),live:false,actor,bookingId:b.id};
       const part=await prepareAdminRefund({...ctx,amountCents:500});
       const submitted=await confirmAdminRefund({...ctx,operationId:part.operationId});
       const replay=await confirmAdminRefund({...ctx,operationId:part.operationId});
