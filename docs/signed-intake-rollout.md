@@ -1,0 +1,10 @@
+# Signed massage intake, version 2
+Draft only. Existing version-1 links and records remain valid; collecting new signed intakes defaults off.
+
+## Rollout order
+1. Finalize cancellation terms with Mason (refund vs. credit for at least 24 hours' notice, and the exact over-20-minute late fee). Do not guess or publish inconsistent terms. Carry the same approved version into the pre-payment checkout, the confirmation email, and the intake reminder. Align self-service cancellation/rescheduling enforcement before changing policy. The current draft text on the intake is not a live policy.
+2. Review final consent wording and record handling before collecting real signatures or health answers. Use the separate staging database and synthetic clients to verify the checkout confirmation link, email link, mobile draw/type, receipt after save, and the authorized booking's Today and Clients links. Also verify a canceled visit, network retry, and rejected unauthenticated read.
+3. Apply migration 0012 in each environment and set a separate, random 32-byte hex Worker secret PRACTICE_INTAKE_V2_KEY in each. Retain the existing intake signing secret. This key is needed to read historical signed intakes; back it up securely before rollout. Never paste it into chat or the repository. Only after the checks pass, enable PRACTICE_INTAKE_V2=enabled. Disabling collection does not delete or hide existing signed records from authorized admin.
+4. Verify the rollout without a real charge or real intake. Keep production and staging isolated.
+
+The endpoint uses a purpose-specific booking link, never returns submitted answers/signatures, and idempotently stores one encrypted record for the visit with a versioned agreement snapshot and server timestamp. Only the owner-authorized booking detail decrypts it. Rescheduling does not change its booking ID. Confirmation emails contain only the private link, not intake answers. No browser storage is used for sensitive drafts. The cancellation excerpt is informational, not a separate signed assent. This draft does not include a client-copy/download workflow; verify the practice's copy and retention process before launch.

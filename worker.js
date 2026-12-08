@@ -1,3 +1,5 @@
+import {v2Ready,handleV2,readV2,questions} from "./src/booking-intake-v2.mjs";
+import {agreement,policy} from "./src/booking-intake-copy.mjs";
 import { intakeReady, createIntakeToken, verifyIntakeToken, saveIntake } from "./src/booking-intake.mjs";
 import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
@@ -249,8 +251,9 @@ async function clientMessageForDelivery(env,m,when,fallback) {
         `<p><a href="${esc(reschedule)}">Reschedule your appointment</a><br>Pick an available time. Your current booking stays in place until the change is confirmed.</p>`;
     }
     if(link){
-      text+="\n\nOptional: Complete your intake before your appointment: "+link;
-      html+=`<p><a href="${esc(link)}">Complete your intake</a> (optional).</p>`;
+      const required=link.includes("/intake-v2/");
+      text+="\n\n"+(required?"":"Optional: ")+"Complete your intake before your appointment: "+link;
+      html+=`<p><a href="${esc(link)}">Complete your intake</a>${required?" before your appointment.":" (optional)."}</p>`;
     }
     return {...message,text,html};
   };
@@ -273,8 +276,9 @@ async function clientMessageForDelivery(env,m,when,fallback) {
   return fallback;
 }
 async function intakeLink(env,m) {
-  const proof=await createIntakeToken(env,m.event,m.createdAt);
-  return proof ? LIVE_ORIGIN + "/book/intake/#" + proof : null;
+  const enabled=v2Ready(env);
+  const proof=await createIntakeToken(env,m.event,m.createdAt,Date.now(),enabled?"intake-v2":"intake");
+  return proof ? LIVE_ORIGIN + (enabled?"/book/intake-v2/#":"/book/intake/#") + proof : null;
 }
 
 const rescheduleReady=env=>env.PRACTICE_SELF_RESCHEDULE!=="disabled"&&intakeReady(env)&&actionsEnabled(env)&&actionEmailSettings(env)?.mode==="live";
@@ -571,6 +575,30 @@ const routes = {
     return reply(await confirm(env, await stripe(env, "checkout/sessions/" + id), { notifyClient: false }));
   },
 
+  "POST /api/booking/intake-v2": async (req, env, u) => {
+    if(!v2Ready(env)||u.origin!==LIVE_ORIGIN||req.headers.get("Origin")!==LIVE_ORIGIN||
+      ["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")||"")||
+      !/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||""))
+      return reply({error:"Intake unavailable"},404);
+    if (!req.body) return reply({error:"Invalid intake"},400);
+    const reader=req.body.getReader(), decoder=new TextDecoder();
+    let size=0, text="";
+    try{
+      for(;;){
+        const {value,done}=await reader.read();
+        if(done) break;
+        size+=value.length;
+        if(size>40000){await reader.cancel();return reply({error:"Invalid intake"},413);}
+        text+=decoder.decode(value,{stream:true});
+      }
+      text+=decoder.decode();
+    }catch{return reply({error:"Invalid intake"},400);}
+    let b;
+    try{b=JSON.parse(text);}catch{return reply({error:"Invalid intake"},400);}
+    const result=await handleV2(env,b,agreement,policy);
+    return reply(result.data||{error:"Intake unavailable"},result.status);
+  },
+
   "POST /api/booking/intake": async (req, env, u) => {
     if(!intakeReady(env)||u.origin!==LIVE_ORIGIN||req.headers.get("Origin")!==LIVE_ORIGIN||
       ["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")||"")||
@@ -800,6 +828,7 @@ async function adminAction(req,env,u){
 async function ledgerAdmin(req, db, env) {
   const editing=actionsEnabled(env);
   const showIntake=intakeReady(env);
+  const hasIntakeV2=Boolean(await (async()=>{try{return await db.prepare("SELECT 1 AS present FROM sqlite_schema WHERE type='table' AND name='practice_booking_intake_v2'").first();}catch{return null;}})());
   let query = "";
   if (req.method === "POST") {
     const form = await req.formData().catch(() => null);
@@ -811,7 +840,7 @@ async function ledgerAdmin(req, db, env) {
   const now = new Date(), window = new Date(now.getTime() - 86400000).toISOString();
   const [bookingList, clientList, paymentList] = await db.batch([
     db.prepare(`SELECT b.id,b.starts_at,b.calendar_status,${editing?"b.cancelled_at,":""}c.id AS client_id,c.name,e.status AS email_status,
-      ${showIntake?"EXISTS(SELECT 1 FROM practice_booking_intake i WHERE i.booking_id=b.id)":"0"} AS intake_submitted
+      ${showIntake?"(EXISTS(SELECT 1 FROM practice_booking_intake i WHERE i.booking_id=b.id)"+(hasIntakeV2?" OR EXISTS(SELECT 1 FROM practice_booking_intake_v2 i2 WHERE i2.booking_id=b.id)":"")+")":"0"} AS intake_submitted
       FROM practice_bookings b JOIN clients c ON c.id=b.client_id
       LEFT JOIN email_attempts e ON e.id=b.id || ':clientSent'
       WHERE b.starts_at>=? OR b.calendar_status='pending' ORDER BY b.starts_at LIMIT 100`).bind(window),
@@ -908,7 +937,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   const base="/admin/clients/"+id;
   const [tables, cols] = await Promise.all([
     run(`SELECT name FROM sqlite_schema WHERE type='table' AND name IN
-      ('practice_booking_intake','practice_admin_refunds','practice_schedule_actions','practice_action_emails')`),
+      ('practice_booking_intake','practice_booking_intake_v2','practice_admin_refunds','practice_schedule_actions','practice_action_emails')`),
     run("PRAGMA table_info(practice_bookings)")
   ]);
   const has = new Set(tables.map(t=>t.name));
@@ -918,6 +947,14 @@ async function adminClientProfile(req, db, id, bookingId, env) {
       FROM practice_bookings b ${has.has("practice_booking_intake")?"LEFT JOIN practice_booking_intake i ON i.booking_id=b.id":""}
       WHERE b.client_id=? AND b.id=?`,id,bookingId);
     if (!visit) return clientNotFound();
+    if(has.has("practice_booking_intake_v2")){
+      const [signed]=await run(`SELECT i.sealed,i.submitted_at FROM practice_booking_intake_v2 i
+        JOIN practice_bookings b ON b.id=i.booking_id WHERE b.client_id=? AND b.id=?`,id,bookingId);
+      if(signed){
+        visit.schema_version=2;visit.submitted_at=signed.submitted_at;
+        visit.signed=await readV2(env,bookingId,signed.sealed).catch(()=>null);
+      }
+    }
     return renderIntake(req,client,visit,{base,storage:has.has("practice_booking_intake")});
   }
   const hasCancellation = cols.some(c=>c.name==="cancelled_at");
@@ -952,6 +989,11 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   ]);
   const next=nextAppointment[0];
   const intakeByBooking=new Map(intake.map(x=>[x.id,x]));
+  if(has.has("practice_booking_intake_v2")){
+    const signed=await run(`SELECT b.id,i.submitted_at FROM practice_bookings b
+      JOIN practice_booking_intake_v2 i ON i.booking_id=b.id WHERE b.client_id=? ORDER BY b.starts_at DESC LIMIT 100`,id);
+    for(const x of signed)intakeByBooking.set(x.id,{...x,schema_version:2});
+  }
   const nextIntake=next&&has.has("practice_booking_intake") && (intakeByBooking.get(next.id) ||
     (await run("SELECT schema_version,visit,focus,pressure,submitted_at FROM practice_booking_intake WHERE booking_id=?",next.id))[0]);
   const rowActions=new Map();
@@ -1005,7 +1047,14 @@ function renderIntake(req,client,visit,{base,storage,demo=false}){
   const tab=from==="overview"?"overview":"appointments";
   const back=today?"/admin#today":profileUrl(base,tab);
   const [label,heading]=today?["Today","Today"]:[profileTabs[tab],client.name];
-  const answers=visit.schema_version===1
+  const answers=visit.schema_version===2
+    ? (visit.signed ? `<p>Submitted ${esc(profileTime(visit.submitted_at))} · Form version 2</p>
+       <dl class="intake-list">${questions.map((q,i)=>`<dt>${esc(q)}</dt><dd>${esc(visit.signed.answers[i]||"Not answered")}</dd>`).join("")}</dl>
+       <h2>Signed release</h2><p>Booking name: ${esc(visit.signed.name)} · Appointment at signing: ${esc(profileTime(visit.signed.start))}</p>
+       ${visit.signed.signature.type==="typed"?`<p>Typed signature: ${esc(visit.signed.signature.value)}</p>`:
+       `<svg width="300" height="100" viewBox="0 0 300 100" role="img" aria-label="Drawn signature">${visit.signed.signature.value.map(stroke=>`<polyline fill="none" stroke="currentColor" stroke-width="2" points="${stroke.map(([x,y])=>`${Number(x)*300},${Number(y)*100}`).join(" ")}"/>`).join("")}</svg>`}
+       <details><summary>Consent as signed</summary>${visit.signed.agreement}</details>` : "<p>The signed record exists, but its contents could not be opened.</p>")
+    : visit.schema_version===1
     ? `<p class="muted">Submitted ${esc(profileTime(visit.submitted_at))} · Form version 1</p><dl class="intake-list">${intakeV1.map(([key,q,labels])=>`<dt>${esc(q)}</dt><dd>${esc(Object.hasOwn(labels,visit[key])?labels[visit[key]]:"No answer provided")}</dd>`).join("")}</dl>`
     : `<p>${!storage?"Intake storage is not connected yet.":visit.schema_version?"This form version cannot be displayed here.":"Intake pending. No intake submitted for this appointment."}</p>`;
   return practiceHtml(`<p><a href="${back}">← Back to ${esc(label)}</a></p>

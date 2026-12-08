@@ -7,7 +7,7 @@ import { createIntakeToken, verifyIntakeToken } from '../src/booking-intake.mjs'
 globalThis.crypto ??= webcrypto;
 const source=(await readFile(new URL('../worker.js',import.meta.url),'utf8')).replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL('../src/'+f,import.meta.url).href+'"');
 const {default:worker,BookingLock,recordSingleBooking}=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {recordSingleBooking};').toString('base64'));
-const migrations=await Promise.all(['0001_practice.sql','0004_single_booking_admin.sql','0005_admin_refunds.sql','0006_admin_scheduling.sql','0007_confirmation_copy.sql','0008_admin_action_emails.sql','0010_booking_intake.sql'].map(x=>readFile(new URL('../migrations/'+x,import.meta.url),'utf8')));
+const migrations=await Promise.all(['0001_practice.sql','0004_single_booking_admin.sql','0005_admin_refunds.sql','0006_admin_scheduling.sql','0007_confirmation_copy.sql','0008_admin_action_emails.sql','0010_booking_intake.sql','0012_booking_intake_v2.sql'].map(x=>readFile(new URL('../migrations/'+x,import.meta.url),'utf8')));
 const origin='https://masonpalmer.co', now=Date.now(), id='a'.repeat(32);
 const session={id:'cs_live_mock', livemode:true, mode:'payment', status:'complete',payment_status:'paid',
  amount_total:25000,currency:'usd',created:Math.floor(now/1000)-10,payment_intent:'pi_mock',
@@ -115,4 +115,31 @@ test('paid client reschedules from email without paying again; original visit in
  assert.match(view,/name="kind" value="refund"/);
 
 
+});
+
+test('signed intake v2 keeps answers private, permits blanks after first, and retries exactly once',async()=>{
+ const db=dbMock(),env={PRACTICE_DB:db,PRACTICE_INTAKE:"enabled",PRACTICE_INTAKE_SECRET:"af".repeat(32),PRACTICE_INTAKE_V2:"enabled",PRACTICE_INTAKE_V2_KEY:"e1".repeat(32)};
+ const proof=await createIntakeToken(env,id,now,now,"intake-v2");
+ const legacy=await createIntakeToken(env,id,now);
+ const send=(data,{token=proof,originHeader=origin,flags=env}={})=>worker.fetch(new Request(origin+"/api/booking/intake-v2",{method:"POST",headers:{Origin:originHeader,"Content-Type":"application/json"},body:JSON.stringify({proof:token,...data})}),flags);
+ const data={answers:["Fictional soreness","","","",""],intent:true,signature:{type:"typed",value:"Fictional Person"}};
+ assert.equal((await send(data)).status,409);
+ await recordSingleBooking(db,session,{...session.metadata,createdAt:session.created*1000},"confirmed");
+ assert.equal((await send({action:"context"},{token:legacy})).status,404);
+ assert.equal((await send({action:"context"},{originHeader:"https://example.invalid"})).status,404);
+ assert.equal((await send(data,{flags:{...env,PRACTICE_INTAKE_V2:"disabled"}})).status,404);
+ assert.deepEqual(await (await send({action:"context"})).json(),{name:"Fictional Person",start:session.metadata.start});
+ assert.equal((await send({...data,answers:["","","","",""]})).status,400);
+ assert.equal((await send({...data,intent:false})).status,400);
+ assert.deepEqual(await (await send(data)).json(),{ok:true,saved:true});
+ assert.deepEqual(await (await send({...data,answers:["Replacement","","","",""]})).json(),{ok:true,saved:true});
+ assert.deepEqual(await (await send({action:"context"})).json(),{ok:true,saved:true});
+ const rows=db.sql.prepare("SELECT * FROM practice_booking_intake_v2").all();
+ assert.equal(rows.length,1);assert.doesNotMatch(rows[0].sealed,/Fictional/);
+ const {readV2}=await import("../src/booking-intake-v2.mjs");
+ const unpacked=await readV2(env,id,rows[0].sealed);
+ assert.deepEqual(unpacked.answers,data.answers);assert.deepEqual(unpacked.signature,data.signature);
+ assert.match(unpacked.agreement,/Assumption of risk/);
+ await assert.rejects(readV2(env,"b".repeat(32),rows[0].sealed));
+ assert.equal((await worker.fetch(new Request(origin+"/admin/clients/"+id+"/intake/"+id),env)).status,403);
 });

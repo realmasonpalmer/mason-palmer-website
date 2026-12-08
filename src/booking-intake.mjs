@@ -14,7 +14,7 @@ async function key(secret){
   return crypto.subtle.importKey("raw",encode.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);
 }
 export async function createIntakeToken(env,bookingId,createdAt,now=Date.now(),purpose="intake"){
-  if(!intakeReady(env)||!["intake","reschedule"].includes(purpose)||!validId.test(bookingId||"")||!Number.isSafeInteger(createdAt)||createdAt>now+60000)return null;
+  if(!intakeReady(env)||!["intake","intake-v2","reschedule"].includes(purpose)||!validId.test(bookingId||"")||!Number.isSafeInteger(createdAt)||createdAt>now+60000)return null;
   const expires=Math.floor(createdAt/1000)+ttl;
   if(expires<=Math.floor(now/1000))return null;
   const data=`v1.${bookingId}.${expires}`;
@@ -22,7 +22,7 @@ export async function createIntakeToken(env,bookingId,createdAt,now=Date.now(),p
   return data+"."+hex(signature);
 }
 export async function verifyIntakeToken(env,token,now=Date.now(),purpose="intake"){
-  if(!intakeReady(env)||!["intake","reschedule"].includes(purpose)||typeof token!=="string")return null;
+  if(!intakeReady(env)||!["intake","intake-v2","reschedule"].includes(purpose)||typeof token!=="string")return null;
   const m=/^v1\.([0-9a-f]{32})\.(\d{10})\.([0-9a-f]{64})$/.exec(token);
   if(!m||Number(m[2])<=Math.floor(now/1000)||Number(m[2])>Math.floor(now/1000)+ttl+60)return null;
   const signature=Uint8Array.from(m[3].match(/../g),x=>parseInt(x,16));

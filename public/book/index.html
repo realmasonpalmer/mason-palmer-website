@@ -352,7 +352,12 @@ async function showConfirmation(id) {
       $("#ics").href = ics(d.start, d.address);
       if (typeof d.intake === "string") {
         const url = new URL(d.intake, location.origin);
-        if (url.origin === location.origin && url.pathname === "/book/intake/" && url.hash) {
+        if (url.origin === location.origin && url.pathname === "/book/intake-v2/" && url.hash) {
+          const link = document.createElement("a");
+          link.href = url.href;
+          link.textContent = "Complete your intake";
+          $("#intake-frame").insertAdjacentElement("beforebegin", link);
+        } else if (url.origin === location.origin && url.pathname === "/book/intake/" && url.hash) {
           const frame = $("#intake-frame");
           frame.src = url.href;
           frame.hidden = false;
