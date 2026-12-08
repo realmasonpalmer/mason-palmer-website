@@ -1,3 +1,4 @@
+import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION} from "./src/fixed-installments.mjs";
 import { intakeReady, createIntakeToken, verifyIntakeToken, saveIntake } from "./src/booking-intake.mjs";
 import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
@@ -35,6 +36,17 @@ const PREPAID_PACKAGE_PRICES=Object.freeze({
   "12-full":"price_1UkEPd1iTSsvutijXVfry8aM",
 });
 const prepaidPlan=id=>Object.hasOwn(PREPAID_PACKAGE_PRICES,id||"");
+const packagePlan=id=>prepaidPlan(id)||installmentPlan(id);
+const installmentsReady=async env=>{
+  if(!env.PRACTICE_DB)return false;
+  try{return Boolean((await env.PRACTICE_DB.prepare("SELECT 1 AS ready FROM sqlite_schema WHERE type='table' AND name='practice_fixed_installments'").bind().first())?.ready);}
+  catch{return false;}
+};
+function installmentPrice(env,plan){
+  const id=env["STRIPE_PRICE_"+plan.toUpperCase().replace("-","_")];
+  return /^price_[A-Za-z0-9]+$/.test(id||"")?id:null;
+}
+
 async function prepaidLedgerReady(env){
   if(!env.PRACTICE_DB)return false;
   try{
@@ -54,6 +66,12 @@ function checkoutConfig(env) {
   const priceIds={single:LIVE_SINGLE};
   if(env.PRACTICE_DB&&(env.PRACTICE_PREPAID_MODE||"verified")==="verified"){
     for(const id of String(env.PRACTICE_PREPAID_PLANS??"3-full,6-full,12-full").split(",").map(s=>s.trim()))if(prepaidPlan(id))priceIds[id]=PREPAID_PACKAGE_PRICES[id];
+  }
+  // Stay off until a separate, provider-side sandbox test has passed.
+  if(env.PRACTICE_INSTALLMENT_MODE==="provider_verified"&&env.PRACTICE_DB){
+    for(const plan of Object.keys(PLANS).filter(installmentPlan)){
+      const id=installmentPrice(env,plan);if(id)priceIds[plan]=id;
+    }
   }
   return {live:true,priceIds};
 }
@@ -128,10 +146,10 @@ function slotOk(t, busy, now) {
   return !busy.some(([s, e]) => s < t + LENGTH + BUFFER && e > t);
 }
 
-async function stripe(env, path, params, method = params ? "POST" : "GET", idempotencyKey) {
+async function stripe(env, path, params, method = params ? "POST" : "GET", idempotencyKey, apiVersion) {
   if (!env.STRIPE_SECRET_KEY) throw new Fail("missing_stripe_key");
   const r = await fetch("https://api.stripe.com/v1/" + path, {
-    method, headers: { Authorization: "Bearer " + env.STRIPE_SECRET_KEY, "Content-Type": "application/x-www-form-urlencoded", ...(idempotencyKey?{"Idempotency-Key":idempotencyKey}:{}) },
+    method, headers: { Authorization: "Bearer " + env.STRIPE_SECRET_KEY, "Content-Type": "application/x-www-form-urlencoded", ...(idempotencyKey?{"Idempotency-Key":idempotencyKey}:{}), ...(apiVersion?{"Stripe-Version":apiVersion}:{}) },
     body: params && new URLSearchParams(params),
   });
   const data = await r.json();
@@ -219,7 +237,7 @@ function heldSmsConsent(state, createdAt) {
 
 // Reconcile one verified paid checkout without storing intake notes or card details.
 async function recordSingleBooking(db, session, m, status, consent = null) {
-  if (!db || (m.plan !== "single"&&!prepaidPlan(m.plan))) return;
+  if (!db || (m.plan !== "single"&&!packagePlan(m.plan))) return;
   const pi = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
   const email = String(m.email || "").trim().toLowerCase();
   if (!/^pi_[A-Za-z0-9]+$/.test(pi || "") || !email || !Number.isFinite(m.createdAt) || m.createdAt <= 0
@@ -238,7 +256,7 @@ async function recordSingleBooking(db, session, m, status, consent = null) {
     db.prepare(`INSERT INTO practice_payments(stripe_intent_id,booking_id,amount_cents,currency,paid_at) VALUES(?,?,?,?,?)
       ON CONFLICT(stripe_intent_id) DO UPDATE SET booking_id=CASE WHEN booking_id=excluded.booking_id
       AND amount_cents=excluded.amount_cents AND currency=excluded.currency THEN booking_id ELSE NULL END`).bind(pi,booking,session.amount_total,session.currency,paidAt),
-    ...(prepaidPlan(plan)?[db.prepare(`INSERT INTO session_ledger(id,purchase_id,event_id,delta)
+    ...(packagePlan(plan)?[db.prepare(`INSERT INTO session_ledger(id,purchase_id,event_id,delta)
       SELECT ?,b.purchase_id,b.id,-1 FROM practice_bookings b JOIN practice_payments p ON p.booking_id=b.id
       WHERE b.id=? AND b.purchase_id=? AND p.stripe_intent_id=?
       ON CONFLICT(purchase_id,event_id,delta) DO NOTHING`).bind(purchaseId+":first",booking,purchaseId,pi)]:[]),
@@ -283,7 +301,7 @@ async function clientMessageForDelivery(env,m,when,fallback) {
     const read=()=>db.prepare("SELECT payload FROM practice_confirmation_copy WHERE booking_id=?").bind(m.event).first();
     let row=await read();
     if(!row){
-      const override=prepaidPlan(m.plan)?null:await renderEmailTemplate(db,"booking_confirmation",{first_name:firstName(m.name),appointment_date:when,location:ADDRESS,support_email:SENDER});
+      const override=packagePlan(m.plan)?null:await renderEmailTemplate(db,"booking_confirmation",{first_name:firstName(m.name),appointment_date:when,location:ADDRESS,support_email:SENDER});
       // Preserve the body, subject, and calendar invite under the same provider idempotency key on retries.
       const message=withIntake(override?{...fallback,...override}:fallback);
       await db.prepare("INSERT INTO practice_confirmation_copy(booking_id,payload) VALUES(?,?) ON CONFLICT(booking_id) DO NOTHING").bind(m.event,JSON.stringify(message)).run();
@@ -369,7 +387,7 @@ async function notify(env, m, event) {
 <p><a href="${map}">Open directions</a> · Need to change your time? Just reply to this email.</p><p>See you soon,<br>Mason</p></div>`;
   const ics = icsFor(m);
   const state = { ...event.extendedProperties?.private };
-  const packageNote=prepaidPlan(m.plan)?`This is the first appointment in your ${plan.sessions}-session package. You have ${plan.sessions-1} session credits after this appointment. Reply to arrange the rest; your package expires three months after your first session.`:"";
+  const packageNote=packagePlan(m.plan)?`This is the first appointment in your ${plan.sessions}-session package. You have ${plan.sessions-1} session credits after this appointment. Reply to arrange the rest; your package expires three months after your first session.${installmentPlan(m.plan)?" "+installmentDisclosure(m.plan).replace("Pay the first installment today and authorize","Your first installment was received. You authorized"):""}`:"";
   const defaultClient = { to: m.email, subject: `You're booked: ${when}`,
     text:text+(packageNote?"\n\n"+packageNote:""), html:html+(packageNote?`<p>${esc(packageNote)}</p>`:""), ics };
   const client = state.clientSent === "yes" ? defaultClient : await clientMessageForDelivery(env, m, when, defaultClient);
@@ -377,7 +395,7 @@ async function notify(env, m, event) {
   const messages = [
     ["clientSent", client],
     ["ownerSent", { to: SENDER, subject: `New paid booking: ${when}`,
-      text: `${plan.name} booked for ${when}. This appointment uses ${prepaidPlan(m.plan)?"one session from the package":"the single session"}. Open your private booking calendar for the details.` }],
+      text: `${plan.name} booked for ${when}. This appointment uses ${packagePlan(m.plan)?"one session from the package":"the single session"}. Open your private booking calendar for the details.` }],
   ];
   for (const [key, message] of messages) {
     try {
@@ -407,14 +425,26 @@ async function confirm(env, session, { notifyClient = true } = {}) {
       || !/^cs_live_[A-Za-z0-9]+$/.test(session.id || "")) return { status: "not_found" };
   if (session.status !== "complete" || session.payment_status !== "paid") return { status: "pending" };
   const m = { ...session.metadata, session: session.id, createdAt: Number(session.created) * 1000 };
-  if ((m.plan !== "single"&&!prepaidPlan(m.plan)) || session.mode !== "payment" || session.amount_total !== EXPECTED_CENTS[m.plan] || session.currency !== "usd"
+  if ((m.plan !== "single"&&!packagePlan(m.plan)) || session.mode !== "payment" || session.amount_total !== EXPECTED_CENTS[m.plan] || session.currency !== "usd"
       || !/^[0-9a-f]{32}$/.test(m.event || "")) throw new Fail("paid_session_mismatch");
   if(actionsEnabled(env)){
     const state=await env.PRACTICE_DB.prepare(`SELECT b.cancelled_at,b.starts_at, p.stripe_session_id
       FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id WHERE b.id=?`).bind(m.event).first().catch(()=>null);
     if(state?.stripe_session_id===session.id && state.cancelled_at) return {status:"cancelled"};
   }
-  if(prepaidPlan(m.plan)&&!await prepaidLedgerReady(env))throw new Fail("prepaid_package_ledger_unavailable");
+  if(packagePlan(m.plan)&&!await prepaidLedgerReady(env))throw new Fail("prepaid_package_ledger_unavailable");
+  if(installmentPlan(m.plan)){
+    if(!await installmentsReady(env)||!installmentPrice(env,m.plan))throw new Fail("installment_ledger_unavailable");
+    const held=await gcal(env,"/"+m.event);
+    if(!held||held.status==="cancelled"||held.extendedProperties?.private?.stripe!==session.id)throw new Fail("paid_calendar_hold_missing");
+    // Do not tell the client they're confirmed until receipt and schedule are recorded.
+    // A failed schedule attempt is visible as a pending paid booking for owner review.
+    try{
+      await recordSingleBooking(env.PRACTICE_DB,session,m,"pending");
+      await ensureInstallmentSchedule({db:env.PRACTICE_DB,transport:(...args)=>stripe(env,...args),
+        session,bookingId:m.event,plan:m.plan,priceId:installmentPrice(env,m.plan),live:true});
+    }catch{throw new Fail("installment_schedule_pending");}
+  }
   let event, consent;
   try {
     event = await gcal(env, "/" + m.event);
@@ -435,7 +465,7 @@ async function confirm(env, session, { notifyClient = true } = {}) {
   // Stripe retries signed webhooks if persistence fails. The public success page
   // can still confirm the Calendar appointment during a database outage.
   let ledgerError;
-  if (notifyClient||prepaidPlan(m.plan)) {
+  if (notifyClient||packagePlan(m.plan)) {
     try { await recordSingleBooking(env.PRACTICE_DB, session, m, "confirmed", consent); }
     catch (e) { ledgerError = e; console.error("Practice ledger write failed"); }
     if (notifyClient&&await notify(env, m, event)) throw new Fail("booking_confirmation_email_pending");
@@ -530,10 +560,12 @@ const routes = {
     const now = Date.now(), end = now + DAYS * 86400000, busy = await busyTimes(env, now, end), slots = [];
     for (let t = Math.ceil(now / SLOT) * SLOT; t + LENGTH <= end; t += SLOT) if (slotOk(t, busy, now)) slots.push(new Date(t).toISOString());
     const config = checkoutConfig(env);
-    const packages=Object.keys(config?.priceIds||{}).filter(prepaidPlan);
+    const packages=Object.keys(config?.priceIds||{}).filter(packagePlan);
     const validPackages=new Set();
     if(packages.length&&await prepaidLedgerReady(env)){
+      const allowInstallments=packages.some(installmentPlan)&&await installmentsReady(env);
       await Promise.all(packages.map(async id=>{
+        if(installmentPlan(id)&&!allowInstallments)return;
         try{if(validStripePrice(await stripe(env,"prices/"+config.priceIds[id]),id,config))validPackages.add(id);}catch{}
       }));
     }
@@ -559,7 +591,11 @@ const routes = {
       if (!phone) return reply({ error: "Enter a valid US phone number for booking texts, or uncheck text updates." }, 400);
       consent = { smsPhone: phone, smsVersion: SMS_DISCLOSURE_VERSION, smsAt: new Date(now).toISOString() };
     }
-    if(prepaidPlan(b.plan)&&!await prepaidLedgerReady(env))throw new Fail("prepaid_package_ledger_unavailable");
+    if(packagePlan(b.plan)&&!await prepaidLedgerReady(env))throw new Fail("prepaid_package_ledger_unavailable");
+    if(installmentPlan(b.plan)){
+      if(b.installmentTerms!==TERMS_VERSION)return reply({error:"Review and accept the fixed payment terms first."},400);
+      if(!await installmentsReady(env))throw new Fail("installment_ledger_unavailable");
+    }
     const price = await stripe(env, "prices/" + priceId);
     if (!validStripePrice(price, b.plan, config)) throw new Fail("stripe_price_mismatch");
     const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: phoneNumber };
@@ -570,9 +606,9 @@ const routes = {
     if (held?.id !== m.event) throw new Fail("calendar_hold_not_created");
 
     try {
-      const recurring = plan.installments !== 1;
+      const recurring=installmentPlan(b.plan);
       const params = {
-        mode: recurring ? "subscription" : "payment",
+        mode:"payment",
         "payment_method_types[0]": "card",
         "line_items[0][price]": priceId, "line_items[0][quantity]": "1",
         customer_email: m.email,
@@ -583,8 +619,13 @@ const routes = {
       };
       params["metadata[flow]"] = BOOKING_FLOW;
       for (const k of ["plan", "start", "name", "email", "event"]) params[`metadata[${k}]`] = m[k];
-      if (recurring) params["subscription_data[description]"] = `${plan.name} · ${plan.label}`;
-      else { params["payment_intent_data[description]"] = `${plan.name} · ${whenFmt.format(start)} Pacific`; params.customer_creation = "always"; }
+      params["payment_intent_data[description]"] = `${plan.name} · ${plan.label} · ${whenFmt.format(start)} Pacific`;
+      params.customer_creation="always";
+      if(recurring){
+        delete params["line_items[0][price]"];
+        Object.assign(params,installmentCheckout({plan:b.plan,price}));
+        params["custom_text[submit][message]"]=installmentDisclosure(b.plan);
+      }
       const session = await stripe(env, "checkout/sessions", params);
       try {
         const updated = await gcal(env, "/" + m.event, "PATCH", { extendedProperties: { private: { booking: "hold", stripe: session.id, ...consent } } });
@@ -794,11 +835,12 @@ async function adminAction(req,env,u){
       return ownerFailure("Action not found.",404);
     }
     if(!bookingFormat.test(a.bookingId||""))return ownerFailure("Booking not found.",404);
-    const book=await db.prepare(`SELECT b.id,b.starts_at,b.calendar_status,b.cancelled_at,c.name
-        FROM practice_bookings b JOIN clients c ON c.id=b.client_id WHERE b.id=?`).bind(a.bookingId).first();
+    const book=await db.prepare(`SELECT b.id,b.starts_at,b.calendar_status,b.cancelled_at,c.name,p.plan
+        FROM practice_bookings b JOIN clients c ON c.id=b.client_id JOIN purchases p ON p.id=b.purchase_id WHERE b.id=?`).bind(a.bookingId).first();
     if(!book)return ownerFailure("Booking not found.",404);
     const kind=f.get("kind");
     if(kind==="refund"){
+      if(installmentPlan(book.plan))return ownerFailure("Open Stripe to review remaining installments before refunding this package.",409);
       const rawAmount=f.get("amount");
       const amountCents=rawAmount===null||String(rawAmount).trim()===""?null:usdToCents(rawAmount);
       if(amountCents===null&&rawAmount!==null&&String(rawAmount).trim()!=="")return ownerFailure("Enter a positive USD amount with up to two decimal places, or leave it blank to refund the remaining amount.");

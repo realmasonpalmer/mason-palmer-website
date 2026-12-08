@@ -145,6 +145,10 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 
   <form class="step" id="details" hidden novalidate>
     <h2>Your details</h2>
+    <div id="installment-terms" hidden>
+      <p class="note" id="installment-disclosure"></p>
+      <label class="field"><span><input id="installment-ack" type="checkbox" autocomplete="off"> I authorize the fixed monthly payment plan described above.</span></label>
+    </div>
     <label class="field"><span>Name</span><input id="name" autocomplete="name" required></label>
     <label class="field"><span>Email</span><input id="email" type="email" autocomplete="email" inputmode="email" required></label>
     <label class="field"><span>Phone number</span><input id="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="phone-hint"></label>
@@ -286,7 +290,18 @@ function update() {
   $("#summary b").textContent = `${long.format(d)} · ${tfmt.format(d)}`;
   $("#summary span").textContent = plan.id === "single" ? plan.amount : `${plan.name} · ${plan.amount}${plan.installments !== 1 ? "/mo" : ""}`;
   const open = state.enabled && plan.available !== false;
-  $("#pay").disabled = !valid() || !open;
+  const ack=$("#installment-ack"), terms=$("#installment-terms");
+  const installments=open&&plan.installments>1;
+  if(ack&&terms){
+    terms.hidden=!installments;
+    if(ack.dataset.plan!==plan.id){ack.dataset.plan=plan.id;ack.checked=false;}
+    if(installments){
+      const amt=Number(plan.amount.replace(/[^0-9.]/g,""));
+      const total=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(amt*plan.installments);
+      $("#installment-disclosure").textContent=`${plan.installments} monthly payments of ${plan.amount} (${total} total). The first is due today; the remaining payment${plan.installments===2?"":"s"} will be charged automatically monthly. No automatic renewal.`;
+    }
+  }
+  $("#pay").disabled = !valid() || !open || (installments&&!ack?.checked);
   $("#pay").textContent = open ? "Continue to payment" : "Booking opens soon";
 }
 
@@ -323,7 +338,7 @@ $("#pay").onclick = async () => {
   try {
     const r = await fetch("/api/booking/checkout", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked }),
+      body: JSON.stringify({ plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, installmentTerms:$("#installment-ack")?.checked?"fixed-monthly-v1":null }),
     });
     const d = await r.json();
     if (r.ok && d.url) return location.assign(d.url);
