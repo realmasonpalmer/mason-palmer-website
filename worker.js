@@ -729,7 +729,7 @@ async function ledgerAdmin(req, db, env) {
       FROM practice_bookings b JOIN clients c ON c.id=b.client_id
       LEFT JOIN email_attempts e ON e.id=b.id || ':clientSent'
       WHERE b.starts_at>=? OR b.calendar_status='pending' ORDER BY b.starts_at LIMIT 100`).bind(window),
-    db.prepare(`SELECT c.name,c.email,COUNT(b.id) AS bookings
+    db.prepare(`SELECT c.id,c.name,c.email,COUNT(b.id) AS bookings
       FROM clients c JOIN practice_bookings b ON b.client_id=c.id
       WHERE instr(lower(c.name),?)>0 OR instr(c.email,?)>0
       GROUP BY c.id ORDER BY lower(c.name),c.email LIMIT 100`).bind(query,query),
@@ -750,7 +750,7 @@ async function ledgerAdmin(req, db, env) {
   }))).join("");
   const table = (headers, rows, empty) => rows ? `<table><thead><tr>${headers.map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>` : `<p>${empty}</p>`;
   const bookingHeaders = ["Appointment","Client","Calendar","Confirmation email",...(editing?["Actions"]:[])];
-  const clientRows = (clientList.results || []).map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${esc(x.bookings)}</td></tr>`).join("");
+  const clientRows = (clientList.results || []).map(x=>`<tr><td><a href="/admin/clients/${esc(encodeURIComponent(x.id))}">${esc(x.name)}</a></td><td>${esc(x.email)}</td><td>${esc(x.bookings)}</td></tr>`).join("");
   const payRows = (await Promise.all((paymentList.results || []).map(async x=>{
     const button=editing&&env.PRACTICE_ADMIN_REFUNDS==="enabled"?ownerForm("prepare",await signAdminForm(req,{action:"prepare",bookingId:x.id,expectedStart:x.starts_at}),
       '<label>USD, optional <input inputmode="decimal" name="amount" placeholder="Full remaining amount"></label> <button name="kind" value="refund">Review refund</button>'):(editing?"Use Stripe for refunds":"");
@@ -795,8 +795,112 @@ async function ledgerAdmin(req, db, env) {
 ${intakeSection}
 <section id="email"><h2>Email</h2><p>Accepted means Resend accepted the send, not verified inbox delivery. Sequences aren’t available yet.</p>${emailEditor}${actionEmails}</section>`);
 }
+const clientProfileId = /^[A-Za-z0-9_-]{1,128}$/;
+const categoryLabel = {
+  first:"First visit",returning:"Returning",skip:"Not specified",relaxation:"Relaxation",
+  movement:"Move more comfortably","body-awareness":"Body awareness",discuss:"Discuss in person",
+  light:"Light",medium:"Medium",firm:"Firm"
+};
+const emailProfileStatus = {accepted:"Accepted by Resend (inbox delivery not verified)",queued:"Queued",pending:"Pending",failed:"Failed"};
+const profileEmailKind = { booking_confirmation:"Booking confirmation",owner_booking_notice:"Owner booking notice",
+  cancel:"Cancellation notice",reschedule:"Reschedule notice",refund:"Refund notice" };
+const profileTable = (head, rows, empty) => rows.length
+  ? `<table><thead><tr>${head.map(x=>`<th scope="col">${esc(x)}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table>`
+  : `<p>${esc(empty)}</p>`;
+function profileMoney(cents, currency) {
+  if (!Number.isSafeInteger(cents) || !/^[a-z]{3}$/i.test(currency || "")) return "Unknown";
+  try { return new Intl.NumberFormat("en-US",{style:"currency",currency:currency.toUpperCase()}).format(cents/100); }
+  catch { return "Unknown"; }
+}
+const profileTime = value => {
+  // D1 datetime() is UTC without an explicit timezone. Never interpret it using browser-local time.
+  const d = typeof value==="string"&&/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)
+    ? value.replace(" ","T")+"Z" : value;
+  return d ? adminWhen(d) : "Not recorded";
+};
+async function adminClientProfile(req, db, id) {
+  if (req.method!=="GET" && req.method!=="HEAD") return practiceHtml("<p>Method not allowed.</p>",405);
+  const run = async (sql,...bind) => (await db.prepare(sql).bind(...bind).run()).results || [];
+  const [client] = await run("SELECT id,name,email FROM clients WHERE id=?",id);
+  if(!client) return practiceHtml('<h2>Client not found</h2><p><a href="/admin#clients">Back to clients</a></p>',404);
+  const [tables, cols] = await Promise.all([
+    run(`SELECT name FROM sqlite_schema WHERE type='table' AND name IN
+      ('practice_booking_intake','practice_admin_refunds','practice_schedule_actions','practice_action_emails')`),
+    run("PRAGMA table_info(practice_bookings)")
+  ]);
+  const has = new Set(tables.map(t=>t.name));
+  const hasCancellation = cols.some(c=>c.name==="cancelled_at");
+  const [bookings,intake,payments,refunds,confirmationEmails,refundEmails,scheduleEmails,scheduleHistory,nextAppointment] = await Promise.all([
+    run(`SELECT b.id,b.starts_at,b.calendar_status,${hasCancellation?"b.cancelled_at":"NULL AS cancelled_at"},p.plan
+      FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id WHERE b.client_id=? ORDER BY b.starts_at DESC LIMIT 100`,id),
+    has.has("practice_booking_intake") ? run(`SELECT b.id,b.starts_at,i.visit,i.focus,i.pressure,i.submitted_at FROM practice_booking_intake i
+      JOIN practice_bookings b ON b.id=i.booking_id WHERE b.client_id=? ORDER BY i.submitted_at DESC LIMIT 100`,id) : [],
+    run(`SELECT b.id,a.amount_cents,a.currency,a.paid_at,p.plan FROM practice_payments a
+      JOIN practice_bookings b ON b.id=a.booking_id JOIN purchases p ON p.id=b.purchase_id
+      WHERE b.client_id=? ORDER BY a.paid_at DESC LIMIT 100`,id),
+    has.has("practice_admin_refunds") ? run(`SELECT r.amount_cents,r.currency,r.stripe_status,r.created_ms,r.attempted_ms,b.starts_at
+      FROM practice_admin_refunds r JOIN practice_bookings b ON b.id=r.booking_id
+      WHERE b.client_id=? AND r.livemode=1 ORDER BY r.created_ms DESC LIMIT 100`,id) : [],
+    run(`SELECT e.template_id AS kind,e.status,e.created_at AS recorded,b.starts_at FROM email_attempts e
+      JOIN practice_bookings b ON b.id=e.booking_id WHERE b.client_id=?
+      AND e.template_id='booking_confirmation' ORDER BY e.created_at DESC LIMIT 100`,id),
+    has.has("practice_action_emails")&&has.has("practice_admin_refunds") ? run(`SELECT e.kind,e.status,e.created_ms AS recorded,b.starts_at
+      FROM practice_action_emails e JOIN practice_admin_refunds r ON e.kind='refund' AND r.id=e.operation_id AND r.livemode=1
+      JOIN practice_bookings b ON b.id=r.booking_id
+      WHERE b.client_id=? AND e.delivery_mode='live' ORDER BY e.created_ms DESC LIMIT 100`,id) : [],
+    has.has("practice_action_emails")&&has.has("practice_schedule_actions") ? run(`SELECT e.kind,e.status,e.created_ms AS recorded,b.starts_at
+      FROM practice_action_emails e JOIN practice_schedule_actions s ON s.id=e.operation_id AND e.kind=s.kind
+      JOIN practice_bookings b ON b.id=s.booking_id
+      WHERE b.client_id=? AND e.delivery_mode='live' ORDER BY e.created_ms DESC LIMIT 100`,id) : [],
+    has.has("practice_schedule_actions") ? run(`SELECT s.kind,s.status,s.expected_start,s.target_start,s.updated_at
+      FROM practice_schedule_actions s JOIN practice_bookings b ON b.id=s.booking_id
+      WHERE b.client_id=? ORDER BY s.updated_at DESC,s.id DESC LIMIT 100`,id) : [],
+    run(`SELECT b.id,b.starts_at,EXISTS(SELECT 1 FROM practice_payments p WHERE p.booking_id=b.id) AS has_payment
+      FROM practice_bookings b WHERE b.client_id=? AND b.starts_at>? AND b.calendar_status='confirmed'
+      ${hasCancellation?"AND b.cancelled_at IS NULL":""} ORDER BY b.starts_at LIMIT 1`,id,new Date().toISOString())
+  ]);
+  const kinds = [...confirmationEmails,...refundEmails,...scheduleEmails];
+  const timeMs = t => typeof t==="number" ? t : (Date.parse(t?.replace(" ","T")+(t?.includes(" ")?"Z":""))||0);
+  kinds.sort((a,b)=>timeMs(b.recorded)-timeMs(a.recorded));
+  const next=nextAppointment[0];
+  const nextIntake=next&&has.has("practice_booking_intake")
+    ? (await run("SELECT booking_id FROM practice_booking_intake WHERE booking_id=?",next.id)).length>0 : false;
+  const summary = next ? `<p><b>Next appointment:</b> ${esc(profileTime(next.starts_at))}. <b>Intake:</b> ${has.has("practice_booking_intake")?(nextIntake?"Submitted":"Not submitted (optional)"):"Not connected"}. <b>Payment:</b> ${next.has_payment?"Paid checkout recorded":"No paid checkout recorded here"}.</p>`
+    : "<p>No upcoming confirmed appointment is recorded.</p>";
+  const groups = [
+    ["Bookings",["Appointment","Offer","Calendar status"],bookings.map(x=>[profileTime(x.starts_at),PLANS[x.plan]?.name||x.plan,
+      x.cancelled_at?"Canceled":x.calendar_status==="confirmed"?"Confirmed":"Needs calendar review"]),"No bookings recorded."],
+    ["Calendar change history",["Recorded","Change","Original time","New time","Status"],scheduleHistory.map(x=>[
+      profileTime(x.updated_at),x.kind==="cancel"?"Cancellation":"Reschedule",profileTime(x.expected_start),
+      x.target_start?profileTime(x.target_start):"—",
+      ({completed:"Completed",pending:"Needs verification",rejected:"Rejected"})[x.status]||"Unknown"
+    ]),"No calendar changes recorded in this portal."],
+    ["Client intake",["Appointment","Submitted","Visit","Focus","Pressure"],intake.map(x=>[profileTime(x.starts_at),profileTime(x.submitted_at),
+      categoryLabel[x.visit]||"Not specified",categoryLabel[x.focus]||"Not specified",categoryLabel[x.pressure]||"Not specified"]),
+      has.has("practice_booking_intake")?"No intake responses recorded.":"Intake storage is not connected yet."],
+    ["Charges",["Checkout started","Offer","Amount paid"],payments.map(x=>[profileTime(x.paid_at),PLANS[x.plan]?.name||x.plan,profileMoney(x.amount_cents,x.currency)]),"No paid checkouts recorded."],
+    ["Refunds",["Requested","Appointment","Amount","Status"],refunds.map(x=>[profileTime(x.created_ms),profileTime(x.starts_at),profileMoney(x.amount_cents,x.currency),
+      ({succeeded:"Succeeded",pending:"Pending",requires_action:"Needs Stripe review",failed:"Failed",canceled:"Canceled"})[x.stripe_status]||
+      (x.attempted_ms?"Needs Stripe review":"Not submitted")]),"No refunds recorded here. Check Stripe for refunds made outside this portal."],
+    ["Transactional email activity",["Recorded","Appointment","Email","Status"],kinds.slice(0,100).map(x=>[profileTime(x.recorded),profileTime(x.starts_at),
+      profileEmailKind[x.kind]||"Transactional notice",emailProfileStatus[x.status]||"Unknown"]),"No transactional email activity recorded."],
+  ];
+  return practiceHtml(`<p><a href="/admin#clients">← Back to clients</a></p><h2>${esc(client.name)}</h2><p>${esc(client.email)}</p>${summary}
+    <p>Records from this practice portal only. Up to 100 per section. No card details or mailbox messages are stored here.</p>
+    ${groups.map(([name,head,rows,empty])=>`<section><h3>${esc(name)}</h3>${profileTable(head,rows,empty)}</section>`).join("")}
+    <section><h3>SMS</h3><p>SMS is not connected. No text messages are sent from this portal.</p></section>`);
+}
+
 async function adminPage(req,env) {
   if (new URL(req.url).origin !== LIVE_ORIGIN || !await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
+  const path = new URL(req.url).pathname;
+  if (path.startsWith("/admin/clients/")) {
+    const id = path.slice("/admin/clients/".length);
+    if (!clientProfileId.test(id)) return practiceHtml("<p>Client not found.</p>",404);
+    if (!env.PRACTICE_DB) return practiceHtml("<p>Practice records are unavailable.</p>",503);
+    try { return await adminClientProfile(req, env.PRACTICE_DB, id); }
+    catch { console.error("Practice client profile unavailable"); return practiceHtml("<p>This client profile is temporarily unavailable.</p>",503); }
+  }
   if (env.PRACTICE_DB) {
     try { return await ledgerAdmin(req, env.PRACTICE_DB, env); }
     catch { console.error("Practice admin ledger unavailable"); return practiceHtml("<p>Practice records are unavailable. Check the database binding and migrations.</p>", 503); }
