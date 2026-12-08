@@ -1,6 +1,6 @@
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
 import { applySchedulingAction } from "./src/admin-scheduling.mjs";
-import { createAdminRefundStripe, prepareAdminRefund, confirmAdminRefund } from "./src/admin-refunds.mjs";
+import { prepareAdminRefund, confirmAdminRefund } from "./src/admin-refunds.mjs";
 import { listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmailTemplate, renderEmailTemplate } from "./src/admin-templates.mjs";
 const zone = "America/Los_Angeles";
 const calendar = "c_a46c051f3318a9c412dc4146b015d7b554b7957708f9e76133aa2635244e87a1@group.calendar.google.com";
@@ -107,10 +107,10 @@ function slotOk(t, busy, now) {
   return !busy.some(([s, e]) => s < t + LENGTH + BUFFER && e > t);
 }
 
-async function stripe(env, path, params, method = params ? "POST" : "GET") {
+async function stripe(env, path, params, method = params ? "POST" : "GET", idempotencyKey) {
   if (!env.STRIPE_SECRET_KEY) throw new Fail("missing_stripe_key");
   const r = await fetch("https://api.stripe.com/v1/" + path, {
-    method, headers: { Authorization: "Bearer " + env.STRIPE_SECRET_KEY, "Content-Type": "application/x-www-form-urlencoded" },
+    method, headers: { Authorization: "Bearer " + env.STRIPE_SECRET_KEY, "Content-Type": "application/x-www-form-urlencoded", ...(idempotencyKey?{"Idempotency-Key":idempotencyKey}:{}) },
     body: params && new URLSearchParams(params),
   });
   const data = await r.json();
@@ -533,7 +533,8 @@ async function adminAction(req,env,u){
   const f=new URLSearchParams(raw), a=await verifyAdminForm(req,f.get("proof"),scope);
   if(!a) return ownerFailure("This form expired. Reopen the dashboard and try again.",400);
   const db=env.PRACTICE_DB, actor=SENDER;
-  const stripe = (path,options) => createAdminRefundStripe(env.STRIPE_SECRET_KEY,true)(path,options);
+  const refundEnabled = env.PRACTICE_ADMIN_REFUNDS === "enabled" && isLiveKey(env.STRIPE_SECRET_KEY);
+  const refundStripe = (path,options={})=>stripe(env,path,options.body,options.method||"GET",options.idempotencyKey);
   try {
     if(scope==="template-preview"){
       const subject=String(f.get("subject")||"").trim(), body=String(f.get("body")||"").trim();
@@ -553,7 +554,8 @@ async function adminAction(req,env,u){
     if(scope==="confirm"){
       if(f.get("confirm")!=="yes") return ownerFailure("Confirm the action before submitting.");
       if(a.kind==="refund"){
-        const result=await confirmAdminRefund({db,stripe,live:true,operationId:a.operationId,actor});
+        if(!refundEnabled)return ownerFailure("Refunds are not enabled in this dashboard.",403);
+        const result=await confirmAdminRefund({db,stripe:refundStripe,live:true,operationId:a.operationId,actor});
         return practiceHtml(`<h2>Refund</h2><p>Stripe status: ${esc(result.status||"Check Stripe for the current status")}.</p><p>The appointment was not canceled.</p><a href="/admin#payments">Back to Payments</a>`);
       }
       if(a.kind==="cancel"||a.kind==="reschedule"){
@@ -573,7 +575,8 @@ async function adminAction(req,env,u){
       const rawAmount=f.get("amount");
       const amountCents=rawAmount===null||String(rawAmount).trim()===""?null:usdToCents(rawAmount);
       if(amountCents===null&&rawAmount!==null&&String(rawAmount).trim()!=="")return ownerFailure("Enter a positive USD amount with up to two decimal places, or leave it blank to refund the remaining amount.");
-      const result=await prepareAdminRefund({db,stripe,live:true,bookingId:book.id,amountCents,actor});
+      if(!refundEnabled)return ownerFailure("Refunds are not enabled in this dashboard.",403);
+      const result=await prepareAdminRefund({db,stripe:refundStripe,live:true,bookingId:book.id,amountCents,actor});
       const cents=result.amountCents;
       if(!Number.isSafeInteger(cents)||cents<=0)return ownerFailure("There is no verified refundable balance.",409);
       const proof=await signAdminForm(req,{action:"confirm",kind,operationId:result.operationId});
@@ -641,8 +644,8 @@ async function ledgerAdmin(req, db, env) {
   const bookingHeaders = ["Appointment","Client","Calendar","Confirmation email",...(editing?["Actions"]:[])];
   const clientRows = (clientList.results || []).map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${esc(x.bookings)}</td></tr>`).join("");
   const payRows = (await Promise.all((paymentList.results || []).map(async x=>{
-    const button=editing?ownerForm("prepare",await signAdminForm(req,{action:"prepare",bookingId:x.id,expectedStart:x.starts_at}),
-      '<label>USD, optional <input inputmode="decimal" name="amount" placeholder="Full remaining amount"></label> <button name="kind" value="refund">Review refund</button>'):"";
+    const button=editing&&env.PRACTICE_ADMIN_REFUNDS==="enabled"?ownerForm("prepare",await signAdminForm(req,{action:"prepare",bookingId:x.id,expectedStart:x.starts_at}),
+      '<label>USD, optional <input inputmode="decimal" name="amount" placeholder="Full remaining amount"></label> <button name="kind" value="refund">Review refund</button>'):(editing?"Use Stripe for refunds":"");
     return `<tr><td>${esc(adminWhen(x.paid_at))}</td><td>${esc(x.name)}</td><td>$${esc((x.amount_cents/100).toFixed(2))}${editing&&x.refunded_cents?`<br>Refunded here: $${(x.refunded_cents/100).toFixed(2)}`:""}</td><td>${esc(x.stripe_session_id)}</td>${editing?`<td>${button}</td>`:""}</tr>`;
   }))).join("");
   let emailEditor="";
