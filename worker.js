@@ -790,7 +790,7 @@ async function ledgerAdmin(req, db, env) {
   return practiceHtml(`<p>Single-session booking records · Pacific time</p>
 <section id="today"><h2>Today</h2>${table(bookingHeaders,await bookingRows(byDay),"No bookings today.")}
 <h3>Upcoming and calendar exceptions</h3>${table(bookingHeaders,await bookingRows(upcoming),"No upcoming bookings or calendar exceptions.")}<a href="https://calendar.google.com/">Open booking calendar</a></section>
-<section id="clients"><h2>Clients</h2><form action="/admin" method="post"><label for="q">Search by name or email</label> <input id="q" name="q" value="${esc(query)}" maxlength="100"> <button>Search</button></form>${table(["Name","Email","Bookings"],clientRows,"No matching clients.")}</section>
+<section id="clients"><h2>Clients</h2><p><a href="/admin/demo-client">Open demo client</a> · Sample data, separate from your clients.</p><form action="/admin" method="post"><label for="q">Search by name or email</label> <input id="q" name="q" value="${esc(query)}" maxlength="100"> <button>Search</button></form>${table(["Name","Email","Bookings"],clientRows,"No matching clients.")}</section>
 <section id="payments"><h2>Payments</h2><p>Verified paid checkouts recorded by this portal (latest 100). Refunds, installments, and older purchases must still be checked in Stripe.</p>${table(["Checkout started","Client","USD collected","Stripe session",...(editing?["Actions"]:[])],payRows,"No recorded payments yet.")}<a href="https://dashboard.stripe.com/">Open Stripe</a></section>
 ${intakeSection}
 <section id="email"><h2>Email</h2><p>Accepted means Resend accepted the send, not verified inbox delivery. Sequences aren’t available yet.</p>${emailEditor}${actionEmails}</section>`);
@@ -885,15 +885,35 @@ async function adminClientProfile(req, db, id) {
     ["Transactional email activity",["Recorded","Appointment","Email","Status"],kinds.slice(0,100).map(x=>[profileTime(x.recorded),profileTime(x.starts_at),
       profileEmailKind[x.kind]||"Transactional notice",emailProfileStatus[x.status]||"Unknown"]),"No transactional email activity recorded."],
   ];
-  return practiceHtml(`<p><a href="/admin#clients">← Back to clients</a></p><h2>${esc(client.name)}</h2><p>${esc(client.email)}</p>${summary}
-    <p>Records from this practice portal only. Up to 100 per section. No card details or mailbox messages are stored here.</p>
+  return renderClientProfile(client,summary,groups);
+}
+function renderClientProfile(client,summary,groups,{demo=false}={}){
+  const notice=demo
+    ? '<p><strong>Demo only.</strong> All details below are fictional. No booking, charge, refund, intake, or message was created.</p>'
+    : '<p>Records from this practice portal only. Up to 100 per section. No card details or mailbox messages are stored here.</p>';
+  return practiceHtml(`<p><a href="/admin#clients">← Back to clients</a></p><h2>${esc(client.name)}</h2><p>${esc(client.email)}</p>${notice}${summary}
     ${groups.map(([name,head,rows,empty])=>`<section><h3>${esc(name)}</h3>${profileTable(head,rows,empty)}</section>`).join("")}
     <section><h3>SMS</h3><p>SMS is not connected. No text messages are sent from this portal.</p></section>`);
+}
+function demoClientProfile(req){
+  if(req.method!=="GET"&&req.method!=="HEAD")return practiceHtml("<p>Method not allowed.</p>",405);
+  const date=(days,hour=19)=>{const x=new Date();x.setUTCDate(x.getUTCDate()+days);x.setUTCHours(hour,0,0,0);return profileTime(x.toISOString());};
+  const next=date(7), before=date(7,17), past=date(-7), yesterday=date(-1);
+  return renderClientProfile({name:"Demo client",email:"demo@example.invalid"},
+    `<p><b>Next appointment:</b> ${esc(next)}. <b>Intake:</b> Submitted. <b>Payment:</b> Paid checkout recorded.</p>`,[
+    ["Bookings",["Appointment","Offer","Calendar status"],[[next,"Single session","Confirmed"],[past,"Single session","Canceled"]]],
+    ["Calendar change history",["Recorded","Change","Original time","New time","Status"],[[yesterday,"Reschedule",before,next,"Completed"],[date(-8),"Cancellation",past,"—","Completed"]]],
+    ["Client intake",["Appointment","Submitted","Visit","Focus","Pressure"],[[next,yesterday,"First visit","Move more comfortably","Medium"]]],
+    ["Charges",["Checkout started","Offer","Amount paid"],[[yesterday,"Single session","$250.00"],[date(-14),"Single session","$250.00"]]],
+    ["Refunds",["Requested","Appointment","Amount","Status"],[[date(-8),past,"$250.00","Succeeded (sample)"]]],
+    ["Transactional email activity",["Recorded","Appointment","Email","Status"],[[yesterday,next,"Reschedule notice","Accepted by Resend (sample)"],[yesterday,next,"Booking confirmation","Accepted by Resend (sample)"],[date(-8),past,"Refund notice","Accepted by Resend (sample)"]]]
+    ],{demo:true});
 }
 
 async function adminPage(req,env) {
   if (new URL(req.url).origin !== LIVE_ORIGIN || !await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
   const path = new URL(req.url).pathname;
+  if (path === "/admin/demo-client") return demoClientProfile(req);
   if (path.startsWith("/admin/clients/")) {
     const id = path.slice("/admin/clients/".length);
     if (!clientProfileId.test(id)) return practiceHtml("<p>Client not found.</p>",404);

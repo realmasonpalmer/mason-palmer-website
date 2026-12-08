@@ -72,3 +72,18 @@ test("older schema without intake/scheduling/refunds still shows the core profil
   assert.match(html,/Booking confirmation/);
   assert.equal((await worker.fetch(req("/admin/clients/a/b"),env)).status,404);
 });
+test("the separate demo is owner-only, read-only and never touches customer storage",async t=>{
+  const env=await setup(t);
+  const link=await (await worker.fetch(req("/admin"),env)).text();
+  assert.match(link,/href="\/admin\/demo-client"/);
+  assert.doesNotMatch(link,/<td>Demo client/);
+  env.PRACTICE_DB=new Proxy({}, {get(){throw Error("Demo accessed live data");}});
+  const r=await worker.fetch(req("/admin/demo-client"),env);
+  assert.equal(r.status,200);
+  const h=await r.text();
+  for(const label of ["Demo only","Demo client","Calendar change history","Client intake","Charges","Refunds","Transactional email activity","SMS is not connected"]) assert.ok(h.includes(label),label);
+  assert.doesNotMatch(h,/<form|Ava|Bryn/);
+  assert.equal((await worker.fetch(req("/admin/demo-client",null),env)).status,403);
+  assert.equal((await worker.fetch(req("/admin/demo-client","wrong@example.invalid"),env)).status,403);
+  assert.equal((await worker.fetch(req("/admin/demo-client","hello@masonpalmer.co","POST"),env)).status,405);
+});
