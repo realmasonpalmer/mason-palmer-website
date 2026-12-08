@@ -25,16 +25,16 @@
 .mu-card strong{font-size:clamp(1.25rem,2.4vw,1.7rem);line-height:1.2}
 .mu-team,.mu-blocks,.mu-list{margin-bottom:0}
 @media(max-width:760px){.mu-cards,.mu-team,.mu-blocks{grid-template-columns:1fr}}
-.mu-top{padding-block:clamp(2rem,6vw,4rem) clamp(1.5rem,4vw,2.5rem)}
-.mu-top h1{font-size:clamp(2.8rem,7vw,6.2rem);line-height:.98;margin:0 0 .4em;max-width:12ch}
-.mu-top .lede{max-width:34ch}
-.mu-for{font-size:1.1rem;line-height:1.5;max-width:44ch;margin:1rem 0 0}
-.mu-for strong{font-weight:600}
-.music-page .btn.primary,.mu-top .btn.primary{background:#f5efe6;color:#1d1d1f;border-color:#f5efe6}
-.music-page .btn.primary:hover,.mu-top .btn.primary:hover{background:#fffaf1}
-.mu-band{position:relative;isolation:isolate;height:min(62vh,540px);overflow:hidden;margin-inline:calc(50% - 50vw)}
-.mu-band img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:60% 50%;z-index:-2}
-.mu-band::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,#120c0800 0%,#120c0822 60%,#120c0866 100%)}
+.mu-hero{position:relative;isolation:isolate;min-height:min(92vh,820px);display:flex;align-items:flex-end;color:#f5efe6;overflow:hidden;margin-inline:calc(50% - 50vw);padding-inline:calc(50vw - 50%)}
+.mu-hero-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:60% 50%;z-index:-2}
+.mu-hero::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,#120c0866 0%,#120c0833 40%,#120c08e6 100%)}
+.mu-hero-copy{padding-block:clamp(3rem,8vw,6rem)}
+.mu-hero h1{font-size:clamp(2.8rem,7vw,6.2rem);line-height:.98;margin:0 0 .4em;max-width:12ch;color:#f5efe6}
+.mu-hero .lede,.mu-hero .mu-for,.mu-hero .offer-date{color:#f5efe6}
+.mu-hero .lede{max-width:34ch}
+.mu-hero .eyebrow{color:#f1d4ab}
+.mu-hero .btn:not(.primary){color:#f5efe6;border-color:#f5efe6}
+.mu-hero .btn.primary{background:#f5efe6;color:#1d1d1f;border-color:#f5efe6}
 </style>
 </head>
 <body>
@@ -44,7 +44,9 @@
   <nav aria-label="Services"><a href="/massage-therapy-portland-oregon/">Massage &amp; Movement</a><a href="/music-production-portland-oregon/">Music Production</a><a href="/business-consulting-portland-oregon/">Business Consulting</a></nav>
 </header>
 <main id="main">
-<section class="mu-top wrap" aria-labelledby="music-title">
+<section class="mu-hero" aria-labelledby="music-title">
+  <img class="mu-hero-img" src="/images/dj-hero-1800.webp" srcset="/images/dj-hero-900.webp 900w, /images/dj-hero-1800.webp 1800w" sizes="100vw" width="1800" height="862" alt="" fetchpriority="high">
+  <div class="wrap mu-hero-copy">
       <p class="eyebrow">Portland, Oregon · 3-month cohort</p>
       <h1 id="music-title">Ecstatic Dance DJ &amp; Producer Academy</h1>
       <p class="lede">Compose, mix, and finish music that sounds like you. Then play it live.</p>
@@ -54,9 +56,7 @@
       </div>
       <p class="offer-date"><strong>Next cohort begins:</strong> early May 2027</p>
       <p class="mu-for"><strong>For:</strong> Beginner, intermediate and advanced DJs who love ecstatic dance and want to master their craft.</p>
-</section>
-<section class="mu-band" aria-hidden="true">
-  <img class="mu-band-img" src="/images/dj-hero-1800.webp" srcset="/images/dj-hero-900.webp 900w, /images/dj-hero-1800.webp 1800w" sizes="100vw" width="1800" height="862" alt="" fetchpriority="high">
+  </div>
 </section>
 <div class="wrap">
 <section class="detail music music-page" id="music" aria-labelledby="music-title">
