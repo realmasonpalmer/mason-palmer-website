@@ -154,6 +154,11 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
       <p id="smsDisclosure">Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help. Consent is not a condition of booking.</p>
     </div>
     <p class="booking-policies"><a href="/sms-terms/">SMS Terms</a> · <a href="/privacy-policy/">Privacy Policy</a></p>
+    <div id="refundPolicy" class="sms-consent" hidden>
+      <p><strong>Payment and refunds</strong></p>
+      <p id="refundPolicyText"></p>
+      <label for="refundPolicyAck"><input id="refundPolicyAck" type="checkbox" autocomplete="off" aria-describedby="refundPolicyText" disabled> <span>I have read the payment and refund policy.</span></label>
+    </div>
   </form>
   </div>
 
@@ -273,7 +278,7 @@ function validPhone(value){
   const number=value.replace(/[(). -]/g,"");
   return /^(?:(?:\+1|1)?[2-9]\d{2}[2-9]\d{6}|\+(?!1)[2-9]\d{7,14})$/.test(number);
 }
-function valid() { return $("#name").value.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test($("#email").value.trim()) && validPhone($("#phone").value); }
+function valid() { return $("#name").value.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test($("#email").value.trim()) && validPhone($("#phone").value) && (!state.refundPolicy || $("#refundPolicyAck").checked); }
 
 function update() {
   const plan = state.plans.find(p => p.id === state.plan);
@@ -296,6 +301,12 @@ async function load(keepChoice) {
   $("#smsConsent").hidden = !smsAvailable;
   $("#smsOptIn").disabled = !smsAvailable;
   if (!smsAvailable) $("#smsOptIn").checked = false;
+  const policy=(d.refundPolicy && typeof d.refundPolicy.version==="string" && typeof d.refundPolicy.text==="string") ? d.refundPolicy:null;
+  if(state.refundPolicy?.version!==policy?.version)$("#refundPolicyAck").checked=false;
+  state.refundPolicy=policy;
+  $("#refundPolicyAck").disabled=!policy;
+  $("#refundPolicyText").textContent=policy?.text||"";
+  $("#refundPolicy").hidden=!policy;
   state.plans = d.plans; state.enabled = d.bookingEnabled; state.groups = new Map();
   for (const t of d.slots) { const k = dayKey.format(new Date(t)); if (!state.groups.has(k)) state.groups.set(k, []); state.groups.get(k).push(t); }
   if (!keepChoice || !state.groups.has(state.day)) state.day = state.groups.keys().next().value || null;
@@ -321,7 +332,7 @@ $("#pay").onclick = async () => {
   try {
     const r = await fetch("/api/booking/checkout", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked }),
+      body: JSON.stringify({ plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, refundPolicyVersion: $("#refundPolicyAck").checked ? state.refundPolicy?.version : null }),
     });
     const d = await r.json();
     if (r.ok && d.url) return location.assign(d.url);

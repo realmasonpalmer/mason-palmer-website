@@ -23,11 +23,12 @@ test("checkbox starts off, stays disabled until explicitly enabled, and resets w
   const opt = { disabled: true, checked: false };
   const phone = {};
   const details = {};
+  const refund={}, refundText={}, refundAck={};
   let enabled = "true";
   const sandbox = {
     Map, state: {},
     fetch: async () => ({ ok: true, json: async () => ({ smsOptInEnabled: enabled, slots: [] }) }),
-    $: id => ({ "#smsConsent": consentRow, "#smsOptIn": opt, "#phone": phone, "#details": details }[id]),
+    $: id => ({ "#smsConsent": consentRow, "#smsOptIn": opt, "#phone": phone, "#details": details, "#refundPolicy": refund, "#refundPolicyText": refundText, "#refundPolicyAck": refundAck }[id]),
     renderDays() {}, renderTimes() {}, update() {},
   };
   const js = booking.match(/async function load\(keepChoice\) \{[\s\S]*?\n\}/)?.[0];

@@ -11,7 +11,7 @@ const migrations=await Promise.all(['0001_practice.sql','0004_single_booking_adm
 const origin='https://masonpalmer.co', now=Date.now(), id='a'.repeat(32);
 const session={id:'cs_live_mock', livemode:true, mode:'payment', status:'complete',payment_status:'paid',
  amount_total:25000,currency:'usd',created:Math.floor(now/1000)-10,payment_intent:'pi_mock',
- metadata:{flow:'masonpalmer-co-massage-v1',plan:'single',event:id,start:new Date(now+86400000).toISOString(),name:'Fictional Person',email:'test@example.invalid'}};
+ metadata:{flow:'masonpalmer-co-massage-v1',plan:'single',refund_policy:'v1',event:id,start:new Date(now+86400000).toISOString(),name:'Fictional Person',email:'test@example.invalid'}};
 function dbMock(){
  const sql=new DatabaseSync(':memory:');for(const mig of migrations)sql.exec(mig);
  const run=(st,a)=>st.columns().length?{results:st.all(...a)}:{meta:st.run(...a)};
@@ -64,6 +64,9 @@ test('paid client reschedules from email without paying again; original visit in
  assert.match(x.intake,/\/book\/intake\/#v1\./);
  assert.ok(mail[0].text.includes(x.intake));assert.ok(mail[0].html.includes(x.intake));
  assert.doesNotMatch(mail[0].text,/cs_live/);
+ assert.match(mail[0].text,/Payment and refunds.*Payments are final for changes of mind or missed appointments/s);
+ assert.match(mail[0].html,/Payment and refunds/);
+ assert.doesNotMatch(mail[1].text,/Payments are final/);
  assert.doesNotMatch(mail[1].text,/\/book\/intake/);
  const intake=await worker.fetch(new Request(origin+'/api/booking/intake',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({proof:x.intake.split('#')[1],answers})}),env);
  assert.equal(intake.status,200);

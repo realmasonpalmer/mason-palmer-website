@@ -22,6 +22,11 @@ const PLANS = {
   "12-3": { price: "price_1Uk9Eg1iTSsvutijKLVosQUg", name: "12 sessions", sessions: 12, label: "3 monthly payments", amount: "$860", note: "$215 a session", installments: 3 },
 };
 
+const REFUND_POLICIES = Object.freeze({
+  v1: "Payment reserves your appointment. Payments are final for changes of mind or missed appointments. If I cancel and we can’t agree on a new time, I’ll refund the payment for that appointment.",
+});
+const bookingRefundPolicy = env => env.PRACTICE_REFUND_POLICY === "v1" ? {version:"v1",text:REFUND_POLICIES.v1}:null;
+
 const BOOKING_FLOW = "masonpalmer-co-massage-v1";
 const EXPECTED_CENTS = {
   single: 25000, "3-full": 72000, "6-full": 120000, "6-2": 64500, "6-3": 45000,
@@ -239,8 +244,9 @@ async function recordConfirmation(db, booking, key, status, providerId = null) {
 async function clientMessageForDelivery(env,m,when,fallback) {
   const link = await intakeLink(env,m).catch(()=>null);
   const reschedule = await rescheduleLink(env,m).catch(()=>null);
+  const policy = Object.hasOwn(REFUND_POLICIES,m.refund_policy) ? REFUND_POLICIES[m.refund_policy] : null;
   const withIntake = message => {
-    if(!link&&!reschedule)return message;
+    if(!link&&!reschedule&&!policy)return message;
     let {text,html}=message;
     if(reschedule){
       text=text.replace(/Need to change your time\?[^\n]*/gi,"")+
@@ -251,6 +257,10 @@ async function clientMessageForDelivery(env,m,when,fallback) {
     if(link){
       text+="\n\nOptional: Complete your intake before your appointment: "+link;
       html+=`<p><a href="${esc(link)}">Complete your intake</a> (optional).</p>`;
+    }
+    if(policy){
+      text+="\n\nPayment and refunds\n"+policy;
+      html+=`<p><strong>Payment and refunds</strong><br>${esc(policy)}</p>`;
     }
     return {...message,text,html};
   };
@@ -269,7 +279,8 @@ async function clientMessageForDelivery(env,m,when,fallback) {
     const saved=JSON.parse(row?.payload||"null");
     if(saved?.to===fallback.to&&typeof saved.subject==="string"&&typeof saved.text==="string"&&typeof saved.html==="string"&&typeof saved.ics==="string")return saved;
   } catch { console.error("Confirmation copy could not be saved; using standard confirmation"); }
-  // If a snapshot could not be read, use stable standard copy as before.
+  // Do not send a confirmation omitting the acknowledged policy when the private snapshot is unavailable.
+  if(policy)throw new Fail("booking_confirmation_snapshot_pending");
   return fallback;
 }
 async function intakeLink(env,m) {
@@ -505,7 +516,7 @@ const routes = {
     for (let t = Math.ceil(now / SLOT) * SLOT; t + LENGTH <= end; t += SLOT) if (slotOk(t, busy, now)) slots.push(new Date(t).toISOString());
     const config = checkoutConfig(env);
     const plans = Object.entries(PLANS).map(([id, p]) => ({ id, name: p.name, label: p.label, amount: p.amount, note: p.note, installments: p.installments, available: Boolean(config?.priceIds[id]) }));
-    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), smsOptInEnabled: smsOptInEnabled(env, config) });
+    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), smsOptInEnabled: smsOptInEnabled(env, config), refundPolicy: config ? bookingRefundPolicy(env) : null });
   },
 
   "POST /api/booking/checkout": async (req, env, u) => {
@@ -519,6 +530,10 @@ const routes = {
     if (!config || u.origin !== LIVE_ORIGIN) throw new Fail("checkout_not_configured");
     const priceId = config.priceIds[b.plan];
     if (!priceId) return reply({ error: "This option opens soon. Please pick another." }, 400);
+    const refundPolicy=bookingRefundPolicy(env);
+    if(refundPolicy && b.refundPolicyVersion!==refundPolicy.version)
+      return reply({error:"Please review and acknowledge Payment and refunds before continuing."},400);
+
     let consent;
     if (b.plan === "single" && b.smsOptIn === true && smsOptInEnabled(env, config)) {
       const phone = smsPhone(b.phone);
@@ -547,6 +562,7 @@ const routes = {
         "custom_text[submit][message]": `${whenFmt.format(start)} Pacific · ${ADDRESS}. Your time is held for about 30 minutes.`,
       };
       params["metadata[flow]"] = BOOKING_FLOW;
+      if(refundPolicy) params["metadata[refund_policy]"]=refundPolicy.version;
       for (const k of ["plan", "start", "name", "email", "event"]) params[`metadata[${k}]`] = m[k];
       if (recurring) params["subscription_data[description]"] = `${plan.name} · ${plan.label}`;
       else { params["payment_intent_data[description]"] = `${plan.name} · ${whenFmt.format(start)} Pacific`; params.customer_creation = "always"; }

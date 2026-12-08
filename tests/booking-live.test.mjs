@@ -48,6 +48,7 @@ test("checkout retains the first overlapping Calendar hold and rejects the other
       assert.equal(init.body.get("line_items[0][price]"),ids.single);
       assert.equal(init.body.get("payment_method_types[0]"),"card");
       assert.equal(init.body.has("metadata[note]"),false);
+      assert.equal(init.body.get("metadata[refund_policy]"),"v1");
       assert.ok(+init.body.get("expires_at")>Date.now()/1000+1800);
       return Response.json({id:"cs_fake",url:"https://example.invalid"});
     }
@@ -56,13 +57,17 @@ test("checkout retains the first overlapping Calendar hold and rejects the other
   const now=Date.now();
   const la=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"short",hour:"numeric",hourCycle:"h23"});
   const start=Array.from({length:8*24},(_,i)=>new Date(Math.floor(now/3600000)*3600000+48*3600000+i*3600000)).find(t=>{const p=Object.fromEntries(la.formatToParts(t).map(x=>[x.type,x.value]));return ["Mon","Tue","Wed"].includes(p.weekday)&&p.hour==="11";});
-  const req=(ms,plan="single",phone="(503) 555-0123")=>new Request(origin+"/api/booking/checkout",{method:"POST",body:JSON.stringify({plan,name:"Sample",email:"sample@example.invalid",phone,note:"Private calendar note",start:new Date(+start+ms).toISOString()})});
+  const req=(ms,plan="single",phone="(503) 555-0123",refundPolicyVersion)=>new Request(origin+"/api/booking/checkout",{method:"POST",body:JSON.stringify({plan,name:"Sample",email:"sample@example.invalid",phone,refundPolicyVersion,note:"Private calendar note",start:new Date(+start+ms).toISOString()})});
   try {
     const lock=new BookingLock(null,env);
+    const policyLock=new BookingLock(null,{...env,PRACTICE_REFUND_POLICY:"v1"});
+    const rejected=await policyLock.fetch(req(0));
+    assert.equal(rejected.status,400);assert.match((await rejected.json()).error,/refunds/);
     assert.equal((await lock.fetch(req(0,"6-full"))).status,400);
     assert.equal((await lock.fetch(req(0,"single",""))).status,400);
     assert.equal(stripeSessions,0);
-    const resp=await Promise.all([lock.fetch(req(0)),lock.fetch(req(0))]);
+    const valid=()=>req(0,"single","(503) 555-0123","v1");
+    const resp=await Promise.all([policyLock.fetch(valid()),policyLock.fetch(valid())]);
     assert.deepEqual(resp.map(r=>r.status),[200,409]);
     assert.equal(stripeSessions,1);
     assert.equal(holds.length,1);
