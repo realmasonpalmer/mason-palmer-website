@@ -149,9 +149,9 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
     <label class="field"><span>Email</span><input id="email" type="email" autocomplete="email" inputmode="email" required></label>
     <label class="field"><span>Phone number</span><input id="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="phone-hint"></label>
     <p class="note" id="phone-hint">Required for your booking. Include the country code for numbers outside the U.S. Text updates are optional.</p>
-    <div class="sms-consent" id="smsConsent">
+    <div class="sms-consent" id="smsConsent" hidden>
       <label for="smsOptIn"><input id="smsOptIn" type="checkbox" autocomplete="off" aria-describedby="smsDisclosure" disabled> <span>Text me appointment confirmations, reminders, and booking or refund updates from Mason Palmer at the number above.</span></label>
-      <p id="smsDisclosure">Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help. Consent is not a condition of booking. <span id="smsNotReady">Text sign-up is not active yet.</span></p>
+      <p id="smsDisclosure">Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help. Consent is not a condition of booking.</p>
     </div>
     <p class="booking-policies"><a href="/sms-terms/">SMS Terms</a> · <a href="/privacy-policy/">Privacy Policy</a></p>
   </form>
@@ -293,7 +293,7 @@ async function load(keepChoice) {
   if (!r.ok) throw Error();
   const d = await r.json();
   const smsAvailable = d.smsOptInEnabled === true;
-  $("#smsNotReady").hidden = smsAvailable;
+  $("#smsConsent").hidden = !smsAvailable;
   $("#smsOptIn").disabled = !smsAvailable;
   if (!smsAvailable) $("#smsOptIn").checked = false;
   state.plans = d.plans; state.enabled = d.bookingEnabled; state.groups = new Map();
