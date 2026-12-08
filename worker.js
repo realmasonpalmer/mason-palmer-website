@@ -289,6 +289,32 @@ function icsFor(m) {
     `ATTENDEE;CN=${m.name.replace(/[;:,]/g, " ")};RSVP=FALSE:mailto:${m.email}`, "STATUS:CONFIRMED", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
 }
 
+const RESEND_SENDER = "Mason Palmer <hello@bookings.masonpalmer.co>";
+
+async function sendResendConfirmation(env, session, { to, subject, text, html, ics }) {
+  if (env.STRIPE_BOOKING_MODE !== "sandbox" || !/^cs_test_[A-Za-z0-9]+$/.test(session || ""))
+    throw new Fail("resend_sandbox_only", 403);
+  if (!env.SANDBOX_TEST_EMAIL || to.toLowerCase() !== env.SANDBOX_TEST_EMAIL.toLowerCase())
+    throw new Fail("sandbox_recipient_denied", 403);
+  const key = String(env.RESEND_API_KEY || "").trim();
+  if (!/^re_[A-Za-z0-9_-]+$/.test(key)) throw new Fail("resend_key_not_configured");
+  const idempotency = Array.from(new Uint8Array(await shaBytes(session)), n => n.toString(16).padStart(2, "0")).join("");
+  let result;
+  try {
+    result = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + key, "Content-Type": "application/json",
+        "Idempotency-Key": "sandbox-booking-client/" + idempotency },
+      body: JSON.stringify({ from: RESEND_SENDER, to: [to], reply_to: SENDER,
+        subject: "[Sandbox] " + subject, text, html,
+        attachments: [{ filename: "invite.ics", content: btoa(String.fromCharCode(...new TextEncoder().encode(ics))) }] }),
+    });
+  } catch { throw new Fail("resend_request_failed"); }
+  if (!result.ok) throw new Fail("resend_send_" + result.status);
+  const receipt = await result.json().catch(() => null);
+  if (!receipt?.id) throw new Fail("resend_receipt_missing");
+}
+
 async function sendMail(env, token, { to, subject, text, html, ics }) {
   if (![SENDER, env.SANDBOX_TEST_EMAIL].some(x => x && x.toLowerCase() === to.toLowerCase())) throw new Fail("sandbox_recipient_denied", 403);
   subject = "[Sandbox] " + subject;
@@ -327,17 +353,18 @@ async function notify(env, m) {
 <p><b>When:</b> ${esc(when)}<br><b>Where:</b> ${esc(ADDRESS)}<br><b>Plan:</b> ${esc(plan.name + ", " + plan.label.toLowerCase())}</p>
 <p><a href="${map}">Open directions</a> · Need to change your time? Just reply to this email.</p><p>See you soon,<br>Mason</p></div>`;
   const ics = icsFor(m);
-  let token;
-  try { token = await mailboxAccess(env); } catch (e) {
-    console.error("Booking emails not sent", e instanceof Fail ? e.message : "unexpected_error");
-    return;
-  }
+  // A configured key opts only the sandbox client into Resend. Owner alerts stay in Gmail.
+  const useResend = Boolean(env.RESEND_API_KEY);
+  let access;
+  const gmail = () => access ||= mailboxAccess(env);
   try {
-    await sendMail(env, token, { to: m.email, subject: `You're booked: ${when}`, text, html, ics });
+    const email = { to: m.email, subject: `You're booked: ${when}`, text, html, ics };
+    if (useResend) await sendResendConfirmation(env, m.session, email);
+    else await sendMail(env, await gmail(), email);
   } catch (e) { console.error("Client email failed", e instanceof Fail ? e.message : "unexpected_error"); }
   try {
     const alert = `New booking: ${m.name}\n${when}\n${m.email}${m.phone ? "\n" + m.phone : ""}\n${plan.name}, ${plan.label}${m.note ? "\n\nNote: " + m.note : ""}`;
-    await sendMail(env, token, { to: SENDER, subject: `New booking: ${m.name}, ${when}`, text: alert, html: `<pre style="font-family:inherit;white-space:pre-wrap">${esc(alert)}</pre>`, ics });
+    await sendMail(env, await gmail(), { to: SENDER, subject: `New booking: ${m.name}, ${when}`, text: alert, html: `<pre style="font-family:inherit;white-space:pre-wrap">${esc(alert)}</pre>`, ics });
   } catch (e) { console.error("Owner alert failed", e instanceof Fail ? e.message : "unexpected_error"); }
 }
 
