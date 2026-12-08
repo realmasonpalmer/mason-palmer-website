@@ -145,6 +145,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 
   <form class="step" id="details" hidden novalidate>
     <h2>Your details</h2>
+    <p class="note" id="lead-disclosure" hidden>We save your contact details when you continue, even if you don’t finish paying. See our <a href="/privacy-policy/">Privacy Policy</a>.</p>
     <label class="field"><span>Name</span><input id="name" autocomplete="name" required></label>
     <label class="field"><span>Email</span><input id="email" type="email" autocomplete="email" inputmode="email" required></label>
     <label class="field"><span>Phone number</span><input id="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="phone-hint"></label>
@@ -293,6 +294,7 @@ async function load(keepChoice) {
   if (!r.ok) throw Error();
   const d = await r.json();
   const smsAvailable = d.smsOptInEnabled === true;
+  if ($("#lead-disclosure")) $("#lead-disclosure").hidden = d.leadCaptureEnabled !== true;
   $("#smsConsent").hidden = !smsAvailable;
   $("#smsOptIn").disabled = !smsAvailable;
   if (!smsAvailable) $("#smsOptIn").checked = false;

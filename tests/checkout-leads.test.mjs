@@ -1,0 +1,25 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+import {leadCaptureReady,saveCheckoutLead,attachCheckoutLead,checkoutLeads} from "../src/checkout-leads.mjs";
+test("contact and selected package survive an unpaid checkout, retries group, and payment is recognized only when recorded",async()=>{
+ const sql=new DatabaseSync(":memory:");
+ sql.exec(readFileSync(new URL("../migrations/0013_checkout_leads.sql",import.meta.url),"utf8"));
+ sql.exec("CREATE TABLE purchases(id TEXT,stripe_session_id TEXT);CREATE TABLE practice_bookings(id TEXT,purchase_id TEXT);CREATE TABLE practice_payments(booking_id TEXT);");
+ const db={prepare(q){return {bind(...a){return {run:()=>sql.prepare(q).run(...a)}},all:()=>({results:sql.prepare(q).all()})}}};
+ assert.equal(leadCaptureReady({PRACTICE_DB:db}),false);
+ assert.equal(leadCaptureReady({PRACTICE_DB:db,PRACTICE_CHECKOUT_LEADS:"enabled"}),true);
+ const m={event:"event1",email:"JORDAN@example.invalid",plan:"six-pif",start:"2026-12-30T19:00:00Z",name:"Jordan Lee",phone:"+15035550100"};
+ await saveCheckoutLead(db,m);
+ let leads=await checkoutLeads(db);
+ assert.equal(leads[0].plan,m.plan);assert.equal(leads[0].email,"jordan@example.invalid");assert.equal(leads[0].status,"Details submitted");
+ await attachCheckoutLead(db,m.event,"cs_live_fictional");
+ leads=await checkoutLeads(db);assert.equal(leads[0].status,"Checkout created");
+ await saveCheckoutLead(db,{...m,event:"event2"});
+ leads=await checkoutLeads(db);assert.equal(leads.length,1);
+ sql.exec("INSERT INTO purchases VALUES('purchase','cs_live_fictional');INSERT INTO practice_bookings VALUES('booking','purchase');INSERT INTO practice_payments VALUES('booking');");
+ assert.equal((await checkoutLeads(db))[0].status,"Paid");
+ await saveCheckoutLead(db,{...m,event:"event3",plan:"single"});
+ assert.deepEqual(new Set((await checkoutLeads(db)).map(x=>x.plan)),new Set(["six-pif","single"]));
+});

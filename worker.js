@@ -1,3 +1,4 @@
+import {leadCaptureReady,saveCheckoutLead,attachCheckoutLead,checkoutLeads} from "./src/checkout-leads.mjs";
 import { intakeReady, createIntakeToken, verifyIntakeToken, saveIntake } from "./src/booking-intake.mjs";
 import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
@@ -505,7 +506,7 @@ const routes = {
     for (let t = Math.ceil(now / SLOT) * SLOT; t + LENGTH <= end; t += SLOT) if (slotOk(t, busy, now)) slots.push(new Date(t).toISOString());
     const config = checkoutConfig(env);
     const plans = Object.entries(PLANS).map(([id, p]) => ({ id, name: p.name, label: p.label, amount: p.amount, note: p.note, installments: p.installments, available: Boolean(config?.priceIds[id]) }));
-    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), smsOptInEnabled: smsOptInEnabled(env, config) });
+    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), smsOptInEnabled: smsOptInEnabled(env, config), leadCaptureEnabled: leadCaptureReady(env) });
   },
 
   "POST /api/booking/checkout": async (req, env, u) => {
@@ -525,12 +526,16 @@ const routes = {
       if (!phone) return reply({ error: "Enter a valid US phone number for booking texts, or uncheck text updates." }, 400);
       consent = { smsPhone: phone, smsVersion: SMS_DISCLOSURE_VERSION, smsAt: new Date(now).toISOString() };
     }
+    const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: phoneNumber };
+    m.event = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join("");
+    const capture=leadCaptureReady(env);
+    if(capture){
+      if(req.headers.get("Origin")!==LIVE_ORIGIN||["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")||""))return reply({error:"Open the booking page and try again."},403);
+      await saveCheckoutLead(env.PRACTICE_DB,m);
+    }
     const price = await stripe(env, "prices/" + priceId);
     if (!validStripePrice(price, b.plan, config)) throw new Fail("stripe_price_mismatch");
-    const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: phoneNumber };
     if (!slotOk(start, await busyTimes(env, start - LENGTH, start + 2 * LENGTH), now)) return reply({ error: "taken" }, 409);
-
-    m.event = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join("");
     const held = await gcal(env, "", "POST", { id: m.event, ...eventBody(m, "tentative") });
     if (held?.id !== m.event) throw new Fail("calendar_hold_not_created");
 
@@ -552,6 +557,7 @@ const routes = {
       else { params["payment_intent_data[description]"] = `${plan.name} · ${whenFmt.format(start)} Pacific`; params.customer_creation = "always"; }
       const session = await stripe(env, "checkout/sessions", params);
       try {
+        if(capture)await attachCheckoutLead(env.PRACTICE_DB,m.event,session.id);
         const updated = await gcal(env, "/" + m.event, "PATCH", { extendedProperties: { private: { booking: "hold", stripe: session.id, ...consent } } });
         if (!updated) throw new Fail("calendar_hold_missing");
       } catch (e) {
@@ -863,7 +869,15 @@ async function ledgerAdmin(req, db, env) {
     if(template&&!template.isDefault)emailEditor+=ownerForm("template-reset",await signAdminForm(req,{action:"template-reset"}),
       '<p><label><input type="checkbox" name="restore" value="yes" required> Restore the standard confirmation for future bookings</label> <button>Restore default</button></p>');
   }
-  return practiceHtml(`<p>Single-session booking records · Pacific time</p>
+  let leadSection="";
+  if(leadCaptureReady(env)){
+    try{
+      const leads=await checkoutLeads(db);
+      const rows=leads.map(l=>`<tr><td>${esc(l.name)}</td><td>${esc(l.email)}</td><td>${esc(l.phone)}</td><td>${esc(PLANS[l.plan]?.name||l.plan)}</td><td>${esc(adminWhen(l.starts_at))}</td><td>${esc(l.status)}</td></tr>`).join("");
+      leadSection=`<section id="checkout-leads"><h2>CRM · Checkout leads</h2><p>Last 30 days. Shows the option selected when a visitor submitted their contact details. Checkout created doesn’t mean they paid. Text and marketing permission aren’t collected here.</p>${table(["Name","Email","Phone","Service","Selected time","Status"],rows,"No checkout leads yet.")}</section>`;
+    }catch{leadSection='<section id="checkout-leads"><h2>CRM · Checkout leads</h2><p>Lead storage is not available.</p></section>';}
+  }
+  return practiceHtml(`<p>Single-session booking records · Pacific time</p>${leadSection?'<p><a href="#checkout-leads">CRM · Checkout leads</a></p>':""}${leadSection}
 <section id="today"><h2>Today</h2>${table(bookingHeaders,await bookingRows(byDay),"No bookings today.")}
 <h3>Upcoming and calendar exceptions</h3>${table(bookingHeaders,await bookingRows(upcoming),"No upcoming bookings or calendar exceptions.")}<a href="https://calendar.google.com/">Open booking calendar</a></section>
 <section id="clients"><h2>Clients</h2><p><a href="/admin/demo-client">Open demo client</a> · Sample data, separate from your clients.</p><form action="/admin" method="post"><label for="q">Search by name or email</label> <input id="q" name="q" value="${esc(query)}" maxlength="100"> <button>Search</button></form>${table(["Name","Email","Bookings"],clientRows,"No matching clients.")}</section>
