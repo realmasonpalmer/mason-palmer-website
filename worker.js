@@ -1,3 +1,4 @@
+import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
 import { applySchedulingAction } from "./src/admin-scheduling.mjs";
 import { prepareAdminRefund, confirmAdminRefund } from "./src/admin-refunds.mjs";
@@ -457,6 +458,11 @@ const routes = {
 
   "POST /api/stripe/webhook": async (req, env) => {
     const evt = await verifyWebhook(req, env), s = evt.data?.object;
+    if (["refund.created","refund.updated"].includes(evt.type) && evt.livemode === true && s?.livemode === true && actionEmailSettings(env)?.mode==="live") {
+      const id=await reconcileRefundEmail(env.PRACTICE_DB,path=>stripe(env,path),s);
+      if(id && ["failed","queued","unavailable"].includes(await actionEmail(env,"refund",id))) throw new Fail("refund_email_not_accepted");
+      return reply({ received: true });
+    }
     if (evt.livemode !== true || s?.livemode !== true || s?.metadata?.flow !== BOOKING_FLOW) return reply({ received: true });
     if (evt.type === "checkout.session.completed" || evt.type === "checkout.session.async_payment_succeeded") await confirm(env, s);
     if (evt.type === "checkout.session.expired" && s.metadata?.event) await release(env, s.metadata.event);
@@ -523,10 +529,28 @@ function adminWhen(iso) {
 const actionsEnabled = env => env.PRACTICE_ADMIN_ACTIONS === "enabled" && Boolean(env.PRACTICE_DB);
 const bookingFormat = /^[0-9a-f]{32}$/;
 const ownerFailure = (message,status=400) => practiceHtml(`<p>${esc(message)}</p><a href="/admin">Back to Practice Admin</a>`,status);
+async function actionEmail(env,kind,id,options) {
+  try {
+    return await dispatchActionEmail({db:env.PRACTICE_DB,env,sendMail:(key,message)=>sendMail(env,key,message)},kind,id,options);
+  } catch { console.error("Practice action email unavailable"); return "unavailable"; }
+}
+const actionEmailLabel = status => ({
+  accepted:"Client email accepted by Resend.",queued:"Client email queued.",failed:"Client email needs a retry.",
+  disabled:"Automatic client email is off.",no_recipient:"No valid client email address.",
+  stale:"Email no longer reflects the current booking. Contact the client manually.",
+  not_applicable:"This action is not eligible for automatic email.",
+  expired:"Automatic retry expired. Check Resend before notifying the client manually.",
+  unavailable:"Email status unavailable. Check the Email section before notifying the client manually.",
+})[status] || "No email was sent.";
+async function actionEmailOutcome(req,status,kind,id){
+  const retry= status==="queued" || status==="failed" ?
+    ownerForm("notice-retry",await signAdminForm(req,{action:"notice-retry",kind,id}),'<button>Retry client email</button>') : "";
+  return `<p>${esc(actionEmailLabel(status))}</p>${retry}`;
+}
 async function adminAction(req,env,u){
   if (!actionsEnabled(env)||!safeAdminPost(req,LIVE_ORIGIN)||!await adminIdentity(req,env)) return ownerFailure("Admin access required.",403);
   const scope=u.pathname.slice("/admin/actions/".length);
-  if(!["prepare","confirm","template-preview","template-save","template-reset"].includes(scope)) return ownerFailure("Action not found.",404);
+  if(!["prepare","confirm","template-preview","template-save","template-reset","notice-retry"].includes(scope)) return ownerFailure("Action not found.",404);
   if(Number(req.headers.get("Content-Length")||0)>22500) return ownerFailure("This form is too long.",413);
   const raw=await req.text();
   if(raw.length>22500) return ownerFailure("This form is too long.",413);
@@ -536,6 +560,13 @@ async function adminAction(req,env,u){
   const refundEnabled = env.PRACTICE_ADMIN_REFUNDS === "enabled" && isLiveKey(env.STRIPE_SECRET_KEY);
   const refundStripe = (path,options={})=>stripe(env,path,options.body,options.method||"GET",options.idempotencyKey);
   try {
+    const noticeMode=actionEmailSettings(env)?.mode;
+    const discloseEmail=noticeMode==="live" ? "After this succeeds, the client will be emailed." :
+      noticeMode==="sandbox" ? "Any test email goes only to your configured test address." : "Automatic client email is off.";
+    if(scope==="notice-retry"){
+      const status=await actionEmail(env,a.kind,a.id,{retry:true});
+      return practiceHtml(`<h2>Client email</h2>${await actionEmailOutcome(req,status,a.kind,a.id)}<a href="/admin#email">Back to Email</a>`);
+    }
     if(scope==="template-preview"){
       const subject=String(f.get("subject")||"").trim(), body=String(f.get("body")||"").trim();
       const draft=await previewEmailTemplate("booking_confirmation",{subject,body});
@@ -556,13 +587,17 @@ async function adminAction(req,env,u){
       if(a.kind==="refund"){
         if(!refundEnabled)return ownerFailure("Refunds are not enabled in this dashboard.",403);
         const result=await confirmAdminRefund({db,stripe:refundStripe,live:true,operationId:a.operationId,actor});
-        return practiceHtml(`<h2>Refund</h2><p>Stripe status: ${esc(result.status||"Check Stripe for the current status")}.</p><p>The appointment was not canceled.</p><a href="/admin#payments">Back to Payments</a>`);
+        const mail=result.status==="succeeded"
+          ? await actionEmailOutcome(req,await actionEmail(env,"refund",a.operationId),"refund",a.operationId)
+          : "<p>No client email was sent. Automatic refund email requires Stripe to confirm success.</p>";
+        return practiceHtml(`<h2>Refund</h2><p>Stripe status: ${esc(result.status||"Check Stripe for the current status")}.</p><p>The appointment was not canceled.</p>${mail}<a href="/admin#payments">Back to Payments</a>`);
       }
       if(a.kind==="cancel"||a.kind==="reschedule"){
         const result=await applySchedulingAction({db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes,slotOk,now:Date.now(),length:LENGTH},{
           actionId:a.actionId,action:a.kind,bookingId:a.bookingId,expectedStart:a.expectedStart,nextStart:a.nextStart,actor});
         if(result?.status!=="completed") return ownerFailure(result?.status==="pending"?"Calendar change is pending. Check the result before retrying.":"The appointment was not changed. Check the booking and choose an available time.",409);
-        return practiceHtml(`<h2>Appointment ${a.kind==="cancel"?"canceled":"rescheduled"}</h2><p>No automatic refund or client email was sent. Notify the client separately.</p><a href="/admin#today">Back to appointments</a>`);
+        const mail=await actionEmailOutcome(req,await actionEmail(env,a.kind,a.actionId),a.kind,a.actionId);
+        return practiceHtml(`<h2>Appointment ${a.kind==="cancel"?"canceled":"rescheduled"}</h2><p>No refund was issued.</p>${mail}<a href="/admin#today">Back to appointments</a>`);
       }
       return ownerFailure("Action not found.",404);
     }
@@ -580,13 +615,13 @@ async function adminAction(req,env,u){
       const cents=result.amountCents;
       if(!Number.isSafeInteger(cents)||cents<=0)return ownerFailure("There is no verified refundable balance.",409);
       const proof=await signAdminForm(req,{action:"confirm",kind,operationId:result.operationId});
-      return practiceHtml(`<h2>Review refund</h2><p>Refund <b>$${(cents/100).toFixed(2)}</b> to the original payment for ${esc(book.name)}.</p><p>The appointment will stay booked unless you cancel it separately.</p>${confirmForm(proof,"Issue refund")}`);
+      return practiceHtml(`<h2>Review refund</h2><p>Refund <b>$${(cents/100).toFixed(2)}</b> to the original payment for ${esc(book.name)}.</p><p>The appointment will stay booked unless you cancel it separately. ${discloseEmail}</p>${confirmForm(proof,"Issue refund")}`);
     }
     if(book.cancelled_at||book.calendar_status!=="confirmed"||book.starts_at!==a.expectedStart)return ownerFailure("This appointment changed. Refresh before taking action.",409);
     if(Date.parse(book.starts_at)<=Date.now())return ownerFailure("Only upcoming appointments can be changed here.",409);
     if(kind==="cancel"){
       const proof=await signAdminForm(req,{action:"confirm",kind,bookingId:book.id,actionId:crypto.randomUUID(),expectedStart:book.starts_at});
-      return practiceHtml(`<h2>Review cancellation</h2><p>Cancel ${esc(book.name)}’s appointment on ${esc(adminWhen(book.starts_at))}.</p><p>This releases the time without issuing a refund.</p>${confirmForm(proof,"Cancel appointment")}`);
+      return practiceHtml(`<h2>Review cancellation</h2><p>Cancel ${esc(book.name)}’s appointment on ${esc(adminWhen(book.starts_at))}.</p><p>This releases the time without issuing a refund. ${discloseEmail}</p>${confirmForm(proof,"Cancel appointment")}`);
     }
     if(kind==="reschedule"){
       if(!f.get("nextStart")){
@@ -597,7 +632,7 @@ async function adminAction(req,env,u){
       const time=Date.parse(f.get("nextStart")), now=Date.now();
       if(!Number.isFinite(time)||!slotOk(time,await busyTimes(env,time-LENGTH,time+LENGTH+BUFFER),now))return ownerFailure("That time is no longer available.",409);
       const nextStart=new Date(time).toISOString(), proof=await signAdminForm(req,{action:"confirm",kind,bookingId:book.id,actionId:crypto.randomUUID(),expectedStart:book.starts_at,nextStart});
-      return practiceHtml(`<h2>Review reschedule</h2><p>Move ${esc(book.name)} from ${esc(adminWhen(book.starts_at))} to <b>${esc(adminWhen(nextStart))}</b>.</p><p>The original payment stays with this appointment.</p>${confirmForm(proof,"Reschedule appointment")}`);
+      return practiceHtml(`<h2>Review reschedule</h2><p>Move ${esc(book.name)} from ${esc(adminWhen(book.starts_at))} to <b>${esc(adminWhen(nextStart))}</b>.</p><p>The original payment stays with this appointment. ${discloseEmail}</p>${confirmForm(proof,"Reschedule appointment")}`);
     }
     return ownerFailure("Action not found.",404);
   } catch(e){
@@ -648,7 +683,14 @@ async function ledgerAdmin(req, db, env) {
       '<label>USD, optional <input inputmode="decimal" name="amount" placeholder="Full remaining amount"></label> <button name="kind" value="refund">Review refund</button>'):(editing?"Use Stripe for refunds":"");
     return `<tr><td>${esc(adminWhen(x.paid_at))}</td><td>${esc(x.name)}</td><td>$${esc((x.amount_cents/100).toFixed(2))}${editing&&x.refunded_cents?`<br>Refunded here: $${(x.refunded_cents/100).toFixed(2)}`:""}</td><td>${esc(x.stripe_session_id)}</td>${editing?`<td>${button}</td>`:""}</tr>`;
   }))).join("");
-  let emailEditor="";
+  let emailEditor="", actionEmails="";
+  if(editing && actionEmailSettings(env)){
+    try {
+      const notices=await db.prepare("SELECT kind,operation_id,subject,status,created_ms FROM practice_action_emails ORDER BY created_ms DESC LIMIT 50").bind().run();
+      const rows=(await Promise.all((notices.results||[]).map(async n=>`<tr><td>${esc(adminWhen(n.created_ms))}</td><td>${esc(n.subject)}</td><td>${await actionEmailOutcome(req,n.status,n.kind,n.operation_id)}</td></tr>`))).join("");
+      actionEmails=`<h3>Appointment and refund emails</h3>${table(["Created","Email","Status"],rows,"No appointment or refund emails recorded yet.")}`;
+    } catch { actionEmails="<p>Appointment and refund email history unavailable.</p>"; }
+  }
   if(editing){
     const template=(await listEmailTemplates(db)).find(x=>x.id==="booking_confirmation");
     if(template)emailEditor=ownerForm("template-preview",await signAdminForm(req,{action:"template-preview"}),
@@ -663,7 +705,7 @@ async function ledgerAdmin(req, db, env) {
 <h3>Upcoming and calendar exceptions</h3>${table(bookingHeaders,await bookingRows(upcoming),"No upcoming bookings or calendar exceptions.")}<a href="https://calendar.google.com/">Open booking calendar</a></section>
 <section id="clients"><h2>Clients</h2><form action="/admin" method="post"><label for="q">Search by name or email</label> <input id="q" name="q" value="${esc(query)}" maxlength="100"> <button>Search</button></form>${table(["Name","Email","Bookings"],clientRows,"No matching clients.")}</section>
 <section id="payments"><h2>Payments</h2><p>Verified paid checkouts recorded by this portal (latest 100). Refunds, installments, and older purchases must still be checked in Stripe.</p>${table(["Checkout started","Client","USD collected","Stripe session",...(editing?["Actions"]:[])],payRows,"No recorded payments yet.")}<a href="https://dashboard.stripe.com/">Open Stripe</a></section>
-<section id="email"><h2>Email</h2><p>Accepted means Resend accepted the send, not verified inbox delivery. Sequences aren’t available yet.</p>${emailEditor}</section>`);
+<section id="email"><h2>Email</h2><p>Accepted means Resend accepted the send, not verified inbox delivery. Sequences aren’t available yet.</p>${emailEditor}${actionEmails}</section>`);
 }
 async function adminPage(req,env) {
   if (new URL(req.url).origin !== LIVE_ORIGIN || !await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
