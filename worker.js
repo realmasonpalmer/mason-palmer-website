@@ -313,6 +313,7 @@ async function sendResendConfirmation(env, session, { to, subject, text, html, i
   if (!result.ok) throw new Fail("resend_send_" + result.status);
   const receipt = await result.json().catch(() => null);
   if (!receipt?.id) throw new Fail("resend_receipt_missing");
+  return receipt.id;
 }
 
 async function sendMail(env, token, { to, subject, text, html, ics }) {
@@ -335,6 +336,40 @@ async function sendMail(env, token, { to, subject, text, html, ics }) {
     method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ raw }),
   });
   if (!r.ok) throw new Fail("gmail_send_" + r.status);
+  return (await r.json().catch(() => null))?.id || null;
+}
+
+// Reconcile one verified paid checkout without storing intake notes or card details.
+async function recordSingleBooking(db, session, m, status) {
+  if (!db || m.plan !== "single") return;
+  const pi = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
+  const email = String(m.email || "").trim().toLowerCase();
+  if (!/^pi_[A-Za-z0-9]+$/.test(pi || "") || !email || !Number.isFinite(m.createdAt) || m.createdAt <= 0
+      || !Number.isFinite(Date.parse(m.start))) throw new Fail("practice_record_missing_source");
+  const paidAt = new Date(m.createdAt).toISOString(), start = new Date(m.start).toISOString();
+  const plan = "single", booking = m.event, purchaseId = "single:" + session.id;
+  await db.batch([
+    db.prepare("INSERT INTO clients(id,email,name) VALUES(?,?,?) ON CONFLICT(email) DO NOTHING").bind(crypto.randomUUID(),email,m.name),
+    db.prepare("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) SELECT ?,id,?,?,1 FROM clients WHERE email=? ON CONFLICT(stripe_session_id) DO NOTHING").bind(purchaseId,session.id,plan,email),
+    db.prepare(`INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status)
+      SELECT ?,client_id,id,?,? FROM purchases WHERE stripe_session_id=? AND plan='single'
+      ON CONFLICT(id) DO UPDATE SET calendar_status=excluded.calendar_status, updated_at=CURRENT_TIMESTAMP
+      WHERE practice_bookings.purchase_id=excluded.purchase_id AND practice_bookings.calendar_status='pending'
+        AND excluded.calendar_status='confirmed'`).bind(booking,start,status,session.id),
+    // Do not silently accept mismatched stable identifiers on replay.
+    db.prepare(`INSERT INTO practice_payments(stripe_intent_id,booking_id,amount_cents,currency,paid_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(stripe_intent_id) DO UPDATE SET booking_id=CASE WHEN booking_id=excluded.booking_id
+      AND amount_cents=excluded.amount_cents AND currency=excluded.currency THEN booking_id ELSE NULL END`).bind(pi,booking,session.amount_total,session.currency,paidAt),
+  ]);
+}
+
+async function recordConfirmation(db, booking, key, status, providerId = null) {
+  if (!db) return;
+  const template = key === "clientSent" ? "booking_confirmation" : "owner_booking_notice";
+  await db.prepare(`INSERT INTO email_attempts(id,booking_id,template_id,status,provider_message_id) VALUES(?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET status=excluded.status,provider_message_id=COALESCE(excluded.provider_message_id,email_attempts.provider_message_id)
+    WHERE email_attempts.status<>'accepted' OR excluded.status='accepted'`)
+    .bind(booking + ":" + key,booking,template,status,providerId).run();
 }
 
 // Client confirmation plus a copy to Mason. A failed email never blocks the booking; it is logged.
@@ -359,9 +394,13 @@ async function notify(env, m) {
   const gmail = () => access ||= mailboxAccess(env);
   try {
     const email = { to: m.email, subject: `You're booked: ${when}`, text, html, ics };
-    if (useResend) await sendResendConfirmation(env, m.session, email);
-    else await sendMail(env, await gmail(), email);
-  } catch (e) { console.error("Client email failed", e instanceof Fail ? e.message : "unexpected_error"); }
+    const receipt = useResend ? await sendResendConfirmation(env, m.session, email) : await sendMail(env, await gmail(), email);
+    await recordConfirmation(env.PRACTICE_DB, m.event, "clientSent", "accepted", receipt);
+
+  } catch (e) {
+    await recordConfirmation(env.PRACTICE_DB, m.event, "clientSent", "failed").catch(() => {});
+    console.error("Client email failed", e instanceof Fail ? e.message : "unexpected_error");
+  }
   try {
     const alert = `New booking: ${m.name}\n${when}\n${m.email}${m.phone ? "\n" + m.phone : ""}\n${plan.name}, ${plan.label}${m.note ? "\n\nNote: " + m.note : ""}`;
     await sendMail(env, await gmail(), { to: SENDER, subject: `New booking: ${m.name}, ${when}`, text: alert, html: `<pre style="font-family:inherit;white-space:pre-wrap">${esc(alert)}</pre>`, ics });
@@ -372,7 +411,11 @@ async function notify(env, m) {
 async function confirm(env, session) {
   if (session.metadata?.flow !== BOOKING_FLOW) return { status: "not_found" };
   if (session.status !== "complete" || session.payment_status !== "paid") return { status: "pending" };
-  const m = { ...session.metadata, session: session.id };
+  const m = { ...session.metadata, session: session.id, createdAt: Number(session.created) * 1000 };
+  if (env.PRACTICE_DB && (env.STRIPE_BOOKING_MODE !== "sandbox" || session.livemode !== false || !/^cs_test_[A-Za-z0-9]+$/.test(session.id || "")
+      || m.plan !== "single" || session.amount_total !== 25000 || session.currency !== "usd"
+      || !/^[0-9a-f]{32}$/.test(m.event || "") || !env.SANDBOX_TEST_EMAIL
+      || String(m.email || "").toLowerCase() !== env.SANDBOX_TEST_EMAIL.toLowerCase())) throw new Fail("sandbox_ledger_denied");
   const existing = m.event && await gcal(env, "/" + m.event);
   let firstConfirm = true;
   if (existing && existing.status !== "cancelled") {
@@ -381,6 +424,7 @@ async function confirm(env, session) {
   } else {
     await gcal(env, "", "POST", eventBody(m, "confirmed"));
   }
+  await recordSingleBooking(env.PRACTICE_DB, session, m, "confirmed");
   if (firstConfirm) await notify(env, m);
   const plan = PLANS[m.plan];
   if (session.subscription && plan?.installments > 1) {

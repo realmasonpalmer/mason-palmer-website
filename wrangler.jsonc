@@ -37,6 +37,13 @@
           "class_name": "BookingLock"
         }
       ]
-    }
+    },
+    "d1_databases": [
+      {
+        "binding": "PRACTICE_DB",
+        "database_name": "mason-palmer-practice-staging",
+        "database_id": "bacecbe8-0976-42ca-be97-1586708866d2"
+      }
+    ]
   }
 }
