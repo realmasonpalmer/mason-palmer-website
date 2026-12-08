@@ -14,12 +14,12 @@ test("booking links to both policies and the policies link back", () => {
   }
 });
 
-test("checkbox starts off, stays hidden until explicitly enabled, and resets when phone changes", async () => {
-  assert.match(booking, /<div class="sms-consent" id="smsConsent" hidden>/);
+test("checkbox starts off, stays disabled until explicitly enabled, and resets when phone changes", async () => {
+  assert.match(booking, /<div class="sms-consent" id="smsConsent">/);
   const input = booking.match(/<input id="smsOptIn"[^>]*>/)?.[0];
   assert.ok(input?.includes("disabled"));
   assert.doesNotMatch(input, /\bchecked\b/);
-  const box = { hidden: true };
+  const disclosure = { hidden: false };
   const opt = { disabled: true, checked: false };
   const phone = {};
   const details = {};
@@ -27,17 +27,17 @@ test("checkbox starts off, stays hidden until explicitly enabled, and resets whe
   const sandbox = {
     Map, state: {},
     fetch: async () => ({ ok: true, json: async () => ({ smsOptInEnabled: enabled, slots: [] }) }),
-    $: id => ({ "#smsConsent": box, "#smsOptIn": opt, "#phone": phone, "#details": details }[id]),
+    $: id => ({ "#smsNotReady": disclosure, "#smsOptIn": opt, "#phone": phone, "#details": details }[id]),
     renderDays() {}, renderTimes() {}, update() {},
   };
   const js = booking.match(/async function load\(keepChoice\) \{[\s\S]*?\n\}/)?.[0];
   const inputHandler = booking.match(/\$\("#details"\)\.oninput = e => \{[\s\S]*?\n\};/)?.[0];
   vm.runInNewContext(js + "\n" + inputHandler, sandbox);
   await sandbox.load(false);
-  assert.equal(box.hidden, true);
+  assert.equal(disclosure.hidden, false);
   enabled = true;
   await sandbox.load(false);
-  assert.equal(box.hidden, false);
+  assert.equal(disclosure.hidden, true);
   assert.equal(opt.disabled, false);
   assert.equal(opt.checked, false);
   opt.checked = true;
