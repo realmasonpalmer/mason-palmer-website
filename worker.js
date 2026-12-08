@@ -4,7 +4,10 @@ const ADDRESS = "1311 SE Miller St, Portland, OR 97202";
 const SLOT = 1800000, LENGTH = 5400000, BUFFER = 1800000, DAYS = 30, HOLD_SECONDS = 1920;
 
 // One entry per Stripe price. installments > 1 means a monthly plan that stops after that many payments.
+// installments 0 means an ongoing monthly membership. price null means the sandbox price is not created yet.
 const PLANS = {
+  "3-full": { price: null, name: "3-session starter", sessions: 3, label: "Pay in full", amount: "$720", note: "$240 a session", installments: 1 },
+  "monthly": { price: null, name: "Monthly membership", sessions: 1, label: "Monthly", amount: "$230", note: "1 session a month", installments: 0 },
   "single": { price: "price_1Uk9Du1iTSsvutijll9W4woO", name: "Single session", sessions: 1, label: "Pay once", amount: "$250", note: "", installments: 1 },
   "6-full": { price: "price_1Uk9EC1iTSsvutijDOQpHPXI", name: "6 sessions", sessions: 6, label: "Pay in full", amount: "$1,200", note: "$200 a session", installments: 1 },
   "6-2": { price: "price_1Uk9EI1iTSsvutijsL4UAaDS", name: "6 sessions", sessions: 6, label: "2 monthly payments", amount: "$645", note: "$215 a session", installments: 2 },
@@ -16,7 +19,7 @@ const PLANS = {
 
 const BOOKING_FLOW = "masonpalmer-co-massage-v1";
 const EXPECTED_CENTS = {
-  single: 25000, "6-full": 120000, "6-2": 64500, "6-3": 45000,
+  single: 25000, "3-full": 72000, monthly: 23000, "6-full": 120000, "6-2": 64500, "6-3": 45000,
   "12-full": 228000, "12-2": 123000, "12-3": 86000,
 };
 const isLiveKey = (key) => /^(?:sk|rk)_live_/.test(key || "");
@@ -25,13 +28,14 @@ const isTestKey = (key) => /^(?:sk|rk)_test_/.test(key || "");
 function checkoutConfig(env) {
   if (!env.BOOKING_LOCK || !/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET || "")) return null;
   if (env.STRIPE_BOOKING_MODE === "sandbox" && isTestKey(env.STRIPE_SECRET_KEY)) {
-    return { live: false, priceIds: Object.fromEntries(Object.entries(PLANS).map(([k, p]) => [k, p.price])) };
+    return { live: false, priceIds: Object.fromEntries(Object.entries(PLANS).filter(([, p]) => p.price).map(([k, p]) => [k, p.price])) };
   }
   if (env.STRIPE_BOOKING_MODE !== "live" || !isLiveKey(env.STRIPE_SECRET_KEY)) return null;
   let priceIds;
   try { priceIds = JSON.parse(env.STRIPE_LIVE_PRICE_IDS); } catch { return null; }
   if (!priceIds || Array.isArray(priceIds) || typeof priceIds !== "object") return null;
-  const ids = Object.keys(PLANS).map((k) => priceIds[k]);
+  // Plans with a sandbox price must have a live price. Newer plans are optional until created.
+  const ids = Object.keys(PLANS).filter((k) => PLANS[k].price || k in priceIds).map((k) => priceIds[k]);
   if (ids.some((id) => typeof id !== "string" || !/^price_[A-Za-z0-9]+$/.test(id))
       || new Set(ids).size !== ids.length
       || ids.some((id) => Object.values(PLANS).some((p) => p.price === id))) return null;
@@ -39,7 +43,7 @@ function checkoutConfig(env) {
 }
 
 function validStripePrice(price, planId, config) {
-  const recurring = PLANS[planId].installments > 1;
+  const recurring = PLANS[planId].installments !== 1;
   return price?.active === true && price.livemode === config.live && price.currency === "usd"
     && price.unit_amount === EXPECTED_CENTS[planId]
     && (recurring ? price.type === "recurring" && price.recurring?.interval === "month" && price.recurring.interval_count === 1
@@ -249,8 +253,9 @@ const routes = {
   "GET /api/booking/availability": async (req, env) => {
     const now = Date.now(), end = now + DAYS * 86400000, busy = await busyTimes(env, now, end), slots = [];
     for (let t = Math.ceil(now / SLOT) * SLOT; t + LENGTH <= end; t += SLOT) if (slotOk(t, busy, now)) slots.push(new Date(t).toISOString());
-    const plans = Object.entries(PLANS).map(([id, p]) => ({ id, name: p.name, label: p.label, amount: p.amount, note: p.note, installments: p.installments }));
-    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(checkoutConfig(env)) });
+    const config = checkoutConfig(env);
+    const plans = Object.entries(PLANS).map(([id, p]) => ({ id, name: p.name, label: p.label, amount: p.amount, note: p.note, installments: p.installments, available: Boolean(config?.priceIds[id]) }));
+    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config) });
   },
 
   "POST /api/booking/checkout": async (req, env, u) => {
@@ -261,6 +266,7 @@ const routes = {
     const config = checkoutConfig(env);
     if (!config) throw new Fail("checkout_not_configured");
     const priceId = config.priceIds[b.plan];
+    if (!priceId) return reply({ error: "This option opens soon. Please pick another." }, 400);
     const price = await stripe(env, "prices/" + priceId);
     if (!validStripePrice(price, b.plan, config)) throw new Fail("stripe_price_mismatch");
     const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: clean(b.phone, 30), note: clean(b.note, 400) };
@@ -271,7 +277,7 @@ const routes = {
     if (held?.id !== m.event) throw new Fail("calendar_hold_not_created");
 
     try {
-      const recurring = plan.installments > 1;
+      const recurring = plan.installments !== 1;
       const params = {
         mode: recurring ? "subscription" : "payment",
         "payment_method_types[0]": "card",
