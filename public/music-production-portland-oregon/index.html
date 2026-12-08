@@ -25,6 +25,14 @@
 .mu-card strong{font-size:clamp(1.25rem,2.4vw,1.7rem);line-height:1.2}
 .mu-team,.mu-blocks,.mu-list{margin-bottom:0}
 @media(max-width:760px){.mu-cards,.mu-team,.mu-blocks{grid-template-columns:1fr}}
+.mu-hero{position:relative;isolation:isolate;min-height:min(92vh,820px);display:flex;align-items:flex-end;color:#f5efe6;overflow:hidden}
+.mu-hero-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:60% 50%;z-index:-2}
+.mu-hero::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,#120c0866 0%,#120c0833 40%,#120c08e6 100%)}
+.mu-hero-copy{padding-block:clamp(3rem,8vw,6rem)}
+.mu-hero h1{font-size:clamp(2.8rem,7vw,6.2rem);line-height:.98;margin:0 0 .4em;max-width:12ch;color:#f5efe6}
+.mu-hero .lede{max-width:34ch;color:#f5efe6}
+.mu-hero .offer-date{color:#e9dccb}
+.mu-hero .btn:not(.primary){color:#f5efe6;border-color:#f5efe6}
 </style>
 </head>
 <body>
@@ -33,13 +41,10 @@
   <a class="wordmark brand-lockup" href="/">Mason Palmer</a>
   <nav aria-label="Services"><a href="/massage-therapy-portland-oregon/">Massage &amp; Movement</a><a href="/music-production-portland-oregon/">Music Production</a><a href="/business-consulting-portland-oregon/">Business Consulting</a></nav>
 </header>
-<main id="main" class="wrap">
-<section class="detail music music-page" id="music" aria-labelledby="music-title">
-  <a class="back" href="/#services">← All services</a>
-
-  <!-- 1. Hero -->
-  <div class="split offer-hero">
-    <div>
+<main id="main">
+<section class="mu-hero" aria-labelledby="music-title">
+  <img class="mu-hero-img" src="/images/dj-hero-1800.webp" srcset="/images/dj-hero-900.webp 900w, /images/dj-hero-1800.webp 1800w" sizes="100vw" width="1800" height="862" alt="" fetchpriority="high">
+  <div class="wrap mu-hero-copy">
       <h1 id="music-title">Ecstatic Dance DJ &amp; Producer Academy</h1>
       <p class="lede">Compose, mix, and finish music that sounds like you. Then play it live.</p>
       <div class="mu-actions">
@@ -48,34 +53,12 @@
       </div>
       <p class="offer-date"><strong>Next cohort begins:</strong> early May 2027</p>
       <p class="offer-date"><strong>For:</strong> beginners to intermediates who love ecstatic dance</p>
-    </div>
-    <!-- Placeholder: swap for a photo of Mason DJing a dance floor -->
-    <img class="portrait" src="/images/artist-820.webp" width="820" height="1098" loading="lazy" alt="Mason Palmer">
   </div>
+</section>
+<div class="wrap">
+<section class="detail music music-page" id="music" aria-labelledby="music-title">
+  <a class="back" href="/#services">← All services</a>
 
-  <!-- 2. At a glance -->
-  <div class="offer-copy">
-    <table class="offer-facts">
-      <caption>At a glance</caption>
-      <tbody>
-        <tr><th scope="row">Length</th><td>3-month intensive</td></tr>
-        <tr><th scope="row">Format</th><td>Online and in person in Portland, plus self-paced material</td></tr>
-        <tr><th scope="row">Weekly class</th><td>Tuesdays, 4:30–6:30 PM Pacific</td></tr>
-        <tr><th scope="row">Between classes</th><td>Apply each lesson to your own track</td></tr>
-        <tr><th scope="row">Cohort size</th><td>[Up to 10 / 20] participants</td></tr>
-      </tbody>
-    </table>
-  </div>
-
-  <!-- 3. What you'll learn -->
-  <div class="offer-copy">
-    <p class="eyebrow">What you’ll learn</p>
-    <div class="mu-blocks">
-      <div><h3>Production</h3><p>Compose, arrange, mix, and master in Ableton Live.</p></div>
-      <div><h3>DJing</h3><p>Learn Traktor from the ground up. Build and play a full 90-minute ecstatic dance set.</p></div>
-      <div><h3>Branding &amp; Marketing</h3><p>Create your first EPK and professional photos.</p></div>
-    </div>
-  </div>
 
   <!-- 4. What you leave with -->
   <div class="offer-copy">
@@ -160,6 +143,7 @@
   <!-- TODO: testimonials section -->
   <!-- TODO: audio samples of Mason's music -->
 </section>
+</div>
 </main>
 <footer class="wrap footer"><a class="wordmark brand-lockup" href="/">Mason Palmer</a></footer>
 </body>
