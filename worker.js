@@ -128,7 +128,7 @@ function eventBody(m, status) {
   return {
     summary: status === "confirmed" ? `Massage · ${m.name}` : `HOLD · ${m.name} (awaiting payment)`,
     status, visibility: "private", location: ADDRESS,
-    description: [`${plan.name} · ${plan.label}`, `Email: ${m.email}`, m.phone && `Phone: ${m.phone}`, m.note && `Note: ${m.note}`].filter(Boolean).join("\n"),
+    description: [`${plan.name} · ${plan.label}`, `Email: ${m.email}`, m.phone && `Phone: ${m.phone}`].filter(Boolean).join("\n"),
     start: { dateTime: new Date(start).toISOString(), timeZone: zone },
     end: { dateTime: new Date(start + LENGTH).toISOString(), timeZone: zone },
     extendedProperties: { private: { booking: status === "confirmed" ? "paid" : "hold", stripe: m.session || "" } },
@@ -396,7 +396,7 @@ async function confirm(env, session, { notifyClient = true } = {}) {
     if (!event || event.status === "cancelled" || state?.stripe !== session.id) throw new Fail("paid_calendar_hold_missing");
     consent = heldSmsConsent(state, m.createdAt);
     if (state.booking !== "paid") {
-      // Keep the original notes in Calendar, not in Stripe or the email provider.
+      // Keep the existing Calendar description when confirming the hold.
       event = await gcal(env, "/" + m.event, "PATCH", { status: "confirmed", summary: `Massage · ${m.name}`,
         extendedProperties: { private: { ...state, booking: "paid" } } });
       if (!event) throw new Fail("calendar_confirmation_missing");
@@ -527,7 +527,7 @@ const routes = {
     }
     const price = await stripe(env, "prices/" + priceId);
     if (!validStripePrice(price, b.plan, config)) throw new Fail("stripe_price_mismatch");
-    const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: phoneNumber, note: clean(b.note, 400) };
+    const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: phoneNumber };
     if (!slotOk(start, await busyTimes(env, start - LENGTH, start + 2 * LENGTH), now)) return reply({ error: "taken" }, 409);
 
     m.event = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join("");

@@ -66,6 +66,7 @@ test("checkout retains the first overlapping Calendar hold and rejects the other
     assert.deepEqual(resp.map(r=>r.status),[200,409]);
     assert.equal(stripeSessions,1);
     assert.equal(holds.length,1);
+    assert.doesNotMatch(holds[0].description||"",/Private calendar note/);
   } finally {globalThis.fetch=originalFetch;}
 });
 test("rejects invalid webhook signatures and ignores signed unrelated payments",async ()=>{
