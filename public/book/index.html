@@ -192,7 +192,7 @@ function notice(text) { $("#notice").textContent = text; $("#notice").hidden = !
 const DIRECT = { single: "single", 3: "3-full" };
 
 function view(v) {
-  $("#kinds").hidden = v !== "kinds"; $("#singleLine").hidden = v !== "kinds"; $("#plans").hidden = v !== "plans"; $("#chosen").hidden = v !== "chosen";
+  $("#kinds").hidden = v !== "kinds"; $("#plans").hidden = v !== "plans"; $("#chosen").hidden = v !== "chosen";
   $("#rest").hidden = v !== "chosen";
   if (v === "chosen") {
     const p = state.plans.find(x => x.id === state.plan);
@@ -284,9 +284,9 @@ async function load(keepChoice) {
 
 $("#kinds").onclick = e => {
   const b = e.target.closest(".opt"); if (!b) return;
-  state.kind = b.dataset.kind; renderPlans();
+  if (!state.plans.length) { notice("Availability is loading. Please try again shortly."); return; }
+  notice(""); state.kind = b.dataset.kind; renderPlans();
 };
-$("#singleLine button").onclick = () => { state.kind = "single"; renderPlans(); };
 $("#details").oninput = update;
 $("#plansBack").onclick = () => view("kinds");
 $("#change").onclick = () => view(DIRECT[state.kind] ? "kinds" : "plans");
