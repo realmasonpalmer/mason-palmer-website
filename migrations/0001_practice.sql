@@ -1,0 +1,12 @@
+PRAGMA foreign_keys = ON;
+CREATE TABLE clients (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE purchases (id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES clients(id), stripe_session_id TEXT NOT NULL UNIQUE, plan TEXT NOT NULL, sessions INTEGER NOT NULL CHECK(sessions > 0), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE session_ledger (id TEXT PRIMARY KEY, purchase_id TEXT NOT NULL REFERENCES purchases(id), event_id TEXT NOT NULL, delta INTEGER NOT NULL CHECK(delta IN (-1,1)), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(purchase_id,event_id,delta));
+CREATE TABLE gift_cards (id TEXT PRIMARY KEY, stripe_session_id TEXT NOT NULL UNIQUE, code_hash TEXT NOT NULL UNIQUE, sessions INTEGER NOT NULL CHECK(sessions BETWEEN 1 AND 3), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE gift_redemptions (gift_id TEXT NOT NULL REFERENCES gift_cards(id), purchase_id TEXT NOT NULL UNIQUE REFERENCES purchases(id), PRIMARY KEY(gift_id,purchase_id));
+CREATE TABLE email_templates (id TEXT PRIMARY KEY, subject TEXT NOT NULL, body TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE email_attempts (id TEXT PRIMARY KEY, booking_id TEXT NOT NULL, template_id TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','accepted','failed')), provider_message_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE webhook_events (id TEXT PRIMARY KEY, processed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX purchases_client ON purchases(client_id);
+CREATE INDEX ledger_purchase ON session_ledger(purchase_id);
+CREATE INDEX email_booking ON email_attempts(booking_id);
