@@ -182,6 +182,14 @@ function smsPhone(value) {
   return /^[2-9][0-9]{2}[2-9][0-9]{6}$/.test(national) ? "+1" + national : null;
 }
 
+function bookingPhone(value) {
+  const us=smsPhone(value);
+  if(us)return us;
+  if(typeof value!=="string"||value.length>30||!/^\+[0-9(). -]+$/.test(value.trim()))return null;
+  const compact=value.replace(/[(). -]/g,"");
+  return /^\+(?!1)[2-9]\d{7,14}$/.test(compact)?compact:null;
+}
+
 function heldSmsConsent(state, createdAt) {
   if (state?.smsVersion !== SMS_DISCLOSURE_VERSION || !state.smsPhone || smsPhone(state.smsPhone) !== state.smsPhone) return null;
   const when = Date.parse(state.smsAt);
@@ -505,6 +513,8 @@ const routes = {
     const plan = typeof b.plan === "string" && Object.hasOwn(PLANS, b.plan) && PLANS[b.plan];
     const start = Date.parse(b.start), now = Date.now(), name = clean(b.name, 80), email = clean(b.email, 120);
     if (!plan || !name || !/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email) || !Number.isFinite(start)) return reply({ error: "Please check your details." }, 400);
+    const phoneNumber=bookingPhone(b.phone);
+    if(!phoneNumber)return reply({error:"Enter a valid phone number. For international numbers, include the country code."},400);
     const config = checkoutConfig(env);
     if (!config || u.origin !== LIVE_ORIGIN) throw new Fail("checkout_not_configured");
     const priceId = config.priceIds[b.plan];
@@ -517,7 +527,7 @@ const routes = {
     }
     const price = await stripe(env, "prices/" + priceId);
     if (!validStripePrice(price, b.plan, config)) throw new Fail("stripe_price_mismatch");
-    const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: clean(b.phone, 30), note: clean(b.note, 400) };
+    const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: phoneNumber, note: clean(b.note, 400) };
     if (!slotOk(start, await busyTimes(env, start - LENGTH, start + 2 * LENGTH), now)) return reply({ error: "taken" }, 409);
 
     m.event = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join("");

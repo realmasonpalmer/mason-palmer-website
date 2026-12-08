@@ -147,7 +147,8 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
     <h2>Your details</h2>
     <label class="field"><span>Name</span><input id="name" autocomplete="name" required></label>
     <label class="field"><span>Email</span><input id="email" type="email" autocomplete="email" inputmode="email" required></label>
-    <label class="field"><span>Phone (optional)</span><input id="phone" type="tel" autocomplete="tel"></label>
+    <label class="field"><span>Phone number</span><input id="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="phone-hint"></label>
+    <p class="note" id="phone-hint">Required for your booking. Include the country code for numbers outside the U.S. Text updates are optional.</p>
     <div class="sms-consent" id="smsConsent">
       <label for="smsOptIn"><input id="smsOptIn" type="checkbox" autocomplete="off" aria-describedby="smsDisclosure" disabled> <span>Text me appointment confirmations, reminders, and booking or refund updates from Mason Palmer at the number above.</span></label>
       <p id="smsDisclosure">Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help. Consent is not a condition of booking. <span id="smsNotReady">Text sign-up is not active yet.</span></p>
@@ -269,7 +270,12 @@ function renderTimes() {
   }
 }
 
-function valid() { return $("#name").value.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test($("#email").value.trim()); }
+function validPhone(value){
+  if(!value||value.length>30||!/^[+0-9(). -]+$/.test(value))return false;
+  const number=value.replace(/[(). -]/g,"");
+  return /^(?:(?:\+1|1)?[2-9]\d{2}[2-9]\d{6}|\+(?!1)[2-9]\d{7,14})$/.test(number);
+}
+function valid() { return $("#name").value.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test($("#email").value.trim()) && validPhone($("#phone").value); }
 
 function update() {
   const plan = state.plans.find(p => p.id === state.plan);
