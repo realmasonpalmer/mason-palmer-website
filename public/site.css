@@ -23,4 +23,4 @@ dialog{width:min(480px,calc(100% - 32px));max-width:none;border:0;border-radius:
 @media(max-width:700px){.hero h1{font-size:clamp(2.5rem,9vw,3.75rem)}}
 
 .header-right{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
-.header-book{padding:.55rem 1.1rem;font-size:.8rem;letter-spacing:.08em;white-space:nowrap}
+.header-book{padding:.55rem 1.1rem;font-size:.8rem;letter-spacing:.08em;white-space:nowrap;background:var(--paper);color:var(--ink);border-color:var(--paper)}
