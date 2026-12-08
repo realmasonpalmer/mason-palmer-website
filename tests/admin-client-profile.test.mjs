@@ -22,11 +22,11 @@ async function setup(t,extras=true){
     sql.exec(await readFile(new URL("../migrations/"+name,import.meta.url),"utf8"));
   const db={prepare(query){const p=sql.prepare(query);return {run:async()=>({results:p.all()}),bind(...v){return {run:async()=>({results:p.all(...v)})}}}},async batch(ops){return Promise.all(ops.map(x=>x.run()))}};
   sql.exec(`INSERT INTO clients(id,email,name) VALUES('a','ava@example.invalid','Ava <script>'),('b','bryn@example.invalid','Bryn Secret');
-    INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES('p1','a','cs_a','single',1),('p2','b','cs_b','single',1);
-    INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) VALUES('b1','a','p1',datetime('now','+2 day'),'confirmed'),('b2','b','p2','2026-12-31T21:00:00Z','confirmed');
+    INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES('p1','a','cs_a','single',1),('p2','b','cs_b','single',1),('p3','a','cs_c','single',1),('p4','a','cs_d','single',1);
+    INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) VALUES('b1','a','p1',datetime('now','+2 day'),'confirmed'),('b2','b','p2','2026-12-31T21:00:00Z','confirmed'),('b3','a','p3',datetime('now','-2 day'),'confirmed'),('b4','a','p4',datetime('now','-3 day'),'confirmed');
     INSERT INTO practice_payments VALUES('pi_a','b1',25000,'usd','2026-12-25 01:00:00'),('pi_b','b2',99999,'usd','2026-12-27 01:00:00');
     INSERT INTO email_attempts(id,booking_id,template_id,status) VALUES('b1:clientSent','b1','booking_confirmation','accepted'),('b2:clientSent','b2','booking_confirmation','failed');`);
-  if (extras)sql.exec(`INSERT INTO practice_booking_intake(booking_id,schema_version,visit,focus,pressure) VALUES('b1',1,'first','body-awareness','light'),('b2',1,'returning','relaxation','firm');
+  if (extras)sql.exec(`INSERT INTO practice_booking_intake(booking_id,schema_version,visit,focus,pressure) VALUES('b1',1,'first','body-awareness','light'),('b2',1,'returning','relaxation','firm'),('b3',1,'skip','discuss','discuss');
     INSERT INTO practice_admin_refunds(id,stripe_intent_id,stripe_charge_id,booking_id,requested_by,amount_cents,currency,livemode,created_ms,stripe_status,updated_ms)
       VALUES('r1','pi_a','secret_charge_1','b1','hello@masonpalmer.co',2000,'usd',1,1798419600000,'succeeded',1798419600000),
       ('r2','pi_b','secret_charge_2','b2','hello@masonpalmer.co',7000,'usd',1,1798419600000,'succeeded',1798419600000);
@@ -50,9 +50,13 @@ test("authorized portal links to a profile and limits every section to the selec
   assert.equal(resp.status,200);
   assert.match(resp.headers.get("Cache-Control"),/private, no-store/);
   const html=await resp.text();
-  for (const label of ["Ava &lt;script&gt;","Next appointment:","Submitted","Paid checkout recorded","Body awareness","$250.00","$20.00","Succeeded","Calendar change history","Reschedule","Reschedule notice","Accepted by Resend (inbox delivery not verified)","SMS is not connected"])assert.ok(html.includes(label),label);
-  for (const gone of ["Bryn","$999.99","$70.00","secret_charge_1","Private message body","Wrong linked customer","Cancellation notice","Refund notice","<script>"])assert.ok(!html.includes(gone),gone);
-  const alternate=await (await worker.fetch(req("/admin/clients/b"),env)).text();
+  for (const label of ["Ava &lt;script&gt;","Next appointment","Submitted","Paid checkout recorded","/admin/clients/a/intake/b1?from=overview","/admin/clients/a?tab=appointments","Skip to main content"])assert.ok(html.includes(label),label);
+  const tabs=await Promise.all(["appointments","billing","activity"].map(async tab=>await (await worker.fetch(req("/admin/clients/a?tab="+tab),env)).text()));
+  for(const label of ["/admin/clients/a/intake/b1?from=appointments"])assert.ok(tabs[0].includes(label),label);
+  for(const label of ["$250.00","$20.00","Succeeded"])assert.ok(tabs[1].includes(label),label);
+  for(const label of ["Reschedule","Reschedule notice","Accepted by Resend (inbox delivery not verified)"])assert.ok(tabs[2].includes(label),label);
+  for (const gone of ["Bryn","$999.99","$70.00","secret_charge_1","Private message body","Wrong linked customer","Cancellation notice","Refund notice","<script>","SMS"])assert.ok(![html,...tabs].join("").includes(gone),gone);
+  const alternate=await (await worker.fetch(req("/admin/clients/b?tab=activity"),env)).text();
   assert.match(alternate,/Bryn Secret/); assert.doesNotMatch(alternate,/Ava|Body awareness|Reschedule notice/);
 });
 test("anonymous, wrong account and alternate host fail closed; profile has no write endpoint",async t=>{
@@ -69,7 +73,7 @@ test("older schema without intake/scheduling/refunds still shows the core profil
   const response=await worker.fetch(req("/admin/clients/a"),env);assert.equal(response.status,200);
   const html=await response.text();
   assert.match(html,/Intake storage is not connected yet/);
-  assert.match(html,/Booking confirmation/);
+  assert.match(await (await worker.fetch(req("/admin/clients/a?tab=activity"),env)).text(),/Booking confirmation/);
   assert.equal((await worker.fetch(req("/admin/clients/a/b"),env)).status,404);
 });
 test("the separate demo is owner-only, read-only and never touches customer storage",async t=>{
@@ -81,9 +85,33 @@ test("the separate demo is owner-only, read-only and never touches customer stor
   const r=await worker.fetch(req("/admin/demo-client"),env);
   assert.equal(r.status,200);
   const h=await r.text();
-  for(const label of ["Demo only","Demo client","Calendar change history","Client intake","Charges","Refunds","Transactional email activity","SMS is not connected"]) assert.ok(h.includes(label),label);
+  for(const label of ["Demo record","Demo client","Appointments","Billing","Activity","/admin/demo-client/intake/demo-upcoming?from=overview"]) assert.ok(h.includes(label),label);
+  const intake=await worker.fetch(req("/admin/demo-client/intake/demo-upcoming?from=overview"),env);
+  assert.match(await intake.text(),/Move more comfortably/);
   assert.doesNotMatch(h,/<form|Ava|Bryn/);
   assert.equal((await worker.fetch(req("/admin/demo-client",null),env)).status,403);
   assert.equal((await worker.fetch(req("/admin/demo-client","wrong@example.invalid"),env)).status,403);
   assert.equal((await worker.fetch(req("/admin/demo-client","hello@masonpalmer.co","POST"),env)).status,405);
+});
+
+test("intake deep links open the exact visit and restore the source tab",async t=>{
+  const env=await setup(t);
+  const get=async path=>await worker.fetch(req(path),env);
+  const first=await get("/admin/clients/a/intake/b1?from=today");
+  assert.equal(first.status,200);
+  const a=await first.text();
+  assert.match(a,/href="\/admin#today"/);
+  assert.match(a,/Have you booked with Mason before\?.*No, this is my first visit.*What would you like to get out of this session\?.*Build body awareness.*What pressure do you usually prefer\?.*Light/s);
+  assert.doesNotMatch(a,/Prefer not to say|Relaxation/);
+  const b=await (await get("/admin/clients/a/intake/b3?from=appointments")).text();
+  assert.match(b,/href="\/admin\/clients\/a\?tab=appointments"/);
+  assert.match(b,/Prefer not to say.*Discuss in person.*Decide together during the session/s);
+  assert.doesNotMatch(b,/Build body awareness|First visit/);
+  const pending=await get("/admin/clients/a/intake/b4?from=overview");
+  assert.equal(pending.status,200);
+  assert.match(await pending.text(),/No intake submitted for this appointment/);
+  for(const path of ["/admin/clients/a/intake/b2","/admin/clients/b/intake/b1","/admin/clients/a/intake/b1/extra","/admin/clients/a/intake/"])assert.equal((await get(path)).status,404);
+  assert.equal((await worker.fetch(req("/admin/clients/a/intake/b1",null),env)).status,403);
+  assert.equal((await worker.fetch(req("/admin/clients/a/intake/b1","wrong@example.invalid"),env)).status,403);
+  assert.equal((await worker.fetch(req("/admin/clients/a/intake/b1","hello@masonpalmer.co","POST"),env)).status,405);
 });
