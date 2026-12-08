@@ -204,7 +204,7 @@ function view(v) {
 
 function renderPlans() {
   if (DIRECT[state.kind]) { state.plan = DIRECT[state.kind]; return view("chosen"); }
-  const list = state.plans.filter(p => p.id.startsWith(state.kind + "-")).sort((a, b) => b.installments - a.installments);
+  const list = state.plans.filter(p => p.id.startsWith(state.kind + "-")).sort((a, b) => a.installments - b.installments);
   $("#plansTitle").textContent = `${state.kind} sessions`;
   const box = $("#cols"); box.replaceChildren();
   for (const p of list) {
