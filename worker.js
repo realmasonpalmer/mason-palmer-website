@@ -187,14 +187,22 @@ async function unsealMail(env, value, purpose) {
   return new TextDecoder().decode(plain);
 }
 async function mailOAuthToken(env, params) {
-  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", redirect: "error",
-    body: new URLSearchParams({ client_id: env.GMAIL_OAUTH_CLIENT_ID, client_secret: env.GMAIL_OAUTH_CLIENT_SECRET, ...params }) });
-  if (!r.ok) throw new Fail("gmail_oauth_token_" + r.status);
+  let r;
+  try {
+    r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", redirect: "manual",
+      body: new URLSearchParams({ client_id: env.GMAIL_OAUTH_CLIENT_ID.trim(), client_secret: env.GMAIL_OAUTH_CLIENT_SECRET.trim(), ...params }) });
+  } catch { throw new Fail("gmail_token_request_failed"); }
+  if (!r.ok) {
+    const info = await r.json().catch(() => ({}));
+    const label = ["invalid_client", "invalid_grant", "unauthorized_client", "invalid_scope", "access_denied"].includes(info.error) ? "_" + info.error : "";
+    throw new Fail("gmail_oauth_token_" + r.status + label);
+  }
   const token = await r.json();
   if (!token.access_token || !String(token.scope || "").split(/\s+/).includes(GMAIL_SCOPE))
     throw new Fail("gmail_send_scope_missing", 403);
-  const me = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { redirect: "error",
-    headers: { Authorization: "Bearer " + token.access_token } });
+  let me;
+  try { me = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { redirect: "manual",
+    headers: { Authorization: "Bearer " + token.access_token } }); } catch { throw new Fail("gmail_identity_request_failed"); }
   if (!me.ok) throw new Fail("gmail_identity_" + me.status);
   const identity = await me.json();
   if (identity.email !== SENDER || identity.email_verified !== true)
@@ -233,12 +241,16 @@ async function ownerMailFlow(req, env, u) {
     const code = u.searchParams.get("code");
     if (!code || code.length > 4096 || !session.state || session.state !== u.searchParams.get("state") || session.expires < Date.now())
       return mailText("The connection expired or was canceled. Start again from the booking email link.", 400, clear);
-    const result = await mailVault(env).fetch("https://gmail.internal/internal/mail/connect", { method: "POST",
-      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, verifier: session.verifier }) });
-    if (!result.ok) {
-      const { error } = await result.json().catch(() => ({}));
+    try {
+      const token = await mailOAuthToken(env, { grant_type: "authorization_code", code,
+        code_verifier: session.verifier, redirect_uri: GMAIL_REDIRECT });
+      if (!token.refresh_token) throw new Fail("gmail_refresh_not_granted", 400);
+      await saveMailboxKey(env, token.refresh_token);
+    } catch (e) {
+      const error = e instanceof Fail ? e.message : "gmail_callback_internal";
+      console.warn("Sandbox Gmail setup:", error);
       return mailText(error === "gmail_wrong_mailbox" ? "Use hello@masonpalmer.co, not another Google account."
-        : "The mailbox could not be connected. Start again or ask Mason’s assistant to check the setup.", 400, clear);
+        : "The mailbox could not be connected. Setup code: " + error, 400, clear);
     }
     const proof = await sealMail(env, String(Date.now() + 60000), "connected");
     return mailRedirect(GMAIL_SETUP_ORIGIN + "/api/booking/email/connected", transientCookie(proof, 60));
@@ -246,14 +258,24 @@ async function ownerMailFlow(req, env, u) {
     return mailText("The connection expired or was canceled. Start again from the booking email link.", 400, clear);
   }
 }
+async function saveMailboxKey(env, refreshToken) {
+  let sealed;
+  try { sealed = await sealMail(env, refreshToken, "refresh"); } catch { throw new Fail("gmail_vault_encrypt_failed"); }
+  const result = await mailVault(env).fetch(new Request("https://gmail.internal/internal/mail/connect", {
+    method: "POST", headers: { "Content-Type": "text/plain" }, body: sealed,
+  }));
+  if (!result.ok) throw new Fail("gmail_vault_write_" + result.status);
+}
 async function mailboxAccess(env) {
   if (!mailConfigured(env)) throw new Fail("gmail_mailbox_not_configured");
-  const response = await mailVault(env).fetch("https://gmail.internal/internal/mail/token", { method: "POST" });
-  const data = await response.json();
-  if (!response.ok || !data.token) throw new Fail(data.error || "gmail_mailbox_not_connected");
-  return data.token;
+  const response = await mailVault(env).fetch(new Request("https://gmail.internal/internal/mail/token", { method: "POST" }));
+  if (!response.ok) throw new Fail(response.status === 404 ? "gmail_mailbox_not_connected" : "gmail_vault_read_" + response.status);
+  let refresh_token;
+  try { refresh_token = await unsealMail(env, await response.text(), "refresh"); } catch { throw new Fail("gmail_vault_decrypt_failed"); }
+  const token = await mailOAuthToken(env, { grant_type: "refresh_token", refresh_token });
+  if (token.refresh_token && token.refresh_token !== refresh_token) await saveMailboxKey(env, token.refresh_token);
+  return token.access_token;
 }
-
 const wrap76 = x => x.replace(/(.{76})/g, "$1\r\n");
 const b64utf = x => wrap76(btoa(String.fromCharCode(...new TextEncoder().encode(x))));
 const esc = x => String(x ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -267,10 +289,9 @@ function icsFor(m) {
     `ATTENDEE;CN=${m.name.replace(/[;:,]/g, " ")};RSVP=FALSE:mailto:${m.email}`, "STATUS:CONFIRMED", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
 }
 
-async function sendMail(env, { to, subject, text, html, ics }) {
+async function sendMail(env, token, { to, subject, text, html, ics }) {
   if (![SENDER, env.SANDBOX_TEST_EMAIL].some(x => x && x.toLowerCase() === to.toLowerCase())) throw new Fail("sandbox_recipient_denied", 403);
   subject = "[Sandbox] " + subject;
-  const token = await mailboxAccess(env);
   const B1 = "mixed-" + crypto.randomUUID(), B2 = "alt-" + crypto.randomUUID();
   const parts = [
     `From: Mason Palmer <${SENDER}>`, `To: ${to}`, `Reply-To: ${SENDER}`,
@@ -306,12 +327,17 @@ async function notify(env, m) {
 <p><b>When:</b> ${esc(when)}<br><b>Where:</b> ${esc(ADDRESS)}<br><b>Plan:</b> ${esc(plan.name + ", " + plan.label.toLowerCase())}</p>
 <p><a href="${map}">Open directions</a> · Need to change your time? Just reply to this email.</p><p>See you soon,<br>Mason</p></div>`;
   const ics = icsFor(m);
+  let token;
+  try { token = await mailboxAccess(env); } catch (e) {
+    console.error("Booking emails not sent", e instanceof Fail ? e.message : "unexpected_error");
+    return;
+  }
   try {
-    await sendMail(env, { to: m.email, subject: `You're booked: ${when}`, text, html, ics });
+    await sendMail(env, token, { to: m.email, subject: `You're booked: ${when}`, text, html, ics });
   } catch (e) { console.error("Client email failed", e instanceof Fail ? e.message : "unexpected_error"); }
   try {
     const alert = `New booking: ${m.name}\n${when}\n${m.email}${m.phone ? "\n" + m.phone : ""}\n${plan.name}, ${plan.label}${m.note ? "\n\nNote: " + m.note : ""}`;
-    await sendMail(env, { to: SENDER, subject: `New booking: ${m.name}, ${when}`, text: alert, html: `<pre style="font-family:inherit;white-space:pre-wrap">${esc(alert)}</pre>`, ics });
+    await sendMail(env, token, { to: SENDER, subject: `New booking: ${m.name}, ${when}`, text: alert, html: `<pre style="font-family:inherit;white-space:pre-wrap">${esc(alert)}</pre>`, ics });
   } catch (e) { console.error("Owner alert failed", e instanceof Fail ? e.message : "unexpected_error"); }
 }
 
@@ -450,34 +476,24 @@ const routes = {
 export class BookingLock {
   constructor(state, env) {
     this.storage = state.storage;
-    this.mailCache = null;
     this.env = env;
     this.tail = Promise.resolve();
   }
   async handleMail(req, path) {
-    if (req.method !== "POST" || !mailConfigured(this.env)) return reply({ error: "gmail_mailbox_not_configured" }, 503);
+    if (req.method !== "POST" || !mailConfigured(this.env)) return mailText("Not configured.", 503);
     try {
       if (path === "/internal/mail/connect") {
-        const { code, verifier } = await req.json();
-        const token = await mailOAuthToken(this.env, { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: GMAIL_REDIRECT });
-        if (!token.refresh_token) throw new Fail("gmail_refresh_not_granted", 400);
-        await this.storage.put(GMAIL_STORE, await sealMail(this.env, token.refresh_token, "refresh"));
-        this.mailCache = null;
-        return reply({ connected: true });
+        const sealed = await req.text();
+        if (!/^[\w-]{16}\.[\w-]{30,4096}$/.test(sealed)) return mailText("Invalid envelope.", 400);
+        await this.storage.put(GMAIL_STORE, sealed);
+        return mailText("Connected.");
       }
-      if (path !== "/internal/mail/token") return reply({ error: "not_found" }, 404);
-      if (this.mailCache && this.mailCache.until > Date.now()) return reply({ token: this.mailCache.token });
+      if (path !== "/internal/mail/token") return mailText("Not found.", 404);
       const sealed = await this.storage.get(GMAIL_STORE);
-      if (!sealed) throw new Fail("gmail_mailbox_not_connected", 503);
-      const refresh_token = await unsealMail(this.env, sealed, "refresh");
-      const token = await mailOAuthToken(this.env, { grant_type: "refresh_token", refresh_token });
-      if (token.refresh_token) await this.storage.put(GMAIL_STORE, await sealMail(this.env, token.refresh_token, "refresh"));
-      this.mailCache = { token: token.access_token, until: Date.now() + Math.max(0, (Number(token.expires_in) - 60) * 1000) };
-      return reply({ token: token.access_token });
-    } catch (e) {
-      const error = e instanceof Fail ? e.message : "gmail_connection_failed";
-      console.warn("Sandbox mailbox authorization:", error);
-      return reply({ error }, e instanceof Fail && e.status < 500 ? e.status : 503);
+      return sealed ? mailText(sealed) : mailText("Mailbox not connected.", 404);
+    } catch {
+      console.warn("Sandbox Gmail vault:", path === "/internal/mail/connect" ? "write_failed" : "read_failed");
+      return mailText("Mailbox storage unavailable.", 503);
     }
   }
   fetch(req) {
