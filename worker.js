@@ -1,3 +1,6 @@
+import {createAdminRefundStripe, prepareAdminRefund, confirmAdminRefund} from "./src/admin-refunds.mjs";
+import {applySchedulingAction} from "./src/admin-scheduling.mjs";
+import {listEmailTemplates,previewEmailTemplate,saveEmailTemplate,resetEmailTemplate} from "./src/admin-templates.mjs";
 const zone = "America/Los_Angeles";
 const calendar = "c_a46c051f3318a9c412dc4146b015d7b554b7957708f9e76133aa2635244e87a1@group.calendar.google.com";
 const ADDRESS = "1311 SE Miller St, Portland, OR 97202";
@@ -83,10 +86,10 @@ async function googleToken(env) {
   return (await r.json()).access_token;
 }
 
-async function gcal(env, path, method = "GET", body) {
+async function gcal(env, path, method = "GET", body, {ifMatch} = {}) {
   const id = encodeURIComponent(sandboxCalendarId(env));
   const r = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${id}/events${path}`, {
-    method, headers: { Authorization: "Bearer " + await googleToken(env), "Content-Type": "application/json" }, body: body && JSON.stringify(body),
+    method, headers: { Authorization: "Bearer " + await googleToken(env), "Content-Type": "application/json", ...(ifMatch?{"If-Match":ifMatch}:{}) }, body: body && JSON.stringify(body),
   });
   if (r.status === 404 || r.status === 410) return null;
   if (!r.ok) throw new Fail("calendar_write_" + r.status);
@@ -462,7 +465,70 @@ async function verifyWebhook(req, env) {
   return JSON.parse(raw);
 }
 
+// Temporary fixture-only verification. No production keys, calendars, or recipients are accepted.
+async function verifyPracticeActions(req,env,u) {
+  const cfg=checkoutConfig(env), digest=env.PRACTICE_ACTION_TEST_SHA256||"", auth=req.headers.get("Authorization")||"";
+  if(u.origin!==GMAIL_SETUP_ORIGIN||!cfg||cfg.live!==false||!env.PRACTICE_DB
+      ||!/^[0-9a-f]{64}$/.test(digest)||!/^Bearer [0-9a-f]{64}$/.test(auth))return reply({error:"Not found"},404);
+  const check=Array.from(new Uint8Array(await shaBytes(auth.slice(7))),b=>b.toString(16).padStart(2,"0")).join("");
+  if([...check].reduce((acc,c,i)=>acc|(c.charCodeAt(0)^digest.charCodeAt(i)),0))return reply({error:"Not found"},404);
+  const db=env.PRACTICE_DB, actor=SENDER;
+  let marker="fixture";
+  try{
+    const b=await db.prepare(`SELECT b.id,b.starts_at,b.cancelled_at,p.stripe_session_id
+       FROM practice_bookings b JOIN clients c ON c.id=b.client_id JOIN purchases p ON p.id=b.purchase_id
+       WHERE c.name=? AND c.email=? AND p.plan='single' ORDER BY b.created_at DESC LIMIT 1`)
+      .bind("Sandbox Practice Ledger Dec 8",env.SANDBOX_TEST_EMAIL.toLowerCase()).first();
+    if(!b||!/^cs_test_[A-Za-z0-9]+$/.test(b.stripe_session_id))throw new Fail("sandbox_fixture_missing");
+    const stripeSession=await stripe(env,"checkout/sessions/"+b.stripe_session_id);
+    if(stripeSession.livemode!==false||stripeSession.payment_status!=="paid"||stripeSession.amount_total!==25000||
+      stripeSession.metadata?.event!==b.id||stripeSession.metadata?.flow!==BOOKING_FLOW)throw new Fail("sandbox_fixture_mismatch");
+    const task=(await req.json().catch(()=>null))?.task;
+    const ready={db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes,slotOk,length:LENGTH};
+    if(task==="schedule"){
+      marker="schedule";
+      if(b.cancelled_at)return reply({error:"fixture_already_cancelled"},409);
+      const duration=Date.now()+DAYS*86400000, earliest=Date.now()+24*3600000, busy=await busyTimes(env,earliest,duration);
+      const t=Array.from({length:Math.ceil((duration-earliest)/SLOT)},(_,i)=>Math.ceil(earliest/SLOT)*SLOT+i*SLOT).find(t=>slotOk(t,busy,Date.now()));
+      if(!t)throw new Fail("sandbox_target_unavailable");
+      const nextStart=new Date(t).toISOString();
+      const a={actionId:crypto.randomUUID(),action:"reschedule",bookingId:b.id,expectedStart:b.starts_at,nextStart};
+      const moved=await applySchedulingAction(ready,a), replay=await applySchedulingAction(ready,a);
+      const c={actionId:crypto.randomUUID(),action:"cancel",bookingId:b.id,expectedStart:nextStart};
+      const cancelled=await applySchedulingAction(ready,c), cReplay=await applySchedulingAction(ready,c);
+      const stored=await db.prepare("SELECT starts_at,cancelled_at FROM practice_bookings WHERE id=?").bind(b.id).first();
+      const valid=moved.status==="completed"&&replay.status==="completed"&&cancelled.status==="completed"&&cReplay.status==="completed"&&stored.starts_at===nextStart&&Boolean(stored.cancelled_at);
+      return reply({ok:valid, rescheduled:moved.status,cancelled:cancelled.status,duplicateSafe:replay.status==="completed"&&cReplay.status==="completed",noticeWasOnlyDrafted:true},valid?200:503);
+    }
+    if(task==="refund"){
+      marker="refund";
+      const ctx={db,stripe:createAdminRefundStripe(env.STRIPE_SECRET_KEY,false),live:false,actor,bookingId:b.id};
+      const part=await prepareAdminRefund({...ctx,amountCents:500});
+      const submitted=await confirmAdminRefund({...ctx,operationId:part.operationId});
+      const replay=await confirmAdminRefund({...ctx,operationId:part.operationId});
+      const remainder=await prepareAdminRefund({...ctx,amountCents:null});
+      if(remainder.amountCents!==24500||submitted.stripeRefundId!==replay.stripeRefundId)throw new Fail("sandbox_refund_mismatch");
+      const full=await confirmAdminRefund({...ctx,operationId:remainder.operationId});
+      const valid=full.status==="succeeded"&&submitted.status==="succeeded";
+      return reply({ok:valid,partialCents:part.amountCents,remainingRefundCents:remainder.amountCents,duplicateSafe:true,status:full.status},valid?200:503);
+    }
+    if(task==="template"){
+      marker="template";
+      const initial=(await listEmailTemplates(db))[0];
+      if(!initial?.isDefault)throw new Fail("sandbox_template_already_customized");
+      try{
+        await saveEmailTemplate(db,initial.id,{subject:"Sandbox test: {{first_name}}",body:"{{first_name}}: {{appointment_date}} at {{location}}."});
+        const edited=(await listEmailTemplates(db))[0], preview=previewEmailTemplate(edited.id,edited);
+        const valid=!edited.isDefault&&Boolean(preview.text)&&!preview.text.includes("{{");
+        return reply({ok:valid,templateSavedAndRendered:valid,noEmailSent:true},valid?200:503);
+      } finally {await resetEmailTemplate(db,initial.id);}
+    }
+    return reply({error:"Unknown test"},400);
+  }catch(e){return reply({ok:false,stage:marker,code:e?.code||(e instanceof Fail?e.message:"test_service_failed")},503);}
+}
+
 const routes = {
+  "POST /api/booking/sandbox-practice-check": verifyPracticeActions,
   "GET /api/booking/availability": async (req, env) => {
     const now = Date.now(), end = now + DAYS * 86400000, busy = await busyTimes(env, now, end), slots = [];
     for (let t = Math.ceil(now / SLOT) * SLOT; t + LENGTH <= end; t += SLOT) if (slotOk(t, busy, now)) slots.push(new Date(t).toISOString());
