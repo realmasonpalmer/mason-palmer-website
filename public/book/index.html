@@ -66,6 +66,11 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .field input:focus,.field textarea:focus{box-shadow:0 0 0 2px var(--accent)}
 .field span{display:block;font-size:14px;color:var(--soft);margin:0 0 6px 4px}
 .link{background:none;border:0;padding:0;font:inherit;color:var(--soft);text-decoration:underline;cursor:pointer}
+.booking-policies,.sms-consent p{font-size:.875rem;color:var(--soft);margin:6px 0 14px}
+.booking-policies a{color:inherit;text-decoration:underline;text-underline-offset:.18em}
+.sms-consent label{display:flex;align-items:flex-start;gap:9px;font-size:.93rem;padding:8px 0;cursor:pointer}
+.sms-consent input{accent-color:var(--accent);width:18px;height:18px;flex:none}
+.sms-consent input:focus-visible,.booking-policies a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .note{color:var(--soft);font-size:15px}
 .bar{position:fixed;left:0;right:0;bottom:0;background:rgba(246,242,235,.82);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);border-top:1px solid var(--line);padding:14px 20px calc(14px + env(safe-area-inset-bottom));transform:translateY(110%);transition:transform .35s cubic-bezier(.2,.8,.2,1)}
 .bar.show{transform:none}
@@ -141,6 +146,11 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
     <label class="field"><span>Name</span><input id="name" autocomplete="name" required></label>
     <label class="field"><span>Email</span><input id="email" type="email" autocomplete="email" inputmode="email" required></label>
     <label class="field"><span>Phone (optional)</span><input id="phone" type="tel" autocomplete="tel"></label>
+    <div class="sms-consent" id="smsConsent" hidden>
+      <label for="smsOptIn"><input id="smsOptIn" type="checkbox" autocomplete="off" aria-describedby="smsDisclosure" disabled> <span>Text me appointment confirmations, reminders, and booking or refund updates from Mason Palmer at the number above.</span></label>
+      <p id="smsDisclosure">Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help. Consent is not a condition of booking. Texts will begin once the service is active.</p>
+    </div>
+    <p class="booking-policies"><a href="/sms-terms/">SMS Terms</a> · <a href="/privacy-policy/">Privacy Policy</a></p>
     <button type="button" class="link" id="addNote">Add a note for Mason</button>
     <label class="field" id="noteField" hidden><span>Anything I should know?</span><textarea id="note" rows="3" maxlength="400"></textarea></label>
   </form>
@@ -275,6 +285,10 @@ async function load(keepChoice) {
   const r = await fetch("/api/booking/availability");
   if (!r.ok) throw Error();
   const d = await r.json();
+  const smsAvailable = d.smsOptInEnabled === true;
+  $("#smsConsent").hidden = !smsAvailable;
+  $("#smsOptIn").disabled = !smsAvailable;
+  if (!smsAvailable) $("#smsOptIn").checked = false;
   state.plans = d.plans; state.enabled = d.bookingEnabled; state.groups = new Map();
   for (const t of d.slots) { const k = dayKey.format(new Date(t)); if (!state.groups.has(k)) state.groups.set(k, []); state.groups.get(k).push(t); }
   if (!keepChoice || !state.groups.has(state.day)) state.day = state.groups.keys().next().value || null;
@@ -287,7 +301,10 @@ $("#kinds").onclick = e => {
   if (!state.plans.length) { notice("Availability is loading. Please try again shortly."); return; }
   notice(""); state.kind = b.dataset.kind; renderPlans();
 };
-$("#details").oninput = update;
+$("#details").oninput = e => {
+  if (e.target === $("#phone")) $("#smsOptIn").checked = false;
+  update();
+};
 $("#plansBack").onclick = () => view("kinds");
 $("#change").onclick = () => view(DIRECT[state.kind] ? "kinds" : "plans");
 $("#addNote").onclick = () => { $("#addNote").hidden = true; $("#noteField").hidden = false; $("#note").focus(); };
@@ -298,7 +315,7 @@ $("#pay").onclick = async () => {
   try {
     const r = await fetch("/api/booking/checkout", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, note: $("#note").value }),
+      body: JSON.stringify({ plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, note: $("#note").value }),
     });
     const d = await r.json();
     if (r.ok && d.url) return location.assign(d.url);

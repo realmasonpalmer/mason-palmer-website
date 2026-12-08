@@ -167,8 +167,30 @@ async function sendMail(env, idempotency, { to, subject, text, html, ics }) {
   return receipt.id;
 }
 
+const SMS_DISCLOSURE_VERSION = "booking-sms-v1";
+
+function smsOptInEnabled(env, config) {
+  return env.PRACTICE_SMS_OPT_IN === "enabled" && Boolean(env.PRACTICE_DB && config?.priceIds.single);
+}
+
+function smsPhone(value) {
+  if (typeof value !== "string" || value.length > 30 || !/^[+0-9(). -]+$/.test(value)) return null;
+  const input = value.trim();
+  const number = input.replace(/[(). -]/g, "");
+  const national = number.replace(/^(?:\+1|1)(?=[0-9]{10}$)/, "");
+  return /^[2-9][0-9]{2}[2-9][0-9]{6}$/.test(national) ? "+1" + national : null;
+}
+
+function heldSmsConsent(state, createdAt) {
+  if (state?.smsVersion !== SMS_DISCLOSURE_VERSION || !state.smsPhone || smsPhone(state.smsPhone) !== state.smsPhone) return null;
+  const when = Date.parse(state.smsAt);
+  // Stripe Checkout's creation timestamp is rounded down to seconds.
+  if (!Number.isFinite(when) || new Date(when).toISOString() !== state.smsAt || when > createdAt + 999) return null;
+  return { phone: state.smsPhone, version: state.smsVersion, at: state.smsAt };
+}
+
 // Reconcile one verified paid checkout without storing intake notes or card details.
-async function recordSingleBooking(db, session, m, status) {
+async function recordSingleBooking(db, session, m, status, consent = null) {
   if (!db || m.plan !== "single") return;
   const pi = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
   const email = String(m.email || "").trim().toLowerCase();
@@ -188,6 +210,11 @@ async function recordSingleBooking(db, session, m, status) {
     db.prepare(`INSERT INTO practice_payments(stripe_intent_id,booking_id,amount_cents,currency,paid_at) VALUES(?,?,?,?,?)
       ON CONFLICT(stripe_intent_id) DO UPDATE SET booking_id=CASE WHEN booking_id=excluded.booking_id
       AND amount_cents=excluded.amount_cents AND currency=excluded.currency THEN booking_id ELSE NULL END`).bind(pi,booking,session.amount_total,session.currency,paidAt),
+    ...(consent ? [db.prepare(`INSERT INTO practice_booking_sms_consent(booking_id,phone_e164,disclosure_version,consented_at)
+      SELECT b.id,?,?,? FROM practice_bookings b
+      JOIN purchases p ON p.id=b.purchase_id JOIN practice_payments pp ON pp.booking_id=b.id
+      WHERE b.id=? AND p.stripe_session_id=? AND pp.stripe_intent_id=?
+      ON CONFLICT(booking_id) DO NOTHING`).bind(consent.phone,consent.version,consent.at,booking,session.id,pi)] : []),
   ]);
 }
 
@@ -279,11 +306,12 @@ async function confirm(env, session, { notifyClient = true } = {}) {
       FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id WHERE b.id=?`).bind(m.event).first().catch(()=>null);
     if(state?.stripe_session_id===session.id && state.cancelled_at) return {status:"cancelled"};
   }
-  let event;
+  let event, consent;
   try {
     event = await gcal(env, "/" + m.event);
     const state = event?.extendedProperties?.private;
     if (!event || event.status === "cancelled" || state?.stripe !== session.id) throw new Fail("paid_calendar_hold_missing");
+    consent = heldSmsConsent(state, m.createdAt);
     if (state.booking !== "paid") {
       // Keep the original notes in Calendar, not in Stripe or the email provider.
       event = await gcal(env, "/" + m.event, "PATCH", { status: "confirmed", summary: `Massage · ${m.name}`,
@@ -292,14 +320,14 @@ async function confirm(env, session, { notifyClient = true } = {}) {
     }
     if(Number.isFinite(Date.parse(event?.start?.dateTime))) m.start=new Date(event.start.dateTime).toISOString();
   } catch (e) {
-    if (notifyClient) await recordSingleBooking(env.PRACTICE_DB, session, m, "pending").catch(() => console.error("Practice ledger write failed"));
+    if (notifyClient) await recordSingleBooking(env.PRACTICE_DB, session, m, "pending", consent).catch(() => console.error("Practice ledger write failed"));
     throw e;
   }
   // Stripe retries signed webhooks if persistence fails. The public success page
   // can still confirm the Calendar appointment during a database outage.
   let ledgerError;
   if (notifyClient) {
-    try { await recordSingleBooking(env.PRACTICE_DB, session, m, "confirmed"); }
+    try { await recordSingleBooking(env.PRACTICE_DB, session, m, "confirmed", consent); }
     catch (e) { ledgerError = e; console.error("Practice ledger write failed"); }
     if (await notify(env, m, event)) throw new Fail("booking_confirmation_email_pending");
     if (ledgerError) throw new Fail("practice_ledger_write_pending");
@@ -392,7 +420,7 @@ const routes = {
     for (let t = Math.ceil(now / SLOT) * SLOT; t + LENGTH <= end; t += SLOT) if (slotOk(t, busy, now)) slots.push(new Date(t).toISOString());
     const config = checkoutConfig(env);
     const plans = Object.entries(PLANS).map(([id, p]) => ({ id, name: p.name, label: p.label, amount: p.amount, note: p.note, installments: p.installments, available: Boolean(config?.priceIds[id]) }));
-    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config) });
+    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), smsOptInEnabled: smsOptInEnabled(env, config) });
   },
 
   "POST /api/booking/checkout": async (req, env, u) => {
@@ -404,6 +432,12 @@ const routes = {
     if (!config || u.origin !== LIVE_ORIGIN) throw new Fail("checkout_not_configured");
     const priceId = config.priceIds[b.plan];
     if (!priceId) return reply({ error: "This option opens soon. Please pick another." }, 400);
+    let consent;
+    if (b.plan === "single" && b.smsOptIn === true && smsOptInEnabled(env, config)) {
+      const phone = smsPhone(b.phone);
+      if (!phone) return reply({ error: "Enter a valid US phone number for booking texts, or uncheck text updates." }, 400);
+      consent = { smsPhone: phone, smsVersion: SMS_DISCLOSURE_VERSION, smsAt: new Date(now).toISOString() };
+    }
     const price = await stripe(env, "prices/" + priceId);
     if (!validStripePrice(price, b.plan, config)) throw new Fail("stripe_price_mismatch");
     const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: clean(b.phone, 30), note: clean(b.note, 400) };
@@ -431,7 +465,7 @@ const routes = {
       else { params["payment_intent_data[description]"] = `${plan.name} · ${whenFmt.format(start)} Pacific`; params.customer_creation = "always"; }
       const session = await stripe(env, "checkout/sessions", params);
       try {
-        const updated = await gcal(env, "/" + m.event, "PATCH", { extendedProperties: { private: { booking: "hold", stripe: session.id } } });
+        const updated = await gcal(env, "/" + m.event, "PATCH", { extendedProperties: { private: { booking: "hold", stripe: session.id, ...consent } } });
         if (!updated) throw new Fail("calendar_hold_missing");
       } catch (e) {
         await stripe(env, "checkout/sessions/" + session.id + "/expire", {}).catch(() => {});
