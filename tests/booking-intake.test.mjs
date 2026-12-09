@@ -119,7 +119,7 @@ test('paid client reschedules from email without paying again; original visit in
 
 test('prepaid checkout finalizes a signed payment exactly once, even if sales are switched off before delivery',async t=>{
  const db=dbMock(),{privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'}});
- const env={STRIPE_BOOKING_MODE:'live',PRACTICE_PREPAID_MODE:'verified',PRACTICE_PREPAID_PLANS:'3-full,6-full,12-full,6-2',
+ const env={STRIPE_BOOKING_MODE:'live',PRACTICE_PREPAID_MODE:'verified',PRACTICE_PREPAID_PLANS:'3-full,6-full,12-full,6-2',PRACTICE_INSTALLMENT_MODE:'disabled',
  PRACTICE_DB:db,STRIPE_WEBHOOK_SECRET:'whsec_mock',STRIPE_SECRET_KEY:'sk_live_mock',RESEND_API_KEY:'re_mock',
  GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:'fake@example.invalid'})};
  const lock=new BookingLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
