@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
-import {parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript} from "../src/admin-lead-pipelines.mjs";
+import {parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,groupConsumerLeads,renderPipelines,pipelineScript} from "../src/admin-lead-pipelines.mjs";
 import vm from "node:vm";
 const id="a".repeat(32), b2c="b".repeat(32);
 function fixture(){
@@ -42,4 +42,24 @@ test("each view exposes the same escaped records, lane names and a signed stage 
    assert.doesNotMatch(out,/<Fake>/);assert.match(out,/p@example.com/);assert.match(out,/In conversation/);
  }
  vm.runInNewContext(pipelineScript,{document:{querySelector:()=>null}});
+});
+
+test("B2C groups matching contact data and retains each activity; Paid still wins",()=>{
+ const first={id:"1",name:"Ava & Sons",email:"AVA@example.com",phone:"+1 503 555 0123",status:"Details submitted",stage:"new",created_at:"2026-12-09 06:00:00",plan:"6-choice"};
+ const paid={...first,id:"2",email:"ava@example.com",phone:"503-555-0123",status:"Paid",stage:"paid",plan:"single"};
+ const other={...first,id:"3",phone:"503-555-0124"};
+ const pending={...first,id:"4",status:"Checkout created",stage:"contacted",stageUpdated:"2026-12-09 06:28:00",revision:1};
+ const rows=[first,pending,paid,other];
+ const groups=groupConsumerLeads(rows);
+ assert.equal(groups.length,2);assert.equal(groups[0].stage,"paid");
+ assert.deepEqual(groups[0].activity.map(x=>x.id),["1","4","2"]);
+ assert.equal(groupConsumerLeads([first,pending])[0].stage,"contacted");
+ const pretty={product:x=>x.plan,source:x=>"Web",time:x=>"Not selected"};
+ const list=renderPipelines({segment:"b2c",view:"list",rows,auth:new Map(),pretty});
+ assert.equal((list.match(/data-pipe-expand/g)||[]).length,2);
+ assert.match(list,/aria-controls="lead-activity-2"/);assert.match(list,/3 activities/);
+ assert.match(list,/Checkout created/);assert.match(list,/Ava &amp; Sons/);
+ const board=renderPipelines({segment:"b2c",view:"kanban",rows,auth:new Map(),pretty});
+ assert.equal((board.match(/data-lead-card/g)||[]).length,2);
+ assert.match(board,/<details class="pipe-card-history">/);
 });

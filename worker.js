@@ -1799,15 +1799,16 @@ async function pipelinePage(req,env,u){
  }
  if(!["GET","HEAD"].includes(req.method))return page("Method not allowed.",405);
  try{
-   const raw=segment==="b2b"?await businessLeads(db):leadCaptureReady(env)?await checkoutLeads(db,leadGateEnabled(env)):[];
+   const raw=segment==="b2b"?await businessLeads(db):leadCaptureReady(env)?await checkoutLeads(db,leadGateEnabled(env),true):[];
    const rows=await pipelineRows(db,segment,raw);
    const auth=new Map(await Promise.all(rows.filter(r=>r.stage!=="paid").map(async r=>[r.id,await signAdminForm(req,{action:"lead-pipeline-move",segment,view,id:r.id,revision:r.revision})])));
    const pretty={
      product:l=>{const p=Object.hasOwn(PLANS,l.plan)?PLANS[l.plan]:null;return p? p.name+" · "+p.label+" · "+p.amount+(p.installments>1?" each":""):({"browse":"Undecided","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;},
      source:l=>l.entry_cta==="admin-manual"?"Added in Admin":entryOption(l.entry_cta)?.[0]||"Checkout form",
      time:l=>l.starts_at?adminWhen(l.starts_at):"Not selected",
+     activity:l=>{const stamp=String(l.created_at||"").replace(" ","T");return stamp?adminWhen(/Z|[+-]\d\d:\d\d$/.test(stamp)?stamp:stamp+"Z"):"";},
    };
-   return practiceHtml(renderPipelines({segment,view,rows,auth,pretty}),200,active,"",view==="kanban"?{script:pipelineScript}:{});
+   return practiceHtml(renderPipelines({segment,view,rows,auth,pretty}),200,active,"",view==="kanban"||segment==="b2c"?{script:pipelineScript}:{});
  }catch{console.error("Lead pipelines unavailable");return page("Lead records are temporarily unavailable.",503);}
 }
 
