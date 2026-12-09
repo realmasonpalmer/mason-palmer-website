@@ -70,6 +70,49 @@ test('authorized admin is private, searchable and escapes user fields',async t=>
  const r=await worker.fetch(new Request(origin+'/admin',{headers:own,method:'POST',body:new URLSearchParams({q:'nOtFoUnD'})}),env);
  assert.match(await r.text(),/No matching clients/);
 });
+test('owner-only Leads page shows the selected payment variant without exposing contact information publicly',async t=>{
+ const db=dbMock();
+ db.sql.exec(await readFile(new URL("../migrations/0013_checkout_leads.sql",import.meta.url),"utf8"));
+ db.sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES(?,?,?,?,?,?)").run(
+  'test-lead','6-2','2027-01-05T17:00:00Z','Casey <Example>','casey@example.invalid','+15035550109');
+ db.sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone,created_at) VALUES(?,?,?,?,?,?,datetime('now','-31 days'))").run(
+  'old-lead','6-3','2027-01-05T17:00:00Z','Historical Lead','old@example.invalid','+15035550110');
+ const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+ const issuer='https://leads.cloudflareaccess.com', audience='lead-admin-example';
+ const own={'Cf-Access-Jwt-Assertion':jwt('hello@masonpalmer.co')};
+ function jwt(email) {
+   const pack=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
+   const p=pack({alg:'RS256',kid:'lead-k'})+'.'+pack({iss:issuer,aud:[audience],email,exp:Date.now()/1000+100});
+   return p+'.'+sign('RSA-SHA256',Buffer.from(p),privateKey).toString('base64url');
+ }
+ const env={PRACTICE_DB:db,ADMIN_ACCESS_ISSUER:issuer,ADMIN_ACCESS_AUD:audience,PRACTICE_CHECKOUT_LEADS:'enabled'};
+ t.mock.method(globalThis,'fetch',async u=>{
+   assert.equal(u,issuer+'/cdn-cgi/access/certs');
+   return Response.json({keys:[{...publicKey.export({format:'jwk'}),kid:'lead-k'}]});
+ });
+ const original=db.prepare.bind(db);
+ db.prepare=(q)=>{
+   const core=original(q);
+   return {...core,all:async()=>core.exec()};
+ };
+ for(const headers of [{},{'Cf-Access-Jwt-Assertion':jwt('other@example.invalid')}]) {
+   const response=await worker.fetch(new Request(origin+'/admin/leads',{headers}),env);
+   assert.equal(response.status,403);
+   assert.doesNotMatch(await response.text(),/casey@example/);
+ }
+ const homepage=await worker.fetch(new Request(origin+'/admin',{headers:own}),env);
+ assert.match(await homepage.text(),/Today<[/]a>.*Clients<[/]a>.*Payments<[/]a><a href="[/]admin[/]leads">Leads/);
+ const request=new Request(origin+'/admin/leads',{headers:own});
+ const response=await worker.fetch(request,env);
+ assert.equal(response.status,200);
+ assert.match(response.headers.get('Cache-Control'),/no-store/);
+ const html=await response.text();
+ assert.match(html,/Casey &lt;Example&gt;/);
+ assert.match(html,/6 sessions · 2 monthly payments · [$]645 each/);
+ assert.match(html,/Details submitted/);
+ assert.doesNotMatch(html,/Casey <Example>|Historical Lead/);
+ assert.match(await (await worker.fetch(request,{...env,PRACTICE_CHECKOUT_LEADS:'off'})).text(),/lead capture is off/);
+});
 test('verified duplicate sandbox-shaped mock of live Stripe webhook persists one booking and two accepted receipts',async t=>{
  const db=dbMock();
  const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});

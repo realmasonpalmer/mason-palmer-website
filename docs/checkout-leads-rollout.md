@@ -1,0 +1,7 @@
+# Checkout leads rollout
+Owner-only /admin/leads lists the last 30 days (up to 150 groups) with contact, selected item/variant, appointment time and status. Capture is prospective and happens only when validated contact data is submitted from the booking site, after product and plan-term checks but before asking Stripe to start checkout. There is no click tracking, new checkout screen, or automated follow-up. Stripe receives the existing customer email parameter; Stripe can still request billing details.
+ 
+1. Update the privacy notice to explain short-term processing of contact details when a customer starts, but does not finish, checkout. Propose a 30-day limit independent of any booking or payment retention.
+2. Apply 0013_checkout_leads.sql to isolated D1. After a fictional cart/checkout, confirm the linked test row, payment status from the ledger, and denied public/other-user access. Ensure Cloudflare Access covers /admin/leads as well as existing /admin.
+3. Apply the migration to production and set PRACTICE_CHECKOUT_LEADS=enabled only after staging passes and deletion policy is in place. When off, no capture occurs and the owner page reports capture is off. A lead-write failure doesn't stop checkout.
+4. Define an approved periodic cleanup by deleting only checkout lead rows: DELETE FROM practice_checkout_leads WHERE created_at < datetime('now','-30 days');. This does not touch purchases, clients, bookings, or payments. The default Admin view alone is not deletion. No scheduler is installed by this change.

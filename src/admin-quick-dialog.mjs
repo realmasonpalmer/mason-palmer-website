@@ -6,7 +6,7 @@ export const quickDialogScript=String.raw`
   const dialog=document.getElementById("quick-picker");
   if(!dialog||typeof dialog.showModal!=="function"||typeof fetch!=="function")return;
   const panel=document.getElementById("quick-picker-body"), notice=document.getElementById("quick-picker-status"), title=document.getElementById("quick-picker-title");
-  const allowed=new Set(["/admin/actions/quick-client","/admin/actions/quick-review","/admin/actions/quick-confirm","/admin/actions/quick-retry"]);
+  const allowed=new Set(["/admin/actions/quick-client","/admin/actions/quick-review","/admin/actions/quick-pay","/admin/actions/quick-confirm","/admin/actions/quick-retry"]);
   let opener=null,busy=false,confirmed=false,timer=0,lookup=null,generation=0;
   const announce=text=>{notice.textContent=text;notice.hidden=!text};
   const formsData=(form,submitter)=>new URLSearchParams(new FormData(form,submitter||undefined));

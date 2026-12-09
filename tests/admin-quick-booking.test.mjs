@@ -33,6 +33,10 @@ test("calendar starts on the current Pacific day and shows only supplied open ho
  const range=quickRange(base,undefined,undefined); assert.equal(range.first,"2026-12-09");assert.equal(range.days.length,7);
  const h=quickBookingCalendar(range,[start],'<"');
  assert.match(h,/Mon, Dec 14/);assert.match(h,/9:00 AM/);assert.match(h,/No card charge/);assert.match(h,/&lt;&quot;/);
+ const sidebar=quickBookingCalendar(range,[start],"proof",true);
+ assert.match(sidebar.datePicker,/Choose booking date/);
+ assert.doesNotMatch(sidebar.calendar,/Choose booking date/);
+ assert.match(sidebar.calendar,/quick-layout-sidebar/);
  assert.equal(quickRange(base,"stale","day").days.length,1);
 });
 test("client lookup tolerates reversed names, accents, and one-character errors",async()=>{
@@ -94,18 +98,28 @@ test("owner Worker route requires access and signed review before writing",async
  const env={PRACTICE_DB:db,PRACTICE_QUICK_BOOKING:"enabled",PRACTICE_QUICK_CHANGES:"enabled",PRACTICE_ADMIN_ACTIONS:"enabled",ADMIN_ACCESS_ISSUER:issuer,ADMIN_ACCESS_AUD:aud,
    GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:"mock@example.test"}),RESEND_API_KEY:"re_fixture"};
  const lock=new BookingLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
- let event=null, sent=0;
+ let event=null, sent=0, checkoutCalls=0, hostedSession;
  t.mock.method(globalThis,"fetch",async(u,i={})=>{
    if(u===issuer+"/cdn-cgi/access/certs")return Response.json({keys:[{...createPublicKey(publicKey).export({format:"jwk"}),kid:"t"}]});
    if(u.includes("oauth2.googleapis.com"))return Response.json({access_token:"fake"});
    if(u.includes("/freeBusy")){const c=JSON.parse(i.body).items[0].id;return Response.json({calendars:{[c]:{busy:[]}}});}
    if(u.endsWith("/events")&&i.method==="POST"){event={...JSON.parse(i.body),etag:'"calendar-v1"'};return Response.json(event);}
    if(u.includes("/events/")){
-     if(i.method==="PATCH"){assert.equal(i.headers["If-Match"],'"calendar-v1"');event={...event,...JSON.parse(i.body),etag:'"calendar-v2"'};return Response.json(event);}
+     if(i.method==="PATCH"){if(i.headers["If-Match"])assert.equal(i.headers["If-Match"],'"calendar-v1"');event={...event,...JSON.parse(i.body),etag:'"calendar-v2"'};return Response.json(event);}
      if(i.method==="DELETE"){assert.equal(i.headers["If-Match"],'"calendar-v2"');event=null;return new Response(null,{status:204});}
      return event?Response.json(event):new Response(null,{status:404});
    }
    if(u==="https://api.resend.com/emails"){assert.equal(JSON.parse(i.body).to[0],"jordan@example.test");sent++;return Response.json({id:"mock-receipt"});}
+   if(u.includes("api.stripe.com/v1/prices"))return Response.json({active:true,livemode:true,currency:"usd",unit_amount:25000,type:"one_time"});
+   if(u.endsWith("/v1/checkout/sessions")&&i.method==="POST"){
+     assert.match(i.headers["Idempotency-Key"],/^admin-checkout-[a-f0-9]{32}$/);
+     assert.equal(i.body.get("customer_email"),"test-buyer@example.test");
+     assert.equal(i.body.get("metadata[email]"),"test-buyer@example.test");
+     hostedSession={id:"cs_staff_fixture",status:"open",url:"https://checkout.stripe.com/c/pay/cs_staff_fixture",
+       metadata:Object.fromEntries(["flow","event","plan","email"].map(k=>[k,i.body.get("metadata["+k+"]")]))};
+     checkoutCalls++;return Response.json(hostedSession);
+   }
+   if(u.endsWith("/v1/checkout/sessions/cs_staff_fixture"))return Response.json(hostedSession);
    throw new Error("Unexpected provider");
  });
  const signed=async(data)=>await (await import("../src/admin-action-forms.mjs")).signAdminForm(new Request(origin,{headers:{"Cf-Access-Jwt-Assertion":jwt}}),data);
@@ -141,6 +155,23 @@ test("owner Worker route requires access and signed review before writing",async
  assert.equal(event,null);assert.equal(sent,3);
  assert.match(await (await post("quick-change-apply",{proof:cp})).text(),/Appointment canceled/);
  assert.deepEqual(countDeltas(sql,visitId),[-1,1]);assert.equal(sent,3);
+ assert.equal(sql.prepare("SELECT count(*) n FROM practice_payments").get().n,1);
+ env.STRIPE_BOOKING_MODE="live";env.STRIPE_SECRET_KEY="rk_live_FIXTURE";env.STRIPE_WEBHOOK_SECRET="whsec_TEST";
+ const details={name:"Test Buyer",email:"test-buyer@example.test",phone:"5035550121",plan:"single",proof:await signed({action:"quick-review",slot:start})};
+ assert.equal((await post("quick-review",details)).status,400);
+ env.PRACTICE_ADMIN_HOSTED_CHECKOUT="enabled";
+ const launch=await post("quick-client",{slot:start,proof:await signed({action:"quick-client"})});
+ assert.match(await launch.text(),/type="tel".*name="plan"/s);
+ const review=(await post("quick-review",details));assert.equal(review.status,200);
+ const html=await review.text();
+ assert.match(html,/Single session · \$250/);
+ assert.equal(checkoutCalls,0);
+ const pp=html.match(/name="proof" value="([^"]+)"/)[1];
+ assert.equal((await post("quick-pay",{proof:pp},false)).status,403);
+ const first=await post("quick-pay",{proof:pp,plan:"12-full"});
+ assert.equal(first.status,200);assert.match(await first.text(),/https:\/\/checkout.stripe.com\/c\/pay/);
+ assert.equal((await post("quick-pay",{proof:pp})).status,200);
+ assert.equal(checkoutCalls,1);assert.equal(sent,3);
  assert.equal(sql.prepare("SELECT count(*) n FROM practice_payments").get().n,1);
 });
 const changeId="a".repeat(32), cancelId="b".repeat(32);

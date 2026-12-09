@@ -1,3 +1,5 @@
+import {leadGateEnabled,entryOption,parseBookingLead,insertBookingLead,chooseBookingLead,linkBookingLead} from "./src/booking-lead-gate.mjs";
+import {leadCaptureReady,saveCheckoutLead,attachCheckoutLead,checkoutLeads} from "./src/checkout-leads.mjs";
 import { quickDialogMarkup, quickDialogScript } from "./src/admin-quick-dialog.mjs";
 import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION} from "./src/fixed-installments.mjs";
 import {quickBookingEnabled,quickRange,quickBookingCalendar,findQuickClients,prepareQuickClient,quickPackages,quickPendingTimes,confirmQuickBooking,quickChangesEnabled,loadManualVisit,manualMoveTargets,manualChangesForAdmin,canMoveManualVisit,changeManualVisit} from "./src/admin-quick-booking.mjs";
@@ -563,6 +565,21 @@ async function launchCheck(req, env, u) {
 }
 
 const routes = {
+  "GET /api/booking/lead-entry": async (_req,env,u) => {
+    if(u.origin!==LIVE_ORIGIN)return reply({enabled:false},404);
+    return reply({enabled:leadGateEnabled(env)});
+  },
+  "POST /api/booking/lead-entry": async (req,env,u) => {
+    if(u.origin!==LIVE_ORIGIN||!leadGateEnabled(env))return reply({error:"Contact capture is unavailable."},503);
+    if(req.headers.get("Origin")!==LIVE_ORIGIN||["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")||""))return reply({error:"Open the booking page and try again."},403);
+    const raw=await req.text();
+    if(raw.length>2048)return reply({error:"Please check your contact details."},400);
+    let input;try{input=JSON.parse(raw);}catch{return reply({error:"Please check your contact details."},400);}
+    const lead=parseBookingLead(input,bookingPhone);
+    if(!lead)return reply({error:"Please enter your first and last name, email, and a valid phone number."},400);
+    try{return await insertBookingLead(env.PRACTICE_DB,lead)?reply({saved:true}):reply({error:"Could not save details. Please reload and try again."},409);}
+    catch{console.error("Booking contact capture unavailable");return reply({error:"Could not save details. Please try again."},503);}
+  },
   "POST /api/booking/reschedule": rescheduleRequest,
   "POST /api/booking/launch-check": launchCheck,
   "GET /api/booking/availability": async (req, env) => {
@@ -583,7 +600,7 @@ const routes = {
     return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), smsOptInEnabled: smsOptInEnabled(env, config) });
   },
 
-  "POST /api/booking/checkout": async (req, env, u) => {
+  "POST /api/booking/checkout": async (req, env, u, staffAttempt = null) => {
     const b = await req.json().catch(() => ({}));
     const plan = typeof b.plan === "string" && Object.hasOwn(PLANS, b.plan) && PLANS[b.plan];
     const start = Date.parse(b.start), now = Date.now(), name = clean(b.name, 80), email = clean(b.email, 120);
@@ -607,10 +624,30 @@ const routes = {
     }
     const price = await stripe(env, "prices/" + priceId);
     if (!validStripePrice(price, b.plan, config)) throw new Fail("stripe_price_mismatch");
-    const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: phoneNumber };
+    const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: phoneNumber,
+      event: staffAttempt || [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join("") };
+    const gate=!staffAttempt&&leadGateEnabled(env);
+    if(gate && !await chooseBookingLead(env.PRACTICE_DB,b.leadId,m))
+      return reply({error:"Please reload and enter your contact details before booking."},400);
+    let captured=false;
+    if (!gate && !staffAttempt && leadCaptureReady(env) && req.headers.get("Origin") === LIVE_ORIGIN
+        && !["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site") || "")) {
+      try { await saveCheckoutLead(env.PRACTICE_DB,m); captured=true; }
+      catch { console.error("Checkout lead capture unavailable"); }
+    }
+    if(staffAttempt){
+      const prior=await gcal(env,"/"+staffAttempt);
+      if(prior){
+        const heldPayment=prior.extendedProperties?.private?.stripe;
+        if(!heldPayment)return reply({error:"That checkout is being reconciled."},409);
+        const previous=await stripe(env,"checkout/sessions/"+heldPayment);
+        return previous.status==="open"&&previous.metadata?.flow===BOOKING_FLOW&&previous.metadata?.event===staffAttempt
+          &&previous.metadata?.plan===b.plan&&previous.metadata?.email===email
+          ?reply({url:previous.url}):reply({error:"That checkout is no longer open."},409);
+      }
+    }
     if (!slotOk(start, await busyTimes(env, start - LENGTH, start + 2 * LENGTH), now)) return reply({ error: "taken" }, 409);
 
-    m.event = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join("");
     const held = await gcal(env, "", "POST", { id: m.event, ...eventBody(m, "tentative") });
     if (held?.id !== m.event) throw new Fail("calendar_hold_not_created");
 
@@ -635,13 +672,20 @@ const routes = {
         Object.assign(params,installmentCheckout({plan:b.plan,price}));
         params["custom_text[submit][message]"]=installmentDisclosure(b.plan);
       }
-      const session = await stripe(env, "checkout/sessions", params);
+      const session = await stripe(env, "checkout/sessions", params,"POST",staffAttempt?"admin-checkout-"+staffAttempt:undefined);
       try {
         const updated = await gcal(env, "/" + m.event, "PATCH", { extendedProperties: { private: { booking: "hold", stripe: session.id, ...consent } } });
         if (!updated) throw new Fail("calendar_hold_missing");
       } catch (e) {
         await stripe(env, "checkout/sessions/" + session.id + "/expire", {}).catch(() => {});
         throw e;
+      }
+      if (captured || gate) {
+        try {
+          if(gate) await linkBookingLead(env.PRACTICE_DB,b.leadId,session.id);
+          else await attachCheckoutLead(env.PRACTICE_DB,m.event,session.id);
+        }
+        catch { console.error("Checkout lead linking unavailable"); }
       }
       return reply({ url: session.url });
     } catch (e) {
@@ -755,8 +799,8 @@ function practiceHtml(body, status = 200, active = "", datePicker = "") {
   const nonce=picker?crypto.randomUUID().replaceAll("-",""):"";
   const headers=picker?{...adminHeaders,"Content-Security-Policy":adminHeaders["Content-Security-Policy"]+`; script-src 'nonce-${nonce}'; connect-src 'self'`}:adminHeaders;
 
-  const navigation=[["today","Today"],["clients","Clients"],["payments","Payments"]].map(([key,label])=>
-    `<a href="/admin#${key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("");
+  const navigation=[["today","Today"],["clients","Clients"],["payments","Payments"],["leads","Leads"]].map(([key,label])=>
+    `<a href="${key==="leads"?"/admin/leads":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("");
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Practice admin</title>
 <style>
 *{box-sizing:border-box}body{background:#f8f5ef;color:#292723;font:16px/1.55 system-ui;margin:0}main{max-width:1080px;margin-left:200px;padding:32px clamp(18px,4vw,58px)}section{background:#fffdf8;padding:clamp(14px,2vw,24px);margin:20px 0;border:1px solid #ded7ca;border-radius:12px}
@@ -816,6 +860,13 @@ async function formatQuickCalendar(req,env){
   }catch{return '<section id="quick-booking"><h2>Book a client</h2><p>Availability isn’t ready. <a href="/admin#quick-booking">Try again</a>.</p></section>';}
 }
 function quickReturn(){return '<a href="/admin#quick-booking">Back to calendar</a>';}
+const quickPayOptions=env=>env.PRACTICE_ADMIN_HOSTED_CHECKOUT==="enabled"
+  ?Object.keys(checkoutConfig(env)?.priceIds||{}).filter(plan=>!installmentPlan(plan)):[];
+const quickPurchaseSelect=env=>{
+  const options=quickPayOptions(env);
+  return options.length?'<p><label>Product <select name="plan"><option value="">Appointment only · no charge</option>'+
+    options.map(id=>'<option value="'+esc(id)+'">'+esc(PLANS[id].name+' · '+PLANS[id].amount)+'</option>').join("")+'</select></label></p>':"";
+};
 async function quickClientPanel(req,env,slot,q){
   const rows=q?await findQuickClients(env.PRACTICE_DB,q):[];
   const search=ownerForm("quick-client",await signAdminForm(req,{action:"quick-client",slot}),
@@ -823,7 +874,8 @@ async function quickClientPanel(req,env,slot,q){
   const choose=rows.length?ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot}),
    '<ul class="record-list">'+rows.map(c=>'<li><button name="clientId" value="'+esc(c.id)+'">'+esc(c.name)+'</button> <small class="muted">'+esc(c.email)+'</small></li>').join("")+'</ul>'):(q?"<p>No matching clients.</p>":"");
   const create=ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot}),
-   '<p><label>Name <input required name="name" maxlength="100" autocomplete="off"></label></p><p><label>Email <input required name="email" maxlength="254" type="email" autocomplete="off"></label></p><button>Review booking</button>');
+   '<p><label>Name <input required name="name" maxlength="100" autocomplete="off"></label></p><p><label>Email <input required name="email" maxlength="254" type="email" autocomplete="off"></label></p>'+ (quickPayOptions(env).length?'<p><label>Phone <input required type="tel" name="phone" maxlength="30" autocomplete="off"></label></p>':"")+
+   quickPurchaseSelect(env)+'<button>Review booking</button>');
   return practiceHtml('<h1 class="quick-picker-fallback">Choose a client</h1><p class="quick-picker-fallback">'+esc(adminWhen(slot))+'</p>'+search+'<div id="quick-client-results" aria-live="polite">'+choose+'</div><details><summary>Add a client</summary>'+create+'</details><p class="quick-picker-fallback">'+quickReturn()+'</p>',200,"today");
 }
 async function quickChangeAction(req,env,scope,f,a){
@@ -915,10 +967,40 @@ async function quickAction(req,env,scope,f,a){
     if(!slotOk(t,[],now))return ownerFailure("That appointment time is no longer available.",409);
     return quickClientPanel(req,env,slot,clean(f.get("q"),100));
   }
+  if(scope==="quick-pay"){
+    if(!quickPayOptions(env).includes(a.plan)||!bookingFormat.test(a.operationId||""))return ownerFailure("That product is not available for admin checkout.",409);
+    let result;
+    try{
+      result=await routes["POST /api/booking/checkout"](new Request(LIVE_ORIGIN+"/api/booking/checkout",{
+        method:"POST",headers:{"Content-Type":"application/json","Origin":LIVE_ORIGIN},
+        body:JSON.stringify({plan:a.plan,start:slot,name:a.name,email:a.email,phone:a.phone})
+      }),env,new URL(LIVE_ORIGIN),a.operationId);
+    }catch{
+      return practiceHtml('<h1>Check checkout status</h1><p>Don’t start a second checkout until you’ve checked Calendar and Stripe.</p>'+
+        ownerForm("quick-pay",f.get("proof"),'<button>Check again</button>'),503,"today");
+    }
+    const outcome=await result.json();
+    let checkoutUrl;
+    try{const url=new URL(outcome.url);if(url.origin==="https://checkout.stripe.com"&&url.pathname.startsWith("/c/pay/"))checkoutUrl=url.href;}catch{}
+    if(!result.ok||!checkoutUrl)return ownerFailure("Checkout could not be opened. Check calendar and Stripe before starting a new checkout.",409);
+    return practiceHtml('<h1>Ready for payment</h1><p>No payment has been taken. The time is held while the customer checks out.</p><p><a class="primary" target="_blank" rel="noopener noreferrer" href="'+esc(checkoutUrl)+'">Open secure card checkout</a></p><p>Stripe collects the card. Nothing was sent automatically.</p>',200,"today");
+  }
   if(scope==="quick-review"){
     if(!slotOk(t,await busyTimes(env,t-LENGTH-BUFFER,t+LENGTH+BUFFER),now))return ownerFailure("That time was taken. Choose another.",409);
     const client=await prepareQuickClient(db,{clientId:f.get("clientId"),name:f.get("name"),email:f.get("email")});
     if(!client)return ownerFailure("Choose a client or enter a valid name and email.",400);
+    const plan=String(f.get("plan")||""), phone=bookingPhone(f.get("phone"));
+    if(!f.get("clientId")&&quickPayOptions(env).length&&!phone)return ownerFailure("Enter a valid phone number.",400);
+    if(plan){
+      if(f.get("clientId")||!quickPayOptions(env).includes(plan)||!phone||client.name.length>80||client.email.length>120)
+        return ownerFailure("Check the product and contact information and try again.",400);
+      const proof=await signAdminForm(req,{action:"quick-pay",operationId:crypto.randomUUID().replaceAll("-",""),
+        slot,plan,name:client.name,email:client.email,phone});
+      return practiceHtml('<h1>Review appointment and purchase</h1><p><strong>'+esc(client.name)+'</strong> · '+esc(client.email)+
+        '<br>'+esc(phone)+'<br>'+esc(adminWhen(slot))+' · 90 minutes</p><p>'+esc(PLANS[plan].name+' · '+PLANS[plan].amount)+
+        '</p><p>This holds the appointment and opens Stripe for the customer to enter a card. It does not charge a saved card.</p>'+
+        ownerForm("quick-pay",proof,'<button>Prepare Stripe checkout</button>'),200,"today");
+    }
     const packages=await quickPackages(db,client.id,slot);
     const op=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");
     const proof=await signAdminForm(req,{action:"quick-confirm",operationId:op,slot,clientId:client.id||null,name:client.name,email:client.email,
@@ -964,7 +1046,7 @@ async function quickAction(req,env,scope,f,a){
 async function adminAction(req,env,u){
   if (!actionsEnabled(env)||!safeAdminPost(req,LIVE_ORIGIN)||!await adminIdentity(req,env)) return ownerFailure("Admin access required.",403);
   const scope=u.pathname.slice("/admin/actions/".length);
-  if(!["prepare","confirm","template-preview","template-save","template-reset","notice-retry","quick-client","quick-review","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry"].includes(scope)) return ownerFailure("Action not found.",404);
+  if(!["prepare","confirm","template-preview","template-save","template-reset","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry"].includes(scope)) return ownerFailure("Action not found.",404);
   if(Number(req.headers.get("Content-Length")||0)>22500) return ownerFailure("This form is too long.",413);
   const raw=await req.text();
   if(raw.length>22500) return ownerFailure("This form is too long.",413);
@@ -1381,9 +1463,26 @@ function demoClientProfile(req,bookingId){
 
 }
 
+async function checkoutLeadsPage(req,env) {
+  if (!["GET","HEAD"].includes(req.method)) return practiceHtml("<h1>Method not allowed</h1>",405,"leads");
+  if (!leadCaptureReady(env)) return practiceHtml("<h1>Leads</h1><p>Checkout lead capture is off.</p>",200,"leads");
+  try {
+    const format=(l)=>{
+      const p=Object.hasOwn(PLANS,l.plan)?PLANS[l.plan]:null;
+      return p?`${p.name} · ${p.label} · ${p.amount}${p.installments>1?" each":""}`:({"browse":"Undecided","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;
+    };
+    const leads=await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env));
+    const rows=leads.map(l=>`<tr><td>${esc(l.name)}</td><td>${esc(l.email)}<br>${esc(l.phone)}</td><td>${esc(format(l))}</td><td>${esc(entryOption(l.entry_cta)?.[0]||"Checkout form")}</td><td>${esc(l.starts_at?adminWhen(l.starts_at):"Not selected")}</td><td>${esc(l.status)}</td></tr>`).join("");
+    return practiceHtml(`<h1>Leads</h1><p>Last 30 days of submitted booking details. The product reflects what they picked, not what they paid for.</p>${rows?
+      `<div class="table-scroll" tabindex="0" aria-label="Checkout leads"><table><thead><tr><th scope="col">Client</th><th scope="col">Contact</th><th scope="col">Selected product</th><th scope="col">Entry point</th><th scope="col">Selected time</th><th scope="col">Status</th></tr></thead><tbody>${rows}</tbody></table></div>`:
+      "<p>No checkout leads yet.</p>"}`,200,"leads");
+  } catch { console.error("Checkout lead view unavailable"); return practiceHtml("<h1>Leads</h1><p>Checkout lead records are temporarily unavailable.</p>",503,"leads"); }
+}
+
 async function adminPage(req,env) {
   if (new URL(req.url).origin !== LIVE_ORIGIN || !await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
   const path = new URL(req.url).pathname;
+  if (path === "/admin/leads" || path === "/admin/leads/") return checkoutLeadsPage(req,env);
   const demo=/^\/admin\/demo-client(?:\/intake\/([a-z-]+))?$/.exec(path);
   if (demo) return demoClientProfile(req,demo[1]);
   if (path.startsWith("/admin/demo-client/")) return clientNotFound();

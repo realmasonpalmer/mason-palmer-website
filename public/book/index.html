@@ -109,7 +109,25 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 <main>
 <a class="back" href="/massage-therapy-portland-oregon/">‹ Massage</a>
 
-<div id="booking">
+<p id="entry-loading" role="status">Loading booking…</p>
+<section id="entry-contact" hidden>
+  <h1 id="entry-title">Book a massage.</h1>
+  <p class="sub" id="entry-intro">Start with your contact details. Next, choose a time.</p>
+  <p class="msg" id="entry-status" role="status" hidden></p>
+  <form id="entry-form">
+    <label class="field"><span>First name</span><input name="first" autocomplete="given-name" maxlength="39" required></label>
+    <label class="field"><span>Last name</span><input name="last" autocomplete="family-name" maxlength="39" required></label>
+    <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" maxlength="120" required></label>
+    <label class="field"><span>Phone number</span><input name="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="entry-phone"></label>
+    <p class="note">We use your contact details to process this booking or respond to your gift card request.</p>
+    <p class="note" id="entry-phone">Include the country code for numbers outside the U.S. <a href="/privacy-policy/">Privacy Policy</a></p>
+    <button class="cta" id="entry-submit">Continue to booking</button>
+  </form>
+  <p id="entry-gift-fallback" hidden><a id="entry-gift-email">Email Mason to request this gift card</a></p>
+  <a class="back" id="entry-done-back" href="/massage-therapy-portland-oregon/" hidden>‹ Massage</a>
+</section>
+
+<div id="booking" hidden>
   <h1>Book a massage.</h1>
   <p class="sub">90 minutes, one-on-one.</p>
   <div class="where"><p><b>Hours</b>Monday to Wednesday, 9 AM to 5 PM Pacific</p><p><b>Location</b>1311 SE Miller St, Portland, OR 97202</p></div>
@@ -149,12 +167,13 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
       <p class="note" id="installment-disclosure"></p>
       <label class="field"><span><input id="installment-ack" type="checkbox" autocomplete="off"> I authorize the fixed monthly payment plan described above.</span></label>
     </div>
-    <label class="field"><span>Name</span><input id="name" autocomplete="name" required></label>
+    <div id="booking-contact-fields"><label class="field"><span>Name</span><input id="name" autocomplete="name" required></label>
     <label class="field"><span>Email</span><input id="email" type="email" autocomplete="email" inputmode="email" required></label>
     <label class="field"><span>Phone number</span><input id="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="phone-hint"></label>
-    <p class="note" id="phone-hint">Required for your booking. Include the country code for numbers outside the U.S. Text updates are optional.</p>
+    <p class="note" id="phone-hint">Required for your booking. Include the country code for numbers outside the U.S. Text updates are optional.</p></div>
+    <p id="booking-contact-summary" hidden>Using the contact details you entered. <button id="edit-booking-contact" type="button" class="link">Edit contact details</button></p>
     <div class="sms-consent" id="smsConsent" hidden>
-      <label for="smsOptIn"><input id="smsOptIn" type="checkbox" autocomplete="off" aria-describedby="smsDisclosure" disabled> <span>Text me appointment confirmations, reminders, and booking or refund updates from Mason Palmer at the number above.</span></label>
+      <label for="smsOptIn"><input id="smsOptIn" type="checkbox" autocomplete="off" aria-describedby="smsDisclosure" disabled> <span>Text me appointment confirmations, reminders, and booking or refund updates from Mason Palmer at the phone number you entered.</span></label>
       <p id="smsDisclosure">Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help. Consent is not a condition of booking.</p>
     </div>
     <p class="booking-policies"><a href="/sms-terms/">SMS Terms</a> · <a href="/privacy-policy/">Privacy Policy</a></p>
@@ -163,11 +182,11 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 
   <section class="gift" aria-labelledby="gift-cards">
     <h2 id="gift-cards">Give someone time for themselves.</h2>
-    <p class="lead">Gift cards for a private, in-person massage in Portland. Email Mason to arrange your gift. No payment is taken here.</p>
+    <p class="lead">Gift cards for a private, in-person massage in Portland. Request a gift card. No payment is taken here.</p>
     <div class="gift-grid">
-      <article><h3>One session</h3><p class="amt">$250</p><p class="d">One personalized 90-minute massage at the current rate.</p><a class="alt" href="mailto:hello@masonpalmer.co?subject=Holiday%20massage%20gift%20card%3A%20%24250">Request a $250 gift card</a></article>
-      <article class="feat"><h3>Two sessions</h3><p class="amt">$500</p><p class="d">Two 90-minute massages at the current rate.</p><a href="mailto:hello@masonpalmer.co?subject=Holiday%20massage%20gift%20card%3A%20%24500">Request a $500 gift card</a></article>
-      <article><h3>Three sessions</h3><p class="amt">$750</p><p class="d">Three 90-minute massages at the current rate.</p><a class="alt" href="mailto:hello@masonpalmer.co?subject=Holiday%20massage%20gift%20card%3A%20%24750">Request a $750 gift card</a></article>
+      <article><h3>One session</h3><p class="amt">$250</p><p class="d">One personalized 90-minute massage at the current rate.</p><a class="alt" href="/book/?gift=250">Request a $250 gift card</a></article>
+      <article class="feat"><h3>Two sessions</h3><p class="amt">$500</p><p class="d">Two 90-minute massages at the current rate.</p><a href="/book/?gift=500">Request a $500 gift card</a></article>
+      <article><h3>Three sessions</h3><p class="amt">$750</p><p class="d">Three 90-minute massages at the current rate.</p><a class="alt" href="/book/?gift=750">Request a $750 gift card</a></article>
     </div>
   </section>
 </div>
@@ -338,7 +357,7 @@ $("#pay").onclick = async () => {
   try {
     const r = await fetch("/api/booking/checkout", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, installmentTerms:$("#installment-ack")?.checked?"fixed-monthly-v1":null }),
+      body: JSON.stringify({ leadId:entryId, plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, installmentTerms:$("#installment-ack")?.checked?"fixed-monthly-v1":null }),
     });
     const d = await r.json();
     if (r.ok && d.url) return location.assign(d.url);
@@ -383,16 +402,85 @@ async function showConfirmation(id) {
   $("#cWho").textContent = "We couldn’t verify your booking yet. If you paid, email hello@masonpalmer.co before trying again.";
 }
 
-if (q.get("session_id")) showConfirmation(q.get("session_id"));
-else {
-  const plan = q.get("plan");
-  if (["single", "3", "6", "12"].includes(plan)) { state.kind = plan; state.preset = true; }
-  if (q.get("release")) {
-    fetch("/api/booking/release", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: q.get("release") }) }).finally(() => load());
-    notice("Payment canceled. Your time was released, so pick any open time.");
-    history.replaceState(null, "", "/book/");
-  } else load().catch(() => { $("#days").innerHTML = '<p class="note">Availability is unavailable right now. Please try again shortly.</p>'; });
+let entryId=null, entryAttempt=null;
+const gift=["250","500","750"].includes(q.get("gift"))?q.get("gift"):null;
+const requested=["single","3","6","12"].includes(q.get("plan"))?q.get("plan"):null;
+const placement=["booking-header","booking-hero","booking-final"].includes(q.get("from"))?q.get("from"):"booking-direct";
+const source=gift?"gift-"+gift:requested?"pricing-"+requested:placement;
+const entryMessage=text=>{$("#entry-status").textContent=text;$("#entry-status").hidden=!text;};
+function beginBooking(){
+  $("#booking").hidden=false;
+  if(requested){ state.kind=requested; state.preset=true; }
+  load().catch(()=>{$("#days").innerHTML='<p class="note">Availability is unavailable right now. Please try again shortly.</p>';});
 }
+function showEntry(enabled){
+  $("#entry-contact").hidden=false;$("#booking").hidden=true;
+  if(gift){
+    $("#entry-title").textContent="Request a $"+gift+" gift card.";
+    $("#entry-intro").textContent="Share your details so Mason can follow up. No payment is taken here.";
+    $("#entry-submit").textContent="Send gift card request";
+    if(!enabled){
+      $("#entry-form").hidden=true;
+      $("#entry-gift-email").href="mailto:hello@masonpalmer.co?subject="+encodeURIComponent("Request a $"+gift+" massage gift card");
+      $("#entry-gift-fallback").hidden=false;
+    }
+  }else if(requested){
+    $("#entry-intro").textContent=requested==="single"?"Single session · $250. Enter your contact details to choose a time.":requested+"-session package. Enter your details to continue.";
+  }
+}
+$("#edit-booking-contact").onclick=()=>{
+  $("#bar").classList.remove("show");$("#smsOptIn").checked=false;
+  entryId=null;entryAttempt=null;showEntry(true);$("#entry-form").elements.first.focus();
+};
+$("#entry-form").oninput=()=>{entryAttempt=null;entryMessage("");};
+$("#entry-form").onsubmit=async e=>{
+  e.preventDefault();
+  const form=e.currentTarget, fields=Object.fromEntries(new FormData(form)), button=$("#entry-submit");
+  if(!validPhone(fields.phone)){entryMessage("Enter a valid phone number with its country code if outside the U.S.");form.elements.phone.focus();return;}
+  entryAttempt ||= crypto.randomUUID();
+  button.disabled=true;const before=button.textContent;button.textContent="Saving…";
+  try{
+    const response=await fetch("/api/booking/lead-entry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...fields,id:entryAttempt,source})});
+    const data=await response.json();
+    if(!response.ok||!data.saved){entryMessage(data.error||"Could not save your details. Try again.");return;}
+    entryId=entryAttempt;
+    if(gift){
+      $("#entry-title").textContent="Gift card request received.";
+      $("#entry-intro").textContent="No payment was taken. Mason will follow up using the contact details you provided.";
+      form.hidden=true;$("#entry-done-back").hidden=false;$("#entry-title").tabIndex=-1;$("#entry-title").focus();
+      return;
+    }
+    $("#name").value=(fields.first.trim()+" "+fields.last.trim()).replace(/\s+/g," ");
+    $("#email").value=fields.email.trim();$("#phone").value=fields.phone.trim();
+    $("#booking-contact-fields").hidden=true;$("#booking-contact-summary").hidden=false;
+    $("#entry-contact").hidden=true;beginBooking();
+    const heading=$("#booking h1");heading.tabIndex=-1;heading.focus();
+  }catch{entryMessage("Could not save your details. Try again.");}
+  finally{button.disabled=false;button.textContent=before;}
+};
+async function startFlow(){
+  $("#entry-loading").hidden=true;
+  if(q.get("session_id"))return showConfirmation(q.get("session_id"));
+  if(q.get("release")){
+    fetch("/api/booking/release",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({event:q.get("release")})}).catch(()=>{});
+    notice("Payment canceled. Pick a new time when you’re ready.");
+    history.replaceState(null,"",requested?"/book/?plan="+requested:"/book/");
+  }
+  $("#entry-loading").hidden=false;
+  let enabled=false;
+  try {
+    const response=await fetch("/api/booking/lead-entry");
+    if(!response.ok)throw Error();
+    enabled=(await response.json()).enabled===true;
+  }catch{
+    if(gift){$("#entry-loading").hidden=true;showEntry(false);return;}
+    $("#entry-loading").textContent="Booking didn’t load. Please refresh to try again.";
+    return;
+  }
+  $("#entry-loading").hidden=true;
+  if(gift||enabled)showEntry(enabled);else beginBooking();
+}
+startFlow();
 </script>
 </body>
 </html>
