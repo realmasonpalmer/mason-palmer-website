@@ -95,8 +95,8 @@
 .pricing-grid .massage-price {display:flex;align-items:baseline;gap:.25rem;margin:0;line-height:1.1;font-size:clamp(1.6rem,3vw,2.35rem);white-space:nowrap;}
 .pricing-grid .care-upfront {font:500 .8rem/1.3 Inter,system-ui,sans-serif;}
 .pricing-grid .care-discount {position:relative;display:table;margin:.28rem 0 .22rem;padding:.14rem 0;color:#6b4735;font:650 .82rem/1.25 Inter,system-ui,sans-serif;white-space:nowrap;}
-.pricing-grid .care-discount.is-circled {padding-inline:.5rem;}
-.pricing-grid .care-discount-ring {position:absolute;inset:-.23rem -.16rem;width:calc(100% + .32rem);height:calc(100% + .46rem);pointer-events:none;fill:none;stroke:#9d6447;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;}
+.pricing-grid .care-discount.is-circled {padding-inline:.5rem;color:#236344;}
+.pricing-grid .care-discount-ring {position:absolute;inset:-.23rem -.16rem;width:calc(100% + .32rem);height:calc(100% + .46rem);pointer-events:none;fill:none;stroke:#31845b;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;}
 .pricing-grid .care-card-price {margin:0 0 .8rem;}
 .pricing-grid .btn {width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:center;margin-top:auto;padding:.65rem .3rem;min-height:44px;line-height:1.15;font-size:.87rem;white-space:nowrap;}
 @media(max-width:760px){.pricing-grid {grid-template-columns:1fr;}.pricing-grid .care-card-title {min-height:0;margin-bottom:.45rem;}.pricing-grid .care-card-price {margin-bottom:.7rem;}}
@@ -243,12 +243,12 @@ header.bar .brand-lockup{position:relative}
     <article class="care-recommended">
       <span class="care-badge">Recommended</span>
       <div class="care-card-title"><h3>6 sessions</h3><p class="care-cadence">Every other week</p></div>
-      <div class="care-card-price"><p class="massage-price">$1,350 <span class="care-upfront">upfront</span></p><p class="care-discount is-circled"><svg class="care-discount-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>$150 discount</p><p class="care-monthly"><span>or $500/mo for 3 months</span><span>$1,500 total</span></p></div>
+      <div class="care-card-price"><p class="massage-price">$1,350 <span class="care-upfront">upfront</span></p><p class="care-discount">$150 discount</p><p class="care-monthly"><span>or $500/mo for 3 months</span><span>$1,500 total</span></p></div>
       <a class="btn primary" href="/book/?plan=6" aria-label="Choose 6 sessions">Choose 6</a>
     </article>
     <article>
       <div class="care-card-title"><h3>12 sessions</h3><p class="care-cadence">Weekly</p></div>
-      <div class="care-card-price"><p class="massage-price">$2,400 <span class="care-upfront">upfront</span></p><p class="care-discount">$600 discount</p><p class="care-monthly"><span>or $1,000/mo for 3 months</span><span>$3,000 total</span></p></div>
+      <div class="care-card-price"><p class="massage-price">$2,400 <span class="care-upfront">upfront</span></p><p class="care-discount is-circled"><svg class="care-discount-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>$600 discount</p><p class="care-monthly"><span>or $1,000/mo for 3 months</span><span>$3,000 total</span></p></div>
       <a class="btn primary" href="/book/?plan=12" aria-label="Choose 12 sessions">Choose 12</a>
     </article>
   </div>
