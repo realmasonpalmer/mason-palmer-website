@@ -11,7 +11,7 @@ const clients=[["alpha","Jordan Sample","jordan@example.test"],["bravo","Sam Exa
 const input={operationId:id,clientId:"alpha",slot:start,reviewedName:"Jordan Sample",reviewedEmail:"jordan@example.test",selectedPackage:"p3",creditsBefore:2};
 function fixture(){
  const sql=new DatabaseSync(":memory:");
- for(const n of ["0001_practice.sql","0004_single_booking_admin.sql","0005_admin_refunds.sql","0006_admin_scheduling.sql","0015_admin_quick_booking.sql","0016_admin_manual_changes.sql"])sql.exec(readFileSync(new URL("../migrations/"+n,import.meta.url),"utf8"));
+ for(const n of ["0001_practice.sql","0004_single_booking_admin.sql","0005_admin_refunds.sql","0006_admin_scheduling.sql","0015_admin_quick_booking.sql","0016_admin_manual_changes.sql","0023_six_month_package_expiry.sql"])sql.exec(readFileSync(new URL("../migrations/"+n,import.meta.url),"utf8"));
  const ins=sql.prepare("INSERT INTO clients(id,name,email) VALUES(?,?,?)");for(const c of clients)ins.run(...c);
  sql.exec("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES ('p3','alpha','cs_fixture','3-full',3); INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) VALUES ('first','alpha','p3','2026-12-07T17:00:00.000Z','confirmed'); INSERT INTO practice_payments(stripe_intent_id,booking_id,amount_cents,currency,paid_at) VALUES ('pi_fixture','first',72000,'usd','2026-12-07T15:00:00.000Z'); INSERT INTO session_ledger(id,purchase_id,event_id,delta) VALUES ('first-credit','p3','first',-1);");
  const db={prepare(q){return {bind(...v){return {first:()=>sql.prepare(q).get(...v)??null,all:()=>({results:sql.prepare(q).all(...v)}),run:()=>sql.prepare(q).run(...v)}}}},
@@ -80,7 +80,9 @@ test("conflicts and ambiguous transport failures do not send confirmation or dou
 });
 test("an expired package or a payment under refund review never appears as usable",async()=>{
  const {db,sql}=fixture();
- assert.deepEqual(await quickPackages(db,"alpha","2027-03-07T17:00:00.000Z"),[]);
+ assert.equal((await quickPackages(db,"alpha","2027-03-07T17:00:00.000Z"))[0].expires_on,"2027-06-07");
+ assert.ok((await quickPackages(db,"alpha","2027-06-06T17:00:00.000Z"))[0]);
+ assert.deepEqual(await quickPackages(db,"alpha","2027-06-07T17:00:00.000Z"),[]);
  sql.exec("INSERT INTO practice_admin_refunds(id,stripe_intent_id,stripe_charge_id,booking_id,requested_by,amount_cents,currency,livemode,created_ms,stripe_status,updated_ms) VALUES ('refund-test','pi_fixture','ch_fixture','first','owner',1,'usd',1,1,'pending',1)");
  assert.deepEqual(await quickPackages(db,"alpha",start),[]);
 });
@@ -217,7 +219,8 @@ test("confirmed cancellation returns one credit and sends one notice, with no St
 test("a move is denied if the new slot is busy or after package expiry",async()=>{
  const f=fixture();
  await confirmQuickBooking(f.opts,input);
- assert.equal(await canMoveManualVisit(f.opts,id,"2027-03-07T17:00:00.000Z"),false);
+ assert.equal(await canMoveManualVisit(f.opts,id,"2027-03-07T17:00:00.000Z"),true);
+ assert.equal(await canMoveManualVisit(f.opts,id,"2027-06-07T17:00:00.000Z"),false);
  f.opts.busyTimes=async()=>[[123,456]];
  await assert.rejects(changeManualVisit(f.opts,move),/slot_changed/);
  assert.equal(f.map.get(id).start.dateTime,start);
@@ -263,4 +266,16 @@ test("moving the last allocated session does not require a spare credit",async()
  await changeManualVisit(f.opts,{...move,targetStart:later});
  assert.deepEqual(countDeltas(f.sql,id),[-1]);
  assert.deepEqual(await quickPackages(f.db,"alpha","2026-12-21T17:00:00.000Z"),[]);
+});
+
+
+test("package expiry caps month-end days and trigger enforces the extended period",async()=>{
+ const f=fixture();
+ f.sql.exec("UPDATE practice_bookings SET starts_at='2026-08-31T16:00:00.000Z' WHERE id='first'");
+ assert.equal((await quickPackages(f.db,"alpha","2027-02-27T17:00:00.000Z"))[0].expires_on,"2027-02-28");
+ assert.deepEqual(await quickPackages(f.db,"alpha","2027-02-28T17:00:00.000Z"),[]);
+ const ins=f.sql.prepare("INSERT INTO practice_manual_visits(id,client_id,starts_at,package_id,credits_before,created_at) VALUES (?,'alpha',?,'p3',?,'2026-12-09T20:00:00.000Z')");
+ ins.run("extended","2027-02-27T17:00:00.000Z",2);
+ assert.throws(()=>ins.run("expired","2027-02-28T17:00:00.000Z",1),/quick_booking_package_changed/);
+ assert.equal(f.sql.prepare("SELECT count(*) AS n FROM session_ledger WHERE purchase_id='p3'").get().n,2);
 });

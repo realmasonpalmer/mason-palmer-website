@@ -87,10 +87,10 @@
 .pricing-grid {grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(.75rem,2vw,1.25rem);margin-top:1.35rem;}
 .pricing-grid article {position:relative;display:flex;flex-direction:column;align-items:stretch;min-width:0;padding:clamp(.85rem,1.65vw,1.3rem);}
 .pricing-grid .care-recommended {border-color:#ae7c61;}
-.pricing-grid .care-card-title {min-height:3.4rem;margin-bottom:.4rem;}
+.pricing-grid .care-card-title {margin-bottom:.6rem;}
 .pricing-grid h3 {margin:0;font-size:clamp(1.32rem,2vw,1.75rem);line-height:1.12;}
 .pricing-grid .care-badge {position:absolute;inset-block-start:0;inset-inline-end:.7rem;transform:translateY(-50%);padding:.1rem .35rem;background:var(--section-tone,#f8f4ed);color:#6b4735;font:600 .72rem/1.15 Inter,system-ui,sans-serif;white-space:nowrap;}
-.pricing-grid .care-cadence,.pricing-grid .care-monthly {margin:.2rem 0 0;color:#554b42;font-size:.87rem;line-height:1.3;}
+.pricing-grid .care-monthly {margin:.2rem 0 0;color:#554b42;font-size:.87rem;line-height:1.3;}
 .pricing-grid .care-monthly span {display:block;}
 .pricing-grid .massage-price {display:flex;align-items:baseline;gap:.25rem;margin:0;line-height:1.1;font-size:clamp(1.6rem,3vw,2.35rem);white-space:nowrap;}
 .pricing-grid .care-upfront {font:500 .8rem/1.3 Inter,system-ui,sans-serif;}
@@ -242,17 +242,17 @@ header.bar .brand-lockup{position:relative}
     </article>
     <article class="care-recommended">
       <span class="care-badge">Recommended</span>
-      <div class="care-card-title"><h3>6 sessions</h3><p class="care-cadence">Every other week</p></div>
+      <div class="care-card-title"><h3>6 sessions</h3></div>
       <div class="care-card-price"><p class="massage-price">$1,350 <span class="care-upfront">upfront</span></p><p class="care-discount">$150 discount</p><p class="care-monthly"><span>or $500/mo for 3 months</span><span>$1,500 total</span></p></div>
       <a class="btn primary" href="/book/?plan=6" aria-label="Choose 6 sessions">Choose 6</a>
     </article>
     <article>
-      <div class="care-card-title"><h3>12 sessions</h3><p class="care-cadence">Weekly</p></div>
+      <div class="care-card-title"><h3>12 sessions</h3></div>
       <div class="care-card-price"><p class="massage-price">$2,400 <span class="care-upfront">upfront</span></p><p class="care-discount is-circled"><svg class="care-discount-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>$600 discount</p><p class="care-monthly"><span>or $1,000/mo for 3 months</span><span>$3,000 total</span></p></div>
       <a class="btn primary" href="/book/?plan=12" aria-label="Choose 12 sessions">Choose 12</a>
     </article>
   </div>
-  <p class="massage-note">Packages expire three months after your first visit.</p>
+  <p class="massage-note">Designed for three months. Use your sessions within six months of your first visit.</p>
 </section>
 <section class="massage-section gift-section" aria-labelledby="gift-cards">
   <p class="eyebrow">Holiday gift cards</p>
@@ -280,7 +280,7 @@ header.bar .brand-lockup{position:relative}
     </article>
   </div>
 </section>
-<section class="massage-section massage-faq" aria-labelledby="faq"><p class="eyebrow">Frequently asked questions</p><h2 id="faq">Before your visit.</h2><p id="visit"><strong>Sellwood, Portland, Oregon <span aria-hidden="true">·</span> Mon–Wed, 9 am–5 pm Pacific</strong></p><details><summary>How long is a session?</summary><p>Every session is 90 minutes and one-on-one.</p></details><details><summary>Where and when are sessions held?</summary><p>Sellwood, Portland, Oregon <span aria-hidden="true">·</span> Mon–Wed, 9 am–5 pm Pacific. You’ll see the street address when choosing an appointment.</p></details><details><summary>Do I need to buy a package?</summary><p>No. You can start with a single session for $250.</p></details><details><summary>Is this physical therapy?</summary><p>No. This offering is therapeutic massage and functional movement education, not physical therapy.</p></details><details><summary>How long do packages last?</summary><p>Use all sessions within three months of your first visit, regardless of payment plan. If you’re booking 12 sessions, schedule ahead so you have room to move a visit.</p></details><details id="cancellation"><summary>Can I cancel or reschedule?</summary><p>Give at least 24 hours’ notice to cancel or reschedule. Late cancellations and no-shows are charged in full. Late cancellations aren’t eligible for a refund or credit.</p><p>If you arrive late, your session may be shorter. If you’re more than 20 minutes late, you’ll need to reschedule and a cancellation fee applies.</p></details></section>
+<section class="massage-section massage-faq" aria-labelledby="faq"><p class="eyebrow">Frequently asked questions</p><h2 id="faq">Before your visit.</h2><p id="visit"><strong>Sellwood, Portland, Oregon <span aria-hidden="true">·</span> Mon–Wed, 9 am–5 pm Pacific</strong></p><details><summary>How long is a session?</summary><p>Every session is 90 minutes and one-on-one.</p></details><details><summary>Where and when are sessions held?</summary><p>Sellwood, Portland, Oregon <span aria-hidden="true">·</span> Mon–Wed, 9 am–5 pm Pacific. You’ll see the street address when choosing an appointment.</p></details><details><summary>Do I need to buy a package?</summary><p>No. You can start with a single session for $250.</p></details><details><summary>Is this physical therapy?</summary><p>No. This offering is therapeutic massage and functional movement education, not physical therapy.</p></details><details><summary>How long do packages last?</summary><p>Use all sessions within six months of your first visit, regardless of payment plan. The suggested weekly or every-other-week schedule is designed for three months.</p></details><details id="cancellation"><summary>Can I cancel or reschedule?</summary><p>Give at least 24 hours’ notice to cancel or reschedule. Late cancellations and no-shows are charged in full. Late cancellations aren’t eligible for a refund or credit.</p><p>If you arrive late, your session may be shorter. If you’re more than 20 minutes late, you’ll need to reschedule and a cancellation fee applies.</p></details></section>
 </div>
 <section class="massage-section education-section final-cover" aria-labelledby="final"><video class="education-video" src="/videos/testimonials-hero.mp4" aria-hidden="true" loop muted playsinline preload="metadata" autoplay></video><div class="wrap education-copy final-copy"><h2 id="final">Take the first step.</h2><p>Start with a personalized 90-minute session.</p><a class="btn primary" href="/book/?from=booking-final">BOOK NOW</a></div></section>
 </main>

@@ -171,6 +171,7 @@ for(const legacy of [false,true])test(`prepaid checkout finalizes a signed ${leg
  assert.deepEqual(Array.from(db.sql.prepare("SELECT delta FROM session_ledger").all(),x=>x.delta),[-1]);
  assert.equal(mail.length,2);
  assert.match(mail[0].text,/5 session credits/);
+ assert.match(mail[0].text,/expires six months after your first visit/);
  const confirm=await worker.fetch(new Request(origin+'/api/booking/confirm?session_id='+checkout.id),env);
  assert.equal((await confirm.json()).status,'confirmed');
 });

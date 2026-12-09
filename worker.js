@@ -436,7 +436,7 @@ async function notify(env, m, event) {
 <p><a href="${map}">Open directions</a> · Need to change your time? Just reply to this email.</p><p>See you soon,<br>Mason</p></div>`;
   const ics = icsFor(m);
   const state = { ...event.extendedProperties?.private };
-  const packageNote=packagePlan(m.plan)?`This is the first appointment in your ${plan.sessions}-session package. You have ${plan.sessions-1} session credits after this appointment. Reply to arrange the rest; your package expires three months after your first session.${installmentPlan(m.plan)?" "+installmentDisclosure(m.plan).replace("Pay the first installment today and authorize","The first payment was received. You authorized"):""}`:"";
+  const packageNote=packagePlan(m.plan)?`This is the first appointment in your ${plan.sessions}-session package. You have ${plan.sessions-1} session credits after this appointment. Reply to arrange the rest; your package expires six months after your first visit.${installmentPlan(m.plan)?" "+installmentDisclosure(m.plan,paymentTerms(m.plan,m.care_pricing)).replace("Pay the first installment today and authorize","The first payment was received. You authorized"):""}`:"";
   const defaultClient = { to: m.email, subject: `You're booked: ${when}`,
     text:text+(packageNote?"\n\n"+packageNote:""), html:html+(packageNote?`<p>${esc(packageNote)}</p>`:""), ics };
   const client = state.clientSent === "yes" ? defaultClient : await clientMessageForDelivery(env, m, when, defaultClient);
