@@ -85,17 +85,18 @@
 .massage-section details {border-top:1px solid #a89b8b66;padding-block:1rem;}
 .massage-section summary {cursor:pointer;font-weight:600;}
 .pricing-grid {grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(.75rem,2vw,1.25rem);margin-top:1.35rem;}
-.pricing-grid article {display:flex;flex-direction:column;align-items:flex-start;padding:clamp(1rem,2vw,1.65rem);}
+.pricing-grid article {position:relative;display:flex;flex-direction:column;align-items:stretch;min-width:0;padding:clamp(.85rem,1.65vw,1.3rem);}
 .pricing-grid .care-recommended {border-color:#ae7c61;}
-.pricing-grid .care-card-title {min-height:3.65rem;margin-bottom:.75rem;}
-.pricing-grid h3 {display:flex;flex-wrap:wrap;align-items:baseline;gap:.12rem .55rem;margin:0;font-size:clamp(1.4rem,2.15vw,1.85rem);line-height:1.15;}
-.pricing-grid .care-badge {font:600 .75rem/1.2 Inter,system-ui,sans-serif;color:#6b4735;white-space:nowrap;}
-.pricing-grid .care-cadence,.pricing-grid .care-monthly {margin:.3rem 0 0;color:#554b42;font-size:.9rem;line-height:1.35;}
-.pricing-grid .massage-price {margin:0;line-height:1.15;}
-.pricing-grid .care-upfront {font:500 .9rem/1.35 Inter,system-ui,sans-serif;white-space:nowrap;}
-.pricing-grid .care-card-price {margin:0 0 1.2rem;}
-.pricing-grid .btn {margin-top:auto;line-height:1.25;}
-@media(max-width:760px){.pricing-grid {grid-template-columns:1fr;}.pricing-grid .care-card-title {min-height:0;margin-bottom:.55rem;}.pricing-grid .care-card-price {margin-bottom:.9rem;}}
+.pricing-grid .care-card-title {min-height:3rem;margin-bottom:.4rem;}
+.pricing-grid h3 {margin:0;font-size:clamp(1.32rem,2vw,1.75rem);line-height:1.12;}
+.pricing-grid .care-badge {position:absolute;inset-block-start:0;inset-inline-end:.7rem;transform:translateY(-50%);padding:.1rem .35rem;background:var(--section-tone,#f8f4ed);color:#6b4735;font:600 .72rem/1.15 Inter,system-ui,sans-serif;white-space:nowrap;}
+.pricing-grid .care-cadence,.pricing-grid .care-monthly {margin:.2rem 0 0;color:#554b42;font-size:.87rem;line-height:1.3;}
+.pricing-grid .care-monthly span {display:block;}
+.pricing-grid .massage-price {display:flex;align-items:baseline;gap:.25rem;margin:0;line-height:1.1;font-size:clamp(1.6rem,3vw,2.35rem);white-space:nowrap;}
+.pricing-grid .care-upfront {font:500 .8rem/1.3 Inter,system-ui,sans-serif;}
+.pricing-grid .care-card-price {margin:0 0 .8rem;}
+.pricing-grid .btn {display:flex;align-items:center;justify-content:center;margin-top:auto;padding:.65rem .3rem;min-height:44px;line-height:1.15;font-size:.87rem;white-space:nowrap;}
+@media(max-width:760px){.pricing-grid {grid-template-columns:1fr;}.pricing-grid .care-card-title {min-height:0;margin-bottom:.45rem;}.pricing-grid .care-card-price {margin-bottom:.7rem;}}
 .massage-note {font-size:.9rem;margin-top:1.5rem;}
 .massage-final {text-align:center;border:0;}
 .final-cover {align-items:center;min-height:min(60vh,520px);text-align:center;}
@@ -228,24 +229,24 @@ header.bar .brand-lockup{position:relative}
 <div class="wrap massage-content">
 <section class="massage-section" aria-labelledby="reviews"><p class="eyebrow">Client experiences</p><h2 id="reviews">Real People. Real Results.</h2><div class="massage-grid review-grid" tabindex="0" aria-label="Client reviews"><article><p class="review-stars" aria-label="5 out of 5 stars">★★★★★</p><blockquote>If you’re looking for a massage therapist, odds are that Mason is the one!</blockquote><p><strong>Olivia Scott</strong></p><details><summary>Read full review</summary><p>If you’re looking for a massage therapist, odds are that Mason is the one! I first went to Mason for a one time gifted massage appointment, but soon discovered that ache in my neck I had learned to ignore was a much bigger fix.</p><p>I bought a package (very worth it) and started seeing Mason regularly. He does an exceptional job checking in with you pre and post appointments to understand focus areas and how you’re feeling.</p><p>At the end of each appointment I take home exercises that complement my end goals. I’ve even been referred to other specialists to support my journey toward ache free comfort. I highly recommend Mason if you’re looking to feel ache and pain free in your body!</p></details></article><article><p class="review-stars" aria-label="5 out of 5 stars">★★★★★</p><blockquote>It’s rare to find a therapist like Mason that not only has mastered his craft but truly understands individual needs.</blockquote><p><strong>Aaron Howard</strong></p><details><summary>Read full review</summary><p>It’s rare to find a therapist like Mason that not only has mastered his craft but truly understands individual needs. From the first session, I felt rejuvenated, as if years had been taken off my age. I felt genuinely heard and lighter in my body. His deep knowledge of the human body and advice on movement have been transformative. I’m profoundly grateful for their unmatched expertise and passion.</p></details></article><article><p class="review-stars" aria-label="5 out of 5 stars">★★★★★</p><blockquote>I’m incredibly grateful to have discovered Mason!</blockquote><p><strong>Ariel Colleti</strong></p><details><summary>Read full review</summary><p>I came to Mason as a last resort after years of back pain, and I have been thoroughly impressed by his professionalism and expertise. He is patient, truly listen to my concerns, and has provided me with an increasingly pain-free life with improved mobility. I’m incredibly grateful to have discovered Mason!</p></details></article><article><p class="review-stars" aria-label="5 out of 5 stars">★★★★★</p><blockquote>Mason goes beyond just releasing stress and tension, and into whole person healing experiences.</blockquote><p><strong>Phil N.</strong></p><details><summary>Read full review</summary><p>Amazing! I can only recommend Mason whole heartedly. I’ve received many massages over the years, and Mason is VERY good. Mason goes beyond just releasing stress and tension, and into whole person healing experiences. Thank you for doing this work!</p></details></article><article><p class="review-stars" aria-label="5 out of 5 stars">★★★★★</p><blockquote>I leave feeling so much better every time.</blockquote><p><strong>Caitlin Brennan</strong></p><details><summary>Read full review</summary><p>I first visited Mason after throwing my back out, and the experience was incredible from start to finish.</p><p>I signed up for a package immediately.</p><p>Each session starts with a conversation about how my body is feeling, and any specific areas to focus on.</p><p>I leave feeling so much better every time. 10/10 recommend! This has truly enhanced my quality of life!</p></details></article><article><p class="review-stars" aria-label="5 out of 5 stars">★★★★★</p><blockquote>He's so kind, attentive, and extremely knowledgeable.</blockquote><p><strong>Heather H</strong></p><details><summary>Read full review</summary><p>I started going to Mason due to an injury I had at work. I am so thrilled to have Mason as my massage home. He's so kind, attentive, and extremely knowledgeable. My sessions feel more healing and productive than massages usually do. I highly recommend going to Mason to begin healing your body!</p></details></article></div><p class="massage-note">Individual experiences vary.</p></section>
 <section class="massage-section" aria-labelledby="pricing">
-  <p class="eyebrow">Investment</p>
   <h2 id="pricing">Massage pricing</h2>
-  <p>All sessions are private and 90 minutes.</p>
+  <p>Private, 90-minute sessions.</p>
   <div class="massage-grid pricing-grid">
     <article>
       <div class="care-card-title"><h3>Single session</h3></div>
       <div class="care-card-price"><p class="massage-price">$250</p></div>
-      <a class="btn primary" href="/book/?plan=single">Book a session</a>
+      <a class="btn primary" href="/book/?plan=single">Book one visit</a>
     </article>
     <article class="care-recommended">
-      <div class="care-card-title"><h3>6 sessions <span class="care-badge">Recommended</span></h3><p class="care-cadence">Every other week</p></div>
-      <div class="care-card-price"><p class="massage-price">$1,350 <span class="care-upfront">upfront</span></p><p class="care-monthly">or 3 × $500 ($1,500 total)</p></div>
-      <a class="btn primary" href="/book/?plan=6">Choose 6 sessions</a>
+      <span class="care-badge">Recommended</span>
+      <div class="care-card-title"><h3>6 sessions</h3><p class="care-cadence">Every other week</p></div>
+      <div class="care-card-price"><p class="massage-price">$1,350 <span class="care-upfront">upfront</span></p><p class="care-monthly"><span>or $500/mo for 3 months</span><span>$1,500 total</span></p></div>
+      <a class="btn primary" href="/book/?plan=6" aria-label="Choose 6 sessions">Choose 6</a>
     </article>
     <article>
       <div class="care-card-title"><h3>12 sessions</h3><p class="care-cadence">Weekly</p></div>
-      <div class="care-card-price"><p class="massage-price">$2,400 <span class="care-upfront">upfront</span></p><p class="care-monthly">or 3 × $1,000 ($3,000 total)</p></div>
-      <a class="btn primary" href="/book/?plan=12">Choose 12 sessions</a>
+      <div class="care-card-price"><p class="massage-price">$2,400 <span class="care-upfront">upfront</span></p><p class="care-monthly"><span>or $1,000/mo for 3 months</span><span>$3,000 total</span></p></div>
+      <a class="btn primary" href="/book/?plan=12" aria-label="Choose 12 sessions">Choose 12</a>
     </article>
   </div>
   <p class="massage-note">Packages expire three months after your first visit.</p>
