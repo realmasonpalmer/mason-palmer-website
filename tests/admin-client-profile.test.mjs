@@ -79,7 +79,7 @@ test("older schema without intake/scheduling/refunds still shows the core profil
 test("the separate demo is owner-only, read-only and never touches customer storage",async t=>{
   const env=await setup(t);
   const link=await (await worker.fetch(req("/admin/clients"),env)).text();
-  assert.match(link,/href="\/admin\/demo-client"/);
+  assert.doesNotMatch(link,/Open demo client|href="\/admin\/demo-client"/);
   assert.doesNotMatch(link,/<td>Demo client/);
   env.PRACTICE_DB=new Proxy({}, {get(){throw Error("Demo accessed live data");}});
   const r=await worker.fetch(req("/admin/demo-client"),env);
@@ -114,4 +114,18 @@ test("intake deep links open the exact visit and restore the source tab",async t
   assert.equal((await worker.fetch(req("/admin/clients/a/intake/b1",null),env)).status,403);
   assert.equal((await worker.fetch(req("/admin/clients/a/intake/b1","wrong@example.invalid"),env)).status,403);
   assert.equal((await worker.fetch(req("/admin/clients/a/intake/b1","hello@masonpalmer.co","POST"),env)).status,405);
+});
+
+test("Calendar omits payment rows while the private Payments page keeps them",async t=>{
+  const env=await setup(t);
+  const calendar=await worker.fetch(req("/admin"),env);
+  assert.equal(calendar.status,200);
+  const html=await calendar.text();
+  assert.match(html,/Appointment records/);
+  assert.match(html,/href="\/admin\/payments"/);
+  assert.doesNotMatch(html,/Verified paid checkouts recorded|cs_a/);
+  const payments=await worker.fetch(req("/admin/payments"),env);
+  assert.equal(payments.status,200);
+  assert.match(await payments.text(),/<h1>Payments<\/h1>[\s\S]*cs_a/);
+  assert.equal((await worker.fetch(req("/admin/payments",null),env)).status,403);
 });

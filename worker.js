@@ -981,7 +981,7 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
 
   const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["referrals","Referrals"]].map(([key,label])=>
     key==="leads"?`<details class="nav-group"${active.startsWith("leads")?" open":""}><summary>Leads</summary><a href="${leadUrl("b2b")}"${active==="leads-b2b"?' aria-current="page"':""}>B2B</a><a href="${leadUrl("b2c")}"${active==="leads-b2c"?' aria-current="page"':""}>B2C</a></details>`:
-    `<a href="${key==="leads"||key==="clients"||key==="referrals"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
+    `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
     `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
      [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"]].map(([part,label])=>
      `<a href="/admin/automations/${part}"${active==="automations-"+part?' aria-current="page"':''}>${label}</a>`).join("")}</details>`;
@@ -1321,7 +1321,7 @@ async function adminAction(req,env,u){
         const mail=result.status==="succeeded"
           ? await actionEmailOutcome(req,await actionEmail(env,"refund",a.operationId),"refund",a.operationId)
           : "<p>No client email was sent. Automatic refund email requires Stripe to confirm success.</p>";
-        return practiceHtml(`<h2>Refund</h2><p>Stripe status: ${esc(result.status||"Check Stripe for the current status")}.</p><p>The appointment was not canceled.</p>${mail}<a href="/admin#payments">Back to Payments</a>`);
+        return practiceHtml(`<h2>Refund</h2><p>Stripe status: ${esc(result.status||"Check Stripe for the current status")}.</p><p>The appointment was not canceled.</p>${mail}<a href="/admin/payments">Back to Payments</a>`);
       }
       if(a.kind==="cancel"||a.kind==="reschedule"){
         const result=await applySchedulingAction({db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes,slotOk,now:Date.now(),length:LENGTH},{
@@ -1443,8 +1443,15 @@ async function adminAutomations(req, db, env, view) {
 async function ledgerAdmin(req, db, env) {
   const editing=actionsEnabled(env);
   const showIntake=intakeReady(env);
-  const appointmentsOnly=new URL(req.url).pathname.replace(/[/]$/,'')==="/admin/appointments";
+  const view=new URL(req.url).pathname.replace(/[/]$/,'');
+  const appointmentsOnly=view==="/admin/appointments";
+  const paymentsOnly=view==="/admin/payments";
   if(!["GET","HEAD"].includes(req.method))return practiceHtml("<p>Method not allowed.</p>",405);
+  if(!appointmentsOnly&&!paymentsOnly){
+    const quickCalendar=await formatQuickCalendar(req,env);
+    const calendar=quickCalendar?.calendar||quickCalendar;
+    return practiceHtml(`${calendar}<p class="muted"><a href="/admin/appointments">Appointment records</a> · Pacific time</p>`,200,"today",quickCalendar?.datePicker||"");
+  }
   const dateFormatter = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
   const today = dateFormatter.format(new Date());
   const now = new Date(), window = new Date(now.getTime() - 86400000).toISOString();
@@ -1481,11 +1488,8 @@ async function ledgerAdmin(req, db, env) {
       '<label>USD, optional <input inputmode="decimal" name="amount" placeholder="Full remaining amount"></label> <button name="kind" value="refund">Review refund</button>'):(editing?"Use Stripe for refunds":"");
     return `<tr><td>${esc(adminWhen(x.paid_at))}</td><td>${esc(x.name)}</td><td>$${esc((x.amount_cents/100).toFixed(2))}${editing&&x.refunded_cents?`<br>Refunded here: $${(x.refunded_cents/100).toFixed(2)}`:""}</td><td>${esc(x.stripe_session_id)}</td>${editing?`<td>${button}</td>`:""}</tr>`;
   }))).join("");
-  if(!appointmentsOnly){
-    const quickCalendar=await formatQuickCalendar(req,env);
-    const calendar=quickCalendar?.calendar||quickCalendar;
-    return practiceHtml(`${calendar}<p class="muted"><a href="/admin/appointments">Appointment records</a> · Pacific time</p>
-<section id="payments"><h2>Payments</h2><p>Verified paid checkouts recorded by this portal (latest 100). Refunds, installments, and older purchases must still be checked in Stripe.</p>${table(["Checkout started","Client","USD collected","Stripe session",...(editing?["Actions"]:[])],payRows,"No recorded payments yet.")}<a href="https://dashboard.stripe.com/">Open Stripe</a></section>`,200,"today",quickCalendar?.datePicker||"");
+  if(paymentsOnly){
+    return practiceHtml(`<h1>Payments</h1><section id="payments"><p>Verified paid checkouts recorded by this portal (latest 100). Refunds, installments, and older purchases must still be checked in Stripe.</p>${table(["Checkout started","Client","USD collected","Stripe session",...(editing?["Actions"]:[])],payRows,"No recorded payments yet.")}<a href="https://dashboard.stripe.com/">Open Stripe</a></section>`,200,"payments");
   }
   let manual="";
   if(quickBookingEnabled(env)){

@@ -64,5 +64,5 @@ export async function renderAdminClientDirectory(req,db,{escape,formatDate}){
     <input id="client-query" name="q" value="${escape(q)}" maxlength="100" type="search"><button>Search</button>${q?` <a href="${path}">Clear search</a>`:""}</form>
     <p class="muted">${escape(total)} ${total===1?"client":"clients"} · Visits count confirmed appointments, excluding cancellations.</p>
     ${directory}${pages>1?`<nav aria-label="Client pages">${page>1?`${paging(page-1,"Previous","prev")} · `:""} Page ${page} of ${pages}${page<pages?` · ${paging(page+1,"Next","next")}`:""}</nav>`:""}
-    <p><a href="/admin/demo-client">Open demo client</a> · Fictional data</p></section>`;
+    </section>`;
 }
