@@ -46,7 +46,7 @@ test("the checkout entry point holds only explicit opt-in with a normalized numb
   assert.equal((await checkout(true,"(503) 555-0123")).status,200);
   assert.equal(holds[0].smsPhone,undefined);
   assert.equal(holds[1].smsPhone,"+15035550123");
-  assert.equal(holds[1].smsVersion,"booking-sms-v1");
+  assert.equal(holds[1].smsVersion,"booking-sms-v2");
   assert.ok(heldSmsConsent(holds[1],Date.now()));
   assert.equal(heldSmsConsent(holds[1],Date.now()-5000),null);
   env.PRACTICE_SMS_OPT_IN="true";

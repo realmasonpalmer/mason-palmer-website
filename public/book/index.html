@@ -203,6 +203,8 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
   .bar #pay{min-height:44px;padding:.65rem .9rem}
 }
 @media(max-width:379px){#booking.mobile-scheduled .times{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#entry-sms-slot:has(#smsConsent:not([hidden]))~#entry-phone,#details:has(#smsConsent:not([hidden]))>#review-policy-links{display:none}
+.sms-consent>.note{margin:.12rem 0 .25rem 27px;font-size:.77rem}
 </style>
 </head>
 <body>
@@ -218,7 +220,8 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
     <label class="field"><span>First name</span><input name="first" autocomplete="given-name" maxlength="39" required></label>
     <label class="field"><span>Last name</span><input name="last" autocomplete="family-name" maxlength="39" required></label>
     <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" maxlength="120" required></label>
-    <label class="field"><span>Phone number</span><input name="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="entry-phone"></label>
+    <label class="field"><span>Phone number</span><input name="phone" type="tel" autocomplete="tel" maxlength="30" required></label>
+    <div id="entry-sms-slot"></div>
     <p class="note" id="entry-use" hidden>We’ll use these details to confirm your booking.</p>
     <p class="note" id="entry-phone"><a href="/privacy-policy/">Privacy Policy</a></p>
     <button class="cta" id="entry-submit">Choose a time</button>
@@ -275,12 +278,13 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
     <label class="field"><span>Email</span><input id="email" type="email" autocomplete="email" inputmode="email" required></label>
     <label class="field"><span>Phone number</span><input id="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="phone-hint"></label>
     <p class="note" id="phone-hint">Required for your booking. Text updates are optional.</p></div>
-    <div class="sms-consent" id="smsConsent" hidden>
+    <div id="review-sms-slot"><div class="sms-consent" id="smsConsent" hidden>
       <label for="smsOptIn">
         <input id="smsOptIn" type="checkbox" autocomplete="off" aria-labelledby="smsLabel" aria-describedby="smsDisclosure" disabled>
-        <span><span id="smsLabel">Text me appointment reminders and updates from Mason Palmer.</span> <span id="smsDisclosure" class="sms-disclosure">Msg &amp; data rates may apply. Reply STOP to opt out or HELP for help.</span></span>
+        <span><span id="smsLabel">Text me appointment reminders and updates from Mason Palmer.</span> <span id="smsDisclosure" class="sms-disclosure">Message frequency varies. Msg &amp; data rates may apply. Reply STOP to opt out or HELP for help. Texts are not required to book. We don’t share mobile information for marketing.</span></span>
       </label>
-    </div>
+      <p class="note"><a href="/sms-terms/" target="_blank" rel="noopener">SMS Terms</a> · <a href="/privacy-policy/" target="_blank" rel="noopener">Privacy Policy</a></p>
+    </div></div>
     <details id="offer-entry" class="offer-entry" hidden>
       <summary>Have a discount code?</summary>
       <div class="offer-row">
@@ -294,7 +298,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
       <p>Cancel or reschedule at least 24 hours ahead. Late cancellations and no-shows are charged in full.</p>
       <a href="/massage-therapy-portland-oregon/#cancellation" target="_blank" rel="noopener">Read the full policy <span class="visually-hidden">(opens in a new tab)</span></a>
     </section>
-    <p class="booking-policies"><a href="/sms-terms/">SMS Terms</a> · <a href="/privacy-policy/">Privacy Policy</a></p>
+    <p class="booking-policies" id="review-policy-links"><a href="/sms-terms/">SMS Terms</a> · <a href="/privacy-policy/">Privacy Policy</a></p>
   </form>
   <div id="mobile-review-payment"></div>
   </div>
@@ -605,6 +609,10 @@ function validPhone(value){
 }
 function valid() { return $("#name").value.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test($("#email").value.trim()) && validPhone($("#phone").value); }
 
+function setSmsAvailable(visible){
+  $("#smsConsent").hidden=!visible;$("#smsOptIn").disabled=!visible;
+  if(!visible)$("#smsOptIn").checked=false;
+}
 function update() {
   const plan = state.plans.find(p => p.id === state.plan);
   const bar = $("#bar"), mobile = mobileBooking.matches;
@@ -614,6 +622,9 @@ function update() {
   bar.hidden = !hasSlot;
   bar.classList.toggle("show", hasSlot);
   $("#details").hidden = !hasSlot || (mobile && !state.review);
+  if($("#review-sms-slot").contains($("#smsConsent"))){
+    setSmsAvailable(state.smsAvailable&&plan?.id==="single");
+  }
   $("#offer-entry").hidden=!state.offerEnabled||plan?.id!=="single";
   if (!hasSlot) { $("#pay").disabled = true; return; }
   const d = new Date(state.start);
@@ -661,10 +672,7 @@ async function load(keepChoice) {
   const d = await r.json();
   state.giftPurchase=d.giftPurchaseEnabled===true;
   state.offerEnabled=d.firstVisitOffer===true;
-  const smsAvailable = d.smsOptInEnabled === true;
-  $("#smsConsent").hidden = !smsAvailable;
-  $("#smsOptIn").disabled = !smsAvailable;
-  if (!smsAvailable) $("#smsOptIn").checked = false;
+  state.smsAvailable = d.smsOptInEnabled === true;
   state.plans = d.plans; state.pricingVersion=d.pricingVersion; state.enabled = d.bookingEnabled; state.groups = new Map();
   addOpenSlots(d.slots,state.groups);quickDayKeys=Array.from(state.groups.keys());
   if(keepChoice&&dateWindow){
@@ -786,7 +794,10 @@ function beginBooking(defaultToSingle=false){
   if(requested||defaultToSingle){ state.kind=requested||"single"; state.preset=true; }
   load().catch(()=>{$("#days").innerHTML='<p class="note">Availability is unavailable right now. Please try again shortly.</p>';});
 }
-function showEntry(enabled){
+function showEntry(enabled,smsOptIn=false){
+  if(smsOptIn&&!gift&&(!requested||requested==="single")){
+    $("#entry-sms-slot").append($("#smsConsent"));setSmsAvailable(true);
+  }
   $("#package-entry").hidden=Boolean(gift);
   $("#entry-intro").hidden=!(gift||requested);
   $(".entry-visit").hidden=!(gift||requested);
@@ -811,7 +822,7 @@ function showEntry(enabled){
     $("#entry-intro").textContent="90-minute massage · $250";
   }
 }
-$("#entry-form").oninput=()=>{entryAttempt=null;entryMessage("");};
+$("#entry-form").oninput=event=>{if(event.target.name==="phone")$("#smsOptIn").checked=false;entryAttempt=null;entryMessage("");};
 $("#entry-form").onsubmit=async e=>{
   e.preventDefault();
   const form=e.currentTarget, fields=Object.fromEntries(new FormData(form)), button=$("#entry-submit");
@@ -834,6 +845,7 @@ $("#entry-form").onsubmit=async e=>{
     $("#name").value=(fields.first.trim()+" "+fields.last.trim()).replace(/\s+/g," ");
     $("#email").value=fields.email.trim();$("#phone").value=fields.phone.trim();
     $("#booking-contact-fields").hidden=true;
+    $("#review-sms-slot").append($("#smsConsent"));
     $("#entry-contact").hidden=true;beginBooking(true);
     const heading=$("#booking h1");heading.tabIndex=-1;heading.focus();
   }catch{entryMessage("Could not save your details. Try again.");}
@@ -918,11 +930,11 @@ async function startFlow(){
     history.replaceState(null,"",requested?"/book/?plan="+requested:"/book/");
   }
   $("#entry-loading").hidden=false;
-  let enabled=false;
+  let enabled=false,smsOptIn=false;
   try {
     const response=await fetch("/api/booking/lead-entry");
     if(!response.ok)throw Error();
-    enabled=(await response.json()).enabled===true;
+    const options=await response.json();enabled=options.enabled===true;smsOptIn=options.smsOptInEnabled===true;
   }catch{
     if(gift){$("#entry-loading").hidden=true;showEntry(false);return;}
     $("#entry-loading").hidden=true;
@@ -930,7 +942,7 @@ async function startFlow(){
     return;
   }
   $("#entry-loading").hidden=true;
-  if(gift||enabled)showEntry(enabled);else beginBooking();
+  if(gift||enabled)showEntry(enabled,smsOptIn);else beginBooking();
 }
 mobileBooking.addEventListener("change",update);
 startFlow();

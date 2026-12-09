@@ -21,7 +21,7 @@ function setup(){
 test("lead entry is flag-gated, same origin, no-store, never reads contact details publicly",async()=>{
  const {sql,env,post}=setup();
  for(const flags of [{PRACTICE_BOOKING_LEAD_GATE:"off"},{PRACTICE_CHECKOUT_LEADS:"off"}]){
-  const r=await worker.fetch(new Request(origin+path),{...env,...flags});assert.deepEqual(await r.json(),{enabled:false});
+  const r=await worker.fetch(new Request(origin+path),{...env,...flags});assert.deepEqual(await r.json(),{enabled:false,smsOptInEnabled:false});
  }
  assert.equal((await post(booking,"https://elsewhere.invalid")).status,403);
  assert.equal((await post({...booking,last:""})).status,400);
@@ -33,7 +33,7 @@ test("lead entry is flag-gated, same origin, no-store, never reads contact detai
  assert.equal(sql.prepare("SELECT count(*) n FROM practice_checkout_leads").get().n,1);
  const show=await worker.fetch(new Request(origin+path+"?id="+booking.id),env);
  assert.match(show.headers.get("Cache-Control"),/no-store/);
- assert.deepEqual(await show.json(),{enabled:true});
+ assert.deepEqual(await show.json(),{enabled:true,smsOptInEnabled:false});
 });
 test("one booking record becomes exact option/payment progress and a gift never enters checkout",async()=>{
  const {sql,db,post}=setup();

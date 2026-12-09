@@ -279,7 +279,7 @@ async function sendMail(env, idempotency, { to, subject, text, html, ics }) {
   return receipt.id;
 }
 
-const SMS_DISCLOSURE_VERSION = "booking-sms-v1";
+const SMS_DISCLOSURE_VERSION = "booking-sms-v2";
 
 async function giftLedgerReady(env){
   if(!env.PRACTICE_DB||!isLiveKey(env.STRIPE_SECRET_KEY)||!resendReady(env.RESEND_API_KEY))return false;
@@ -390,7 +390,7 @@ function bookingPhone(value) {
 }
 
 function heldSmsConsent(state, createdAt) {
-  if (state?.smsVersion !== SMS_DISCLOSURE_VERSION || !state.smsPhone || smsPhone(state.smsPhone) !== state.smsPhone) return null;
+  if (!["booking-sms-v1",SMS_DISCLOSURE_VERSION].includes(state?.smsVersion) || !state.smsPhone || smsPhone(state.smsPhone) !== state.smsPhone) return null;
   const when = Date.parse(state.smsAt);
   // Stripe Checkout's creation timestamp is rounded down to seconds.
   if (!Number.isFinite(when) || new Date(when).toISOString() !== state.smsAt || when > createdAt + 999) return null;
@@ -893,7 +893,7 @@ const routes = {
   },
   "GET /api/booking/lead-entry": async (_req,env,u) => {
     if(u.origin!==LIVE_ORIGIN)return reply({enabled:false},404);
-    return reply({enabled:leadGateEnabled(env)});
+    return reply({enabled:leadGateEnabled(env),smsOptInEnabled:smsOptInEnabled(env,checkoutConfig(env))});
   },
   "POST /api/booking/lead-entry": async (req,env,u) => {
     if(u.origin!==LIVE_ORIGIN||!leadGateEnabled(env))return reply({error:"Contact capture is unavailable."},503);
