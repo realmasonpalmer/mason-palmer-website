@@ -608,9 +608,9 @@ const routes = {
   "POST /api/booking/sandbox-gift-checkout": async (req,env,u) => {
     const provided=(req.headers.get("Authorization")||"").slice(0,90);
     const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(provided.replace(/^Bearer /,""))))).map(b=>b.toString(16).padStart(2,"0")).join("");
-    let mismatch=0, expected="86b88db7d193e37d094589ddc04d644c559637f345d5d8e034d86c5fa30865cf";
+    let mismatch=0, expected="ce86947a2b5c0edfe530ef8c3728e2e22df30fe589df82a80b892a4337e3d829";
     for(let i=0;i<expected.length;i++)mismatch|=digest.charCodeAt(i)^expected.charCodeAt(i);
-    if(mismatch||!provided.startsWith("Bearer ")||Date.now()>1796800123018||u.origin!==GMAIL_SETUP_ORIGIN||!isTestKey(env.STRIPE_SECRET_KEY))return reply({error:"Not found"},404);
+    if(mismatch||!provided.startsWith("Bearer ")||Date.now()>1796800204572||u.origin!==GMAIL_SETUP_ORIGIN||!isTestKey(env.STRIPE_SECRET_KEY))return reply({error:"Not found"},404);
     const b=await req.json().catch(()=>null);
     if(b?.case==="status"){
       if(!/^cs_test_[a-zA-Z0-9]+$/.test(b.id||""))return reply({error:"Not found"},404);
