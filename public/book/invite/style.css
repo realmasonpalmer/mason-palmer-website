@@ -1,1 +1,234 @@
-*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#f5f0e8;color:#292723;font:1rem/1.5 system-ui,sans-serif}main{max-width:36rem;margin:2rem auto;padding:clamp(1.2rem,5vw,2.5rem);background:#fffbf3;border:1px solid #ded6c8;border-radius:1rem}h1{font:normal clamp(2rem,6vw,2.8rem)/1.1 Georgia,serif;margin:.4em 0}.brand{font-size:.85rem;font-weight:600}form,label{display:grid;gap:.35rem}form{gap:1rem}input,select,button{min-height:48px;width:100%;border:1px solid #8f8375;border-radius:.4rem;padding:.55rem .8rem;font:inherit;color:inherit;background:#fff}button{background:#292723;color:#fffaf3;cursor:pointer;margin-top:.35rem}button:disabled{opacity:.65;cursor:wait}:focus-visible{outline:3px solid #926845;outline-offset:2px}
+
+  .embody-header {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 1;
+    border-color: #f5f1e94d;
+    color: var(--paper);
+  }
+  .embody-hero {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    align-items: flex-end;
+    min-height: 100svh;
+    padding-block: 8rem clamp(4.5rem, 10vh, 8rem);
+    background: #29251f url("/images/embody-hero.webp") center / cover;
+    color: var(--paper);
+  }
+  .embody-hero-video, .embody-hero::before {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .embody-hero-video { z-index: -2; object-fit: cover; }
+  .embody-hero::before {
+    content: "";
+    z-index: -1;
+    background: linear-gradient(to bottom, transparent 52%, #29251f72 76%, #29251f 100%), linear-gradient(90deg, #211b1650, transparent 80%), linear-gradient(165deg, #211b16a6, #211b166b 42%, #211b16e8 100%);
+  }
+  .embody-hero-copy { width: 100%; }
+  .embody-hero .back { margin-bottom: 1.75rem; }
+  .embody-hero .eyebrow { color: #f1d4ab; }
+  .embody-hero .primary { background: var(--paper); border-color: var(--paper); color: var(--ink); }
+  .header-right{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
+.header-book{padding:.55rem 1.1rem;font-size:.8rem;letter-spacing:.08em;white-space:nowrap;background:var(--paper);color:var(--ink);border-color:var(--paper)}
+.embody-header :focus-visible, .embody-hero :focus-visible { outline-color: var(--paper); }
+  @media (max-width: 700px) {
+    .embody-hero { padding-top: 11rem; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .embody-hero-video { display: none; }
+  }
+ .massage-content {max-width: 1180px; margin-inline:auto;}
+.massage-section {padding-block:clamp(3rem,7vw,6rem);border-bottom:1px solid #a89b8b55;}
+.massage-section h2 {max-width: 24ch; margin-bottom:1.25rem;}
+.massage-section p {max-width:65ch;}
+.massage-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.25rem;margin-top:2rem;}
+.massage-grid article {border:1px solid #a89b8b66;padding:clamp(1rem,2.5vw,2rem);border-radius:4px;}
+.massage-grid h3 {margin-top:0;}
+.massage-split {display:grid;grid-template-columns:minmax(0, 0.8fr) minmax(0,1fr);gap:clamp(2rem,6vw,6rem);align-items:center;}
+.massage-portrait {width:100%;height:auto;max-height:540px;object-fit:cover;}
+.education-section {background:#e9e1d5;padding-inline:clamp(1.25rem,5vw,4rem);}
+.education-section {position:relative;isolation:isolate;overflow:hidden;min-height:min(78vh,640px);display:flex;align-items:flex-end;background:#29251f;color:#f5efe6;}
+.education-section h2 {color:#f5efe6;}
+.education-section .eyebrow {color:#f1d4ab;}
+.education-video {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 20%;z-index:-2;pointer-events:none;}
+.education-section::before {content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(165deg,#211b16a6,#211b166b 42%,#211b16e8 100%);}
+.education-copy {max-width:620px;}
+.method-cover {display:block;padding-block:clamp(4rem,10vw,7rem);}
+.method-cover > .wrap > p {max-width:620px;}
+.method-cover .massage-grid article {border-color:#f5efe640;background:#211b1666;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}
+.method-cover h3 {color:#f5efe6;}
+.method-cover .massage-grid article {border-top:3px solid var(--phase);}
+.method-cover .massage-grid article:nth-child(1) {--phase:#f1d4ab;background:#f1d4ab26;}
+.method-cover .massage-grid article:nth-child(2) {--phase:#d9a77a;background:#d9a77a40;}
+.method-cover .massage-grid article:nth-child(3) {--phase:#b0704a;background:#b0704a59;}
+.method-cover .massage-grid article:nth-child(4) {--phase:#8b5035;background:#8b503580;}
+.meet-lead {margin-bottom:.4rem;}
+.meet-credentials {list-style:none;padding:0;margin:0 0 1.5rem;display:grid;gap:.45rem;}
+.meet-credentials li {padding-left:1.1rem;position:relative;}
+.meet-credentials li::before {content:"";position:absolute;left:0;top:.6em;width:.45rem;height:.45rem;border-radius:50%;background:currentColor;}
+@media(prefers-reduced-motion:reduce){.education-video{display:none;}}
+.massage-price {font-size:clamp(2rem,4vw,3rem);line-height:1.1;margin-block:1rem;}
+.massage-section details {border-top:1px solid #a89b8b66;padding-block:1rem;}
+.massage-section summary {cursor:pointer;font-weight:600;}
+.pricing-grid {grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(.75rem,2vw,1.25rem);margin-top:1.35rem;}
+.pricing-grid article {position:relative;display:flex;flex-direction:column;align-items:stretch;min-width:0;padding:clamp(.85rem,1.65vw,1.3rem);}
+.pricing-grid .care-recommended {border-color:#ae7c61;}
+.pricing-grid .care-card-title {margin-bottom:.6rem;}
+.pricing-grid h3 {margin:0;font-size:clamp(1.32rem,2vw,1.75rem);line-height:1.12;}
+.pricing-grid .care-badge {position:absolute;inset-block-start:0;inset-inline-end:.7rem;transform:translateY(-50%);padding:.1rem .35rem;background:var(--section-tone,#f8f4ed);color:#6b4735;font:600 .72rem/1.15 Inter,system-ui,sans-serif;white-space:nowrap;}
+.pricing-grid .care-monthly {margin:.2rem 0 0;color:#554b42;font-size:.87rem;line-height:1.3;}
+.pricing-grid .care-monthly span {display:block;}
+.pricing-grid .massage-price {display:flex;align-items:baseline;gap:.25rem;margin:0;line-height:1.1;font-size:clamp(1.6rem,3vw,2.35rem);white-space:nowrap;}
+.pricing-grid .care-upfront {font:500 .8rem/1.3 Inter,system-ui,sans-serif;}
+.pricing-grid .care-discount {position:relative;display:flex;align-items:center;box-sizing:border-box;width:max-content;max-width:100%;min-height:2.15rem;margin:.44rem 0 .34rem;padding:.25rem 0;color:#6b4735;font:650 .82rem/1.25 Inter,system-ui,sans-serif;white-space:nowrap;}
+.pricing-grid .care-discount.is-circled {margin-block:.44rem .34rem;padding:.25rem .66rem;font-size:clamp(1rem,1.55vw,1.26rem);font-weight:750;color:#236344;}
+.pricing-grid .care-discount-ring {position:absolute;inset:-.23rem -.16rem;width:calc(100% + .32rem);height:calc(100% + .46rem);pointer-events:none;fill:none;stroke:#31845b;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;}
+.pricing-grid .care-card-price {margin:0 0 .8rem;}
+.pricing-grid .btn {width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:center;margin-top:auto;padding:.65rem .3rem;min-height:44px;line-height:1.15;font-size:.87rem;white-space:nowrap;}
+.pricing-grid .btn.care-secondary {background:transparent;border:1px solid #25241e;color:#25241e;}
+.pricing-grid .btn.care-secondary:hover {background:#ece4d8;color:#25241e;}
+@media(max-width:760px){.pricing-grid {grid-template-columns:1fr;}.pricing-grid .btn {width:min(100%,13.125rem);min-height:48px;}.pricing-grid .care-card-title {min-height:0;margin-bottom:.45rem;}.pricing-grid .care-card-price {margin-bottom:.7rem;}}
+.massage-note {font-size:.9rem;margin-top:1.5rem;}
+.massage-final {text-align:center;border:0;}
+.final-cover {align-items:center;min-height:min(60vh,520px);text-align:center;}
+.final-cover .final-copy {margin-inline:auto;}
+.final-cover .btn {margin-top:1.25rem;}
+.massage-final h2,.massage-final p {margin-inline:auto;}
+@media(max-width:760px){.massage-grid,.massage-split{grid-template-columns:1fr;}.massage-portrait{max-height:440px;}}
+.embody-hero .offer-actions {margin-top:1.5rem;}
+.embody-hero .offer-actions .btn.primary {display:inline-flex;align-items:center;justify-content:center;min-height:64px;min-width:240px;padding:1.15rem 2.5rem;font-size:1rem;font-weight:700;letter-spacing:.08em;box-sizing:border-box;}
+@media(max-width:700px){.embody-hero .offer-actions .btn.primary{min-height:60px;min-width:0;width:min(100%,320px);}}
+.embody-hero {align-items:center;padding-block:9rem 7rem;}
+.embody-hero-copy {text-align:left;}
+.embody-hero-copy h1 {margin-inline:0;}
+.embody-hero .offer-actions {justify-content:flex-start;}
+@media(max-width:700px){.embody-hero{padding-block:11rem 7rem;}}
+.method-grid {grid-template-columns:repeat(3,minmax(0,1fr));}
+
+@media(max-width:700px){.method-grid{grid-template-columns:1fr;}}
+.embody-hero-copy {min-width:0;max-width:none;}
+#restore-title {display:block;width:100%;max-width:none;letter-spacing:normal;white-space:normal;text-wrap:balance;overflow-wrap:normal;word-break:normal;font-size:clamp(2.35rem,4.8vw,4.25rem);line-height:1.1;}
+.embody-hero-copy .hero-byline {font-family:Newsreader,Georgia,serif;font-size:clamp(1.25rem,2.05vw,1.8rem);line-height:1.2;margin:.3rem 0 0;color:var(--paper);font-weight:500;letter-spacing:normal;}
+.embody-hero-copy .hero-subtitle {font-size:clamp(1rem,1.65vw,1.3rem);margin:1rem 0 0;color:var(--paper);}
+.embody-hero .offer-actions .btn.primary {min-height:72px;min-width:280px;font-size:1.15rem;}
+.massage-section[aria-labelledby="benefits"] > h2,.massage-section[aria-labelledby="benefits"] > .eyebrow {max-width:none;text-align:center;margin-inline:auto;}
+.massage-portrait {object-position:50% 25%;}
+@media(max-width:700px){.embody-hero .offer-actions .btn.primary{min-width:0;min-height:64px;}}
+.benefit-heading {display:flex;align-items:center;gap:.55em;}
+.benefit-heading svg {width:1.15em;height:1.15em;flex:0 0 1.15em;color:#8b5035;}
+.review-stars{color:#8b5035;letter-spacing:.15em;margin:0 0 1rem}.review-grid blockquote{margin:0 0 1rem;font-size:1.15rem;line-height:1.5}.review-grid article{min-width:0}.review-grid details p{font-size:.95rem}@media(max-width:760px){.review-grid{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:min(85%,340px);overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:1rem}.review-grid article{scroll-snap-align:start}}
+.gift-grid article {display:flex;flex-direction:column;align-items:flex-start;background:#f9f5ed;}
+.gift-grid article.gift-featured {background:#eee4d6;border-color:#92684f;}
+.gift-grid .gift-tag {margin:0 0 .65rem;color:#73432d;}
+.gift-grid .btn {margin-top:auto;min-height:44px;display:inline-flex;align-items:center;text-align:center;}
+.gift-grid p:not(.eyebrow):not(.massage-price) {margin-bottom:1.3rem;}
+.gift-section {scroll-margin-top:1.5rem;}
+#about {scroll-margin-top:6rem;}
+
+/* Subtle tonal bands distinguish adjacent sections without changing the brand palette. */
+.massage-section[aria-labelledby="reviews"],
+.massage-section[aria-labelledby="pricing"],
+.massage-section[aria-labelledby="gift-cards"],
+.massage-section[aria-labelledby="faq"] {
+  box-shadow: 0 0 0 100vmax var(--section-tone);
+  clip-path: inset(0 -100vmax);
+  background: var(--section-tone);
+}
+.massage-section[aria-labelledby="reviews"] { --section-tone: #f0e9df; }
+.massage-section[aria-labelledby="pricing"] { --section-tone: #f8f4ed; }
+.massage-section[aria-labelledby="gift-cards"] { --section-tone: #eae0d3; }
+.massage-section[aria-labelledby="faq"] { --section-tone: #f3ede4; }
+
+
+.visit-line{margin:1rem 0 0;color:var(--paper);font-size:.95rem}
+.visit-line a{color:inherit;text-decoration:underline;text-underline-offset:.2em}
+.practice-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem 1.5rem}
+.practice-footer nav{display:flex;flex-wrap:wrap;gap:.65rem 1.25rem}
+.practice-footer nav a{text-decoration:underline;text-underline-offset:.2em}
+.massage-section .benefits-intro {max-width:57ch;margin:0 auto;text-align:center;font-size:clamp(1rem,2vw,1.18rem);text-wrap:pretty;}
+.benefits-cta{display:flex;justify-content:center;margin-top:clamp(1.15rem,3vw,2.25rem)}
+.benefits-cta .btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px}
+.practice-footer-details{display:flex;flex-direction:column;gap:.35rem}.practice-footer-details address{font-style:normal;font-size:.92rem}.practice-footer-details address a{text-decoration:underline;text-underline-offset:.2em}.practice-footer a{overflow-wrap:anywhere}
+@media(max-width:600px){#restore-title{font-size:clamp(1.95rem,7.7vw,2.8rem)}}
+.embody-hero-copy .hero-subtitle em {color:inherit;}
+/* Hero proportions from the desktop and mobile reference. */
+header.bar>.wrap,.embody-hero .embody-hero-copy{padding-inline:clamp(2rem,13vw,16.5rem)}
+.embody-hero{min-height:92svh;align-items:flex-end;padding-block:clamp(4.5rem,10svh,8rem) clamp(3rem,9svh,7rem)}
+#restore-title{font-size:clamp(2.3rem,3.9vw,4.55rem);line-height:1.12;margin-block:0}
+.embody-hero-copy .hero-subtitle{max-width:40ch;font-size:clamp(1rem,1.35vw,1.25rem);line-height:1.55;margin-block:clamp(1.45rem,3vw,3.5rem) 0}
+.embody-hero .offer-actions{margin-top:clamp(1.65rem,2.7vw,2.9rem)}
+.embody-hero .offer-actions .btn.primary{width:auto;min-width:0;min-height:46px;padding:.75rem clamp(1.45rem,2.2vw,2rem);font-size:.78rem;letter-spacing:.13em}
+.embody-hero .visit-line{margin-top:1rem}
+@media(max-width:700px){
+  header.bar>.wrap{padding-inline:clamp(1rem,4.5vw,1.75rem)}
+  .embody-hero .embody-hero-copy{padding-inline:clamp(1.25rem,7.5vw,3.5rem)}
+  .embody-hero{min-height:90svh;padding-block:4.5rem clamp(2.5rem,12svh,7.5rem)}
+  #restore-title{font-size:clamp(1.75rem,7.15vw,2.8rem);text-wrap:pretty}
+  .embody-hero-copy .hero-subtitle{margin-top:1.2rem}
+  .embody-hero .offer-actions{margin-top:1.8rem}
+  .embody-hero .offer-actions .btn.primary{min-height:46px;padding-inline:1.55rem}
+  .embody-hero .visit-line{font-size:.82rem}
+}
+/* A shared reading edge for the entire massage landing page. */
+:root{--massage-frame:2048px;--massage-gutter:clamp(2rem,13vw,16.5rem)}
+header.bar>.wrap,.embody-hero .embody-hero-copy,.massage-content,.education-section>.wrap,.practice-footer{
+  width:100%;max-width:var(--massage-frame);margin-inline:auto;padding-inline:var(--massage-gutter);
+}
+.education-section{padding-inline:0}
+.education-copy>*{max-width:620px}
+.education-cta{display:flex;justify-content:flex-start;margin-top:clamp(1.15rem,2.5vw,1.8rem)}
+.education-cta .btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px}
+.education-section .education-cta .btn.primary{background:var(--paper);color:var(--ink);border-color:var(--paper)}
+.education-section .education-cta .btn.primary:hover{background:#e5d7c4;border-color:#e5d7c4}
+.final-copy>*{margin-inline:auto}
+header.bar .brand-lockup{display:inline-flex;flex-direction:row;align-items:center;gap:.4rem}
+.embody-hero{align-items:center;padding-block:clamp(3rem,7svh,6rem)}
+@media(max-width:700px){
+  :root{--massage-gutter:clamp(1.25rem,7.5vw,3.5rem)}
+  header.bar>.wrap{gap:.6rem}
+  header.bar .header-right{justify-content:flex-end;gap:.3rem .6rem}
+  .embody-hero{padding-block:clamp(2.75rem,7svh,4.5rem)}
+}
+/* Keep title, supporting line, and action visually grouped. */
+.embody-hero{min-height:85svh}
+.embody-hero-copy .hero-subtitle{max-width:62ch;margin-top:clamp(.7rem,1.25vw,1.25rem);line-height:1.45;text-wrap:pretty}
+.embody-hero .offer-actions{margin-top:clamp(1.05rem,1.6vw,1.5rem)}
+.embody-hero .visit-line{margin-top:.6rem}
+header.bar .brand-lockup{position:relative}
+@media(max-width:700px){
+  .embody-hero{min-height:84svh}
+}
+.massage-section.final-cover{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"copy video";align-items:stretch;gap:0;padding:0;min-height:0;text-align:left;background:#29251f;color:#f5efe6}
+.final-cover .final-copy{grid-area:copy;align-self:center;min-width:0;margin:0;padding:clamp(3rem,7vw,7rem) clamp(1.4rem,4vw,5rem) clamp(3rem,7vw,7rem) max(var(--massage-gutter),calc((100vw - var(--massage-frame))/2 + var(--massage-gutter)))}
+.final-cover .final-copy>*{margin-inline:0}
+.final-cover h2{color:inherit;font-size:clamp(2.6rem,4.4vw,5.4rem)}
+.final-cover .btn.primary{background:#f5efe6;color:#29251f;border-color:#f5efe6}
+.final-cover .btn.primary:hover{background:#e5d7c4;border-color:#e5d7c4}
+.final-cover .final-media{grid-area:video;position:relative;min-height:clamp(20rem,33vw,34rem);overflow:hidden}
+.final-cover .final-media video{z-index:0;object-position:50% 40%}
+@media(max-width:760px){.massage-section.final-cover{grid-template-columns:minmax(0,1fr);grid-template-areas:"video" "copy"}.final-cover .final-media{min-height:0;aspect-ratio:16/10}.final-cover .final-copy{padding:2.2rem var(--massage-gutter) 2.75rem}}
+@media(prefers-reduced-motion:reduce){.massage-section.final-cover{grid-template-columns:minmax(0,1fr);grid-template-areas:"copy"}.final-cover .final-media{display:none}}
+
+
+/* Invitation-specific landing and reservation panel. */
+[hidden]{display:none!important}
+button[data-jump]{cursor:pointer;font-family:inherit}
+.invite-offer{font-weight:600;margin:.7rem 0 0;color:#f2d1a8}
+.invite-reserve{scroll-margin-top:100px;padding-block:clamp(2.5rem,7vw,6rem)}
+.invite-panel{max-width:41rem;margin-inline:auto;padding:clamp(1.2rem,4vw,3rem);background:#fffaf3;border:1px solid #ded6c8;border-radius:1rem}
+.invite-panel h2{margin:.2em 0;font-size:clamp(2rem,4.8vw,3.5rem)}
+#notice:empty{display:none}
+#notice{margin-top:1.25rem}
+#booking,#booking label{display:grid;gap:.4rem}
+#booking{gap:1rem;margin-top:1.4rem}
+#booking label{font-weight:550}
+#booking input,#booking select,#booking button{box-sizing:border-box;width:100%;min-height:48px;border:1px solid #8f8375;border-radius:.35rem;padding:.55rem .8rem;font:inherit;color:var(--ink);background:#fffdf8}
+#booking button{background:#29251f;color:#fffaf3;cursor:pointer;margin-top:.35rem}
+#booking button:disabled{opacity:.65;cursor:wait}
+:focus-visible{outline:3px solid #926845;outline-offset:2px}
+@media(max-width:480px){.header-book{padding-inline:.75rem}.invite-panel{padding-inline:1.15rem}}

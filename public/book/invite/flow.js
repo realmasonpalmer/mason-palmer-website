@@ -36,3 +36,16 @@ form.onsubmit=async e=>{
     showTimes();notice.textContent="";form.hidden=false;
   }catch(e){notice.textContent=e.message;}
 })();
+
+// Scroll without replacing the private invitation fragment.
+const motion=matchMedia("(prefers-reduced-motion: reduce)");
+for(const button of document.querySelectorAll("[data-jump]")){
+  button.addEventListener("click",()=>{
+    $("reserve-title").focus({preventScroll:true});
+    $("reserve").scrollIntoView({behavior:motion.matches?"instant":"smooth"});
+  });
+}
+const videos=[...document.querySelectorAll("video")];
+function playPreference(){for(const video of videos)if(motion.matches)video.pause();else video.play().catch(()=>{});}
+motion.addEventListener("change",playPreference);
+playPreference();
