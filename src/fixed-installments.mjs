@@ -8,12 +8,18 @@ export const INSTALLMENT_PLANS=Object.freeze({
 export const installmentPlan=id=>Object.hasOwn(INSTALLMENT_PLANS,id||"");
 export const STRIPE_SCHEDULE_API_VERSION="2026-11-18.endive";
 export const TERMS_VERSION="fixed-monthly-v1";
+export const NEW_TERMS="fixed-monthly-v2";
+const NEW_PLANS=Object.freeze({
+ "6-3":Object.freeze({count:3,cents:50000,sessions:6}),
+ "12-3":Object.freeze({count:3,cents:85000,sessions:12}),
+});
+export const installmentSpec=(plan,terms=TERMS_VERSION)=>terms===NEW_TERMS?NEW_PLANS[plan]:terms===TERMS_VERSION?INSTALLMENT_PLANS[plan]:undefined;
 const id=(x,prefix)=>typeof x==="string"&&x.startsWith(prefix)&&/^[A-Za-z0-9_]{5,150}$/.test(x);
 const linkedId=x=>typeof x==="string"?x:x?.id;
 const check=(ok,code)=>{if(!ok)throw new Error(code);};
 const money=cents=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(cents/100);
-export function installmentDisclosure(plan){
- const p=INSTALLMENT_PLANS[plan];check(p,"unknown_installment_plan");
+export function installmentDisclosure(plan,terms){
+ const p=installmentSpec(plan,terms);check(p,"unknown_installment_plan");
  return `${p.count} monthly payments of ${money(p.cents)} (${money(p.cents*p.count)} total). Pay the first installment today and authorize automatic monthly payments on this card for the remaining ${p.count-1}. Billing stops after payment ${p.count}; no automatic renewal.`;
 }
 export function monthAfter(ts,count=1){
@@ -24,8 +30,8 @@ export function monthAfter(ts,count=1){
  d.setUTCDate(Math.min(day,end.getUTCDate()));
  return Math.floor(d.getTime()/1000);
 }
-export function installmentCheckout({plan,price}){
- const p=INSTALLMENT_PLANS[plan];
+export function installmentCheckout({plan,price,terms=TERMS_VERSION}){
+ const p=installmentSpec(plan,terms);
  check(p&&id(linkedId(price?.product),"prod_"),"invalid_installment_product");
  return {
   mode:"payment", customer_creation:"always",
@@ -34,14 +40,14 @@ export function installmentCheckout({plan,price}){
   "line_items[0][price_data][unit_amount]":String(p.cents),
   "line_items[0][quantity]":"1",
   "payment_intent_data[setup_future_usage]":"off_session",
-  "metadata[installment_terms]":TERMS_VERSION,
+  "metadata[installment_terms]":terms,
   "metadata[installment_price]":price.id,
  };
 }
-export function assertPaidInstallment(session,payment,{plan,priceId,live}){
- const p=INSTALLMENT_PLANS[plan];
+export function assertPaidInstallment(session,payment,{plan,priceId,live,terms=TERMS_VERSION}){
+ const p=installmentSpec(plan,terms);
  const customer=linkedId(session.customer), paymentMethod=linkedId(payment.payment_method);
- check(p&&id(priceId,"price_")&&session.metadata?.installment_terms===TERMS_VERSION&&session.metadata?.installment_price===priceId
+ check(p&&id(priceId,"price_")&&session.metadata?.installment_terms===terms&&session.metadata?.installment_price===priceId
    &&session.livemode===live&&session.payment_status==="paid"&&session.status==="complete"&&session.mode==="payment"
    &&session.currency==="usd"&&session.amount_total===p.cents&&id(customer,"cus_")
    &&id(paymentMethod,"pm_")&&id(payment.id,"pi_")&&linkedId(session.payment_intent)===payment.id
@@ -50,8 +56,8 @@ export function assertPaidInstallment(session,payment,{plan,priceId,live}){
    &&payment.setup_future_usage==="off_session","invalid_first_installment");
  return {customer,paymentMethod,firstPaidAt:payment.created};
 }
-export function fixedScheduleParams({plan,priceId,customer,paymentMethod,start,sessionId}){
- const p=INSTALLMENT_PLANS[plan];
+export function fixedScheduleParams({plan,priceId,customer,paymentMethod,start,sessionId,terms=TERMS_VERSION}){
+ const p=installmentSpec(plan,terms);
  check(p&&id(priceId,"price_")&&id(customer,"cus_")&&id(paymentMethod,"pm_")
    &&id(sessionId,"cs_")&&Number.isInteger(start)&&start>0,"invalid_schedule_input");
  return {
@@ -66,8 +72,8 @@ export function fixedScheduleParams({plan,priceId,customer,paymentMethod,start,s
   "phases[0][metadata][booking_installment_plan]":plan,
  };
 }
-export function validFixedSchedule(s,{plan,priceId,customer,paymentMethod,start,sessionId,live}){
- const p=INSTALLMENT_PLANS[plan],phase=s?.phases?.[0], item=phase?.items?.[0];
+export function validFixedSchedule(s,{plan,priceId,customer,paymentMethod,start,sessionId,live,terms=TERMS_VERSION}){
+ const p=installmentSpec(plan,terms),phase=s?.phases?.[0], item=phase?.items?.[0];
  return Boolean(p&&id(s?.id,"sub_sched_")&&s.livemode===live&&s.end_behavior==="cancel"&&linkedId(s.customer)===customer
    &&s.metadata?.booking_checkout_session===sessionId&&s.metadata?.booking_installment_plan===plan
    &&linkedId(s.default_settings?.default_payment_method)===paymentMethod
@@ -77,11 +83,11 @@ export function validFixedSchedule(s,{plan,priceId,customer,paymentMethod,start,
 }
 // A durable claim prevents automatic recreation after Stripe may have pruned its
 // idempotency cache. The aim is to fail closed, not create a second schedule.
-export async function ensureInstallmentSchedule({db,transport,session,bookingId,plan,priceId,now=Math.floor(Date.now()/1000),live}){
+export async function ensureInstallmentSchedule({db,transport,session,bookingId,plan,priceId,terms=TERMS_VERSION,now=Math.floor(Date.now()/1000),live}){
  const piId=linkedId(session.payment_intent);
  check(id(piId,"pi_"),"missing_installment_payment");
  const payment=await transport("payment_intents/"+piId);
- const {customer,paymentMethod,firstPaidAt}=assertPaidInstallment(session,payment,{plan,priceId,live});
+ const {customer,paymentMethod,firstPaidAt}=assertPaidInstallment(session,payment,{plan,priceId,live,terms});
  const start=monthAfter(firstPaidAt);
  await db.prepare(`INSERT INTO practice_fixed_installments
  (checkout_session_id,stripe_payment_intent_id,booking_id,plan,stripe_price_id,stripe_customer_id,first_due_at,creating_since)
@@ -96,7 +102,7 @@ export async function ensureInstallmentSchedule({db,transport,session,bookingId,
    await db.prepare("UPDATE practice_fixed_installments SET state='needs_review' WHERE checkout_session_id=? AND state='pending'").bind(session.id).run();
    throw new Error("installment_needs_review");
  }
- const spec={plan,priceId,customer,paymentMethod,start,sessionId:session.id,live};
+ const spec={plan,priceId,terms,customer,paymentMethod,start,sessionId:session.id,live};
  const schedule=await transport("subscription_schedules",fixedScheduleParams(spec),"POST","fixed-package:"+session.id,STRIPE_SCHEDULE_API_VERSION);
  if(!validFixedSchedule(schedule,spec)){
    // Preserve any returned schedule reference for manual review without recreating or guessing.

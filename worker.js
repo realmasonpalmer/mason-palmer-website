@@ -8,7 +8,7 @@ import {renderAdminClientDirectory} from "./src/admin-client-directory.mjs";
 import {leadGateEnabled,entryOption,parseBookingLead,insertBookingLead,chooseBookingLead,linkBookingLead} from "./src/booking-lead-gate.mjs";
 import {leadCaptureReady,saveCheckoutLead,attachCheckoutLead,checkoutLeads} from "./src/checkout-leads.mjs";
 import { quickDialogMarkup, quickDialogScript } from "./src/admin-quick-dialog.mjs";
-import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION} from "./src/fixed-installments.mjs";
+import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION,NEW_TERMS} from "./src/fixed-installments.mjs";
 import {quickBookingEnabled,quickRange,quickBookingCalendar,quickBookingCalendarCss,findQuickClients,prepareQuickClient,quickPackages,quickPendingTimes,confirmQuickBooking,quickChangesEnabled,loadManualVisit,manualMoveTargets,manualChangesForAdmin,canMoveManualVisit,changeManualVisit} from "./src/admin-quick-booking.mjs";
 import { intakeReady, createIntakeToken, verifyIntakeToken, saveIntake } from "./src/booking-intake.mjs";
 import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
@@ -39,6 +39,24 @@ const EXPECTED_CENTS = {
   single: 25000, "3-full": 72000, "6-full": 120000, "6-2": 64500, "6-3": 45000,
   "12-full": 228000, "12-2": 123000, "12-3": 86000,
 };
+const PLAN_PRICING_V2="care-plan-v2";
+const NEW_CENTS={"3-full":75000,"6-full":135000,"6-3":50000,"12-full":240000,"12-3":85000};
+const NEW_OFFERS={
+ "3-full":{amount:"$750",note:"$250 per session"},
+ "6-full":{amount:"$1,350",note:"$225 per session · Save $150",label:"Pay in full and save"},
+ "6-3":{amount:"$500",total:"$1,500",note:"3 payments of $500",label:"Pay in 3 monthly payments"},
+ "12-full":{amount:"$2,400",note:"$200 per session · Save $150 vs. installments",label:"Pay in full and save"},
+ "12-3":{amount:"$850",total:"$2,550",note:"3 payments of $850",label:"Pay in 3 monthly payments"},
+};
+const NEW_PRICES={
+ "3-full":"price_1UkclV1iTSsvutijanmrYhJq",
+ "6-full":"price_1Ukckd1iTSsvutijwExhdEdz",
+ "6-3":"price_1Ukcss1iTSsvutijPA2vxEHN",
+ "12-full":"price_1Ukckw1iTSsvutijtukOFwjm",
+ "12-3":"price_1UkctI1iTSsvutijY01Ds5Gc",
+};
+const offer=(id,version)=>version===PLAN_PRICING_V2&&NEW_OFFERS[id]?{...PLANS[id],...NEW_OFFERS[id]}:PLANS[id];
+const expectedCents=(id,version)=>version===PLAN_PRICING_V2&&id!=="single"?NEW_CENTS[id]:EXPECTED_CENTS[id];
 const LIVE_ORIGIN = "https://masonpalmer.co";
 const LIVE_SINGLE = "price_1UkEOK1iTSsvutijxtyYEIht";
 const PREPAID_PACKAGE_PRICES=Object.freeze({
@@ -82,14 +100,18 @@ const liveServices = env => Boolean(env.BOOKING_LOCK && env.GOOGLE_SERVICE_ACCOU
 function checkoutConfig(env) {
   if (env.STRIPE_BOOKING_MODE !== "live" || !liveServices(env)) return null;
   const priceIds={single:LIVE_SINGLE};
-  if(env.PRACTICE_DB&&(env.PRACTICE_PREPAID_MODE||"verified")==="verified"){
-    for(const id of String(env.PRACTICE_PREPAID_PLANS??"3-full,6-full,12-full").split(",").map(s=>s.trim()))if(prepaidPlan(id))priceIds[id]=PREPAID_PACKAGE_PRICES[id];
-  }
-  // Stay off until a separate, provider-side sandbox test has passed.
-  if((env.PRACTICE_INSTALLMENT_MODE||"provider_verified")==="provider_verified"&&env.PRACTICE_DB){
-    for(const plan of Object.keys(PLANS).filter(installmentPlan)){
-      const id=installmentPrice(env,plan);if(id)priceIds[plan]=id;
+  if(env.PRACTICE_DB){
+    if((env.PRACTICE_PREPAID_MODE||"verified")==="verified"){
+      for(const id of String(env.PRACTICE_PREPAID_PLANS??"3-full,6-full,12-full").split(",").map(s=>s.trim())){
+        if(prepaidPlan(id))priceIds[id]=NEW_PRICES[id];
+      }
     }
+    if((env.PRACTICE_INSTALLMENT_MODE||"provider_verified")==="provider_verified"){
+      for(const id of ["6-3","12-3"]){
+        priceIds[id]=NEW_PRICES[id];
+      }
+    }
+    return {live:true,priceIds,version:PLAN_PRICING_V2};
   }
   return {live:true,priceIds};
 }
@@ -97,7 +119,7 @@ function checkoutConfig(env) {
 function validStripePrice(price, planId, config) {
   const recurring = PLANS[planId].installments !== 1;
   return price?.active === true && price.livemode === config.live && price.currency === "usd"
-    && price.unit_amount === EXPECTED_CENTS[planId]
+    && price.unit_amount === expectedCents(planId,config.version)
     && (recurring ? price.type === "recurring" && price.recurring?.interval === "month" && price.recurring.interval_count === 1
       : price.type === "one_time" && !price.recurring);
 }
@@ -443,7 +465,7 @@ async function confirm(env, session, { notifyClient = true } = {}) {
       || !/^cs_live_[A-Za-z0-9]+$/.test(session.id || "")) return { status: "not_found" };
   if (session.status !== "complete" || session.payment_status !== "paid") return { status: "pending" };
   const m = { ...session.metadata, session: session.id, createdAt: Number(session.created) * 1000 };
-  if ((m.plan !== "single"&&!packagePlan(m.plan)) || session.mode !== "payment" || session.amount_total !== EXPECTED_CENTS[m.plan] || session.currency !== "usd"
+  if ((m.plan !== "single"&&!packagePlan(m.plan)) || session.mode !== "payment" || session.amount_total !== expectedCents(m.plan,m.care_pricing) || (m.care_pricing && m.care_pricing!==PLAN_PRICING_V2) || session.currency !== "usd"
       || !/^[0-9a-f]{32}$/.test(m.event || "")) throw new Fail("paid_session_mismatch");
   if(actionsEnabled(env)){
     const state=await env.PRACTICE_DB.prepare(`SELECT b.cancelled_at,b.starts_at, p.stripe_session_id
@@ -452,7 +474,9 @@ async function confirm(env, session, { notifyClient = true } = {}) {
   }
   if(packagePlan(m.plan)&&!await prepaidLedgerReady(env))throw new Fail("prepaid_package_ledger_unavailable");
   if(installmentPlan(m.plan)){
-    if(!await installmentsReady(env)||!installmentPrice(env,m.plan))throw new Fail("installment_ledger_unavailable");
+    const v2=m.care_pricing===PLAN_PRICING_V2;
+    const priceId=v2?NEW_PRICES[m.plan]:installmentPrice(env,m.plan);
+    if(!await installmentsReady(env)||!priceId)throw new Fail("installment_ledger_unavailable");
     const held=await gcal(env,"/"+m.event);
     if(!held||held.status==="cancelled"||held.extendedProperties?.private?.stripe!==session.id)throw new Fail("paid_calendar_hold_missing");
     // Do not tell the client they're confirmed until receipt and schedule are recorded.
@@ -460,7 +484,7 @@ async function confirm(env, session, { notifyClient = true } = {}) {
     try{
       await recordSingleBooking(env.PRACTICE_DB,session,m,"pending");
       await ensureInstallmentSchedule({db:env.PRACTICE_DB,transport:(...args)=>stripe(env,...args),
-        session,bookingId:m.event,plan:m.plan,priceId:installmentPrice(env,m.plan),live:true});
+        session,bookingId:m.event,plan:m.plan,priceId,terms:v2?NEW_TERMS:TERMS_VERSION,live:true});
     }catch{throw new Fail("installment_schedule_pending");}
   }
   let event, consent;
@@ -615,23 +639,32 @@ const routes = {
       const allowInstallments=packages.some(installmentPlan)&&await installmentsReady(env);
       await Promise.all(packages.map(async id=>{
         if(installmentPlan(id)&&!allowInstallments)return;
-        try{if(validStripePrice(await stripe(env,"prices/"+config.priceIds[id]),id,config))validPackages.add(id);}catch{}
+        try{const price=await stripe(env,"prices/"+config.priceIds[id]);if(validStripePrice(price,id,config))validPackages.add(id);}catch{}
       }));
     }
-    const plans=Object.entries(PLANS).map(([id,p])=>({id,name:p.name,label:p.label,amount:p.amount,note:p.note,installments:p.installments,
-      available:id==="single"?Boolean(config?.priceIds[id]):validPackages.has(id)}));
-    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), smsOptInEnabled: smsOptInEnabled(env, config) });
+    const version=config?.version;
+    const plans=Object.keys(PLANS).filter(id=>version!==PLAN_PRICING_V2||id==="single"||Object.hasOwn(NEW_OFFERS,id)).map(id=>{
+      const p=offer(id,version);
+      return {id,name:p.name,label:p.label,amount:p.amount,note:p.note,total:p.total,installments:p.installments,
+       ...(p.total?{terms:NEW_TERMS,disclosure:installmentDisclosure(id,NEW_TERMS)}:{}),
+       available:id==="single"?Boolean(config?.priceIds[id]):validPackages.has(id)};
+    });
+    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), pricingVersion: version, smsOptInEnabled: smsOptInEnabled(env, config) });
   },
 
   "POST /api/booking/checkout": async (req, env, u, staffAttempt = null) => {
     const b = await req.json().catch(() => ({}));
-    const plan = typeof b.plan === "string" && Object.hasOwn(PLANS, b.plan) && PLANS[b.plan];
+    const plan = typeof b.plan === "string" && Object.hasOwn(PLANS, b.plan) && offer(b.plan,PLAN_PRICING_V2);
     const start = Date.parse(b.start), now = Date.now(), name = clean(b.name, 80), email = clean(b.email, 120);
     if (!plan || !name || !/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email) || !Number.isFinite(start)) return reply({ error: "Please check your details." }, 400);
     const phoneNumber=bookingPhone(b.phone);
     if(!phoneNumber)return reply({error:"Enter a valid phone number. For international numbers, include the country code."},400);
     const config = checkoutConfig(env);
     if (!config || u.origin !== LIVE_ORIGIN) throw new Fail("checkout_not_configured");
+    const version=config.version;
+    if(!staffAttempt&&b.plan!=="single"&&version!==b.pricingVersion)
+      return reply({error:"The plan prices changed. Refresh to review the current prices."},409);
+    const terms=version===PLAN_PRICING_V2?NEW_TERMS:TERMS_VERSION;
     const priceId = config.priceIds[b.plan];
     if (!priceId) return reply({ error: "This option opens soon. Please pick another." }, 400);
     let consent;
@@ -642,7 +675,7 @@ const routes = {
     }
     if(packagePlan(b.plan)&&!await prepaidLedgerReady(env))throw new Fail("prepaid_package_ledger_unavailable");
     if(installmentPlan(b.plan)){
-      if(b.installmentTerms!==TERMS_VERSION)return reply({error:"Review and accept the fixed payment terms first."},400);
+      if(b.installmentTerms!==terms)return reply({error:"Review and accept the fixed payment terms first."},400);
       if(!await installmentsReady(env))throw new Fail("installment_ledger_unavailable");
     }
     const price = await stripe(env, "prices/" + priceId);
@@ -687,6 +720,7 @@ const routes = {
         "custom_text[submit][message]": `${whenFmt.format(start)} Pacific · ${ADDRESS}. Your time is held for about 30 minutes.`,
       };
       params["metadata[flow]"] = BOOKING_FLOW;
+      if(version&&b.plan!=="single")params["metadata[care_pricing]"]=version;
       if(!staffAttempt&&referralsOn(env)&&req.headers.get("Origin")===LIVE_ORIGIN&&referralCode(b.referral)){
         const code=await validReferralFor(env.PRACTICE_DB,b.referral,m.email).catch(()=>null);
         if(code)params["metadata[referral]"]=code;
@@ -696,8 +730,8 @@ const routes = {
       params.customer_creation="always";
       if(recurring){
         delete params["line_items[0][price]"];
-        Object.assign(params,installmentCheckout({plan:b.plan,price}));
-        params["custom_text[submit][message]"]=installmentDisclosure(b.plan);
+        Object.assign(params,installmentCheckout({plan:b.plan,price,terms}));
+        params["custom_text[submit][message]"]=installmentDisclosure(b.plan,terms);
       }
       const session = await stripe(env, "checkout/sessions", params,"POST",staffAttempt?"admin-checkout-"+staffAttempt:undefined);
       try {

@@ -117,7 +117,7 @@ test('paid client reschedules from email without paying again; original visit in
 
 });
 
-test('prepaid checkout finalizes a signed payment exactly once, even if sales are switched off before delivery',async t=>{
+for(const legacy of [false,true])test(`prepaid checkout finalizes a signed ${legacy?"legacy":"v2"} payment exactly once after the plan closes`,async t=>{
  const db=dbMock(),{privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'}});
  const env={STRIPE_BOOKING_MODE:'live',PRACTICE_PREPAID_MODE:'verified',PRACTICE_PREPAID_PLANS:'3-full,6-full,12-full,6-2',PRACTICE_INSTALLMENT_MODE:'disabled',
  PRACTICE_DB:db,STRIPE_WEBHOOK_SECRET:'whsec_mock',STRIPE_SECRET_KEY:'sk_live_mock',RESEND_API_KEY:'re_mock',
@@ -125,9 +125,9 @@ test('prepaid checkout finalizes a signed payment exactly once, even if sales ar
  const lock=new BookingLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
  let event,checkout=null;const mail=[];
  const prices={
-   price_1UkEQz1iTSsvutijmR6ANVz7:72000,
-   price_1UkEOz1iTSsvutij3Lg40g22:120000,
-   price_1UkEPd1iTSsvutijXVfry8aM:228000
+   price_1UkclV1iTSsvutijanmrYhJq:75000,
+   price_1Ukckd1iTSsvutijwExhdEdz:135000,
+   price_1Ukckw1iTSsvutijtukOFwjm:240000
  };
  t.mock.method(globalThis,'fetch',async(u,opts={})=>{
    if(u.includes('oauth2.googleapis.com'))return Response.json({access_token:'mock'});
@@ -137,10 +137,10 @@ test('prepaid checkout finalizes a signed payment exactly once, even if sales ar
    if(u.includes('/events/')){if(opts.method==='PATCH')event={...event,...JSON.parse(opts.body)};return Response.json(event);}
    if(u.endsWith('/checkout/sessions')){
      const form=new URLSearchParams(opts.body);assert.equal(form.get('mode'),'payment');
-     assert.equal(form.get('line_items[0][price]'),'price_1UkEOz1iTSsvutij3Lg40g22');
+     assert.equal(form.get('line_items[0][price]'),'price_1Ukckd1iTSsvutijwExhdEdz');
      const metadata={};for(const [k,v] of form)if(k.startsWith('metadata['))metadata[k.slice(9,-1)]=v;
      checkout={id:'cs_live_packFixture',livemode:true,status:'complete',payment_status:'paid',currency:'usd',mode:'payment',
-      payment_intent:'pi_packFixture',amount_total:120000,metadata,created:Math.floor(Date.now()/1000)};
+      payment_intent:'pi_packFixture',amount_total:135000,metadata,created:Math.floor(Date.now()/1000)};
      return Response.json({...checkout,url:'https://checkout.stripe.com/c/pay/fixture'});
    }
    if(u.includes('/checkout/sessions/'))return Response.json(checkout);
@@ -150,10 +150,12 @@ test('prepaid checkout finalizes a signed payment exactly once, even if sales ar
  const av=await(await worker.fetch(new Request(origin+'/api/booking/availability'),env)).json();
  assert.deepEqual(av.plans.filter(x=>x.available).map(x=>x.id),['single','3-full','6-full','12-full']);
  const req=new Request(origin+"/api/booking/checkout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
-   plan:"6-full",start:av.slots[0],name:"Sample Package",email:"package@example.invalid",phone:"5035550123"
+   pricingVersion:av.pricingVersion,plan:"6-full",start:av.slots[0],name:"Sample Package",email:"package@example.invalid",phone:"5035550123"
  })});
  const r=await worker.fetch(req,env);assert.equal(r.status,200,await r.clone().text());
  assert.equal(checkout.metadata.plan,'6-full');
+ assert.equal(checkout.metadata.care_pricing,'care-plan-v2');
+ if(legacy){delete checkout.metadata.care_pricing;checkout.amount_total=120000;}
  env.PRACTICE_PREPAID_MODE='off';
  const body=JSON.stringify({type:'checkout.session.completed',livemode:true,data:{object:checkout}});
  const ts=Math.floor(Date.now()/1000), sig=createHmac('sha256',env.STRIPE_WEBHOOK_SECRET).update(ts+'.'+body).digest('hex');

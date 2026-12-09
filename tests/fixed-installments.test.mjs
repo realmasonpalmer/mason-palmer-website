@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
-import {INSTALLMENT_PLANS,installmentCheckout,installmentDisclosure,monthAfter,ensureInstallmentSchedule,fixedScheduleParams,validFixedSchedule,TERMS_VERSION} from "../src/fixed-installments.mjs";
+import {INSTALLMENT_PLANS,installmentCheckout,installmentDisclosure,monthAfter,ensureInstallmentSchedule,fixedScheduleParams,validFixedSchedule,TERMS_VERSION,NEW_TERMS,installmentSpec} from "../src/fixed-installments.mjs";
 const ts=s=>Date.parse(s)/1000;
 const paidAt=ts("2028-01-31T19:00:00Z");
 const customer="cus_sample", paymentMethod="pm_sample", priceId="price_sample", sessionId="cs_test_sample";
@@ -76,4 +76,20 @@ test("a non-paid or mismatched first charge never schedules more payments",async
  f.session.payment_status="unpaid";
  await assert.rejects(ensureInstallmentSchedule(f),/invalid_first_installment/);
  assert.equal(f.calls.length,0);
+});
+
+test("approved monthly prices use equal payments for exactly three months",()=>{
+ for(const [plan,cents,total] of [["6-3",50000,"1,500"],["12-3",85000,"2,550"]]){
+  const x={...spec(plan),terms:NEW_TERMS};
+  const fields=installmentCheckout({plan,price:{id:priceId,product:"prod_sample"},terms:NEW_TERMS});
+  assert.equal(fields["line_items[0][price_data][unit_amount]"],String(cents));
+  assert.equal(fields["metadata[installment_terms]"],NEW_TERMS);
+  assert.ok(installmentDisclosure(plan,NEW_TERMS).includes(total));
+  const params=fixedScheduleParams(x);
+  assert.equal(params["phases[0][duration][interval_count]"],"2");
+  assert.equal(params.end_behavior,"cancel");
+  assert.equal(validFixedSchedule(providerSchedule(x),x),true);
+  assert.notEqual(installmentSpec(plan,TERMS_VERSION).cents,cents);
+ }
+ assert.equal(installmentSpec("6-2",NEW_TERMS),undefined);
 });

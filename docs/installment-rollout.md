@@ -1,4 +1,7 @@
-# Fixed package installments
+# Current three-payment plans
+New offers: 6 sessions $1,350 prepaid or 3 × $500 ($1,500); 12 sessions $2,400 prepaid or 3 × $850 ($2,550). The 3-session plan is $750 prepaid. Two-payment checkout is no longer offered; keep historical prices active for outstanding checkout and existing schedules. V2 records the new terms independently, uses the same verified fixed-schedule mechanism, and rejects stale checkout forms. Payment stops automatically after the third payment.
+
+## Historical rollout (v1)
 - 6 sessions: 2 × $645 ($1,290) or 3 × $450 ($1,350).
 - 12 sessions: 2 × $1,230 ($2,460) or 3 × $860 ($2,580).
 - A Checkout payment takes only the first installment and obtains the client's authorization to use the card for the remaining exact schedule. It does not create a subscription. A signed, verified paid session goes through a private ledger claim. Stripe receives an idempotent one-phase schedule for only the remaining monthly payments with end_behavior=cancel. Future payment attempts should come from this schedule only.
