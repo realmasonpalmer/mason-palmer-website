@@ -222,6 +222,12 @@ function slotOk(t, busy, now, days=DAYS, duration=LENGTH) {
   return !busy.some(([s, e]) => s < t + duration + BUFFER && e > t);
 }
 
+const ONLINE_BOOKING_NOTICE=24*60*60*1000;
+const onlineNoticeOk=(start,now)=>start>=now+ONLINE_BOOKING_NOTICE;
+const onlineSlotOk=(t,busy,now,days,duration)=>onlineNoticeOk(t,now)&&slotOk(t,busy,now,days,duration);
+const onlineFlexibleSlot=(t,busy,now,duration)=>onlineNoticeOk(t,now)&&adminFlexibleSlot(t,busy,now,duration);
+const onlineNoticeError="Online bookings need at least 24 hours’ notice. Choose a later time.";
+
 function adminFlexibleSlot(t,busy,now,duration=LENGTH) {
   if(![30*60000,60*60000,LENGTH].includes(duration)||t%SLOT||t<now+LENGTH/2||t+duration>now+DAYS*86400000)return false;
   const p=Object.fromEntries(partsFmt.formatToParts(new Date(t)).map(x=>[x.type,x.value]));
@@ -384,7 +390,7 @@ async function giftRedemption(req,env,u){
   const operationId=Array.from(new Uint8Array(hash).slice(0,16),x=>x.toString(16).padStart(2,"0")).join("");
   const funds=await freshGiftRefundState(env,card.stripe_intent_id);
   if(funds.status!=="allocated")return unavailable();
-  const giftSlot=(when,busy,checked)=>slotOk(when,busy,checked,BOOKING_HORIZON);
+  const giftSlot=(when,busy,checked)=>onlineSlotOk(when,busy,checked,BOOKING_HORIZON);
   const busyGuard=async(e,from,to)=>{
     const [calendar,manual]=await Promise.all([busyTimes(e,from,to),manualBlockedWindows(db,from,to,{excludeVisit:operationId,includeMoves:true})]);
     return [...calendar,...[...manual,...await invitePaidWindows(db,from,to)].map(([start,end])=>[start,end+BUFFER])];
@@ -600,13 +606,13 @@ async function compedInviteId(proof,now) {
 }
 
 async function confirmInviteVisit(env,options){
-  const {operationId,start,client,phone,minutes,cashTerms,now}=options;
+  const {operationId,start,client,phone,minutes,cashTerms,now,customer=false}=options;
   const length=minutes*60000, cash=readInviteCash({invite_cash_terms:cashTerms});
   const desc=cash?inviteCashDue(cash.cents):"Complimentary · no payment due";
   const service=cash?`${minutes}-minute massage`:"complimentary 30-minute massage";
   return confirmQuickBooking({db:env.PRACTICE_DB,env,gcal,
     busyTimes:(e,from,to)=>adminOccupied(e,from,to,operationId),
-    slotOk:(t,busy,when)=>adminFlexibleSlot(t,busy,when,length),length,buffer:BUFFER,now,sendMail,
+    slotOk:(t,busy,when)=>(customer?onlineFlexibleSlot:adminFlexibleSlot)(t,busy,when,length),length,buffer:BUFFER,now,sendMail,
     eventFactory(v){return {id:v.id,summary:service+" · "+v.name,visibility:"private",status:"confirmed",
       location:ADDRESS,description:"Private invitation · "+desc,
       start:{dateTime:v.starts_at,timeZone:zone},end:{dateTime:new Date(Date.parse(v.starts_at)+length).toISOString(),timeZone:zone},
@@ -632,7 +638,7 @@ async function newInviteCheckout(env,invite,plan,m,now){
   const price=await stripe(env,"prices/"+offer.price);
   if(price?.id!==offer.price||!validStripePrice(price,plan,{live:true}))throw new Fail("private_upgrade_price_unavailable");
   const busy=await adminOccupied(env,start-LENGTH-BUFFER,start+2*LENGTH);
-  if(!adminFlexibleSlot(start,busy,now,offer.minutes*60000))return reply({error:"That time is no longer free. Choose another."},409);
+  if(!onlineFlexibleSlot(start,busy,now,offer.minutes*60000))return reply({error:"That time is no longer free. Choose another."},409);
   await db.prepare("INSERT INTO practice_invite_checkout(invite_id,event_id,plan,starts_at) VALUES(?,?,?,?)").bind(invite,m.event,plan,m.start).run();
   const claim={invite_id:invite,event_id:m.event};
   let session, creating=false;
@@ -710,19 +716,20 @@ async function compedInviteRequest(req,env,u) {
     const busy=await adminOccupied(env,now,stop+BUFFER,operationId),slots=[];
     if(visit)slots.push(visit.starts_at);
     else for(let t=Math.ceil(now/SLOT)*SLOT;t+length<=stop;t+=SLOT)
-      if(adminFlexibleSlot(t,busy,now,length))slots.push(new Date(t).toISOString());
+      if(onlineFlexibleSlot(t,busy,now,length))slots.push(new Date(t).toISOString());
     return reply({slots,timeZone:zone,offers,minutes});
   }
   const time=Date.parse(a.start),name=clean(a.name,80),email=clean(a.email,120).toLowerCase(),phone=bookingPhone(a.phone);
   if(!name||!email||!phone||!Number.isFinite(time)||new Date(time).toISOString()!==a.start)
     return reply({error:"Choose a time and enter your name, email, and phone."},400);
+  if(!visit&&!onlineNoticeOk(time,now))return reply({error:onlineNoticeError},409);
   const client=await prepareQuickClient(db,{name,email});
   if(!client)return reply({error:"Check your contact details and try again."},400);
   if(chosen.cents)return newInviteCheckout(env,operationId,"invite-"+minutes,{
     plan:"invite-"+minutes,start:a.start,name,email:client.email,phone,event:crypto.randomUUID().replaceAll("-","")
   },now);
   try {
-    const booked=await confirmInviteVisit(env,{operationId,start:a.start,client,phone,minutes:30,cashTerms:null,now});
+    const booked=await confirmInviteVisit(env,{operationId,start:a.start,client,phone,minutes:30,cashTerms:null,now,customer:true});
     return reply({ok:true,start:booked.starts_at,address:ADDRESS,minutes:30,emailAccepted:booked.mail_state==="accepted"});
   }catch(e){
     if(e?.code==="slot_changed")return reply({error:"That time is no longer free. Reload and choose another time."},409);
@@ -744,7 +751,7 @@ async function packageRequest(req,env,u){
   const pkg=await eligiblePackage(db,bookingId);
   if(!pkg)return reply({error:"No eligible package was found for this link."},404);
   const minutes=serviceMinutes(pkg.plan), length=minutes*60000;
-  const fits=(t,busy,when)=>slotOk(t,busy,when,DAYS,length);
+  const fits=(t,busy,when)=>onlineSlotOk(t,busy,when,DAYS,length);
   const operationId=req.method==="POST"&&a.action==="book"?await selfOperationId(pkg.id,a.operation):null;
   const replay=operationId?await db.prepare(`SELECT v.* FROM practice_manual_visits v JOIN practice_self_package_ops o ON o.id=v.id
     WHERE v.id=? AND v.client_id=? AND v.package_id=? AND v.starts_at=?`).bind(operationId,pkg.client_id,pkg.id,a.slot).first():null;
@@ -860,7 +867,7 @@ async function rescheduleRequest(req,env,u){
     if(Date.parse(b.starts_at)<now+LENGTH/2)return reply({error:"This appointment is too close to change online."},409);
     const end=now+DAYS*86400000;
     const busy=[...await busyTimes(env,now,end+BUFFER),...await publicManualProtection(env,now,end+BUFFER,{moves:true})],slots=[];
-    for(let t=Math.ceil(now/SLOT)*SLOT;t+length<=end;t+=SLOT)if(slotOk(t,busy,now,DAYS,length))slots.push(new Date(t).toISOString());
+    for(let t=Math.ceil(now/SLOT)*SLOT;t+length<=end;t+=SLOT)if(onlineSlotOk(t,busy,now,DAYS,length))slots.push(new Date(t).toISOString());
     return reply({current:b.starts_at,slots});
   }
   if(a.action!=="change"||!a.expected||!a.target||!a.operation||typeof a.operation!=="string"||
@@ -872,7 +879,7 @@ async function rescheduleRequest(req,env,u){
     return reply({error:"This appointment changed or is too close to reschedule online. Refresh your link."},409);
   try{
     const protectedBusy=async(e,from,to)=>[...await busyTimes(e,from,to),...await publicManualProtection(e,from,to,{moves:true})];
-    const result=await applySchedulingAction({db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes:protectedBusy,slotOk,now,length},
+    const result=await applySchedulingAction({db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes:protectedBusy,slotOk:onlineSlotOk,now,length},
         {actionId:a.operation,action:"reschedule",bookingId:id,expectedStart:a.expected,nextStart:a.target});
     if(result.status!=="completed")return reply({error:"The change isn’t confirmed yet. Try again shortly."},409);
     const mail=await actionEmail(env,"reschedule",a.operation);
@@ -1126,7 +1133,7 @@ const routes = {
     const [busy,protectedTimes]=await Promise.all([busyTimes(env,now,end+BUFFER),publicManualProtection(env,now,end+BUFFER,{moves:true})]);
     busy.push(...protectedTimes);
     const slots=[];
-    for (let t = Math.ceil(now / SLOT) * SLOT; t + length <= end; t += SLOT) if (slotOk(t, busy, now,horizonDays,length)) slots.push(new Date(t).toISOString());
+    for (let t = Math.ceil(now / SLOT) * SLOT; t + length <= end; t += SLOT) if (onlineSlotOk(t, busy, now,horizonDays,length)) slots.push(new Date(t).toISOString());
     if(extended)return reply({slots,timeZone:zone,horizonDays,durationMinutes:duration,windowStart:new Date(now).toISOString(),windowEnd:new Date(end).toISOString()});
     const packages=Object.keys(config?.priceIds||{}).filter(id=>packagePlan(id)&&!shortPlan(id));
     const validPackages=new Set();
@@ -1184,6 +1191,7 @@ const routes = {
     if(!phoneNumber)return reply({error:"Enter a valid phone number. For international numbers, include the country code."},400);
     const config = checkoutConfig(env);
     if (!config || u.origin !== LIVE_ORIGIN) throw new Fail("checkout_not_configured");
+    if(!staffAttempt&&!onlineNoticeOk(start,now))return reply({error:onlineNoticeError,reason:"minimum_notice"},409);
     if(shortPlan(b.plan)&&(staffAttempt||!await shortReady(env,config)))return reply({error:"This option is unavailable. Please pick another."},400);
     const version=config.version;
     const discounted=b.offerCode!=null&&b.offerCode!=="";
@@ -1239,7 +1247,7 @@ const routes = {
       ?await adminOccupied(env,start-LENGTH-BUFFER,start+2*LENGTH,staffAttempt)
       :await busyTimes(env,start-LENGTH,start+2*LENGTH);
     if(!staffAttempt)checkoutBusy.push(...await publicManualProtection(env,start-LENGTH,start+2*LENGTH,{moves:true}));
-    if (!(staffAttempt?adminFlexibleSlot(start,checkoutBusy,now):slotOk(start,checkoutBusy,now,BOOKING_HORIZON,serviceMinutes(b.plan)*60000))) return reply({ error: "taken" }, 409);
+    if (!(staffAttempt?adminFlexibleSlot(start,checkoutBusy,now):onlineSlotOk(start,checkoutBusy,now,BOOKING_HORIZON,serviceMinutes(b.plan)*60000))) return reply({ error: "taken" }, 409);
 
     if(discounted&&!await reserveOffer(env.PRACTICE_DB,email.toLowerCase(),m.event,now,id=>stripe(env,"checkout/sessions/"+id)))
       return reply({error:"This code is for a first visit only. If you have another checkout open, close it before trying again."},400);

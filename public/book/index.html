@@ -266,6 +266,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
     <div class="day-heading"><h2 id="pick-day" tabindex="-1">Choose a day</h2>
       <div class="day-options"><button type="button" id="more-dates" class="link" aria-haspopup="dialog">See more dates</button><div class="day-arrows" id="day-arrows" hidden><button type="button" id="earlier-days" aria-label="Show earlier dates" aria-controls="days">‹</button><button type="button" id="later-days" aria-label="Show later dates" aria-controls="days">›</button></div></div>
     </div>
+    <p class="note">Online bookings need at least 24 hours’ notice.</p>
     <p id="day-month" aria-hidden="true"></p>
     <div class="days" id="days"><div class="skel" style="flex:1"></div></div>
   </section>
@@ -781,7 +782,7 @@ $("#pay").onclick = async () => {
     });
     const d = await r.json();
     if (r.ok && d.url) return location.assign(d.url);
-    if (r.status === 409) { notice("Someone just took that time. Here are the latest openings."); await load(true); scrollTo({ top: 0, behavior: "smooth" }); }
+    if (r.status === 409) { notice(d.reason==="minimum_notice"?d.error:"That time is no longer available. Here are the latest openings."); await load(true); scrollTo({ top: 0, behavior: "smooth" }); }
     else notice(d.error || "Something went wrong. Please try again.");
   } catch { notice("Something went wrong. Please try again."); }
   state.submitting = false;
