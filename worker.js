@@ -605,6 +605,39 @@ async function verifyQuickBookingSandbox(env,token,cfg){
 }
 
 const routes = {
+  "POST /api/booking/sandbox-gift-checkout": async (req,env,u) => {
+    const provided=(req.headers.get("Authorization")||"").slice(0,90);
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(provided.replace(/^Bearer /,""))))).map(b=>b.toString(16).padStart(2,"0")).join("");
+    let mismatch=0, expected="86b88db7d193e37d094589ddc04d644c559637f345d5d8e034d86c5fa30865cf";
+    for(let i=0;i<expected.length;i++)mismatch|=digest.charCodeAt(i)^expected.charCodeAt(i);
+    if(mismatch||!provided.startsWith("Bearer ")||Date.now()>1796798903620||u.origin!==GMAIL_SETUP_ORIGIN||!isTestKey(env.STRIPE_SECRET_KEY))return reply({error:"Not found"},404);
+    const b=await req.json().catch(()=>null);
+    if(b?.case==="status"){
+      if(!/^cs_test_[a-zA-Z0-9]+$/.test(b.id||""))return reply({error:"Not found"},404);
+      const s=await stripe(env,"checkout/sessions/"+b.id);
+      if(s.livemode!==false||s.metadata?.flow!=="gift-checkout-preview")return reply({error:"Not found"},404);
+      const items=await stripe(env,"checkout/sessions/"+b.id+"/line_items");
+      return reply({testMode:true,status:s.payment_status,total:s.amount_total,items:items.data.map(x=>({label:x.description,total:x.amount_total}))});
+    }
+    if(!["standalone","mixed"].includes(b?.case))return reply({error:"Bad case"},400);
+    const k=b.case==="mixed"?1:0;
+    const item=`line_items[${k}]`;
+    const fields={mode:"payment","payment_method_types[0]":"card",
+      "metadata[flow]":"gift-checkout-preview","metadata[gift_sku]":"500",
+      [item+"[price_data][currency]"]:"usd",
+      [item+"[price_data][product_data][name]"]:"Massage gift card · 2 sessions",
+      [item+"[price_data][unit_amount]"]:"50000",[item+"[quantity]"]:"1",
+      success_url:u.origin+"/book/gift/?paid=1",cancel_url:u.origin+"/book/gift/"};
+    if(k===1){
+      fields["line_items[0][price_data][currency]"]="usd";
+      fields["line_items[0][price_data][product_data][name]"]="Private 90-minute massage";
+      fields["line_items[0][price_data][unit_amount]"]="25000";
+      fields["line_items[0][quantity]"]="1";
+    }
+    const s=await stripe(env,"checkout/sessions",fields,"POST","gift-preview-20261209-"+b.case);
+    if(s.livemode!==false||!/^cs_test_[a-zA-Z0-9]+$/.test(s.id||""))throw new Fail("stripe_test_only");
+    return reply({id:s.id,url:s.url,testMode:true});
+  },
   "POST /api/booking/sandbox-practice-check": verifyPracticeActions,
   "GET /api/booking/availability": async (req, env) => {
     const now = Date.now(), end = now + DAYS * 86400000, busy = await busyTimes(env, now, end), slots = [];
