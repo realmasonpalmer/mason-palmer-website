@@ -709,6 +709,20 @@ async function giftFlowCommand(env,b,u){
   if(!/^cs_test_[A-Za-z0-9]+$/.test(state.session||""))return reply({error:"No sandbox checkout"},409);
   const card=await db.prepare("SELECT * FROM practice_gift_cards WHERE stripe_session_id=?").bind(state.session).first();
   const now=Date.now(), op=[...new Uint8Array(await shaBytes("gift-flow:"+state.session))].slice(0,16).map(x=>x.toString(16).padStart(2,"0")).join("");
+  if(b.case==="flow-email"){
+    if(!state.paid_event||!card?.email_accepted_at||card.gift_sku!=="250"||
+      card.purchaser_email!==env.SANDBOX_TEST_EMAIL.toLowerCase()||!/^[-a-f0-9]{36}$/.test(card.provider_message_id||""))return reply({error:"No matching sandbox message"},409);
+    const res=await fetch("https://api.resend.com/emails/"+card.provider_message_id,{headers:{Authorization:"Bearer "+env.RESEND_API_KEY},signal:AbortSignal.timeout(6000)});
+    if(!res.ok)return reply({testMode:true,providerStatus:res.status,bodyVerified:false},409);
+    const m=await res.json();
+    const html=String(m.html||""),plain=String(m.text||""),to=Array.isArray(m.to)?m.to:[];
+    const delivered=m.last_event==="delivered";
+    const bodyVerified=m.id===card.provider_message_id&&to.length===1&&to[0]?.toLowerCase()===card.purchaser_email&&
+      m.subject==="[Sandbox] Your Mason Palmer gift card"&&html.includes("$250.00")&&plain.includes("$250.00")&&
+      html.includes("MASON PALMER · MASSAGE GIFT CARD")&&html.includes(card.code)&&plain.includes(card.code)&&
+      html.includes("1 private, 90-minute massage")&&html.includes(u.origin+"/book/gift/");
+    return reply({testMode:true,bodyVerified,delivered,deliveryEvent:String(m.last_event||"unknown")});
+  }
   if(b.case==="flow-status"){
     const event=state.slot?await gcal(env,"/"+op):null;
     return reply({testMode:true,signedPayment:!!state.paid_event,mailAccepted:!!card?.email_accepted_at,giftBalance:card?.remaining_cents??null,faceValue:card?.value_cents??null,oneSession:card?.gift_sku==="250",codeIssued:/^MP-(?:[A-F0-9]{8}-){3}[A-F0-9]{8}$/.test(card?.code||""),
