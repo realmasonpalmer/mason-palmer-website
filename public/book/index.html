@@ -120,6 +120,7 @@ body{font-family:var(--practice-text)}
 h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font-weight:500;font-optical-sizing:auto}
 .cta{font-size:1rem;font-weight:650;line-height:1.2}
 .col strong,.price,.gift-grid .amt,#summary{font-variant-numeric:tabular-nums}
+#pick-day{scroll-margin-top:1rem}
 </style>
 </head>
 <body>
@@ -172,7 +173,7 @@ h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font
   <div id="rest" hidden>
 
   <section>
-    <h2>Pick a day</h2>
+    <h2 id="pick-day" tabindex="-1">Pick a day</h2>
     <div class="days" id="days"><div class="skel" style="flex:1"></div></div>
   </section>
 
@@ -260,6 +261,16 @@ function notice(text) { $("#notice").textContent = text; $("#notice").hidden = !
 
 const DIRECT = { single: "single" };
 
+function bringCalendarIntoView() {
+  if (!entryId || !matchMedia("(max-width: 760px)").matches) return;
+  requestAnimationFrame(() => {
+    if ($("#rest").hidden) return;
+    const heading = $("#pick-day");
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: "start", behavior: "instant" });
+  });
+}
+
 function view(v) {
   $("#kinds").hidden = v !== "kinds"; $("#plans").hidden = v !== "plans"; $("#chosen").hidden = v !== "chosen";
   $("#rest").hidden = v !== "chosen";
@@ -269,6 +280,7 @@ function view(v) {
     $("#chosenPrice").textContent = p.installments !== 1 ? (p.total ? `${p.total} total · ${p.note}` : `${p.amount}/mo · ${p.note}`) : p.note ? `${p.amount} · ${p.note}` : p.amount;
     const packageNote=$("#package-first-visit");
     if(packageNote)packageNote.hidden=!(p.available&&p.id!=="single");
+    bringCalendarIntoView();
   }
   update();
 }
