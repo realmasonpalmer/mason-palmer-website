@@ -610,7 +610,7 @@ const routes = {
     const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(provided.replace(/^Bearer /,""))))).map(b=>b.toString(16).padStart(2,"0")).join("");
     let mismatch=0, expected="86b88db7d193e37d094589ddc04d644c559637f345d5d8e034d86c5fa30865cf";
     for(let i=0;i<expected.length;i++)mismatch|=digest.charCodeAt(i)^expected.charCodeAt(i);
-    if(mismatch||!provided.startsWith("Bearer ")||Date.now()>1796798903620||u.origin!==GMAIL_SETUP_ORIGIN||!isTestKey(env.STRIPE_SECRET_KEY))return reply({error:"Not found"},404);
+    if(mismatch||!provided.startsWith("Bearer ")||Date.now()>1796800123018||u.origin!==GMAIL_SETUP_ORIGIN||!isTestKey(env.STRIPE_SECRET_KEY))return reply({error:"Not found"},404);
     const b=await req.json().catch(()=>null);
     if(b?.case==="status"){
       if(!/^cs_test_[a-zA-Z0-9]+$/.test(b.id||""))return reply({error:"Not found"},404);
