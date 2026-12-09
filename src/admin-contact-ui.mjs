@@ -5,6 +5,24 @@ export const contactCss=`
 #contact-confirm::backdrop{background:#29241f66}#contact-confirm p{overflow-wrap:anywhere}
 #contact-status{min-height:1.5em;color:#654c36}
 
+.contact-tabs{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;border:1px solid #e1d7ca;border-radius:12px;background:#eee9e0}
+.contact-tabs a{display:grid;place-items:center;min-height:42px;border:1px solid transparent;border-radius:8px;padding:.3rem;text-decoration:none;color:#574d43;font-size:.86rem}
+.contact-tabs a[aria-current]{background:#fffdf8;color:#292723;border-color:#e0d8cc;font-weight:700;box-shadow:0 1px 3px #29241f12}
+.contact-pane:has(#contact-email,#contact-sms){padding:0;overflow:hidden}
+#contact-email .compose-row,#contact-sms .compose-row{display:grid;grid-template-columns:4rem minmax(0,1fr);align-items:center;min-height:44px;gap:.35rem;padding:.32rem .9rem;border-bottom:1px solid #ebe3da;margin:0;color:#292723}
+.compose-row>span,.compose-message>span{font-size:.77rem;font-weight:650;color:#64594c}
+.compose-row>div{font-size:.83rem;overflow-wrap:anywhere}
+.compose-recipient{justify-self:start;padding:.2rem .5rem;border-radius:8px;background:#f1ebe1}
+#contact-email .compose-row input{width:100%;border:0;background:transparent;margin:0;padding:.3rem .1rem;font-size:.9rem}
+#contact-email .compose-message,#contact-sms .compose-message{display:block;padding:.62rem .9rem .35rem}
+#contact-email .compose-message textarea,#contact-sms .compose-message textarea{width:100%;margin:0;padding:.36rem .08rem;border:0;background:transparent;resize:vertical;font-size:.91rem;min-height:9.25rem}
+#contact-email .compose-message textarea:focus-visible,#contact-sms .compose-message textarea:focus-visible{outline:2px solid #755134;outline-offset:1px}
+.compose-actions{display:flex;justify-content:flex-end;padding:.58rem .9rem;border-top:1px solid #ebe3da}
+.compose-actions button,#contact-send{min-height:44px;border:1px solid #292723;background:#292723;color:#fff7ee;padding:.42rem .78rem;border-radius:7px;font:650 .85rem system-ui;cursor:pointer}
+.contact-pane:has(#contact-email,#contact-sms)>#contact-status{margin:.4rem .9rem;font-size:.82rem;min-height:0}
+.contact-pane:has(#contact-email,#contact-sms)>#contact-status:empty{margin:0}
+#admin-content:has(.phone-surface)>.contact-pane-call{background:none;border:0;padding:0;margin:0}
+
 /* A phone surface, not a second admin form. */
 .phone-surface{display:flex;flex-direction:column;align-items:center;gap:.45rem;position:relative;isolation:isolate;overflow:hidden;margin:0 0 14px;padding:clamp(1.4rem,7vw,2.35rem) .85rem 1.4rem;border:1px solid #47423d;border-radius:24px;background:radial-gradient(ellipse at 50% 8%,#4e463e 0%,#302c28 42%,#211f1d 100%);color:#fff7ee;text-align:center}
 .phone-surface h1{font:600 clamp(1.25rem,6vw,1.8rem)/1.2 system-ui;margin:.6rem 0 0;max-width:100%;overflow-wrap:anywhere}
@@ -45,8 +63,7 @@ for(const action of ["email","sms"]){
  form.addEventListener("submit",event=>{
    event.preventDefault();const fields=new FormData(form);
    draft={form,data:{id:crypto.randomUUID(),action,subject:fields.get("subject"),body:fields.get("body"),confirmed:true}};
-   el("send-to").textContent="To: "+(form.querySelector("p")?.textContent.replace(/^To: /,"")||document.querySelector(".phone-number")?.textContent||document.querySelector("#dial-call")?.closest("p")?.previousElementSibling?.textContent||"Current contact");
-   if(action==="sms")el("send-to").textContent="To: "+(document.querySelector(".phone-number")?.textContent||el("dial-call")?.closest("p")?.previousElementSibling?.textContent||"Current contact");
+   el("send-to").textContent="To: "+(form.dataset.recipient||"Current contact");
    el("send-subject").textContent=draft.data.subject||"";el("send-body").textContent=draft.data.body||"";
    el("contact-send").textContent=action==="sms"?"Send text":"Send email";
    dialog.showModal();el("contact-cancel").focus();

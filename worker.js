@@ -1254,7 +1254,8 @@ const dialDrawerMarkup='<dialog id="dialer-drawer" aria-labelledby="dialer-drawe
 const dialDrawerScript = `
 (()=>{
   const drawer=document.getElementById("dialer-drawer"), frame=drawer.querySelector("iframe"), note=document.getElementById("dialer-drawer-note");
-  let trigger=null;
+  let trigger=null, restoreDraft=false;
+  const drafts=new Map();
   const onCall=()=>frame.contentDocument?.getElementById("dial-end")?.matches(":enabled");
   const close=()=>{
     if(onCall()){
@@ -1266,11 +1267,17 @@ const dialDrawerScript = `
   document.getElementById("dialer-drawer-close").onclick=close;
   drawer.addEventListener("cancel",event=>{event.preventDefault();close();});
   drawer.addEventListener("click",event=>{if(event.target===drawer)close();});
-  drawer.addEventListener("close",()=>{frame.removeAttribute("src");note.hidden=true;trigger?.focus();trigger=null;});
+  drawer.addEventListener("close",()=>{frame.removeAttribute("src");note.hidden=true;drafts.clear();restoreDraft=false;trigger?.focus();trigger=null;});
   frame.addEventListener("load",()=>{
     const doc=frame.contentDocument;
     if(!doc)return;
     note.hidden=true;
+    if(restoreDraft){
+      const form=doc.querySelector("#contact-email,#contact-sms");
+      const draft=form&&drafts.get(form.id);
+      if(draft){if(form.elements.subject)form.elements.subject.value=draft.subject;form.elements.body.value=draft.body;drafts.delete(form.id);}
+      restoreDraft=false;
+    }
     doc.addEventListener("keydown",event=>{if(event.key==="Escape"&&!doc.querySelector("dialog[open]")){event.preventDefault();close();}});
     doc.querySelector(".profile-nav")?.addEventListener("click",event=>{
       const link=event.target.closest?.("a[href]");
@@ -1279,8 +1286,11 @@ const dialDrawerScript = `
       if(dest.origin!==location.origin||dest.pathname!=="/admin/contact")return;
       event.preventDefault();
       if(link.getAttribute("aria-current")==="page")return;
-      if(onCall()){note.textContent="Hang up before switching to email.";note.hidden=false;return;}
-      if(doc.getElementById("contact-send")?.disabled)return;
+      if(onCall()){note.textContent="Hang up before switching tabs.";note.hidden=false;return;}
+      if(doc.getElementById("contact-send")?.disabled){note.textContent="Wait for the message to finish sending.";note.hidden=false;return;}
+      const form=doc.querySelector("#contact-email,#contact-sms");
+      if(form)drafts.set(form.id,{subject:form.elements.subject?.value||"",body:form.elements.body.value});
+      restoreDraft=true;
       dest.searchParams.set("panel","dialer");frame.src=dest.href;
     });
   });
@@ -2246,7 +2256,7 @@ async function adminContact(req,env,u){
     const c=await loadContact(env.PRACTICE_DB,u.searchParams.get("kind"),u.searchParams.get("id"));
     if(!c)return req.method==="POST"?reply({error:"Contact not found."},404):practiceHtml("<h1>Contact not found</h1>",404);
     if(req.method==="POST")return await communicationAction(req,env,c,sendMail,LIVE_ORIGIN);
-    const {body,voice}=await contactView(env.PRACTICE_DB,env,c,u.searchParams.get("tab"),adminWhen);
+    const {body,voice}=await contactView(env.PRACTICE_DB,env,c,u.searchParams.get("tab"),adminWhen,RESEND_SENDER);
     const embedded=u.searchParams.get("panel")==="dialer"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
     const css=contactCss+(embedded?'main#admin-content{margin:0;padding:16px}main>p:first-child{display:none}main .profile-nav{margin:0 0 12px}main h1{font-size:1.7rem}main section{margin:12px 0}#dial-call,#dial-end,#dial-mute{min-height:44px}':"");
     return practiceHtml(body,200,c.kind==="client"?"clients":"leads-"+c.kind,"",{script:contactScript,css,voice,embedded});

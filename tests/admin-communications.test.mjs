@@ -61,7 +61,7 @@ test("texts default to blocked, and a signed STOP prevents re-enabling",async()=
  const stop=hook(env,"inbound-sms",{From:contact.phone,Body:"STOP"});
  assert.equal((await twilioCallback(stop,env,org)).status,200);
  assert.equal((await consent()).status,409);
- assert.match((await contactView(env.PRACTICE_DB,env,contact,"phone",x=>x)).body,/opted out/);
+ assert.match((await contactView(env.PRACTICE_DB,env,contact,"text",x=>x)).body,/opted out/);
 });
 
 test("owner initialization installs only the two communication tables and is idempotent",async()=>{
@@ -69,4 +69,23 @@ test("owner initialization installs only the two communication tables and is ide
  const db={batch:async statements=>{for(const s of statements)s.exec();},prepare(statement){return {exec:()=>sql.exec(statement),bind(...params){return {all:async()=>({results:sql.prepare(statement).all(...params)})};}};}};
  await ensureCommunicationSchema(db);await ensureCommunicationSchema(db);
  assert.deepEqual(sql.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(x=>x.name),["practice_communications","practice_contact_sms_consent"]);
+});
+
+test("contact tabs isolate call, text, and an exact-sender email composer",async()=>{
+ const env=await fixture(), db=env.PRACTICE_DB, when=x=>x;
+ const sender="Mason Palmer <hello@bookings.masonpalmer.co>";
+ const email=await contactView(db,env,contact,"email",when,sender);
+ assert.equal(email.voice,false);
+ assert.match(email.body,/hello@bookings\.masonpalmer\.co/);
+ assert.match(email.body,/data-recipient="fixture@example\.invalid"/);
+ assert.match(email.body,/aria-current="page">Email/);
+ assert.doesNotMatch(email.body,/id="dial-call"/);
+ const call=await contactView(db,env,contact,"phone",when,sender);
+ assert.equal(call.voice,true);
+ assert.match(call.body,/aria-current="page">Call/);
+ const text=await contactView(db,env,contact,"text",when,sender);
+ assert.equal(text.voice,false);
+ assert.match(text.body,/aria-current="page">Text/);
+ assert.match(text.body,/Record permission to text/);
+ assert.doesNotMatch(text.body,/id="dial-call"/);
 });

@@ -181,17 +181,24 @@ export async function twilioCallback(req,e,origin){
  }
  return j({error:"Not found."},404);
 }
-export async function contactView(db,e,c,mode,when){
+export async function contactView(db,e,c,mode,when,sender=""){
  const q=new URLSearchParams({kind:c.kind,id:c.id}),url=ROOT+"?"+q;
  const consent=c.phone?await first(db,"SELECT evidence,revoked_at FROM practice_contact_sms_consent WHERE phone=?",c.phone):null;
  const voice=c.phone&&voiceReady(e), sms=c.phone&&smsReady(e), email=c.email&&Boolean(e.RESEND_API_KEY);
  const back=c.kind==="client"?"/admin/clients/"+encodeURIComponent(c.id)+"?tab=activity":"/admin/leads?segment="+c.kind;
- const panel=mode==="email"
- ?(email?'<form id="contact-email"><p>To: '+escape(c.email)+'</p><p><label>Subject <input name="subject" type="text" required maxlength="160"></label></p><p><label>Message <textarea name="body" required maxlength="5000" rows="9"></textarea></label></p><button type="submit">Review email</button></form>':"<p>Email sending is unavailable for this contact.</p>")
- :'<p>'+escape(c.phone||"No callable number")+'</p><p><button id="dial-call" type="button"'+(voice?'':' disabled')+'>Call</button> <button id="dial-mute" type="button" aria-pressed="false" disabled>Mute</button> <button id="dial-end" type="button" disabled>Hang up</button></p>'+
- (!voice?'<p>Browser calling isn’t connected yet.</p>':"")+
- (sms&&!consent?'<details><summary>Record permission to text</summary><form id="contact-consent"><p>Record only consent this person actually gave. Appointment-only permission is not enough for other messages.</p><label>Where and when they opted in <input name="evidence" required minlength="12" maxlength="260"></label><p><label><input name="confirm" type="checkbox" required> They agreed to receive one-to-one texts from this practice.</label></p><button>Save permission</button></form></details>':"")+
- (sms&&consent&&!consent.revoked_at?'<form id="contact-sms"><p><label>Text message <textarea name="body" required maxlength="480" rows="4"></textarea></label></p><button type="submit">Review text</button></form>':'<p>'+(consent?.revoked_at?'This number opted out of texts.':sms?'Texting requires permission from this contact.':'Texting isn’t connected yet.')+'</p>');
- const body='<p><a href="'+escape(back)+'">← Back to record</a></p><h1>'+escape(c.name)+'</h1><nav class="profile-nav"><a href="'+escape(url)+'"'+(mode!=="email"?' aria-current="page"':'')+'>Phone &amp; text</a><a href="'+escape(url)+'&amp;tab=email"'+(mode==="email"?' aria-current="page"':'')+'>Email</a></nav><section>'+panel+'<p id="contact-status" role="status" aria-live="polite"></p><dialog id="contact-confirm"><h2>Review message</h2><p id="send-to"></p><p id="send-subject"></p><p id="send-body" style="white-space:pre-wrap"></p><button id="contact-send" type="button">Send</button> <button id="contact-cancel" type="button">Keep editing</button></dialog></section><section>'+renderCommunications(await communicationHistory(db,c),when)+'</section>';
- return {body,voice,sms,email};
+ const tab=mode==="email"?"email":mode==="text"?"text":"call";
+ const compose=email?'<form id="contact-email" data-recipient="'+escape(c.email)+'">'+
+   (sender?'<div class="compose-row"><span>From</span><div>'+escape(sender)+'</div></div>':"")+
+   '<div class="compose-row"><span>To</span><div class="compose-recipient">'+escape(c.email)+'</div></div>'+
+   '<label class="compose-row"><span>Subject</span><input name="subject" type="text" required maxlength="160" placeholder="Add a subject"></label>'+
+   '<label class="compose-message"><span>Message</span><textarea name="body" required maxlength="5000" rows="9" placeholder="Write your email"></textarea></label>'+
+   '<div class="compose-actions"><button type="submit">Review email</button></div></form>':"<p>Email sending is unavailable for this contact.</p>";
+ const call='<p>'+escape(c.phone||"No callable number")+'</p><p><button id="dial-call" type="button"'+(voice?'':' disabled')+'>Call</button> <button id="dial-mute" type="button" aria-pressed="false" disabled>Mute</button> <button id="dial-end" type="button" disabled>Hang up</button></p>'+
+   (!voice?'<p>Browser calling isn’t connected yet.</p>':"");
+ const text=sms&&consent&&!consent.revoked_at?'<form id="contact-sms" data-recipient="'+escape(c.phone)+'"><div class="compose-row"><span>To</span><div class="compose-recipient">'+escape(c.phone)+'</div></div><label class="compose-message"><span>Message</span><textarea name="body" required maxlength="480" rows="6" placeholder="Write your text"></textarea></label><div class="compose-actions"><button type="submit">Review text</button></div></form>':
+   sms&&!consent?'<details><summary>Record permission to text</summary><form id="contact-consent"><p>Record only consent this person actually gave. Appointment-only permission is not enough for other messages.</p><label>Where and when they opted in <input name="evidence" required minlength="12" maxlength="260"></label><label><input name="confirm" type="checkbox" required> They agreed to receive one-to-one texts from this practice.</label><button>Save permission</button></form></details>':
+   '<p>'+(consent?.revoked_at?'This number opted out of texts.':'Texting isn’t connected yet.')+'</p>';
+ const tabs=[["call","Call",""],["text","Text","&amp;tab=text"],["email","Email","&amp;tab=email"]].map(([key,title,suffix])=>'<a href="'+escape(url)+suffix+'"'+(tab===key?' aria-current="page"':'')+'>'+title+'</a>').join("");
+ const body='<p><a href="'+escape(back)+'">← Back to record</a></p><h1>'+escape(c.name)+'</h1><nav class="profile-nav contact-tabs" aria-label="Contact methods">'+tabs+'</nav><section class="contact-pane contact-pane-'+tab+'">'+(tab==="email"?compose:tab==="text"?text:call)+'<p id="contact-status" role="status" aria-live="polite"></p><dialog id="contact-confirm"><h2>Review message</h2><p id="send-to"></p><p id="send-subject"></p><p id="send-body" style="white-space:pre-wrap"></p><button id="contact-send" type="button">Send</button> <button id="contact-cancel" type="button">Keep editing</button></dialog></section><section>'+renderCommunications(await communicationHistory(db,c),when)+'</section>';
+ return {body,voice:tab==="call"&&voice,sms,email};
 }
