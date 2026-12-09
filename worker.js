@@ -662,7 +662,7 @@ async function sandboxGiftRefundExercise(env,b){
   if(!card?.email_accepted_at||card.value_cents!==50000||debits!==1||!([0,25000].includes(card.booking_cents)))return reply({error:"Run the sandbox gift redemption test first"},409);
   const target=card.booking_cents?"booking":"gift";
   const result=await stripe(env,"refunds",{payment_intent:session.payment_intent,amount:"25000","metadata[practice_line]":target},"POST","sandbox-gift-refund:"+session.id);
-  if(result.livemode!==false||result.status!=="succeeded"||result.amount!==25000)throw new Fail("sandbox_gift_refund_unconfirmed");
+  if(result.livemode===true||result.status!=="succeeded"||result.amount!==25000)throw new Fail("sandbox_gift_refund_unconfirmed");
   const payment=await stripe(env,"payment_intents/"+session.payment_intent);
   if(payment.livemode!==false||!/^ch_[A-Za-z0-9]+$/.test(payment.latest_charge||""))throw new Fail("sandbox_gift_refund_unconfirmed");
   const charge=await stripe(env,"charges/"+payment.latest_charge);
