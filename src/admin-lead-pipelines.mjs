@@ -21,7 +21,7 @@ export async function addBusinessLead(db,id,data){
  return Number(r.meta?.changes)===1;
 }
 export async function businessLeads(db){
- const r=await db.prepare("SELECT id,name,company,email,phone,created_at FROM practice_business_leads ORDER BY created_at DESC,id DESC LIMIT 150").bind().all();
+ const r=await db.prepare("SELECT l.id,l.name,l.company,l.email,l.phone,l.created_at,COALESCE(NULLIF(s.company_website,''),s.source_url,'') AS website FROM practice_business_leads l LEFT JOIN practice_business_lead_sources s ON s.lead_id=l.id ORDER BY l.created_at DESC,l.id DESC LIMIT 150").bind().all();
  return r.results||[];
 }
 function stageFor(segment,row,stored){
@@ -86,8 +86,9 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  };
  const b2b=segment==="b2b", facts=row=>b2b?[row.company,row.email,row.phone]:[row.email,row.phone,pretty.product(row),pretty.source(row),pretty.time(row),row.status];
  const contact=(row,mode,label)=>communication?contactLink(segment,row.id,row[mode],mode,label):e(label||"—");
- const cell=(row,x,i)=>i===(b2b?1:0)?contact(row,"email",x):i===(b2b?2:1)?contact(row,"phone",x):e(x||"—");
- const tags=row=>b2b?'<p class="pipe-detail">'+e(row.company)+'</p>':'<p class="pipe-detail">'+e(pretty.product(row))+'</p><span class="pipe-tag">'+e(row.status)+'</span>';
+ const site=row=>/^https:\/\//i.test(row.website||"")?'<a href="'+e(row.website)+'" target="_blank" rel="noopener noreferrer">'+e(row.company)+'</a>':e(row.company);
+ const cell=(row,x,i)=>b2b&&i===0?site(row):i===(b2b?1:0)?contact(row,"email",x):i===(b2b?2:1)?contact(row,"phone",x):e(x||"—");
+ const tags=row=>b2b?'<p class="pipe-detail">'+site(row)+'</p>':'<p class="pipe-detail">'+e(pretty.product(row))+'</p><span class="pipe-tag">'+e(row.status)+'</span>';
  const comm=row=>communication?'<a href="/admin/contact?kind='+segment+'&amp;id='+encodeURIComponent(row.id)+'">Communication activity</a>':"";
  const countLabel=row=>row.activity.length+" "+(row.activity.length===1?"activity":"activities");
  const history=row=>'<ol class="pipe-activity">'+row.activity.map(item=>'<li><strong>'+e(pretty.product(item)||"Undecided")+'</strong><span class="pipe-tag">'+e(item.status)+'</span><p>'+e(pretty.source(item))+' · '+e(pretty.activity?.(item)||item.created_at||"")+'</p><p>Appointment: '+e(pretty.time(item))+'</p></li>').join("")+'</ol>'+comm(row);

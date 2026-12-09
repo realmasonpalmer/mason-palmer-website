@@ -7,7 +7,7 @@ import vm from "node:vm";
 const id="a".repeat(32), b2c="b".repeat(32);
 function fixture(){
  const sql=new DatabaseSync(":memory:");
- for(const path of ["0001_practice","0004_single_booking_admin","0013_checkout_leads","0021_lead_pipelines"])sql.exec(readFileSync(new URL("../migrations/"+path+".sql",import.meta.url),"utf8"));
+ for(const path of ["0001_practice","0004_single_booking_admin","0013_checkout_leads","0021_lead_pipelines","0022_b2b_lead_import"])sql.exec(readFileSync(new URL("../migrations/"+path+".sql",import.meta.url),"utf8"));
  return {sql,db:{prepare(q){return{bind(...args){return{all:async()=>({results:sql.prepare(q).all(...args)}),run:async()=>({meta:{changes:sql.prepare(q).run(...args).changes}})};}};}}};
 }
 test("pipeline rejects missing records, invalid stages, stale revisions, and replay",async()=>{
@@ -42,6 +42,26 @@ test("each view exposes the same escaped records, lane names and a signed stage 
    assert.doesNotMatch(out,/<Fake>/);assert.match(out,/p@example.com/);assert.match(out,/In conversation/);
  }
  vm.runInNewContext(pipelineScript,{document:{querySelector:()=>null}});
+});
+
+test("B2B company name links to the business website, and only for https URLs",()=>{
+ const base={id,name:"Pat",email:"p@example.com",phone:"123",stage:"new"};
+ const linked=[{...base,company:"Acme & Co",website:"https://acme.example/?a=1&b=2"}];
+ const plain=[{...base,company:"No Site",website:"javascript:alert(1)"}];
+ for(const view of ["list","kanban"]){
+   const out=renderPipelines({segment:"b2b",view,rows:linked,auth:new Map(),pretty:{}});
+   assert.match(out,/<a href="https:\/\/acme\.example\/\?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">Acme &amp; Co<\/a>/);
+   const bad=renderPipelines({segment:"b2b",view,rows:plain,auth:new Map(),pretty:{}});
+   assert.doesNotMatch(bad,/javascript:/);assert.match(bad,/No Site/);
+ }
+});
+
+test("businessLeads returns the imported company website, falling back to the source URL",async()=>{
+ const {sql,db}=fixture();
+ sql.exec("INSERT INTO practice_business_leads(id,name,company,email,phone) VALUES('"+id+"','Pat','A','','1'),('"+"c".repeat(32)+"','Sam','B','','2'),('"+"d".repeat(32)+"','Lee','C','','3')");
+ sql.exec("INSERT INTO practice_business_lead_sources(lead_id,company_website,source_url,fit_reason) VALUES('"+id+"','https://a.example','https://src-a.example','x'),('"+"c".repeat(32)+"','','https://src-b.example','x')");
+ const by=Object.fromEntries((await businessLeads(db)).map(r=>[r.company,r.website]));
+ assert.deepEqual(by,{A:"https://a.example",B:"https://src-b.example",C:""});
 });
 
 test("B2C groups matching contact data and retains each activity; Paid still wins",()=>{
