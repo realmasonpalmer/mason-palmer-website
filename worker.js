@@ -675,7 +675,7 @@ async function sandboxGiftRefundExercise(env,b){
   return reply({testMode:true,refund:result.status,refundedLine:target,amountCents:25000,giftBalanceAfterRefund:remaining});
 }
 // Short-lived test-only pipeline; it cannot address any live Stripe object or calendar.
-const giftFlowDeadline=1796802354126;
+const giftFlowDeadline=1796802430055;
 async function giftFlowDb(env){
   if(Date.now()>giftFlowDeadline||env.STRIPE_BOOKING_MODE!=="sandbox"||!isTestKey(env.STRIPE_SECRET_KEY)||!sandboxCalendarId(env)||!env.SANDBOX_TEST_EMAIL||!env.PRACTICE_DB)return null;
   const db=env.PRACTICE_DB;
@@ -685,27 +685,25 @@ async function giftFlowCommand(env,b,u){
   const db=await giftFlowDb(env);
   if(!db)return reply({error:"Isolated setup unavailable"},404);
   if(b.case==="flow-setup"){
-    await db.prepare("CREATE TABLE IF NOT EXISTS sandbox_gift_flow (id INTEGER PRIMARY KEY, endpoint TEXT, secret TEXT, session TEXT, slot TEXT, paid_event TEXT, refund_event TEXT)").run();
-    let existing=await db.prepare("SELECT endpoint FROM sandbox_gift_flow WHERE id=1").first();
+    await db.prepare("CREATE TABLE IF NOT EXISTS sandbox_gift_single_flow (id INTEGER PRIMARY KEY, endpoint TEXT, secret TEXT, session TEXT, slot TEXT, paid_event TEXT, refund_event TEXT)").run();
+    let existing=await db.prepare("SELECT endpoint FROM sandbox_gift_single_flow WHERE id=1").first();
     if(!existing?.endpoint){
-      const e=await stripe(env,"webhook_endpoints",{url:u.origin+"/api/booking/sandbox-gift-event","enabled_events[0]":"checkout.session.completed","enabled_events[1]":"refund.created","enabled_events[2]":"charge.refunded",description:"Temporary gift QA — sandbox only"},"POST","gift-flow-qa-webhook-v1");
+      const e=await stripe(env,"webhook_endpoints",{url:u.origin+"/api/booking/sandbox-gift-single-event","enabled_events[0]":"checkout.session.completed",description:"Temporary $250 gift QA — sandbox only"},"POST","gift-single-qa-webhook-v1");
       if(e.livemode!==false||!/^we_[A-Za-z0-9]+$/.test(e.id||"")||!/^whsec_[A-Za-z0-9]+$/.test(e.secret||""))throw new Fail("sandbox_webhook_bad_details");
-      await db.prepare("INSERT INTO sandbox_gift_flow(id,endpoint,secret) VALUES(1,?,?)").bind(e.id,e.secret).run();
+      await db.prepare("INSERT INTO sandbox_gift_single_flow(id,endpoint,secret) VALUES(1,?,?)").bind(e.id,e.secret).run();
     }
     return reply({testMode:true,endpointReady:true});
   }
-  const state=await db.prepare("SELECT * FROM sandbox_gift_flow WHERE id=1").first();
+  const state=await db.prepare("SELECT * FROM sandbox_gift_single_flow WHERE id=1").first();
   if(!state?.secret)return reply({error:"Set up the sandbox callback first"},409);
   if(b.case==="flow-create"){
     const s=await stripe(env,"checkout/sessions",{mode:"payment","payment_method_types[0]":"card",
-      "metadata[flow]":"sandbox-gift-full-run","metadata[gift_sku]":"500",
-      "line_items[0][price_data][currency]":"usd","line_items[0][price_data][product_data][name]":"Private 90-minute massage",
+      "metadata[flow]":GIFT_FLOW,"metadata[gift_sku]":"250",
+      "line_items[0][price_data][currency]":"usd","line_items[0][price_data][product_data][name]":"Massage gift card · 1 session",
       "line_items[0][price_data][unit_amount]":"25000","line_items[0][quantity]":"1",
-      "line_items[1][price_data][currency]":"usd","line_items[1][price_data][product_data][name]":"Massage gift card · 2 sessions",
-      "line_items[1][price_data][unit_amount]":"50000","line_items[1][quantity]":"1",
-      success_url:u.origin+"/book/gift/?paid=1",cancel_url:u.origin+"/book/gift/"},"POST","gift-flow-qa-mixed-v1");
+      success_url:u.origin+"/book/gift/?paid=1",cancel_url:u.origin+"/book/gift/"},"POST","gift-single-qa-checkout-v1");
     if(s.livemode!==false||!/^cs_test_[A-Za-z0-9]+$/.test(s.id||""))throw new Fail("stripe_test_only");
-    await db.prepare("UPDATE sandbox_gift_flow SET session=? WHERE id=1 AND session IS NULL").bind(s.id).run();
+    await db.prepare("UPDATE sandbox_gift_single_flow SET session=? WHERE id=1 AND session IS NULL").bind(s.id).run();
     return reply({testMode:true,url:s.url});
   }
   if(!/^cs_test_[A-Za-z0-9]+$/.test(state.session||""))return reply({error:"No sandbox checkout"},409);
@@ -713,54 +711,16 @@ async function giftFlowCommand(env,b,u){
   const now=Date.now(), op=[...new Uint8Array(await shaBytes("gift-flow:"+state.session))].slice(0,16).map(x=>x.toString(16).padStart(2,"0")).join("");
   if(b.case==="flow-status"){
     const event=state.slot?await gcal(env,"/"+op):null;
-    return reply({testMode:true,signedPayment:!!state.paid_event,mailAccepted:!!card?.email_accepted_at,giftBalance:card?.remaining_cents??null,
+    return reply({testMode:true,signedPayment:!!state.paid_event,mailAccepted:!!card?.email_accepted_at,giftBalance:card?.remaining_cents??null,faceValue:card?.value_cents??null,oneSession:card?.gift_sku==="250",codeIssued:/^MP-(?:[A-F0-9]{8}-){3}[A-F0-9]{8}$/.test(card?.code||""),
       calendarConfirmed:event?.status==="confirmed"&&event.id===op,refundSeen:!!state.refund_event,bookingRefund:card?.booking_refunded_cents??null,giftRefund:card?.gift_refunded_cents??null});
   }
   if(!state.paid_event||!card?.email_accepted_at)return reply({error:"Waiting for verified payment delivery"},409);
-  if(b.case==="flow-redeem"){
-    const email=env.SANDBOX_TEST_EMAIL.toLowerCase();
-    let slot=state.slot;
-    if(!slot){
-      const busy=await busyTimes(env,now,now+8*86400000);
-      const t=Array.from({length:336},(_,i)=>Math.ceil((now+86400000)/SLOT)*SLOT+i*SLOT).find(time=>slotOk(time,busy,now));
-      if(!t)throw new Fail("sandbox_gift_no_available_slot");
-      slot=new Date(t).toISOString();
-      await db.prepare("UPDATE sandbox_gift_flow SET slot=? WHERE id=1 AND slot IS NULL").bind(slot).run();
-    }
-    const ident={operationId:op,bookingRef:op};
-    const hold=await reserveGiftRedemption(db,{...ident,code:card.code,amountCents:25000});
-    if(!["reserved","redeemed"].includes(hold.status))throw new Fail("sandbox_gift_reserve_failed");
-    const client=await db.prepare("SELECT id,name,email FROM clients WHERE email=?").bind(email).first();
-    const name=client?.name||"Gift flow sandbox";
-    const mail=async(_,key,content)=>{
-      if(content.to!==email||(await finishGiftRedemption(db,{...ident,outcome:"redeemed"})).status!=="redeemed")throw new Fail("sandbox_gift_completion_not_safe");
-      return sendResendConfirmation(env,"cs_test_gift"+key.replace(/[^a-z0-9]/gi,""),{...content,ics:icsFor({event:op,start:slot,name,email,createdAt:now})});
-    };
-    const visit=await confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length:LENGTH,buffer:BUFFER,now,sendMail:mail,
-      eventFactory:v=>({id:v.id,summary:"[Sandbox] Gift card redemption",visibility:"private",status:"confirmed",start:{dateTime:slot,timeZone:zone},end:{dateTime:new Date(Date.parse(slot)+LENGTH).toISOString(),timeZone:zone},extendedProperties:{private:{manualBooking:v.id}}}),
-      emailFactory:v=>({to:v.email,subject:"Sandbox gift redemption",html:"<p>Sandbox only: your gift redeemed.</p>",text:"Sandbox only: your gift redeemed."})
-    },{operationId:op,slot,clientId:client?.id,reviewedName:name,reviewedEmail:email,name,email,selectedPackage:null});
-    const calendarEntry=await gcal(env,"/"+op);
-    const debit=await db.prepare("SELECT count(*) AS n FROM practice_gift_redemptions WHERE stripe_session_id=? AND state='redeemed'").bind(state.session).first();
-    const balance=await db.prepare("SELECT remaining_cents FROM practice_gift_cards WHERE stripe_session_id=?").bind(state.session).first();
-    if(visit.state!=="confirmed"||visit.mail_state!=="accepted"||calendarEntry?.id!==op||calendarEntry.status!=="confirmed"||debit?.n!==1||balance?.remaining_cents!==25000)throw new Fail("sandbox_gift_calendar_or_debit_failed");
-    return reply({testMode:true,calendarConfirmed:true,confirmationAccepted:true,debitCount:1,remainingCents:25000});
-  }
-  if(b.case==="flow-refund"){
-    const debit=await db.prepare("SELECT state FROM practice_gift_redemptions WHERE operation_id=?").bind(op).first();
-    if(debit?.state!=="redeemed")return reply({error:"Complete sandbox booking first"},409);
-    const s=await stripe(env,"checkout/sessions/"+state.session);
-    if(s.livemode!==false||s.payment_intent!==card.stripe_intent_id||s.amount_total!==75000)throw new Fail("sandbox_gift_refund_mismatch");
-    const r=await stripe(env,"refunds",{payment_intent:card.stripe_intent_id,amount:"25000","metadata[practice_line]":"booking"},"POST","gift-flow-qa-refund-v1");
-    if(r.livemode===true||r.status!=="succeeded"||r.amount!==25000)throw new Fail("sandbox_gift_refund_not_paid");
-    return reply({testMode:true,refundSubmitted:true});
-  }
   if(b.case==="flow-cleanup"){
     const event=await gcal(env,"/"+op);
     if(event?.summary==="[Sandbox] Gift card redemption"&&event.extendedProperties?.private?.manualBooking===op)await gcal(env,"/"+op,"DELETE");
     if(!/^we_[A-Za-z0-9]+$/.test(state.endpoint||""))throw new Fail("sandbox_webhook_cleanup");
     await stripe(env,"webhook_endpoints/"+state.endpoint,{},"DELETE");
-    await db.prepare("UPDATE sandbox_gift_flow SET secret=NULL WHERE id=1").run();
+    await db.prepare("UPDATE sandbox_gift_single_flow SET secret=NULL WHERE id=1").run();
     return reply({testMode:true,cleaned:true});
   }
   return reply({error:"Unknown sandbox command"},400);
@@ -769,12 +729,12 @@ async function giftFlowEvent(req,env,u){
   if(u.origin!==GMAIL_SETUP_ORIGIN)return reply({error:"Not found"},404);
   const db=await giftFlowDb(env);
   if(!db)return reply({error:"Not found"},404);
-  const state=await db.prepare("SELECT * FROM sandbox_gift_flow WHERE id=1").first().catch(()=>null);
+  const state=await db.prepare("SELECT * FROM sandbox_gift_single_flow WHERE id=1").first().catch(()=>null);
   if(!state?.secret||!state.session)return reply({error:"Not ready"},404);
   const event=await verifyWebhook(req,{STRIPE_WEBHOOK_SECRET:state.secret}), s=event.data?.object;
   if(event.livemode!==false||!/^evt_[A-Za-z0-9]+$/.test(event.id||""))return reply({received:true});
-  if(event.type==="checkout.session.completed"&&s?.id===state.session&&s.metadata?.flow==="sandbox-gift-full-run"){
-    const gift=verifiedGift(s,{live:false,serviceCents:25000}), email=env.SANDBOX_TEST_EMAIL.toLowerCase();
+  if(event.type==="checkout.session.completed"&&s?.id===state.session&&s.metadata?.flow===GIFT_FLOW){
+    const gift=verifiedGift(s,{live:false,serviceCents:0}), email=env.SANDBOX_TEST_EMAIL.toLowerCase();
     if(!gift)throw new Fail("sandbox_gift_event_mismatch");
     await issuePaidGift(db,{...s,customer_details:{email}},gift,async(key,msg)=>{
       if(msg.to!==email)throw new Fail("sandbox_gift_email_guard");
@@ -784,24 +744,13 @@ async function giftFlowEvent(req,env,u){
       if(!rr.ok||!out?.id)throw new Fail("sandbox_gift_email_not_accepted");
       return out.id;
     });
-    await db.prepare("UPDATE sandbox_gift_flow SET paid_event=? WHERE id=1").bind(event.id).run();
-  }
-  if(["refund.created","charge.refunded"].includes(event.type)&&typeof s?.payment_intent==="string"){
-    const card=await db.prepare("SELECT stripe_intent_id FROM practice_gift_cards WHERE stripe_session_id=?").bind(state.session).first();
-    if(card?.stripe_intent_id!==s.payment_intent)return reply({received:true});
-    const pi=await stripe(env,"payment_intents/"+card.stripe_intent_id);
-    if(pi.livemode!==false||!/^ch_[A-Za-z0-9]+$/.test(pi.latest_charge||""))throw new Fail("sandbox_gift_refund_source_mismatch");
-    const charge=await stripe(env,"charges/"+pi.latest_charge), list=await stripe(env,"refunds?"+new URLSearchParams({charge:charge.id,limit:"100"}));
-    if(list.has_more!==false)throw new Fail("sandbox_gift_refund_source_mismatch");
-    const a=await reconcileGiftRefunds(db,charge,list.data,{live:false});
-    if(a.status==="allocated"&&a.bookingCents===25000&&a.giftCents===0)
-      await db.prepare("UPDATE sandbox_gift_flow SET refund_event=? WHERE id=1").bind(event.id).run();
+    await db.prepare("UPDATE sandbox_gift_single_flow SET paid_event=? WHERE id=1").bind(event.id).run();
   }
   return reply({received:true});
 }
 
 const routes = {
-  "POST /api/booking/sandbox-gift-event":giftFlowEvent,
+  "POST /api/booking/sandbox-gift-single-event":giftFlowEvent,
   "POST /api/booking/sandbox-gift-checkout": async (req,env,u) => {
     const provided=(req.headers.get("Authorization")||"").slice(0,90);
     const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(provided.replace(/^Bearer /,""))))).map(b=>b.toString(16).padStart(2,"0")).join("");
