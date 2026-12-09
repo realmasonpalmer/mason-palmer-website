@@ -1,3 +1,4 @@
+import {quickPackages,confirmQuickBooking,changeManualVisit} from "./src/admin-quick-booking.mjs";
 import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION} from "./src/fixed-installments.mjs";
 import {prepareAdminRefund, confirmAdminRefund} from "./src/admin-refunds.mjs";
 import {applySchedulingAction} from "./src/admin-scheduling.mjs";
@@ -488,6 +489,11 @@ async function verifyPracticeActions(req,env,u) {
   const db=env.PRACTICE_DB, actor=SENDER;
   let marker="fixture";
   try{
+    const task=(await req.json().catch(()=>null))?.task;
+    if(task==="quick-booking"){
+      marker="quick-booking";
+      return await verifyQuickBookingSandbox(env,auth.slice(7),cfg);
+    }
     const b=await db.prepare(`SELECT b.id,b.starts_at,b.cancelled_at,p.stripe_session_id
        FROM practice_bookings b JOIN clients c ON c.id=b.client_id JOIN purchases p ON p.id=b.purchase_id
        WHERE c.name=? AND c.email=? AND p.plan='single' ORDER BY b.created_at DESC LIMIT 1`)
@@ -496,7 +502,6 @@ async function verifyPracticeActions(req,env,u) {
     const stripeSession=await stripe(env,"checkout/sessions/"+b.stripe_session_id);
     if(stripeSession.livemode!==false||stripeSession.payment_status!=="paid"||stripeSession.amount_total!==25000||
       stripeSession.metadata?.event!==b.id||stripeSession.metadata?.flow!==BOOKING_FLOW)throw new Fail("sandbox_fixture_mismatch");
-    const task=(await req.json().catch(()=>null))?.task;
     const ready={db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes,slotOk,length:LENGTH};
     if(task==="schedule"){
       marker="schedule";
@@ -538,6 +543,65 @@ async function verifyPracticeActions(req,env,u) {
     }
     return reply({error:"Unknown test"},400);
   }catch(e){return reply({ok:false,stage:marker,code:e?.code||(e instanceof Fail?e.message:"test_service_failed")},503);}
+}
+
+// Only reached after signed test authorization; no production service or customer data.
+async function verifyQuickBookingSandbox(env,token,cfg){
+  if(env.STRIPE_BOOKING_MODE!=="sandbox"||cfg.live!==false||!sandboxCalendarId(env))throw new Fail("quick_test_guard");
+  const db=env.PRACTICE_DB, now=Date.now(), email=env.SANDBOX_TEST_EMAIL.toLowerCase();
+  const stamp=async tag=>[...new Uint8Array(await shaBytes(token+":"+tag))].slice(0,16).map(x=>x.toString(16).padStart(2,"0")).join("");
+  const visitId=await stamp("visit"), moveId=await stamp("move"), cancelId=await stamp("cancel");
+  const fixtureId=await stamp("purchase"), firstVisit=await stamp("first");
+  const first=new Date(now-7*86400000).toISOString(), name="Quick Booking Sandbox";
+  await db.batch([
+    db.prepare("INSERT INTO clients(id,email,name) VALUES(?,?,?) ON CONFLICT(email) DO NOTHING").bind(await stamp("client"),email,name),
+    db.prepare("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) SELECT ?,id,?,'6-full',6 FROM clients WHERE email=? ON CONFLICT(id) DO NOTHING").bind(fixtureId,"cs_test_quickfixture"+fixtureId,email),
+    db.prepare("INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) SELECT ?,client_id,id,?,'confirmed' FROM purchases WHERE id=? ON CONFLICT(id) DO NOTHING").bind(firstVisit,first,fixtureId),
+    db.prepare("INSERT INTO practice_payments(stripe_intent_id,booking_id,amount_cents,currency,paid_at) VALUES(?,?,120000,'usd',?) ON CONFLICT(stripe_intent_id) DO NOTHING").bind("pi_quickfixture"+fixtureId,firstVisit,first),
+    db.prepare("INSERT INTO session_ledger(id,purchase_id,event_id,delta) VALUES(?,?,?,-1) ON CONFLICT(id) DO NOTHING").bind("fixture:"+fixtureId,fixtureId,firstVisit),
+  ]);
+  const client=await db.prepare("SELECT id,name,email FROM clients WHERE email=?").bind(email).first();
+  const pick=async ()=>{
+    const busy=await busyTimes(env,now,now+7*86400000);
+    return Array.from({length:336},(_,i)=>Math.ceil((now+86400000)/SLOT)*SLOT+i*SLOT).find(t=>slotOk(t,busy,now));
+  };
+  const t=await pick();if(!t)throw new Fail("quick_test_no_slot");
+  const start=new Date(t).toISOString();
+  const admissible=await quickPackages(db,client.id,start);
+  if(!admissible.some(q=>q.id===fixtureId&&q.remaining===5))throw new Fail("quick_test_fixture");
+  let confirmationSent=0;
+  const base={db,env,gcal,busyTimes,slotOk,length:LENGTH,buffer:BUFFER,now,
+    sendMail:async(_,key,content)=>{
+      if(content.to!==email)throw new Fail("quick_test_recipient");
+      confirmationSent+=1;
+      const ics=content.ics||icsFor({event:visitId,start:content.starts||start,name:"Sandbox Quick Booking",email,createdAt:now});
+      return sendResendConfirmation(env,"cs_test_quick"+key.replace(/[^a-z0-9]/gi,""),{...content,ics,html:"<p>Sandbox quick booking test.</p>"});
+    }
+  };
+  const args={operationId:visitId,slot:start,clientId:client.id,reviewedName:client.name,reviewedEmail:email,selectedPackage:fixtureId,creditsBefore:5};
+  const creation={...base,
+    eventFactory(v){return {id:v.id,summary:"[Sandbox] Admin Quick Booking",visibility:"private",status:"confirmed",
+      start:{dateTime:v.starts_at,timeZone:zone},end:{dateTime:new Date(Date.parse(v.starts_at)+LENGTH).toISOString(),timeZone:zone},
+      extendedProperties:{private:{manualBooking:v.id}}};},
+    emailFactory(v){return {to:v.email,subject:"Admin quick booking test",text:"Isolated test booking.",starts:v.starts_at};}
+  };
+  const created=await confirmQuickBooking(creation,args);
+  const replay=await confirmQuickBooking(creation,args);
+  const t2=await pick();if(!t2||t===t2)throw new Fail("quick_test_no_move_slot");
+  const change={...base,emailFactory(v,a){return {to:v.email,subject:"Admin quick booking test "+a.kind,text:"Isolated booking change.",starts:v.starts_at};}};
+  const nextStart=new Date(t2).toISOString();
+  const moved=await changeManualVisit(change,{operationId:moveId,visitId,kind:"move",expectedStart:start,targetStart:nextStart,reviewedEmail:email,reviewedName:client.name});
+  const subtract=await db.prepare("SELECT sum(delta) AS total FROM session_ledger WHERE event_id=?").bind(visitId).first();
+  const cancellation={operationId:cancelId,visitId,kind:"cancel",expectedStart:nextStart,reviewedEmail:email,reviewedName:client.name};
+  const stopped=await changeManualVisit(change,cancellation);
+  await changeManualVisit(change,cancellation);
+  const removal=await gcal(env,"/"+visitId);
+  const remaining=await db.prepare("SELECT count(*) AS rows, sum(delta) AS total FROM session_ledger WHERE event_id=?").bind(visitId).first();
+  const ok=created?.state==="confirmed"&&replay?.id===created?.id&&moved?.visit?.starts_at===nextStart&&subtract?.total===-1
+    &&stopped?.visit?.state==="released"&&(!removal||removal.status==="cancelled")&&remaining.total===0&&remaining.rows===2&&confirmationSent===3;
+  return reply({ok,bookingConfirmed:created.state==="confirmed",moved:moved.visit?.starts_at===nextStart,cancelled:stopped.visit?.state==="released",
+    creditReservedOnce:subtract?.total===-1,creditRestoredOnce:remaining.total===0&&remaining.rows===2,testEmailsAccepted:
+    created.mail_state==="accepted"&&moved.action?.mail_state==="accepted"&&stopped.action?.mail_state==="accepted",stripeWasNotCalled:true},ok?200:503);
 }
 
 const routes = {
