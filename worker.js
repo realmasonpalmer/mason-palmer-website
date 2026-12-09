@@ -680,9 +680,15 @@ const routes = {
     const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(provided.replace(/^Bearer /,""))))).map(b=>b.toString(16).padStart(2,"0")).join("");
     let mismatch=0, expected="ce86947a2b5c0edfe530ef8c3728e2e22df30fe589df82a80b892a4337e3d829";
     for(let i=0;i<expected.length;i++)mismatch|=digest.charCodeAt(i)^expected.charCodeAt(i);
-    if(mismatch||!provided.startsWith("Bearer ")||Date.now()>1796800667308||u.origin!==GMAIL_SETUP_ORIGIN||!isTestKey(env.STRIPE_SECRET_KEY))return reply({error:"Not found"},404);
+    if(mismatch||!provided.startsWith("Bearer ")||Date.now()>1796800763912||u.origin!==GMAIL_SETUP_ORIGIN||!isTestKey(env.STRIPE_SECRET_KEY))return reply({error:"Not found"},404);
     const b=await req.json().catch(()=>null);
-    if(b?.case==="refund")return sandboxGiftRefundExercise(env,b);
+    if(b?.case==="refund"){
+      try{return await sandboxGiftRefundExercise(env,b);}
+      catch(e){
+        const code=e instanceof Fail&&/^(sandbox_gift_[a-z_]+|stripe_[0-9]+)$/.test(e.message)?e.message:"sandbox_gift_unexpected";
+        return reply({error:code,testMode:true},409);
+      }
+    }
     if(b?.case==="exercise")return sandboxGiftExercise(env,u,b);
     if(b?.case==="status"){
       if(!/^cs_test_[a-zA-Z0-9]+$/.test(b.id||""))return reply({error:"Not found"},404);
