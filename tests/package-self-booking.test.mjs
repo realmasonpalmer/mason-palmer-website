@@ -9,7 +9,7 @@ import {monthAfter} from "../src/fixed-installments.mjs";
 const source=readFileSync(new URL("../worker.js",import.meta.url),"utf8").replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL("../src/"+f,import.meta.url).href+'"');
 const {default:worker,BookingLock}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
 const origin="https://masonpalmer.co";
-const now=Date.parse("2026-12-09T20:00:00Z"),slot="2026-12-14T17:00:00.000Z";
+const now=Date.parse("2026-12-09T20:00:00Z"),slot="2026-12-14T18:00:00.000Z";
 const first="1".repeat(32),other="2".repeat(32);
 const nonce="aa123456-1234-1234-1234-123456789012";
 function fixture(monthly=false){

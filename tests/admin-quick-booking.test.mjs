@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {quickRange,quickBookingCalendar,rankQuickClients,findQuickClients,quickPackages,confirmQuickBooking,quickBookingEnabled,changeManualVisit,canMoveManualVisit} from "../src/admin-quick-booking.mjs";
 
-const start="2026-12-14T17:00:00.000Z",second="2026-12-15T17:00:00.000Z",base=Date.parse("2026-12-09T20:00:00Z");
+const start="2026-12-14T18:00:00.000Z",second="2026-12-15T18:00:00.000Z",base=Date.parse("2026-12-09T20:00:00Z");
 const ninety=90*60000,buffer=30*60000;
 const id="f".repeat(32),other="e".repeat(32);
 const clients=[["alpha","Jordan Sample","jordan@example.test"],["bravo","Sam Example","sam@example.test"]];

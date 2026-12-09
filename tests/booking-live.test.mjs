@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import {webcrypto} from "node:crypto";
 import {readFile} from "node:fs/promises";
 const source=(await readFile(new URL("../worker.js",import.meta.url),"utf8")).replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL("../src/"+f,import.meta.url).href+'"');
-const moduleURL="data:text/javascript;base64,"+Buffer.from(source+"\nexport {checkoutConfig, validStripePrice, installmentStop, confirm, launchCheck};").toString("base64");
-const {BookingLock,checkoutConfig,validStripePrice,installmentStop,confirm,launchCheck}=await import(moduleURL);
+const moduleURL="data:text/javascript;base64,"+Buffer.from(source+"\nexport {checkoutConfig, validStripePrice, installmentStop, confirm, launchCheck, slotOk, adminFlexibleSlot};").toString("base64");
+const {BookingLock,checkoutConfig,validStripePrice,installmentStop,confirm,launchCheck,slotOk,adminFlexibleSlot}=await import(moduleURL);
 globalThis.crypto ??= webcrypto;
 const origin = "https://masonpalmer.co";
 const ids = {single:"price_1UkEOK1iTSsvutijxtyYEIht"};
@@ -55,7 +55,7 @@ test("a date past 30 days checks out once and an overlapping or out-of-range hol
   };
   const now=Date.now();
   const la=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"short",hour:"numeric",hourCycle:"h23"});
-  const start=Array.from({length:8*24},(_,i)=>new Date(Math.floor(now/3600000)*3600000+45*24*3600000+i*3600000)).find(t=>{const p=Object.fromEntries(la.formatToParts(t).map(x=>[x.type,x.value]));return ["Mon","Tue","Wed"].includes(p.weekday)&&p.hour==="11";});
+  const start=Array.from({length:8*24},(_,i)=>new Date(Math.floor(now/3600000)*3600000+45*24*3600000+i*3600000)).find(t=>{const p=Object.fromEntries(la.formatToParts(t).map(x=>[x.type,x.value]));return ["Mon","Tue","Wed"].includes(p.weekday)&&p.hour==="10";});
   const req=(ms,plan="single",phone="(503) 555-0123")=>new Request(origin+"/api/booking/checkout",{method:"POST",body:JSON.stringify({plan,name:"Sample",email:"sample@example.invalid",phone,note:"Private calendar note",start:new Date(+start+ms).toISOString()})});
   try {
     const lock=new BookingLock(null,env);
@@ -128,4 +128,19 @@ test("launch check responds as not found without authorization or when bookings 
   const req = new Request(path, {method:"POST"});
   assert.equal((await launchCheck(req,config,path)).status,404);
   assert.equal((await launchCheck(req,{...config,STRIPE_BOOKING_MODE:"off",BOOKING_PREFLIGHT_SHA256:"b".repeat(64)},path)).status,404);
+});
+
+test("Pacific booking hours shift to 10–6, including after daylight saving",()=>{
+  for(const [date,shift] of [["2027-01-11",8],["2027-07-12",7]]){
+    const midnight=Date.parse(date+"T00:00:00Z")+shift*3600000;
+    const now=midnight-86400000;
+    const t=h=>midnight+h*3600000;
+    assert.deepEqual(Array.from({length:10},(_,i)=>i+8).filter(h=>slotOk(t(h),[],now)),[10,12,14,16]);
+    assert.equal(slotOk(t(10)+86400000*3,[],now),false);
+    assert.equal(slotOk(t(16),[[t(17),t(17.5)]],now),false);
+    assert.equal(adminFlexibleSlot(t(9.5),[],now,30*60000),false);
+    assert.equal(adminFlexibleSlot(t(17),[],now,30*60000),true);
+    assert.equal(adminFlexibleSlot(t(17.5),[],now,30*60000),false);
+    assert.equal(adminFlexibleSlot(t(16.5),[],now),false);
+  }
 });

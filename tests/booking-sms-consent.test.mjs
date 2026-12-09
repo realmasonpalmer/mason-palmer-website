@@ -39,7 +39,7 @@ test("the checkout entry point holds only explicit opt-in with a normalized numb
   const startDate=new Date(Math.ceil((Date.now()+48*3600000)/3600000)*3600000);
   const clock=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"short",hour:"numeric",hourCycle:"h23"});
   let start;
-  for(let i=0;i<168;i++){const d=new Date(+startDate+i*3600000); if(/^(Mon|Tue|Wed).*11/.test(clock.format(d))){start=d.toISOString();break;}}
+  for(let i=0;i<168;i++){const d=new Date(+startDate+i*3600000); if(/^(Mon|Tue|Wed).*10/.test(clock.format(d))){start=d.toISOString();break;}}
   const checkout=(smsOptIn,phone)=>worker.fetch(new Request(origin+"/api/booking/checkout",{method:"POST",body:JSON.stringify({plan:"single",name:"Sample",email:"sample@example.invalid",start,smsOptIn,phone})}),env);
   assert.equal((await checkout(true,"+44 7911 123456")).status,400);
   assert.equal((await checkout("true","(503) 555-0123")).status,200);

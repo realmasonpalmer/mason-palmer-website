@@ -1,3 +1,4 @@
+import {PRACTICE_OPEN,PRACTICE_CLOSE} from "./practice-hours.mjs";
 const ID = /^[A-Za-z0-9-]{1,128}$/;
 const OP = /^[a-f0-9]{32}$/;
 const DAY = 86400000;
@@ -80,7 +81,7 @@ function appointmentGrid(range,open,appointments,externalBusy,url){
   }
   for(const item of appointments||[])add(item,false,false);
   for(const item of open)add(item,false,true);
-  const all=[...perDay.values()].flat(), min=Math.min(9,...all.map(e=>Math.floor(e.a/60))),max=Math.max(17,...all.map(e=>Math.ceil(e.b/60)));
+  const all=[...perDay.values()].flat(), min=Math.min(PRACTICE_OPEN/60,...all.map(e=>Math.floor(e.a/60))),max=Math.max(PRACTICE_CLOSE/60,...all.map(e=>Math.ceil(e.b/60)));
   for(const [start,end] of externalBusy||[])if(Number.isFinite(start)&&Number.isFinite(end)&&end>start)add({start:new Date(start).toISOString(),end:new Date(end).toISOString()},true,false);
   const percent=m=>((m-min*60)/((max-min)*60)*100).toFixed(5)+"%";
   const time=m=>`${Math.floor(m/60)%12||12}:${String(m%60).padStart(2,"0")} ${m>=720&&m<1440?"PM":"AM"}`;

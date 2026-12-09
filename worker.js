@@ -1,3 +1,4 @@
+import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.mjs";
 import {OFFER_ID,DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer} from "./src/first-visit-offer.mjs";
 import {reconcileGiftRefunds,reserveGiftRedemption,finishGiftRedemption} from "./src/gift-card-ledger.mjs";
 import {GIFT_FLOW,giftSku,giftLineItem,verifiedGift,issuePaidGift} from "./src/gift-card-cart.mjs";
@@ -194,8 +195,8 @@ function slotOk(t, busy, now, days=DAYS, duration=LENGTH) {
   if (t % SLOT || t < now + LENGTH / 2 || t + duration > now + days * 86400000) return false;
   const p = Object.fromEntries(partsFmt.formatToParts(new Date(t)).map(x => [x.type, x.value]));
   const m = Number(p.hour) * 60 + Number(p.minute);
-  // Sessions start every 2 hours from 9 AM: 90 minutes of massage plus 30 minutes to reset.
-  if (!["Mon", "Tue", "Wed"].includes(p.weekday) || m < 540 || (m - 540) % 120 || m + 120 > 1020) return false;
+  // Start every two hours at opening: 90 minutes of massage and a 30-minute reset.
+  if (!PRACTICE_DAYS.includes(p.weekday) || m < PRACTICE_OPEN || (m - PRACTICE_OPEN) % ((LENGTH + BUFFER) / 60000) || m + (duration + BUFFER) / 60000 > PRACTICE_CLOSE) return false;
   return !busy.some(([s, e]) => s < t + duration + BUFFER && e > t);
 }
 
@@ -203,7 +204,7 @@ function adminFlexibleSlot(t,busy,now,duration=LENGTH) {
   if(![30*60000,LENGTH].includes(duration)||t%SLOT||t<now+LENGTH/2||t+duration>now+DAYS*86400000)return false;
   const p=Object.fromEntries(partsFmt.formatToParts(new Date(t)).map(x=>[x.type,x.value]));
   const m=Number(p.hour)*60+Number(p.minute);
-  return ["Mon","Tue","Wed"].includes(p.weekday)&&m>=540&&m+duration/60000+BUFFER/60000<=1020
+  return PRACTICE_DAYS.includes(p.weekday)&&m>=PRACTICE_OPEN&&m+(duration+BUFFER)/60000<=PRACTICE_CLOSE
     &&!busy.some(([s,e])=>s<t+duration+BUFFER&&e>t-BUFFER);
 }
 async function publicManualProtection(env,from,to,{moves=false}={}){
