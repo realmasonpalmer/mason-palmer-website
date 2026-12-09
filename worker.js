@@ -27,7 +27,7 @@ const EXPECTED_CENTS = {
 };
 const isTestKey = (key) => /^(?:sk|rk)_test_\S+$/.test(key || "");
 // Sandbox fixtures are from Mason Palmer sandbox only. Never copy them to production.
-const QA_INSTALLMENT_PRICES=Object.freeze({"6-2":"price_1UkY5O0R3Gt29W1Ccoypbtl5"});
+const QA_INSTALLMENT_PRICES=Object.freeze({"6-2":"price_1UkYKa1iTSsvutijZqhM1frT"});
 const qaPrice=id=>Object.hasOwn(QA_INSTALLMENT_PRICES,id||"")?QA_INSTALLMENT_PRICES[id]:null;
 
 
