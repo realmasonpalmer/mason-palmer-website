@@ -187,12 +187,24 @@ header.bar .brand-mark{width:24px;height:24px;flex:none;object-fit:cover;border-
   header.bar .header-right{justify-content:flex-end;gap:.3rem .6rem}
   .embody-hero{padding-block:clamp(2.75rem,7svh,4.5rem)}
 }
+/* Keep title, supporting line, and action visually grouped. */
+.embody-hero{min-height:85svh}
+.embody-hero-copy .hero-subtitle{max-width:62ch;margin-top:clamp(.7rem,1.25vw,1.25rem);line-height:1.45;text-wrap:pretty}
+.embody-hero .offer-actions{margin-top:clamp(1.05rem,1.6vw,1.5rem)}
+.embody-hero .visit-line{margin-top:.6rem}
+header.bar .brand-lockup{position:relative}
+header.bar .brand-lockup .brand-mark{position:absolute;inset-inline-end:calc(100% + .5rem);top:50%;width:24px;height:24px;transform:translateY(-50%);overflow:hidden;border-radius:50%;background:#1f1e1c}
+header.bar .brand-mark img{position:absolute;left:50%;top:50%;width:128%;max-width:none;height:auto;transform:translate(-55.2%,-49.2%)}
+@media(max-width:700px){
+  header.bar .brand-lockup .brand-mark{inset-inline-end:calc(100% + 5px);width:17px;height:17px}
+  .embody-hero{min-height:84svh}
+}
 </style>
 
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="bar"><div class="wrap"><a class="wordmark brand-lockup" href="/">Mason Palmer<img class="brand-mark" src="/images/mp-monogram.webp" alt="" width="24" height="24"></a><div class="header-right"><nav aria-label="Services"><a href="/massage-therapy-portland-oregon/">Bodywork</a><!-- <a href="/music-production-portland-oregon/">Music</a><a href="/business-consulting-portland-oregon/">Consulting</a> --></nav><a class="btn primary header-book" href="/book/?from=booking-header">BOOK NOW</a></div></div></header>
+<header class="bar"><div class="wrap"><a class="wordmark brand-lockup" href="/"><span class="brand-mark" aria-hidden="true"><img src="/images/mp-monogram.webp" alt="" width="358" height="328"></span>Mason Palmer</a><div class="header-right"><nav aria-label="Services"><a href="/massage-therapy-portland-oregon/">Bodywork</a><!-- <a href="/music-production-portland-oregon/">Music</a><a href="/business-consulting-portland-oregon/">Consulting</a> --></nav><a class="btn primary header-book" href="/book/?from=booking-header">BOOK NOW</a></div></div></header>
 <main id="main">
 <section class="embody-hero" id="bodywork" aria-labelledby="restore-title">
   <video class="embody-hero-video" width="1280" height="674" poster="/images/embody-hero.webp"
