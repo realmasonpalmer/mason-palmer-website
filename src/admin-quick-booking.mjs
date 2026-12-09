@@ -218,7 +218,7 @@ function matchesEvent(event,visit,start,length){
  return event?.id===visit.id&&event.status==="confirmed"&&Date.parse(event.start?.dateTime)===start&&Date.parse(event.end?.dateTime)===start+length
   &&event.extendedProperties?.private?.manualBooking===visit.id;
 }
-export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,buffer,sendMail,emailFactory,eventFactory,now}, input){
+export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,buffer,sendMail,emailFactory,eventFactory,now,packagesForSlot=quickPackages}, input){
   const {operationId,slot,selectedPackage,creditsBefore}=input,t=canonical(slot);
   assert(OP.test(operationId||"")&&Number.isFinite(t),"invalid");
   const existing=await loadVisit(db,operationId);
@@ -233,7 +233,7 @@ export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,b
     assert(slotOk(t,await busyTimes(env,t-length-buffer,t+length+buffer),now),"slot_changed");
     // Recheck package and time within the serialized booking lock; a DB trigger protects the credit as well.
     if(selectedPackage){
-      const packages=await quickPackages(db,client.id,slot);
+      const packages=await packagesForSlot(db,client.id,slot);
       assert(packages.some(p=>p.id===selectedPackage&&p.remaining===creditsBefore),"package_changed");
     }
     try{
@@ -317,8 +317,13 @@ export async function canMoveManualVisit({db,env,gcal,busyTimes,slotOk,length,bu
   if(!slotOk(to,[...calendar,...[...pending,...targets].map(t=>[t,t+length+buffer])],now))return false;
   if(!v.package_id)return true;
   // A move preserves the debit, so an exhausted balance isn't an obstacle; expiry still applies.
-  return Boolean(await db.prepare(`SELECT 1 AS eligible FROM practice_quick_book_packages
-       WHERE id=? AND client_id=? AND first_visit<? AND date(?)<expires_on`).bind(v.package_id,v.client_id,target,target).first());
+  const normal=await db.prepare(`SELECT 1 AS eligible FROM practice_quick_book_packages
+       WHERE id=? AND client_id=? AND first_visit<? AND date(?)<expires_on`).bind(v.package_id,v.client_id,target,target).first();
+  if(normal)return true;
+  if(env.PRACTICE_SELF_PACKAGE_BOOKING!=="enabled")return false;
+  return Boolean(await db.prepare(`SELECT 1 AS eligible FROM practice_self_book_packages p JOIN practice_self_package_ops o ON o.package_id=p.id
+       WHERE o.id=? AND p.id=? AND p.client_id=? AND p.first_visit<? AND date(?)<p.expires_on`)
+       .bind(visitId,v.package_id,v.client_id,target,target).first());
 }
 export async function changeManualVisit({db,env,gcal,busyTimes,slotOk,length,buffer,sendMail,emailFactory,now},input){
   const {operationId,visitId,kind,expectedStart,targetStart}=input;

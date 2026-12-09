@@ -1,3 +1,4 @@
+import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,selfOperationId,pacificDate,availableForPackage,goodPackagePayment,claimRecovery,packageRecoveryKey} from "./src/package-self-booking.mjs";
 import { importB2BLeads } from "./src/b2b-lead-import.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript } from "./src/admin-lead-pipelines.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
@@ -8,7 +9,7 @@ import {renderAdminClientDirectory} from "./src/admin-client-directory.mjs";
 import {leadGateEnabled,entryOption,parseBookingLead,insertBookingLead,chooseBookingLead,linkBookingLead} from "./src/booking-lead-gate.mjs";
 import {leadCaptureReady,saveCheckoutLead,attachCheckoutLead,checkoutLeads} from "./src/checkout-leads.mjs";
 import { quickDialogMarkup, quickDialogScript } from "./src/admin-quick-dialog.mjs";
-import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION,NEW_TERMS,TWELVE_TERMS} from "./src/fixed-installments.mjs";
+import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION,NEW_TERMS,TWELVE_TERMS,STRIPE_SCHEDULE_API_VERSION} from "./src/fixed-installments.mjs";
 import {quickBookingEnabled,quickRange,quickBookingCalendar,quickBookingCalendarCss,findQuickClients,prepareQuickClient,quickPackages,quickPendingTimes,confirmQuickBooking,quickChangesEnabled,loadManualVisit,manualMoveTargets,manualChangesForAdmin,canMoveManualVisit,changeManualVisit} from "./src/admin-quick-booking.mjs";
 import { intakeReady, createIntakeToken, verifyIntakeToken, saveIntake } from "./src/booking-intake.mjs";
 import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
@@ -329,14 +330,19 @@ async function recordConfirmation(db, booking, key, status, providerId = null) {
 async function clientMessageForDelivery(env,m,when,fallback) {
   const link = await intakeLink(env,m).catch(()=>null);
   const reschedule = await rescheduleLink(env,m).catch(()=>null);
+  const packageLink=packagePlan(m.plan)?await selfPackageLink(env,m.event,m.createdAt).catch(()=>null):null;
   const withIntake = message => {
-    if(!link&&!reschedule)return message;
+    if(!link&&!reschedule&&!packageLink)return message;
     let {text,html}=message;
     if(reschedule){
       text=text.replace(/Need to change your time\?[^\n]*/gi,"")+
         "\n\nReschedule your appointment: "+reschedule+"\nPick an available time. Your current booking stays in place until the change is confirmed.";
       html=html.replace(/(?: · )?Need to change your time\?[^<]*/gi,"")+
         `<p><a href="${esc(reschedule)}">Reschedule your appointment</a><br>Pick an available time. Your current booking stays in place until the change is confirmed.</p>`;
+    }
+    if(packageLink){
+      text+="\n\nBook your next session using a package credit: "+packageLink;
+      html+=`<p><a href="${esc(packageLink)}">Book your next session</a> using a package credit. No payment needed.</p>`;
     }
     if(link){
       text+="\n\nOptional: Complete your intake before your appointment: "+link;
@@ -360,11 +366,111 @@ async function clientMessageForDelivery(env,m,when,fallback) {
     if(saved?.to===fallback.to&&typeof saved.subject==="string"&&typeof saved.text==="string"&&typeof saved.html==="string"&&typeof saved.ics==="string")return saved;
   } catch { console.error("Confirmation copy could not be saved; using standard confirmation"); }
   // If a snapshot could not be read, use stable standard copy as before.
-  return fallback;
+  return withIntake(fallback);
 }
 async function intakeLink(env,m) {
   const proof=await createIntakeToken(env,m.event,m.createdAt);
   return proof ? LIVE_ORIGIN + "/book/intake/#" + proof : null;
+}
+
+function selfLive(env){
+  return selfPackagesReady(env)&&isLiveKey(env.STRIPE_SECRET_KEY)&&resendReady(env.RESEND_API_KEY)&&Boolean(env.BOOKING_LOCK);
+}
+async function selfPayload(req,u){
+  if(u.origin!==LIVE_ORIGIN||req.headers.get("Origin")!==LIVE_ORIGIN||
+    ["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")||"")||
+    !/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||"")||!req.body)return null;
+  const reader=req.body.getReader(), decoder=new TextDecoder();let b="",n=0;
+  for(;;){
+    const {value,done}=await reader.read();if(done)break;
+    n+=value.length;if(n>2048){await reader.cancel();return null;}
+    b+=decoder.decode(value,{stream:true});
+  }
+  try{const a=JSON.parse(b+decoder.decode());return a&&typeof a==="object"&&!Array.isArray(a)?a:null;}catch{return null;}
+}
+async function selfPackageLink(env,event,issued){
+  if(!selfLive(env))return null;
+  const proof=await selfPackageProof(env,event,issued);
+  return proof?LIVE_ORIGIN+"/book/package/#"+proof:null;
+}
+async function packageRequest(req,env,u){
+  if(!selfLive(env))return reply({error:"Package booking is unavailable."},404);
+  const a=await selfPayload(req,u),now=Date.now(),db=env.PRACTICE_DB;
+  const bookingId=a&&await readSelfPackageProof(env,a.proof,now);
+  if(!bookingId)return reply({error:"This link is unavailable. Request a fresh link below."},404);
+  const pkg=await eligiblePackage(db,bookingId);
+  if(!pkg)return reply({error:"No eligible package was found for this link."},404);
+  const operationId=req.method==="POST"&&a.action==="book"?await selfOperationId(pkg.id,a.operation):null;
+  const replay=operationId?await db.prepare(`SELECT v.* FROM practice_manual_visits v JOIN practice_self_package_ops o ON o.id=v.id
+    WHERE v.id=? AND v.client_id=? AND v.package_id=? AND v.starts_at=?`).bind(operationId,pkg.client_id,pkg.id,a.slot).first():null;
+  if(!replay&&!await goodPackagePayment((path)=>stripe(env,path,null,"GET",undefined,STRIPE_SCHEDULE_API_VERSION),pkg,now))return reply({error:"Online booking is paused until your package payments are current."},409);
+  const busyGuard=async(e,from,to)=>[...await busyTimes(e,from,to),...(await manualMoveTargets(db,from,to)).map(t=>[t,t+LENGTH+BUFFER])];
+  if(a.action==="view"){
+    const end=now+DAYS*86400000;
+    const [cal,pending]=await Promise.all([busyGuard(env,now,end),quickPendingTimes(db,now,end)]);
+    const busy=[...cal,...pending.map(t=>[t,t+LENGTH+BUFFER])],slots=[];
+    for(let t=Math.ceil(now/SLOT)*SLOT;t+LENGTH<=end;t+=SLOT){
+      const iso=new Date(t).toISOString();
+      if(slotOk(t,busy,now)&&availableForPackage(pkg,iso))slots.push(iso);
+    }
+    return reply({remaining:Math.max(0,pkg.remaining),expires:pkg.expires_on,slots});
+  }
+  const time=Date.parse(a?.slot||"");
+  if(!operationId||!Number.isFinite(time)||new Date(time).toISOString()!==a.slot)return reply({error:"Choose an available time first."},400);
+  if(!replay&&(!availableForPackage(pkg,a.slot)||!slotOk(time,[],now)))return reply({error:"That time can’t be booked with this package. Refresh the available times."},409);
+  const writtenAt=new Date(now).toISOString();
+  const nextLink=await selfPackageLink(env,bookingId,Date.parse(replay?.created_at||writtenAt));
+  try{
+    if(!replay){
+      // Reserve the operation identity before inserting the visit. A stale unspent claim
+      // cannot by itself hold a slot, move a booking or deduct a credit.
+      await db.prepare(`INSERT INTO practice_self_package_ops(id,package_id,starts_at,created_at) VALUES(?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at
+        WHERE package_id=excluded.package_id AND starts_at=excluded.starts_at
+        AND NOT EXISTS (SELECT 1 FROM practice_manual_visits WHERE id=excluded.id)`).bind(operationId,pkg.id,a.slot,writtenAt).run();
+    }
+    const visit=await confirmQuickBooking({db,env,gcal,busyTimes:busyGuard,slotOk,length:LENGTH,buffer:BUFFER,now,sendMail,
+      packagesForSlot:async(_db,client,slot)=>{
+        const current=await eligiblePackage(db,bookingId);
+        return current?.client_id===client&&availableForPackage(current,slot)?[current]:[];
+      },
+      eventFactory(v){return {id:v.id,summary:"Massage · "+v.name,visibility:"private",status:"confirmed",location:ADDRESS,
+        description:"Self-booked · package session",start:{dateTime:v.starts_at,timeZone:zone},
+        end:{dateTime:new Date(Date.parse(v.starts_at)+LENGTH).toISOString(),timeZone:zone},extendedProperties:{private:{manualBooking:v.id}}};},
+      emailFactory(v){
+        const when=whenFmt.format(new Date(v.starts_at))+" Pacific";
+        return {to:v.email,subject:"You’re booked: "+when,
+          text:"Your 90-minute massage is confirmed. One package session was used. No card was charged.\n\nWhen: "+when+
+            "\nWhere: "+ADDRESS+"\n\nBook another session: "+(nextLink||LIVE_ORIGIN+"/book/package/"),
+          ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at})};
+      }
+    },{operationId,slot:a.slot,clientId:pkg.client_id,reviewedEmail:pkg.email,reviewedName:pkg.name,
+      selectedPackage:pkg.id,creditsBefore:replay?.credits_before??pkg.remaining});
+    const fresh=await eligiblePackage(db,bookingId);
+    return reply({ok:true,start:visit.starts_at,remaining:Math.max(0,fresh?.remaining??pkg.remaining-1),emailAccepted:visit.mail_state==="accepted"});
+  }catch(e){
+    if(["slot_changed","package_changed","invalid"].includes(e?.code))return reply({error:"That time or package balance changed. Refresh and try again."},409);
+    return reply({error:"We couldn’t confirm your booking yet. Tap Check again before choosing another time.",retry:true},503);
+  }
+}
+async function sendPackageRecovery(db,env,email,now){
+  if(!await claimRecovery(db,"global",now,60000,20))return;
+  const hash=await packageRecoveryKey(env,email);
+  if(!await claimRecovery(db,hash,now,15*60000,1))return;
+  const {results=[]}=await db.prepare(`SELECT q.booking_id,q.sessions,c.email FROM practice_self_book_packages q
+    JOIN clients c ON c.id=q.client_id WHERE c.email=? AND q.remaining>0 AND q.expires_on>? ORDER BY q.expires_on LIMIT 8`)
+    .bind(email,pacificDate(now)).all();
+  if(!results.length)return;
+  const links=await Promise.all(results.map(async r=>r.sessions+"-session package: "+await selfPackageLink(env,r.booking_id,now)));
+  await sendMail(env,"pkg-link/"+hash+"/"+Math.floor(now/(15*60000)),{to:results[0].email,
+    subject:"Book your next massage with Mason",text:"Choose the private link for your massage package. It expires in 14 days.\n\n"+links.join("\n\n")});
+}
+async function packageRecovery(req,env,u,ctx){
+  const a=selfLive(env)?await selfPayload(req,u):null;
+  const raw=typeof a?.email==="string"?a.email.trim().toLowerCase():"";
+  if(!/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(raw)||raw.length>120)return reply({error:"Enter a valid email address."},400);
+  if(ctx?.waitUntil)ctx.waitUntil(sendPackageRecovery(env.PRACTICE_DB,env,raw,Date.now()).catch(()=>{}));
+  return reply({ok:true});
 }
 
 const rescheduleReady=env=>env.PRACTICE_SELF_RESCHEDULE!=="disabled"&&intakeReady(env)&&actionsEnabled(env)&&actionEmailSettings(env)?.mode==="live";
@@ -436,7 +542,7 @@ async function notify(env, m, event) {
 <p><a href="${map}">Open directions</a> · Need to change your time? Just reply to this email.</p><p>See you soon,<br>Mason</p></div>`;
   const ics = icsFor(m);
   const state = { ...event.extendedProperties?.private };
-  const packageNote=packagePlan(m.plan)?`This is the first appointment in your ${plan.sessions}-session package. You have ${plan.sessions-1} session credits after this appointment. Reply to arrange the rest; your package expires six months after your first visit.${installmentPlan(m.plan)?" "+installmentDisclosure(m.plan,paymentTerms(m.plan,m.care_pricing)).replace("Pay the first installment today and authorize","The first payment was received. You authorized"):""}`:"";
+  const packageNote=packagePlan(m.plan)?`This is the first appointment in your ${plan.sessions}-session package. You have ${plan.sessions-1} session credits after this appointment. ${selfLive(env)?"Use the private link below to book the rest.":"Reply to arrange the rest."} Your package expires six months after your first visit.${installmentPlan(m.plan)?" "+installmentDisclosure(m.plan,paymentTerms(m.plan,m.care_pricing)).replace("Pay the first installment today and authorize","The first payment was received. You authorized"):""}`:"";
   const defaultClient = { to: m.email, subject: `You're booked: ${when}`,
     text:text+(packageNote?"\n\n"+packageNote:""), html:html+(packageNote?`<p>${esc(packageNote)}</p>`:""), ics };
   const client = state.clientSent === "yes" ? defaultClient : await clientMessageForDelivery(env, m, when, defaultClient);
@@ -610,6 +716,8 @@ async function launchCheck(req, env, u) {
 
 const referralsOn=env=>env.PRACTICE_REFERRALS==="enabled"&&Boolean(env.PRACTICE_DB);
 const routes = {
+  "POST /api/booking/package":packageRequest,
+  "GET /api/booking/package": async (_req,env,u)=>reply({enabled:u.origin===LIVE_ORIGIN&&selfLive(env)}),
   "GET /api/referrals/status": async(_req,env,u)=>reply({enabled:u.origin===LIVE_ORIGIN&&referralsOn(env)}),
   "POST /api/referrals/register": async(req,env,u)=>{
     if(u.origin!==LIVE_ORIGIN||!referralsOn(env))return reply({error:"Referrals aren’t available yet."},503);
@@ -711,7 +819,9 @@ const routes = {
           ?reply({url:previous.url}):reply({error:"That checkout is no longer open."},409);
       }
     }
-    if (!slotOk(start, await busyTimes(env, start - LENGTH, start + 2 * LENGTH), now)) return reply({ error: "taken" }, 409);
+    const checkoutBusy=await busyTimes(env,start-LENGTH,start+2*LENGTH);
+    if(selfLive(env))checkoutBusy.push(...(await quickPendingTimes(env.PRACTICE_DB,start-LENGTH,start+2*LENGTH)).map(x=>[x,x+LENGTH+BUFFER]));
+    if (!slotOk(start,checkoutBusy,now)) return reply({ error: "taken" }, 409);
 
     const held = await gcal(env, "", "POST", { id: m.event, ...eventBody(m, "tentative") });
     if (held?.id !== m.event) throw new Fail("calendar_hold_not_created");
@@ -1817,8 +1927,20 @@ async function adminPage(req,env) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const u = new URL(req.url);
+    if(u.pathname==="/api/booking/package/recovery"&&req.method==="POST")return packageRecovery(req,env,u,ctx);
+    if(u.pathname==="/api/booking/package"&&req.method==="POST"){
+      if(!selfLive(env)||!env.BOOKING_LOCK||u.origin!==LIVE_ORIGIN)return reply({error:"Package booking is unavailable."},404);
+      const a=await selfPayload(req,u);
+      if(!a||!["view","book"].includes(a.action)||!await readSelfPackageProof(env,a.proof))
+        return reply({error:"This link is unavailable. Request a fresh link below."},404);
+      const cleanRequest=new Request(req.url,{method:"POST",headers:{"Content-Type":"application/json","Origin":LIVE_ORIGIN},body:JSON.stringify(a)});
+      if(a.action==="view"){
+        try{return await packageRequest(cleanRequest,env,u);}catch{return reply({error:"Package availability couldn’t be checked right now."},503);}
+      }
+      return env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(cleanRequest);
+    }
     if(u.pathname==="/api/b2b/leads/import"){
       if(u.origin!==LIVE_ORIGIN)return reply({error:"Not found"},404);
       return importB2BLeads(req,env);

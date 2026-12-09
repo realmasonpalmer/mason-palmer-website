@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Massage Gift Cards | Mason Palmer</title>
+<meta name="description" content="Request a gift card for private, 90-minute massage therapy in Sellwood, Portland.">
+<link rel="stylesheet" href="/practice-type.css">
+<style>
+:root{color-scheme:light;--paper:#f8f4ed;--ink:#29251f;--muted:#64574a;--line:#d8cbbd;--card:#fffcf7}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 1rem/1.55 Inter,system-ui,sans-serif}
+a{color:inherit;text-underline-offset:.21em}
+a:focus-visible{outline:2px solid #875d42;outline-offset:4px}
+.shell{width:min(calc(100% - 2rem),62rem);margin-inline:auto}
+header{border-bottom:1px solid var(--line);padding-block:1rem}
+header a{font:600 1.35rem/1 Newsreader,Georgia,serif;text-decoration:none}
+main{padding-block:clamp(2rem,6vw,4.75rem)}
+h1{font:500 clamp(2.5rem,7vw,4.5rem)/1 Newsreader,Georgia,serif;letter-spacing:normal;margin:.55rem 0 .4rem}
+.intro{color:var(--muted);max-width:37rem;margin:0 0 1.65rem}
+.back{display:inline-flex;align-items:center;min-height:44px;font-size:.9rem}
+.options{list-style:none;padding:0;margin:0;display:grid;gap:.8rem;grid-template-columns:repeat(3,minmax(0,1fr))}
+.options li{display:flex;flex-direction:column;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:.6rem;padding:1.2rem}
+.options h2{font-size:1rem;margin:0}
+.amount{font:500 2.4rem/1 Newsreader,Georgia,serif;margin:.7rem 0}
+.request{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:.5rem .95rem;border-radius:.3rem;background:var(--ink);color:var(--card);font-weight:600;font-size:.92rem;text-decoration:none;margin-top:auto}
+.request:hover{background:#47392d}
+.note{color:var(--muted);font-size:.9rem;margin:1rem 0 0}
+@media(max-width:42rem){.options{grid-template-columns:1fr}.options li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.1rem .7rem;padding:.8rem .95rem}.options h2,.amount{grid-column:1}.amount{margin:0;font-size:2rem}.request{grid-area:1/2/3/3;margin:0}}
+</style>
+</head>
+<body>
+<header><div class="shell"><a href="/">Mason Palmer</a></div></header>
+<main class="shell">
+  <a class="back" href="/book/">← Back to booking</a>
+  <h1>Give a massage as a gift</h1>
+  <p class="intro">Private, 90-minute massage sessions in Sellwood, Portland. Choose a gift amount to get started.</p>
+  <ul class="options" aria-label="Gift card amounts">
+    <li><h2>One session</h2><p class="amount">$250</p><a class="request" href="/book/?gift=250" aria-label="Request a $250 gift card">Request gift card</a></li>
+    <li><h2>Two sessions</h2><p class="amount">$500</p><a class="request" href="/book/?gift=500" aria-label="Request a $500 gift card">Request gift card</a></li>
+    <li><h2>Three sessions</h2><p class="amount">$750</p><a class="request" href="/book/?gift=750" aria-label="Request a $750 gift card">Request gift card</a></li>
+  </ul>
+  <p class="note">No payment is taken here. Mason will follow up to arrange your gift card.</p>
+</main>
+</body>
+</html>

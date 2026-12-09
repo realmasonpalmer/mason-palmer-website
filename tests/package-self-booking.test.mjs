@@ -1,0 +1,109 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {generateKeyPairSync} from "node:crypto";
+import {selfPackageProof,readSelfPackageProof,claimRecovery,goodPackagePayment} from "../src/package-self-booking.mjs";
+import {createIntakeToken} from "../src/booking-intake.mjs";
+import {monthAfter} from "../src/fixed-installments.mjs";
+const source=readFileSync(new URL("../worker.js",import.meta.url),"utf8").replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL("../src/"+f,import.meta.url).href+'"');
+const {default:worker,BookingLock}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
+const origin="https://masonpalmer.co";
+const now=Date.parse("2026-12-09T20:00:00Z"),slot="2026-12-14T17:00:00.000Z";
+const first="1".repeat(32),other="2".repeat(32);
+const nonce="aa123456-1234-1234-1234-123456789012";
+function fixture(monthly=false){
+ const sql=new DatabaseSync(":memory:");
+ for(const n of ["0001_practice.sql","0004_single_booking_admin.sql","0005_admin_refunds.sql","0006_admin_scheduling.sql","0014_fixed_installments.sql","0015_admin_quick_booking.sql","0016_admin_manual_changes.sql","0023_six_month_package_expiry.sql","0024_package_self_booking.sql"])sql.exec(readFileSync(new URL("../migrations/"+n,import.meta.url),"utf8"));
+ sql.prepare("INSERT INTO clients(id,name,email) VALUES('client-a','Fixture','fixture@example.invalid')").run();
+ sql.prepare("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES('pkg-a','client-a','cs_fixture',?,6)").run(monthly?"6-3":"6-full");
+ sql.prepare("INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) VALUES(?,'client-a','pkg-a','2026-12-07T17:00:00.000Z','confirmed')").run(first);
+ sql.prepare("INSERT INTO practice_payments(stripe_intent_id,booking_id,amount_cents,currency,paid_at) VALUES('pi_fixture',?,?,'usd','2026-12-07T16:00:00.000Z')").run(first,monthly?50000:135000);
+ sql.prepare("INSERT INTO session_ledger(id,purchase_id,event_id,delta) VALUES('first','pkg-a',?,-1)").run(first);
+ if(monthly)sql.prepare("INSERT INTO practice_fixed_installments (checkout_session_id,stripe_payment_intent_id,booking_id,plan,stripe_price_id,stripe_customer_id,first_due_at,creating_since,schedule_id,state) VALUES('cs_fixture','pi_fixture',?,'6-3','price_fixture','cus_fixture',?,?, 'sub_sched_fixture','scheduled')").run(first,now/1000+800000,now/1000);
+ const db={prepare(q){return {bind(...v){return {first:()=>sql.prepare(q).get(...v)??null,all:()=>({results:sql.prepare(q).all(...v)}),run:()=>({meta:{changes:sql.prepare(q).run(...v).changes}})}}}}};
+ const {privateKey}=generateKeyPairSync("rsa",{modulusLength:2048,privateKeyEncoding:{type:"pkcs8",format:"pem"}});
+ const env={PRACTICE_DB:db,PRACTICE_INTAKE:"enabled",PRACTICE_INTAKE_SECRET:"a".repeat(64),PRACTICE_SELF_PACKAGE_BOOKING:"enabled",
+ STRIPE_SECRET_KEY:"sk_live_fixture",RESEND_API_KEY:"re_fixture",
+ GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:"booking@example.invalid"})};
+ const lock=new BookingLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
+ return {db,sql,env};
+}
+const payment=amount=>({status:"succeeded",livemode:true,currency:"usd",amount_received:amount,customer:"cus_fixture",
+ latest_charge:{paid:true,amount_refunded:0,refunded:false,disputed:false}});
+function calendarMock(t,monthly=false){
+ const events=new Map(),postPaths=[],messages=[];
+ const func=async(url,opts={})=>{
+  if(url.includes("oauth2.googleapis.com"))return Response.json({access_token:"mock"});
+  if(url.includes("/freeBusy")){const cal=JSON.parse(opts.body).items[0].id;return Response.json({calendars:{[cal]:{busy:[...events.values()].map(e=>({start:e.start.dateTime,end:e.end.dateTime}))}}});}
+  if(url.endsWith("/events")&&opts.method==="POST"){const e=JSON.parse(opts.body);postPaths.push("calendar");events.set(e.id,e);return Response.json(e);}
+  if(url.includes("/events/")){const id=url.split("/events/")[1].split("?")[0];return events.has(id)?Response.json(events.get(id)):Response.json({}, {status:404});}
+  if(url.includes("api.stripe.com")){
+   assert.ok(!opts.method||opts.method==="GET","No Stripe writes allowed");
+   if(url.includes("/payment_intents/pi_fixture"))return Response.json(payment(monthly?50000:135000));
+   if(url.includes("/subscription_schedules/sub_sched_fixture")){
+    const start=Math.floor(now/1000)+800000;
+    return Response.json({livemode:true,customer:"cus_fixture",status:"not_started",end_behavior:"cancel",metadata:{booking_checkout_session:"cs_fixture"},phases:[{start_date:start,end_date:monthAfter(start,2)}]});
+   }
+  }
+  if(url==="https://api.resend.com/emails"){messages.push(JSON.parse(opts.body));return Response.json({id:"mail-fixture"});}
+  throw Error("Unexpected mocked route: "+url);
+ };
+ t.mock.method(globalThis,"fetch",func);
+ return {events,postPaths,messages};
+}
+function req(proof,body={},site=origin,path="/api/booking/package"){
+ return new Request(origin+path,{method:"POST",headers:{Origin:site,"Content-Type":"application/json"},body:JSON.stringify({proof,...body})});
+}
+for(const monthly of [false,true])test("private "+(monthly?"current installment":"prepaid")+" booking spends a credit once, never charges and confirms once",async t=>{
+ t.mock.timers.enable({apis:["Date"],now});const {sql,env}=fixture(monthly);const {postPaths,messages}=calendarMock(t,monthly);
+ const proof=await selfPackageProof(env,first);
+ const valid=await worker.fetch(req(proof,{action:"view"}),env);
+ const view=await valid.json();
+ assert.equal(view.remaining,5);assert.ok(view.slots.includes(slot));assert.equal(view.expires,"2027-06-07");
+ assert.deepEqual(Object.keys(view).sort(),["expires","remaining","slots"]);
+ const invalid=await selfPackageProof(env,other);
+ assert.equal((await worker.fetch(req(invalid,{action:"view"}),env)).status,404);
+ const cross=await worker.fetch(req(proof,{action:"view"},"https://other.invalid"),env);assert.equal(cross.status,404);
+ const book=()=>worker.fetch(req(proof,{action:"book",slot,operation:nonce}),env);
+ const a=await book();assert.equal(a.status,200,await a.clone().text());const out=await a.json();assert.equal(out.remaining,4);
+ const b=await book();assert.equal(b.status,200,await b.clone().text());assert.equal((await b.json()).remaining,4);
+ assert.equal(postPaths.length,1);assert.equal(messages.length,1);assert.deepEqual(messages[0].to,["fixture@example.invalid"]);
+ assert.match(messages[0].text,/\/book\/package\/#/);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM session_ledger").get().n,2);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM practice_payments").get().n,1);
+});
+test("package tokens are purpose-scoped, signed and expire",async()=>{
+ const {env}=fixture();const x=await selfPackageProof(env,first,now);
+ assert.equal(await readSelfPackageProof(env,x,now),first);
+ assert.equal(await readSelfPackageProof(env,x.replace(first,other),now),null);
+ assert.equal(await readSelfPackageProof(env,x,now+15*86400000),null);
+ const intake=await createIntakeToken(env,first,now,now);
+ assert.equal(await readSelfPackageProof(env,intake,now),null);
+});
+test("billing requires settled charges and every installment already due",async()=>{
+ const firstDue=Math.floor(now/1000)-3600, pkg={plan:"6-3",stripe_intent_id:"pi_fixture",schedule_id:"sub_sched_fixture"};
+ const complete={...payment(50000)};
+ const schedule={status:"active",livemode:true,customer:"cus_fixture",subscription:"sub_fixture",end_behavior:"cancel",
+   metadata:{booking_checkout_session:"cs_fixture"},phases:[{start_date:firstDue,end_date:monthAfter(firstDue,2)}]};
+ let invoice={id:"in_due",status:"open",livemode:true,amount_paid:0,parent:{subscription_details:{subscription:"sub_fixture"}},lines:{data:[{period:{start:firstDue}}]}};
+ const follow=payment(50000);
+ const transport=async p=>p.startsWith("payment_intents/pi_due")?follow:p.startsWith("payment_")?complete:p.startsWith("subscription_")?schedule:
+   p.startsWith("invoice_payments")?{has_more:false,data:[{livemode:true,status:"paid",currency:"usd",amount_paid:50000,payment:{payment_intent:"pi_due"}}]}:{has_more:false,data:[invoice]};
+ assert.equal(await goodPackagePayment(transport,pkg,now),false);
+ invoice={...invoice,status:"paid",amount_paid:50000};
+ assert.equal(await goodPackagePayment(transport,pkg,now),true);
+ follow.latest_charge.refunded=true;assert.equal(await goodPackagePayment(transport,pkg,now),false);follow.latest_charge.refunded=false;
+ complete.latest_charge.disputed=true;assert.equal(await goodPackagePayment(transport,pkg,now),false);
+});
+test("recovery is generic and throttled without returning another person's package",async t=>{
+ t.mock.timers.enable({apis:["Date"],now});const {db,env}=fixture();const {messages}=calendarMock(t);
+ const post=email=>worker.fetch(req(null,{email},origin,"/api/booking/package/recovery"),env,{waitUntil:p=>tasks.push(p)});
+ const tasks=[];
+ for(const email of ["fixture@example.invalid","absent@example.invalid","fixture@example.invalid"]){
+  const res=await post(email);assert.deepEqual(await res.json(),{ok:true});
+ }
+ await Promise.all(tasks);assert.equal(messages.length,1);assert.equal(messages[0].to[0],"fixture@example.invalid");
+ assert.ok(await claimRecovery(db,"fixture-independent",now,60000,1));assert.equal(await claimRecovery(db,"fixture-independent",now,60000,1),false);
+ assert.ok(await claimRecovery(db,"fixture-independent",now+60000,60000,1));
+});

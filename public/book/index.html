@@ -93,17 +93,10 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .skel{height:84px;border-radius:var(--r);background:linear-gradient(90deg,#ece6dc,#f3eee6,#ece6dc);background-size:200% 100%;animation:sh 1.2s infinite}
 @keyframes sh{to{background-position:-200% 0}}
 @media(max-width:520px){.seg{grid-template-columns:1fr}.cta{padding:16px 20px}.cols{grid-template-columns:1fr}.col+.col{border-left:0;border-top:1px solid var(--line)}.col{flex-direction:row;flex-wrap:wrap;justify-content:space-between;text-align:left;padding:18px}.col .pick{display:none}.col.best{order:-1}.col .tag{position:static;width:100%}}
-.gift{margin-top:44px;padding-top:28px;border-top:1px solid var(--line)}
-.gift p.lead{color:var(--soft);margin:0 0 18px}
-.gift-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
-.gift-grid article{background:var(--card);border-radius:var(--r);box-shadow:0 0 0 1px var(--line);padding:18px;display:flex;flex-direction:column}
-.gift-grid article.feat{background:#eee4d6;box-shadow:0 0 0 1px #92684f}
-.gift-grid h3{font-size:16px;margin:0 0 4px;font-weight:600}
-.gift-grid .amt{font-size:22px;font-weight:600;margin:0 0 6px}
-.gift-grid p.d{font-size:14px;color:var(--soft);margin:0 0 14px;flex:1}
-.gift-grid a{font-size:14px;font-weight:600;text-align:center;text-decoration:none;border-radius:999px;padding:10px 12px;background:var(--ink);color:#fff}
-.gift-grid a.alt{background:transparent;color:var(--ink);box-shadow:0 0 0 1px var(--line)}
-@media(max-width:520px){.gift-grid{grid-template-columns:1fr}}
+.gift{margin:1.75rem 0 0;padding-top:1rem;border-top:1px solid var(--line)}
+.gift a,.package-entry a{display:inline-flex;align-items:center;min-height:44px;color:var(--soft);text-underline-offset:.2em}
+.package-entry{margin:.65rem 0 0}
+.time[aria-pressed=true]{background:#29251f;color:#f5efe6;border-color:#29251f}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
 .booking-header{background:#29251f;color:#f5efe6;border-bottom:1px solid #52473b}
@@ -119,7 +112,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 body{font-family:var(--practice-text)}
 h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font-weight:500;font-optical-sizing:auto}
 .cta{font-size:1rem;font-weight:650;line-height:1.2}
-.col strong,.price,.gift-grid .amt,#summary{font-variant-numeric:tabular-nums}
+.col strong,.price,#summary{font-variant-numeric:tabular-nums}
 #pick-day{scroll-margin-top:1rem}
 #booking.mobile-scheduled .mobile-only,.mobile-only{display:none}
 @media(max-width:760px){
@@ -145,7 +138,14 @@ h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font
   #booking.mobile-scheduled .day[aria-pressed=true] small{color:inherit}
   #booking.mobile-scheduled .times{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
   #booking.mobile-scheduled .time{min-height:44px;padding:.45rem .15rem;font-size:.87rem;white-space:nowrap}
-  #booking.mobile-scheduled #compact-hours{margin:.55rem 0 0;font-size:.86rem}
+  #entry-contact .entry-visit .entry-hours{display:none}
+  #bar{display:none}
+  #bar.show{display:block;position:static;padding:.62rem 0 0;background:none;backdrop-filter:none;border:0;transform:none}
+  #bar .bar-in{display:grid;gap:.42rem}
+  #bar #pay{justify-self:start;background:#29251f;color:#f5efe6}
+  #bar #summary b,#bar #summary span{display:inline}
+  #bar #summary span::before{content:" · "}
+  #details{scroll-margin-top:1rem}
   #booking.mobile-scheduled #mobile-package-note{margin:.4rem 0 0;font-size:.86rem}
   .bar-in{gap:.65rem}
   .bar-in div b{font-size:.88rem}
@@ -165,7 +165,7 @@ h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font
 <section id="entry-contact" hidden>
   <h1 id="entry-title">Book a massage.</h1>
   <p class="sub" id="entry-intro">Start with your contact details. Next, choose a time.</p>
-  <p class="note entry-visit">Sellwood, Portland · Mon–Wed, 9 am–5 pm Pacific</p>
+  <p class="note entry-visit">Sellwood, Portland<span class="entry-hours"> · Mon–Wed, 9 am–5 pm Pacific</span></p>
   <p class="msg" id="entry-status" role="status" hidden></p>
   <form id="entry-form">
     <label class="field"><span>First name</span><input name="first" autocomplete="given-name" maxlength="39" required></label>
@@ -176,6 +176,7 @@ h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font
     <p class="note" id="entry-phone">Include the country code for numbers outside the U.S. <a href="/privacy-policy/">Privacy Policy</a></p>
     <button class="cta" id="entry-submit">Next</button>
   </form>
+  <p class="note package-entry" id="package-entry"><a href="/book/package/">Already have a package?</a></p>
   <p id="entry-gift-fallback" hidden><a id="entry-gift-email">Email Mason to request this gift card</a></p>
   <a class="back" id="entry-done-back" href="/massage-therapy-portland-oregon/" hidden>‹ Massage</a>
 </section>
@@ -198,7 +199,7 @@ h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font
       <p class="plans-title" id="plansTitle"></p>
       <div class="cols" id="cols"></div>
     </div>
-    <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span><p class="note" id="package-first-visit" hidden>Choose your first appointment below. After booking, reply to your confirmation email to schedule the rest. Use all sessions within six months of your first visit. Installments don’t extend the deadline.</p></div><button type="button" class="link" id="change">Change</button></div>
+    <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span><p class="note" id="package-first-visit" hidden>Choose your first appointment below. Use the private link in your confirmation email to book your remaining sessions. Use all sessions within six months of your first visit. Installments don’t extend the deadline.</p></div><button type="button" class="link" id="change">Change</button></div>
   </section>
 
   <div id="rest" hidden>
@@ -213,12 +214,12 @@ h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font
   <section class="step" id="timeStep" hidden>
     <h2>Choose a time <span class="note">Pacific time</span></h2>
     <div class="times" id="times"></div>
+    <div id="mobile-payment"></div>
   </section>
 
-  <p class="mobile-only note" id="compact-hours">Mon–Wed, 9 am–5 pm Pacific</p>
   <p class="mobile-only note" id="mobile-package-note" hidden></p>
   <form class="step" id="details" hidden novalidate>
-    <h2>Your details</h2>
+    <h2 id="review-title" tabindex="-1">Review your booking</h2>
     <div id="installment-terms" hidden>
       <p class="note" id="installment-disclosure"></p>
       <label class="field"><span><input id="installment-ack" type="checkbox" autocomplete="off"> I authorize the fixed monthly payment plan described above.</span></label>
@@ -239,17 +240,10 @@ h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font
     </section>
     <p class="booking-policies"><a href="/sms-terms/">SMS Terms</a> · <a href="/privacy-policy/">Privacy Policy</a></p>
   </form>
+  <div id="mobile-review-payment"></div>
   </div>
 
-  <section class="gift" aria-labelledby="gift-cards">
-    <h2 id="gift-cards">Give someone time for themselves.</h2>
-    <p class="lead">Gift cards for a private, in-person massage in Portland. Request a gift card. No payment is taken here.</p>
-    <div class="gift-grid">
-      <article><h3>One session</h3><p class="amt">$250</p><p class="d">One personalized 90-minute massage at the current rate.</p><a class="alt" href="/book/?gift=250">Request a $250 gift card</a></article>
-      <article class="feat"><h3>Two sessions</h3><p class="amt">$500</p><p class="d">Two 90-minute massages at the current rate.</p><a href="/book/?gift=500">Request a $500 gift card</a></article>
-      <article><h3>Three sessions</h3><p class="amt">$750</p><p class="d">Three 90-minute massages at the current rate.</p><a class="alt" href="/book/?gift=750">Request a $750 gift card</a></article>
-    </div>
-  </section>
+  <p class="gift"><a href="/book/gift/">Give a massage as a gift <span aria-hidden="true"> →</span></a></p>
 </div>
 
 <div id="confirmed" class="done" hidden>
@@ -267,6 +261,7 @@ h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font
 </div>
 </main>
 
+<div id="desktop-payment"></div>
 <div class="bar" id="bar">
   <div class="bar-in">
     <div id="summary"></div>
@@ -291,7 +286,7 @@ try {
   if (/^[0-9a-f]{32}$/.test(saved||"")) bookingReferral=saved;
 } catch { if (/^[0-9a-f]{32}$/.test(referralParam)) bookingReferral=referralParam; }
 
-const state = { kind: "single", plan: "single", day: null, start: null, plans: [], groups: new Map(), enabled: false };
+const state = { review:false, submitting:false, kind: "single", plan: "single", day: null, start: null, plans: [], groups: new Map(), enabled: false };
 
 function press(group, btn) { for (const b of group.children) b.setAttribute("aria-pressed", String(b === btn)); }
 function notice(text) { $("#notice").textContent = text; $("#notice").hidden = !text; }
@@ -309,6 +304,7 @@ function bringCalendarIntoView() {
 }
 
 function view(v) {
+  if (v !== "chosen") state.review = false;
   $("#booking").classList.toggle("mobile-scheduled",v==="chosen");
   $("#kinds").hidden = v !== "kinds"; $("#plans").hidden = v !== "plans"; $("#chosen").hidden = v !== "chosen";
   $("#rest").hidden = v !== "chosen";
@@ -364,7 +360,7 @@ function renderDays() {
     b.innerHTML = `<small>${wk.format(d)}</small><b>${dnum.format(d)}</b><small class="tile-month">${mon.format(d)}</small>`;
     b.setAttribute("aria-pressed", String(k === state.day));
     b.setAttribute("aria-label", long.format(d));
-    b.onclick = () => { state.day = k; state.start = null; press(box, b); renderTimes(); update(); };
+    b.onclick = () => { state.day = k; state.start = null; state.review = false; press(box, b); renderTimes(); update(); };
     box.append(b);
   }
 }
@@ -378,10 +374,14 @@ function renderTimes() {
     b.className = "time"; b.type = "button"; b.textContent = tfmt.format(new Date(t));
     b.setAttribute("aria-pressed", String(t === state.start));
     b.onclick = () => {
-      state.start = t; press(box, b); update();
       const first = $("#details").hidden;
-      $("#details").hidden = false;
-      if (first) setTimeout(() => { $("#details").scrollIntoView({ behavior: "smooth", block: "start" }); $("#name").focus({ preventScroll: true }); }, 50);
+      if (state.start !== t) state.review = false;
+      state.start = t; press(box, b); update();
+      if (first && !mobileBooking.matches) setTimeout(() => {
+        $("#details").scrollIntoView({ behavior: "smooth", block: "start" });
+        const target = $("#booking-contact-fields").hidden ? $("#review-title") : $("#name");
+        target.focus({ preventScroll: true });
+      }, 50);
     };
     box.append(b);
   }
@@ -396,8 +396,13 @@ function valid() { return $("#name").value.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$
 
 function update() {
   const plan = state.plans.find(p => p.id === state.plan);
-  $("#bar").classList.toggle("show", Boolean(state.start));
-  if (!state.start || !plan) return;
+  const bar = $("#bar"), mobile = mobileBooking.matches;
+  const hasSlot = Boolean(state.start && plan && !$("#rest").hidden && !$("#booking").hidden);
+  const destination = $(mobile ? (state.review ? "#mobile-review-payment" : "#mobile-payment") : "#desktop-payment");
+  if (bar.parentNode !== destination) destination.append(bar);
+  bar.classList.toggle("show", hasSlot);
+  $("#details").hidden = !hasSlot || (mobile && !state.review);
+  if (!hasSlot) { $("#pay").disabled = true; return; }
   const d = new Date(state.start);
   $("#summary").innerHTML = "<b></b><span></span>";
   $("#summary b").textContent = `${(mobileBooking.matches ? shortDate : long).format(d)} · ${tfmt.format(d)}`;
@@ -414,8 +419,11 @@ function update() {
       $("#installment-disclosure").textContent=plan.disclosure||`${plan.installments} monthly payments of ${plan.amount} (${total} total). The first is due today; the remaining payment${plan.installments===2?"":"s"} will be charged automatically monthly. No automatic renewal.`;
     }
   }
-  $("#pay").disabled = !valid() || !open || (installments&&!ack?.checked);
-  $("#pay").textContent = open ? (mobileBooking.matches ? "Continue" : "Continue to payment") : "Booking opens soon";
+  if (!state.submitting) {
+    const needsReview = mobile && !state.review;
+    $("#pay").disabled = !open || (!needsReview && (!valid() || (installments&&!ack?.checked)));
+    $("#pay").textContent = open ? (needsReview ? "Continue" : "Continue to payment") : "Booking opens soon";
+  }
 }
 
 async function load(keepChoice) {
@@ -429,7 +437,7 @@ async function load(keepChoice) {
   state.plans = d.plans; state.pricingVersion=d.pricingVersion; state.enabled = d.bookingEnabled; state.groups = new Map();
   for (const t of d.slots) { const k = dayKey.format(new Date(t)); if (!state.groups.has(k)) state.groups.set(k, []); state.groups.get(k).push(t); }
   if (!keepChoice || !state.groups.has(state.day)) state.day = state.groups.keys().next().value || null;
-  if (!state.groups.get(state.day)?.includes(state.start)) state.start = null;
+  if (!state.groups.get(state.day)?.includes(state.start)) { state.start = null; state.review = false; }
   renderDays(); renderTimes(); if (state.preset) { state.preset = false; renderPlans(); } else update();
 }
 
@@ -447,6 +455,17 @@ $("#change").onclick = () => view(DIRECT[state.kind] ? "kinds" : "plans");
 
 $("#pay").onclick = async () => {
   const btn = $("#pay");
+  const plan = state.plans.find(p => p.id === state.plan);
+  if (!state.start || !plan || !state.enabled || plan.available === false || state.submitting) return;
+  if (mobileBooking.matches && !state.review) {
+    state.review = true;
+    update();
+    $("#review-title").focus({preventScroll:true});
+    $("#details").scrollIntoView({block:"start",behavior:"instant"});
+    return;
+  }
+  if (!valid() || (plan.installments > 1 && !$("#installment-ack").checked)) return;
+  state.submitting = true;
   btn.disabled = true; btn.textContent = "Holding your time…";
   try {
     const r = await fetch("/api/booking/checkout", {
@@ -458,6 +477,7 @@ $("#pay").onclick = async () => {
     if (r.status === 409) { notice("Someone just took that time. Here are the latest openings."); await load(true); scrollTo({ top: 0, behavior: "smooth" }); }
     else notice(d.error || "Something went wrong. Please try again.");
   } catch { notice("Something went wrong. Please try again."); }
+  state.submitting = false;
   update();
 };
 
@@ -508,6 +528,7 @@ function beginBooking(){
   load().catch(()=>{$("#days").innerHTML='<p class="note">Availability is unavailable right now. Please try again shortly.</p>';});
 }
 function showEntry(enabled){
+  $("#package-entry").hidden=Boolean(gift);
   $("#entry-contact").hidden=false;$("#booking").hidden=true;
   if(gift){
     $("#entry-title").textContent="Request a $"+gift+" gift card.";
@@ -577,6 +598,7 @@ async function startFlow(){
   $("#entry-loading").hidden=true;
   if(gift||enabled)showEntry(enabled);else beginBooking();
 }
+mobileBooking.addEventListener("change",update);
 startFlow();
 </script>
 </body>
