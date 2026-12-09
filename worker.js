@@ -1,3 +1,4 @@
+import { importB2BLeads } from "./src/b2b-lead-import.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript } from "./src/admin-lead-pipelines.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
 import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src/admin-sequence-editor.mjs";
@@ -1775,6 +1776,10 @@ async function adminPage(req,env) {
 export default {
   async fetch(req, env) {
     const u = new URL(req.url);
+    if(u.pathname==="/api/b2b/leads/import"){
+      if(u.origin!==LIVE_ORIGIN)return reply({error:"Not found"},404);
+      return importB2BLeads(req,env);
+    }
     if(u.pathname.startsWith("/admin/actions/")){
       if(!actionsEnabled(env)||!env.BOOKING_LOCK||!safeAdminPost(req,LIVE_ORIGIN))return ownerFailure("Admin access required.",403);
       return await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(req);
