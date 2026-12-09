@@ -11,7 +11,7 @@ const clients=[["alpha","Jordan Sample","jordan@example.test"],["bravo","Sam Exa
 const input={operationId:id,clientId:"alpha",slot:start,reviewedName:"Jordan Sample",reviewedEmail:"jordan@example.test",selectedPackage:"p3",creditsBefore:2};
 function fixture(){
  const sql=new DatabaseSync(":memory:");
- for(const n of ["0001_practice.sql","0004_single_booking_admin.sql","0005_admin_refunds.sql","0006_admin_scheduling.sql","0015_admin_quick_booking.sql","0016_admin_manual_changes.sql","0023_six_month_package_expiry.sql"])sql.exec(readFileSync(new URL("../migrations/"+n,import.meta.url),"utf8"));
+ for(const n of ["0001_practice.sql","0004_single_booking_admin.sql","0005_admin_refunds.sql","0006_admin_scheduling.sql","0015_admin_quick_booking.sql","0016_admin_manual_changes.sql","0023_six_month_package_expiry.sql","0026_comped_admin_visits.sql","0027_admin_visit_phone.sql"])sql.exec(readFileSync(new URL("../migrations/"+n,import.meta.url),"utf8"));
  const ins=sql.prepare("INSERT INTO clients(id,name,email) VALUES(?,?,?)");for(const c of clients)ins.run(...c);
  sql.exec("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES ('p3','alpha','cs_fixture','3-full',3); INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) VALUES ('first','alpha','p3','2026-12-07T17:00:00.000Z','confirmed'); INSERT INTO practice_payments(stripe_intent_id,booking_id,amount_cents,currency,paid_at) VALUES ('pi_fixture','first',72000,'usd','2026-12-07T15:00:00.000Z'); INSERT INTO session_ledger(id,purchase_id,event_id,delta) VALUES ('first-credit','p3','first',-1);");
  const db={prepare(q){return {bind(...v){return {first:()=>sql.prepare(q).get(...v)??null,all:()=>({results:sql.prepare(q).all(...v)}),run:()=>sql.prepare(q).run(...v)}}}},
@@ -100,7 +100,7 @@ test("owner Worker route requires access and signed review before writing",async
  const env={PRACTICE_DB:db,PRACTICE_QUICK_BOOKING:"enabled",PRACTICE_QUICK_CHANGES:"enabled",PRACTICE_ADMIN_ACTIONS:"enabled",ADMIN_ACCESS_ISSUER:issuer,ADMIN_ACCESS_AUD:aud,
    GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:"mock@example.test"}),RESEND_API_KEY:"re_fixture"};
  const lock=new BookingLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
- let event=null, sent=0, checkoutCalls=0, hostedSession;
+ let event=null, sent=0, checkoutCalls=0, hostedSession, lastMail;
  t.mock.method(globalThis,"fetch",async(u,i={})=>{
    if(u===issuer+"/cdn-cgi/access/certs")return Response.json({keys:[{...createPublicKey(publicKey).export({format:"jwk"}),kid:"t"}]});
    if(u.includes("oauth2.googleapis.com"))return Response.json({access_token:"fake"});
@@ -111,7 +111,7 @@ test("owner Worker route requires access and signed review before writing",async
      if(i.method==="DELETE"){assert.equal(i.headers["If-Match"],'"calendar-v2"');event=null;return new Response(null,{status:204});}
      return event?Response.json(event):new Response(null,{status:404});
    }
-   if(u==="https://api.resend.com/emails"){assert.equal(JSON.parse(i.body).to[0],"jordan@example.test");sent++;return Response.json({id:"mock-receipt"});}
+   if(u==="https://api.resend.com/emails"){lastMail=JSON.parse(i.body);assert.equal(lastMail.to[0],"jordan@example.test");sent++;return Response.json({id:"mock-receipt"});}
    if(u.includes("api.stripe.com/v1/prices"))return Response.json({active:true,livemode:true,currency:"usd",unit_amount:25000,type:"one_time"});
    if(u.endsWith("/v1/checkout/sessions")&&i.method==="POST"){
      assert.match(i.headers["Idempotency-Key"],/^admin-checkout-[a-f0-9]{32}$/);
@@ -158,8 +158,66 @@ test("owner Worker route requires access and signed review before writing",async
  assert.match(await (await post("quick-change-apply",{proof:cp})).text(),/Appointment canceled/);
  assert.deepEqual(countDeltas(sql,visitId),[-1,1]);assert.equal(sent,3);
  assert.equal(sql.prepare("SELECT count(*) n FROM practice_payments").get().n,1);
+ const flexibleStart=new Date(Date.parse(start)+30*60000).toISOString();
+ const publicSlots=async()=>await (await worker.fetch(new Request(origin+"/api/booking/availability"),env)).json();
+ const nextFixed=new Date(Date.parse(start)+120*60000).toISOString();
+ const publicBefore=await publicSlots();
+ assert.equal(publicBefore.slots.includes(flexibleStart),false);
+ assert.equal(publicBefore.slots.includes(nextFixed),true);
+ sql.prepare("INSERT INTO practice_manual_visits(id,client_id,starts_at,duration_minutes,state,created_at) VALUES('mock-flex-buffer','alpha',?,90,'confirmed',?)")
+   .run(flexibleStart,new Date(base).toISOString());
+ assert.equal((await publicSlots()).slots.includes(nextFixed),false);
+ sql.exec("DELETE FROM practice_manual_visits WHERE id='mock-flex-buffer'");
+ const flexiblePicker=await post("quick-client",{slot:flexibleStart,proof:await signed({action:"quick-client"})});
+ assert.equal(flexiblePicker.status,200);assert.match(await flexiblePicker.text(),/name="durationMinutes"/);
+ const nearClosing=new Date(Date.parse(start)+7*3600000).toISOString();
+ const lastHour=await post("quick-client",{slot:nearClosing,proof:await signed({action:"quick-client"})});
+ assert.equal(lastHour.status,200);
+ const lastHourHtml=await lastHour.text();
+ assert.match(lastHourHtml,/<option value="30">Complimentary 30-minute massage<\/option>/);
+ assert.doesNotMatch(lastHourHtml,/<option value="90">/);
+ const compProof=await signed({action:"quick-review",slot:flexibleStart});
+ assert.equal((await post("quick-review",{clientId:"alpha",proof:compProof,durationMinutes:"60"})).status,400);
+ assert.equal((await post("quick-review",{clientId:"alpha",proof:compProof,durationMinutes:"30",plan:"single"})).status,400);
+ const shortReview=await post("quick-review",{name:"Jordan Sample",email:"jordan@example.test",phone:"5035550123",proof:compProof,durationMinutes:"30"});
+ assert.equal(shortReview.status,200);
+ const shortHtml=await shortReview.text();assert.match(shortHtml,/Complimentary 30 minutes/);
+ assert.doesNotMatch(shortHtml,/available <small>|Prepare Stripe checkout/);
+ const shortProof=shortHtml.match(/name="proof" value="([^"]+)"/)[1];
+ assert.equal((await post("quick-confirm",{proof:shortProof,package:"p3"})).status,400);
+ const short=await post("quick-confirm",{proof:shortProof,package:"none",durationMinutes:"90"});
+ assert.equal(short.status,200);assert.match(await short.text(),/Complimentary 30 minutes/);
+ const shortId=event.id;
+ assert.equal(event.start.dateTime,flexibleStart);
+ assert.equal(sql.prepare("SELECT phone_e164 FROM practice_manual_visits WHERE id=?").get(shortId).phone_e164,"+15035550123");
+ const beforeGap=new Date(Date.parse(flexibleStart)+30*60000).toISOString();
+ const afterGap=new Date(Date.parse(flexibleStart)+60*60000).toISOString();
+ const openProof=await signed({action:"quick-client"});
+ assert.equal((await post("quick-client",{slot:beforeGap,proof:openProof})).status,409);
+ assert.equal((await post("quick-client",{slot:afterGap,proof:openProof})).status,200);
+ assert.equal(Date.parse(event.end.dateTime)-Date.parse(event.start.dateTime),30*60000);
+ assert.match(lastMail.text,/complimentary 30-minute massage/);
+ const times=Buffer.from(lastMail.attachments[0].content,"base64").toString("utf8");
+ const dtEnd=new Date(Date.parse(flexibleStart)+30*60000).toISOString().replace(/[-:]|[.]000/g,"");
+ assert.match(times,new RegExp("DTEND:"+dtEnd));
+ assert.deepEqual(countDeltas(sql,shortId),[]);assert.equal(checkoutCalls,0);assert.equal(sent,4);
+ assert.equal((await post("quick-confirm",{proof:shortProof,package:"none"})).status,200);
+ assert.equal(sent,4);
+ const startMove=await post("quick-edit",{kind:"move",proof:await signed({action:"quick-edit",visitId:shortId,expectedStart:flexibleStart})});
+ const movProof=(await startMove.text()).match(/name="proof" value="([^"]+)"/)[1];
+ const shortPreview=await post("quick-change-review",{target:second,proof:movProof});
+ const shortMoveProof=(await shortPreview.text()).match(/name="proof" value="([^"]+)"/)[1];
+ assert.match(await (await post("quick-change-apply",{proof:shortMoveProof})).text(),/Appointment rescheduled/);
+ assert.equal(event.start.dateTime,second);assert.equal(Date.parse(event.end.dateTime)-Date.parse(second),30*60000);
+ assert.match(lastMail.text,/complimentary 30-minute massage/);
+ const shortCancel=await post("quick-edit",{kind:"cancel",proof:await signed({action:"quick-edit",visitId:shortId,expectedStart:second})});
+ const shortCancelProof=(await shortCancel.text()).match(/name="proof" value="([^"]+)"/)[1];
+ assert.match(await (await post("quick-change-apply",{proof:shortCancelProof})).text(),/Appointment canceled/);
+ assert.equal(event,null);assert.equal(sent,6);assert.deepEqual(countDeltas(sql,shortId),[]);
+ assert.equal(sql.prepare("SELECT duration_minutes FROM practice_manual_visits WHERE id=?").get(shortId).duration_minutes,30);
+ assert.equal(sql.prepare("SELECT count(*) n FROM practice_payments").get().n,1);
  env.STRIPE_BOOKING_MODE="live";env.STRIPE_SECRET_KEY="rk_live_FIXTURE";env.STRIPE_WEBHOOK_SECRET="whsec_TEST";
- const details={name:"Test Buyer",email:"test-buyer@example.test",phone:"5035550121",plan:"single",proof:await signed({action:"quick-review",slot:start})};
+ const details={name:"Test Buyer",email:"test-buyer@example.test",phone:"5035550121",plan:"single",proof:await signed({action:"quick-review",slot:flexibleStart})};
  assert.equal((await post("quick-review",details)).status,400);
  env.PRACTICE_ADMIN_HOSTED_CHECKOUT="enabled";
  const launch=await post("quick-client",{slot:start,proof:await signed({action:"quick-client"})});
@@ -173,7 +231,7 @@ test("owner Worker route requires access and signed review before writing",async
  const first=await post("quick-pay",{proof:pp,plan:"12-full"});
  assert.equal(first.status,200);assert.match(await first.text(),/https:\/\/checkout.stripe.com\/c\/pay/);
  assert.equal((await post("quick-pay",{proof:pp})).status,200);
- assert.equal(checkoutCalls,1);assert.equal(sent,3);
+ assert.equal(checkoutCalls,1);assert.equal(sent,6);
  assert.equal(sql.prepare("SELECT count(*) n FROM practice_payments").get().n,1);
 });
 const changeId="a".repeat(32), cancelId="b".repeat(32);

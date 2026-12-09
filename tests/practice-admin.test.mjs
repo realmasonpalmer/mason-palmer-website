@@ -216,7 +216,7 @@ test('verified duplicate sandbox-shaped mock of live Stripe webhook persists one
 
 test('calendar cards contain only the requested owner-visible appointment data',async()=>{
  const db=dbMock();
- db.sql.exec("ALTER TABLE practice_bookings ADD COLUMN cancelled_at TEXT; CREATE TABLE practice_manual_visits (id TEXT,client_id TEXT,starts_at TEXT,state TEXT)");
+ db.sql.exec("ALTER TABLE practice_bookings ADD COLUMN cancelled_at TEXT; CREATE TABLE practice_manual_visits (id TEXT,client_id TEXT,starts_at TEXT,state TEXT,duration_minutes INTEGER DEFAULT 90)");
  await recordSingleBooking(db,session,sample,'confirmed');
  const from=Date.parse(sample.start)-60000, to=from+86400000;
  const result=await visibleCalendarAppointments(db,{from,to});
