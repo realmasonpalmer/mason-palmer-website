@@ -230,13 +230,17 @@ header.bar .brand-lockup{position:relative}
 .welcome-strip [data-welcome-open]{border:0;padding:0 .14rem;background:none;color:#59422e;text-decoration:underline;text-underline-offset:.2em}
 .welcome-strip [data-welcome-dismiss]{width:44px;border:0;background:none;color:#393329;font-size:1.25rem}
 body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-inset-bottom))}
-.welcome-dialog{border-radius:10px;padding:1.35rem;width:min(390px,calc(100vw - 24px));background:#f5f1e9;color:#252722}
+.welcome-dialog{box-sizing:border-box;border:0;border-radius:10px;padding:0;width:min(420px,calc(100vw - 24px));max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow:auto;background:#f5f1e9;color:#252722;box-shadow:0 14px 60px #201a1666}
+.welcome-dialog-inner{padding:1.15rem 1.35rem 1.35rem}
+.welcome-dialog-video{display:block;width:100%;height:clamp(84px,22dvh,160px);object-fit:cover;object-position:50% 45%;background:#393329;pointer-events:none}
+.welcome-dialog [data-welcome-status]:empty{display:none}
 .welcome-dialog h2{font-size:clamp(1.8rem,7vw,2.5rem);margin:.12rem 0 .5rem}
 .welcome-dialog p{margin:.3rem 0 .9rem}
 .welcome-dialog input{display:block;width:100%;min-height:46px;padding:.65rem;font:inherit;margin:.25rem 0 .75rem;border:1px solid #8d7c6b;background:#fffdf7;color:#252722;border-radius:3px}
 .welcome-dialog .btn{width:100%}
 .welcome-dialog form[hidden]{display:none}
-.welcome-dialog [data-welcome-close]{float:right;min-height:44px;min-width:44px;border:0;background:none;color:inherit}
+.welcome-dialog [data-welcome-close]{position:absolute;top:8px;right:8px;z-index:1;min-height:44px;min-width:44px;border:0;border-radius:50%;background:#252722;color:#fffdf7;font-size:1.3rem}
+.welcome-dialog [data-welcome-close]:focus-visible{outline:2px solid #fffdf7;outline-offset:3px}
 </style>
 
 </head>
@@ -376,7 +380,10 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
 </aside>
 <dialog class="welcome-dialog" aria-labelledby="welcome-title">
   <button type="button" data-welcome-close aria-label="Close email form">×</button>
-  <h2 id="welcome-title">10% off your first massage</h2>
+  <video class="welcome-dialog-video" data-src="/videos/embody-hero.mp4" poster="/images/embody-hero.webp"
+    aria-hidden="true" muted loop playsinline preload="none" disablepictureinpicture disableremoteplayback></video>
+  <div class="welcome-dialog-inner">
+  <h2 id="welcome-title" tabindex="-1" autofocus>10% off your first massage</h2>
   <p>$225 for your first 90-minute session. We’ll email you a code. No mailing-list signup.</p>
   <form>
     <label for="welcome-email">Email address</label>
@@ -384,6 +391,7 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
     <button class="btn primary" type="submit">Email me a code</button>
   </form>
   <p role="status" data-welcome-status tabindex="-1"></p>
+  </div>
 </dialog>
 <script>
 (() => {
@@ -392,10 +400,22 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
   const strip=document.querySelector(".welcome-strip"), dialog=document.querySelector(".welcome-dialog"),
     opener=strip.querySelector("[data-welcome-open]"), form=dialog.querySelector("form"), status=dialog.querySelector("[data-welcome-status]"), email=form.elements.email;
   fetch("/api/booking/welcome",{cache:"no-store"}).then(r=>r.json()).then(r=>{if(r.enabled===true)strip.hidden=false;}).catch(()=>{});
-  opener.onclick=()=>{dialog.showModal();(form.hidden?status:email).focus();};
+  const video=dialog.querySelector(".welcome-dialog-video"), motion=matchMedia("(prefers-reduced-motion: reduce)");
+  const syncVideo=()=>{
+    if(!dialog.open||motion.matches){
+      video.pause();
+      if(motion.matches&&video.hasAttribute("src")){video.removeAttribute("src");video.load();}
+      return;
+    }
+    video.muted=true;
+    if(!video.hasAttribute("src"))video.src=video.dataset.src;
+    video.play().catch(()=>{}); // The hero poster stays visible if playback is blocked.
+  };
+  motion.addEventListener("change",syncVideo);
+  opener.onclick=()=>{dialog.showModal();(form.hidden?status:dialog.querySelector("#welcome-title")).focus({preventScroll:true});syncVideo();};
   strip.querySelector("[data-welcome-dismiss]").onclick=()=>{strip.hidden=true;try{localStorage.setItem(key,"1");}catch{}};
   dialog.querySelector("[data-welcome-close]").onclick=()=>dialog.close();
-  dialog.addEventListener("close",()=>opener.focus());
+  dialog.addEventListener("close",()=>{syncVideo();opener.focus();});
   form.onsubmit=async event=>{
     event.preventDefault();
     const button=form.querySelector("button");if(button.disabled)return;
