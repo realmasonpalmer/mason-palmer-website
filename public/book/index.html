@@ -713,9 +713,9 @@ $("#apply-offer").onclick=async()=>{
     const r=await fetch("/api/booking/offer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})});
     const d=await r.json();
     if(input.value.trim()!==code)return;
-    if(!r.ok || d.discount!==5100){message.textContent=d.error||"Couldn’t check the code.";return;}
+    if(!r.ok || d.discount!==5000&&d.discount!==5100){message.textContent=d.error||"Couldn’t check the code.";return;}
     state.appliedOffer={code,discount:d.discount};
-    message.textContent="$51 off your first visit. We’ll confirm eligibility when you continue.";
+    message.textContent=`$${d.discount/100} off your first visit. We’ll confirm eligibility when you continue.`;
     update();
   }catch{message.textContent="Couldn’t check the code. Please try again.";}
   finally{btn.disabled=false;}

@@ -1,4 +1,6 @@
-export const OFFER_ID="friends-family-v1", DISCOUNT_CENTS=5100;
+import {MASSAGE_CATALOG} from "./massage-catalog.mjs";
+const LEGACY_FRIENDS_ID="friends-family-v1", LEGACY_FRIENDS_CENTS=5100;
+export const OFFER_ID="friends-family-v2", DISCOUNT_CENTS=MASSAGE_CATALOG.promotions.friendsAndFamily.discountCentsByService.massage_90;
 export const WELCOME_ID="welcome-ten-v1", WELCOME_CENTS=2500;
 const cleanCode=s=>typeof s==="string"&&s.length<=64?s.trim().toUpperCase():"";
 export const offerEnabled=env=>Boolean(env.PRACTICE_DB&&cleanCode(env.PRACTICE_FIRST_VISIT_CODE));
@@ -42,7 +44,7 @@ export function pricedBooking(session, regularCents) {
   const m=session?.metadata;
   if(!m?.booking_offer)return regularCents;
   if(m.plan!=="single"||regularCents!==25000||!knownOffer(m.booking_offer))return NaN;
-  return regularCents-(m.booking_offer===WELCOME_ID?WELCOME_CENTS:DISCOUNT_CENTS);
+  return regularCents-(m.booking_offer===WELCOME_ID?WELCOME_CENTS:m.booking_offer===LEGACY_FRIENDS_ID?LEGACY_FRIENDS_CENTS:DISCOUNT_CENTS);
 }
 export async function validPaidOffer(db,session){
   const m=session.metadata;
@@ -52,7 +54,7 @@ export async function validPaidOffer(db,session){
   return r?.valid===1;
 }
 
-export const knownOffer=id=>id===OFFER_ID||id===WELCOME_ID;
+export const knownOffer=id=>id===OFFER_ID||id===LEGACY_FRIENDS_ID||id===WELCOME_ID;
 export const welcomeReady=env=>Boolean(env.PRACTICE_DB&&env.RESEND_API_KEY&&/^[a-f0-9]{64}$/i.test(env.PRACTICE_INTAKE_SECRET||""));
 export const welcomeEmail=value=>typeof value==="string"&&value.trim().length<=120&&/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(value.trim())?value.trim().toLowerCase():"";
 const enc=new TextEncoder();

@@ -1063,7 +1063,7 @@ const routes = {
         Object.assign(params,{
           "line_items[0][price_data][currency]":"usd",
           "line_items[0][price_data][product_data][name]":"Single 90-minute massage",
-          "line_items[0][price_data][product_data][description]":discountId===WELCOME_ID?"Includes 10% off your first massage":"Includes a $51 friends and family discount",
+          "line_items[0][price_data][product_data][description]":discountId===WELCOME_ID?"Includes 10% off your first massage":`Includes a ${DISCOUNT_CENTS/100} dollar friends and family discount`,
           "line_items[0][price_data][unit_amount]":String(price.unit_amount-discountCents),
           "metadata[booking_offer]":discountId,
         });

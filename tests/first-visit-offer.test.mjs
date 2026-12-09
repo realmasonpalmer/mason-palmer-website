@@ -47,8 +47,9 @@ test("prior paid purchases and confirmed manual appointments are ineligible",asy
 });
 test("only the single visit is discounted; any mixed gift keeps its full face value",()=>{
   const m={plan:"single",booking_offer:OFFER_ID,gift_sku:"250"};
-  const s={id,metadata:m,livemode:true,status:"complete",payment_status:"paid",mode:"payment",currency:"usd",amount_total:44900};
-  assert.equal(pricedBooking(s,25000),19900);
+  const s={id,metadata:m,livemode:true,status:"complete",payment_status:"paid",mode:"payment",currency:"usd",amount_total:45000};
+  assert.equal(pricedBooking(s,25000),20000);
+  assert.equal(pricedBooking({...s,metadata:{...m,booking_offer:"friends-family-v1"}},25000),19900);
   assert.equal(verifiedGift(s,{live:true,serviceCents:pricedBooking(s,25000)}).cents,25000);
   assert.ok(Number.isNaN(pricedBooking({...s,metadata:{...m,plan:"6-full"}},135000)));
   assert.equal(pricedBooking({metadata:{plan:"single"}},25000),25000);
