@@ -9,10 +9,10 @@ Communications performed outside Practice Admin are not imported.
 
 ## Production setup
 
-1. Apply `migrations/0030_contact_activity.sql` to the production
-   `mason-palmer-practice` D1 database, and verify both tables exist. Set
-   `PRACTICE_COMMUNICATIONS=enabled` only after that check. Email uses the
-   existing Resend configuration. Calls and texts remain independently off.
+1. The enabled feature initializes its two new tables on the first owner-only
+   contact-panel visit, if they are absent. The same schema is available as
+   `migrations/0030_contact_activity.sql` for explicit deployment. Email uses
+   the existing Resend configuration. Calls and texts remain independently off.
 2. In Twilio Console, create a dedicated TwiML App. Set its **Voice Request URL**
    to `https://masonpalmer.co/api/twilio/voice` and its method to **POST**.
    Leave the SMS Request URL on this app blank. Do not change the phone number's

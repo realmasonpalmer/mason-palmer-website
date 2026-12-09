@@ -1,4 +1,29 @@
 const ROOT="/admin/contact";
+const schema=[
+ `CREATE TABLE IF NOT EXISTS practice_communications (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK(kind IN ('client','b2b','b2c')),
+  contact_id TEXT NOT NULL,
+  channel TEXT NOT NULL CHECK(channel IN ('call','sms','email')),
+  destination TEXT NOT NULL,
+  subject TEXT,
+  body TEXT,
+  status TEXT NOT NULL,
+  provider_id TEXT,
+  duration_seconds INTEGER,
+  created_at INTEGER NOT NULL
+)`,
+ `CREATE INDEX IF NOT EXISTS practice_communications_contact ON practice_communications(kind,contact_id,created_at DESC)`,
+ `CREATE TABLE IF NOT EXISTS practice_contact_sms_consent (
+  phone TEXT PRIMARY KEY, evidence TEXT NOT NULL, consented_at INTEGER NOT NULL,
+  revoked_at INTEGER
+)`
+];
+export async function ensureCommunicationSchema(db){
+ const installed=await all(db,"SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('practice_communications','practice_contact_sms_consent')");
+ if(installed.length<2)await db.batch(schema.map(sql=>db.prepare(sql)));
+}
+
 const ID=/^[A-Za-z0-9_-]{1,128}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const kinds=["client","b2b","b2c"];

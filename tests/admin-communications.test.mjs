@@ -4,7 +4,7 @@ import {createHmac} from "node:crypto";
 import {DatabaseSync} from "node:sqlite";
 import {readFile} from "node:fs/promises";
 import worker from "../worker.js";
-import {communicationAction,communicationHistory,contactLink,contactView,dialPhone,twilioCallback,verifyTwilio} from "../src/admin-communications.mjs";
+import {ensureCommunicationSchema,communicationAction,communicationHistory,contactLink,contactView,dialPhone,twilioCallback,verifyTwilio} from "../src/admin-communications.mjs";
 const org="https://masonpalmer.co", contact={id:"example",kind:"b2c",email:"fixture@example.invalid",phone:"+15035550102",name:"Fixture"};
 const other={...contact,id:"other"};
 const ac="AC"+"a".repeat(32), sk="SK"+"1".repeat(32), ap="AP"+"2".repeat(32), ca="CA"+"3".repeat(32), mg="MG"+"4".repeat(32);
@@ -62,4 +62,11 @@ test("texts default to blocked, and a signed STOP prevents re-enabling",async()=
  assert.equal((await twilioCallback(stop,env,org)).status,200);
  assert.equal((await consent()).status,409);
  assert.match((await contactView(env.PRACTICE_DB,env,contact,"phone",x=>x)).body,/opted out/);
+});
+
+test("owner initialization installs only the two communication tables and is idempotent",async()=>{
+ const sql=new DatabaseSync(":memory:");
+ const db={batch:async statements=>{for(const s of statements)s.exec();},prepare(statement){return {exec:()=>sql.exec(statement),bind(...params){return {all:async()=>({results:sql.prepare(statement).all(...params)})};}};}};
+ await ensureCommunicationSchema(db);await ensureCommunicationSchema(db);
+ assert.deepEqual(sql.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(x=>x.name),["practice_communications","practice_contact_sms_consent"]);
 });

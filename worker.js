@@ -1,4 +1,4 @@
-import {contactLink,loadContact,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback} from "./src/admin-communications.mjs";
+import {ensureCommunicationSchema,contactLink,loadContact,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback} from "./src/admin-communications.mjs";
 import {contactScript,contactCss,voiceSdkUrl,voiceSdkIntegrity} from "./src/admin-contact-ui.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.mjs";
 import {OFFER_ID,DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer} from "./src/first-visit-offer.mjs";
@@ -2162,6 +2162,7 @@ async function adminContact(req,env,u){
   if(!["GET","HEAD","POST"].includes(req.method))return reply({error:"Method not allowed."},405);
   if(req.method==="POST"&&(req.headers.get("Origin")!==LIVE_ORIGIN||["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site"))))return reply({error:"Forbidden."},403);
   try{
+    await ensureCommunicationSchema(env.PRACTICE_DB);
     const c=await loadContact(env.PRACTICE_DB,u.searchParams.get("kind"),u.searchParams.get("id"));
     if(!c)return req.method==="POST"?reply({error:"Contact not found."},404):practiceHtml("<h1>Contact not found</h1>",404);
     if(req.method==="POST")return await communicationAction(req,env,c,sendMail,LIVE_ORIGIN);
