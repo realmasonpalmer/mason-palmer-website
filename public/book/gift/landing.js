@@ -6,6 +6,7 @@ fetch("/api/gift-card",{cache:"no-store"}).then(r=>r.json()).then(data=>{
     const amount=link.dataset.buyGift;
     if(!["250","500","750"].includes(amount))return;
     link.href="/book/gift/?amount="+amount;
-    link.textContent="Choose $"+amount+" gift card";
+    link.textContent="Choose";
+    link.setAttribute("aria-label","Choose $"+amount+" gift card");
   });
 }).catch(()=>{});
