@@ -9,11 +9,13 @@ if(Object.hasOwn(amounts,query.get("amount")))amount.value=query.get("amount");
 let attempt=null;
 amount.onchange=()=>{attempt=null;show();};
 show();
-fetch("/api/gift-card",{cache:"no-store"}).then(r=>r.json()).then(data=>{
-  if(!data.enabled)return;
-  $("#legacy-gift-options").hidden=true;$("#legacy-gift-note").hidden=true;$("#gift-store").hidden=false;
+const purchase=$("#gift-store-form button");
+const unavailable=()=>{status.textContent="Gift card checkout isn’t available right now. Please try again shortly.";};
+fetch("/api/gift-card",{cache:"no-store"}).then(async r=>{
+  if(!r.ok||!(await r.json()).enabled){unavailable();return;}
+  purchase.disabled=false;
   if(query.has("paid"))status.textContent="If your payment completed, your digital gift card will arrive by email.";
-}).catch(()=>{});
+}).catch(unavailable);
 $("#gift-store-form").onsubmit=async event=>{
   event.preventDefault();
   const button=event.currentTarget.querySelector("button");
