@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="referrer" content="same-origin">
+<meta name="theme-color" content="#29251f">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Book a massage | Mason Palmer</title>
 <style>
@@ -103,16 +104,31 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .gift-grid a.alt{background:transparent;color:var(--ink);box-shadow:0 0 0 1px var(--line)}
 @media(max-width:520px){.gift-grid{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.booking-header{background:#29251f;color:#f5efe6;border-bottom:1px solid #52473b}
+.booking-header-inner{max-width:720px;margin:auto;min-height:64px;padding:0 20px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.booking-header .booking-brand{font:500 1.25rem/1.15 Georgia,serif;letter-spacing:.01em;text-decoration:none}
+.booking-header .back{color:inherit;min-height:44px;display:inline-flex;align-items:center;text-decoration:underline;text-underline-offset:.2em}
+.booking-header a:focus-visible{outline:2px solid #f5efe6;outline-offset:3px}
+.entry-visit{margin:-8px 0 18px}
+.cancel-card{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:16px 0 12px;background:var(--card);font-size:.9rem}
+.cancel-card h3,.cancel-card p{margin:0}
+.cancel-card h3{font-size:1em;margin-bottom:4px}
+.cancel-card a{display:inline-flex;align-items:center;min-height:36px;text-underline-offset:.2em}
 </style>
 </head>
 <body>
+<header class="booking-header"><div class="booking-header-inner">
+  <a class="booking-brand" href="/massage-therapy-portland-oregon/">Mason Palmer</a>
+  <a class="back" href="/massage-therapy-portland-oregon/">Back to massage</a>
+</div></header>
 <main>
-<a class="back" href="/massage-therapy-portland-oregon/">‹ Massage</a>
 
 <p id="entry-loading" role="status">Loading booking…</p>
 <section id="entry-contact" hidden>
   <h1 id="entry-title">Book a massage.</h1>
   <p class="sub" id="entry-intro">Start with your contact details. Next, choose a time.</p>
+  <p class="note entry-visit">Sellwood, Portland · Mon–Wed, 9 am–5 pm Pacific</p>
   <p class="msg" id="entry-status" role="status" hidden></p>
   <form id="entry-form">
     <label class="field"><span>First name</span><input name="first" autocomplete="given-name" maxlength="39" required></label>
@@ -130,7 +146,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 <div id="booking" hidden>
   <h1>Book a massage.</h1>
   <p class="sub">90 minutes, one-on-one.</p>
-  <div class="where"><p><b>Hours</b>Monday to Wednesday, 9 AM to 5 PM Pacific</p><p><b>Location</b>1311 SE Miller St, Portland, OR 97202</p></div>
+  <div class="where"><p><b>Hours</b>Monday to Wednesday, 9 AM to 5 PM Pacific</p><p><b>Location</b><a href="https://maps.apple.com/?q=1311%20SE%20Miller%20St%2C%20Portland%2C%20OR%2097202" target="_blank" rel="noopener">1311 SE Miller St, Portland, OR 97202</a></p></div>
   <p class="msg" id="notice" role="status" hidden></p>
 
   <section>
@@ -138,15 +154,15 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
     <div class="seg" id="kinds">
       <button class="opt" data-kind="single" aria-pressed="false"><b>1 session</b><span>One visit</span><span class="price">$250</span></button>
       <button class="opt" data-kind="3" aria-pressed="false"><b>3 sessions</b><span>Every other week</span><span class="price">$240 a session</span></button>
-      <button class="opt" data-kind="6" aria-pressed="false"><b>6 sessions</b><span>Every other week for 3 months</span><span class="price">$200–$225 a session</span></button>
-      <button class="opt" data-kind="12" aria-pressed="false"><b>12 sessions</b><span>Weekly for 3 months</span><span class="price">$190–$215 a session</span></button>
+      <button class="opt" data-kind="6" aria-pressed="false"><b>6 sessions</b><span>Suggested: every other week</span><span class="price">$200–$225 a session</span></button>
+      <button class="opt" data-kind="12" aria-pressed="false"><b>12 sessions</b><span>Suggested: weekly</span><span class="price">$190–$215 a session</span></button>
     </div>
     <div class="plans step" id="plans" hidden>
       <button type="button" class="link back-link" id="plansBack">‹ Back</button>
       <p class="plans-title" id="plansTitle"></p>
       <div class="cols" id="cols"></div>
     </div>
-    <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span><p class="note" id="package-first-visit" hidden>Choose your first appointment below. After booking, reply to your confirmation email to schedule the rest. Your package expires three months after your first session.</p></div><button type="button" class="link" id="change">Change</button></div>
+    <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span><p class="note" id="package-first-visit" hidden>Choose your first appointment below. After booking, reply to your confirmation email to schedule the rest. Use all sessions within three months of your first visit. Installments don’t extend the deadline.</p></div><button type="button" class="link" id="change">Change</button></div>
   </section>
 
   <div id="rest" hidden>
@@ -176,6 +192,11 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
       <label for="smsOptIn"><input id="smsOptIn" type="checkbox" autocomplete="off" aria-describedby="smsDisclosure" disabled> <span>Text me appointment confirmations, reminders, and booking or refund updates from Mason Palmer at the phone number you entered.</span></label>
       <p id="smsDisclosure">Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help. Consent is not a condition of booking.</p>
     </div>
+    <section class="cancel-card" aria-labelledby="cancel-title">
+      <h3 id="cancel-title">Cancellation &amp; rescheduling</h3>
+      <p>Give at least 24 hours’ notice to cancel or reschedule. Late cancellations and no-shows are charged in full. Late cancellations aren’t eligible for a refund or credit.</p>
+      <a href="/massage-therapy-portland-oregon/#cancellation" target="_blank" rel="noopener">Read the full policy (opens in a new tab)</a>
+    </section>
     <p class="booking-policies"><a href="/sms-terms/">SMS Terms</a> · <a href="/privacy-policy/">Privacy Policy</a></p>
   </form>
   </div>
@@ -231,10 +252,10 @@ function view(v) {
   $("#rest").hidden = v !== "chosen";
   if (v === "chosen") {
     const p = state.plans.find(x => x.id === state.plan);
-    $("#chosenName").textContent = p.id === "single" ? "1 session" : p.id === "3-full" ? p.name : `${p.name} · ${p.label}`;
+    $("#chosenName").textContent = p.id === "single" ? "1 session" : p.id === "3-full" ? "3 sessions" : `${state.kind} sessions · ${p.label}`;
     $("#chosenPrice").textContent = p.installments !== 1 ? `${p.amount}/mo · ${p.note}` : p.note ? `${p.amount} · ${p.note}` : p.amount;
     const packageNote=$("#package-first-visit");
-    if(packageNote)packageNote.hidden=!(p.available&&p.id!=="single"&&p.installments===1);
+    if(packageNote)packageNote.hidden=!(p.available&&p.id!=="single");
   }
   update();
 }
@@ -307,7 +328,7 @@ function update() {
   const d = new Date(state.start);
   $("#summary").innerHTML = "<b></b><span></span>";
   $("#summary b").textContent = `${long.format(d)} · ${tfmt.format(d)}`;
-  $("#summary span").textContent = plan.id === "single" ? plan.amount : `${plan.name} · ${plan.amount}${plan.installments !== 1 ? "/mo" : ""}`;
+  $("#summary span").textContent = plan.id === "single" ? plan.amount : `${state.kind} sessions · ${plan.amount}${plan.installments !== 1 ? "/mo" : ""}`;
   const open = state.enabled && plan.available !== false;
   const ack=$("#installment-ack"), terms=$("#installment-terms");
   const installments=open&&plan.installments>1;
