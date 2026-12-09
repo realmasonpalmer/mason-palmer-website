@@ -1,8 +1,9 @@
+import {encodeInviteCash,manualVisitMinutes} from "./invite-cash.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE} from "./practice-hours.mjs";
 const ID = /^[A-Za-z0-9-]{1,128}$/;
 const OP = /^[a-f0-9]{32}$/;
 const DAY = 86400000;
-const visitLength=(visit,fallback)=>visit.duration_minutes===30?30*60000:fallback;
+const visitLength=(visit,fallback)=>manualVisitMinutes(visit)===90?fallback:manualVisitMinutes(visit)*60000;
 const dayFmt = new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Los_Angeles",year:"numeric",month:"2-digit",day:"2-digit"});
 const labelDay = new Intl.DateTimeFormat("en-US",{timeZone:"UTC",weekday:"short",month:"short",day:"numeric"});
 const timeFmt = new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",hour:"numeric",minute:"2-digit"});
@@ -239,17 +240,17 @@ function matchesEvent(event,visit,start,length){
 export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,buffer,sendMail,emailFactory,eventFactory,now,packagesForSlot=quickPackages}, input){
   const {operationId,slot,selectedPackage,creditsBefore}=input,t=canonical(slot),phone=input.phone??null;
   assert(phone===null||/^\+[1-9][0-9]{7,14}$/.test(phone),"invalid");
-  const minutes=input.durationMinutes??90;
-  assert(OP.test(operationId||"")&&Number.isFinite(t)&&(minutes===90||minutes===30)&&
-    (minutes===90||!selectedPackage),"invalid");
-  if(minutes===30)length=30*60000;
+  const minutes=input.durationMinutes??90, cash=input.inviteCashTerms??null;
+  const validCash=cash!==null&&cash===encodeInviteCash(minutes)&&!selectedPackage;
+  assert(OP.test(operationId||"")&&Number.isFinite(t)&&(cash===null?(minutes===90||minutes===30)&&(minutes===90||!selectedPackage):validCash),"invalid");
+  if(minutes!==90)length=minutes*60000;
   const existing=await loadVisit(db,operationId);
   const client=await prepareQuickClient(db,input);
   assert(client&&client.email===input.reviewedEmail&&client.name===input.reviewedName,"client_changed");
   assert(!selectedPackage||(client.id&&Number.isSafeInteger(creditsBefore)&&creditsBefore>0),"package_changed");
   if(existing){
     assert(existing.starts_at===slot&&existing.email===client.email&&existing.package_id===(selectedPackage||null)
-     &&(existing.duration_minutes??90)===minutes&&(existing.phone_e164??null)===phone&&existing.credits_before===(selectedPackage?creditsBefore:null),"invalid");
+     &&manualVisitMinutes(existing)===minutes&&(existing.invite_cash_terms??null)===cash&&(existing.phone_e164??null)===phone&&existing.credits_before===(selectedPackage?creditsBefore:null),"invalid");
     assert(existing.state!=="released","slot_changed");
   }else{
     assert(slotOk(t,await busyTimes(env,t-length-buffer,t+length+buffer),now),"slot_changed");
@@ -259,7 +260,11 @@ export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,b
       assert(packages.some(p=>p.id===selectedPackage&&p.remaining===creditsBefore),"package_changed");
     }
     try{
-      const createVisit=(minutes===30||phone)
+      const createVisit=validCash
+        ?db.prepare(`INSERT INTO practice_manual_visits(id,client_id,starts_at,package_id,credits_before,created_at,duration_minutes,phone_e164,invite_cash_terms)
+          SELECT ?,c.id,?,NULL,NULL,?,90,?,? FROM clients c WHERE c.email=? AND c.name=? ON CONFLICT(id) DO NOTHING`)
+          .bind(operationId,slot,new Date(now).toISOString(),phone,cash,client.email,client.name)
+        :(minutes===30||phone)
         ?db.prepare(`INSERT INTO practice_manual_visits(id,client_id,starts_at,package_id,credits_before,created_at,duration_minutes,phone_e164)
           SELECT ?,c.id,?,?,?,?,?,? FROM clients c WHERE c.email=? AND c.name=? ON CONFLICT(id) DO NOTHING`)
           .bind(operationId,slot,selectedPackage||null,selectedPackage?creditsBefore:null,new Date(now).toISOString(),minutes,phone,client.email,client.name)

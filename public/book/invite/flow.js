@@ -10,32 +10,66 @@ async function run(action,details={}){
   if(!r.ok)throw Error(data.error||"Please try again.");
   return data;
 }
+let selected=30, viewSequence=0;
+const submit=form.querySelector("button[type=submit]");
+const cashDue=cents=>"$"+(cents/100)+" cash due at your visit";
 function showTimes(){
   $("time").replaceChildren(option("","Select a time"),...(dates.get($("date").value)||[]).map(x=>option(x,timeFmt.format(new Date(x)))));
 }
+function choices(offers){
+  const elements=offers.map(({minutes,cashCents})=>{
+    const label=document.createElement("label"), radio=document.createElement("input");
+    const title=document.createElement("strong"), price=document.createElement("small");
+    label.className="invite-choice";
+    radio.type="radio";radio.name="session-length";radio.value=String(minutes);radio.checked=minutes===selected;
+    title.textContent=minutes+" minutes";
+    price.textContent=cashCents?"$"+(cashCents/100)+" cash":"Free";
+    label.append(radio,title,price);
+    return label;
+  });
+  $("invite-choices").replaceChildren(...elements);
+}
+function renderView(data){
+  const {slots,offers,minutes}=data;
+  selected=minutes;
+  choices(offers);
+  dates.clear();
+  for(const x of slots){const day=dayFmt.format(new Date(x));if(!dates.has(day))dates.set(day,[]);dates.get(day).push(x);}
+  $("date").replaceChildren(option("","Select a day"),...Array.from(dates.keys(),x=>option(x,x)));
+  showTimes();
+  const cents=offers.find(x=>x.minutes===selected)?.cashCents||0;
+  $("invite-due").textContent=cents?cashDue(cents)+". No payment online.":"Free · No payment due.";
+  submit.textContent="Confirm "+selected+"-minute appointment";
+  $("invite-details").hidden=!dates.size;
+  notice.textContent=dates.size?"":"There aren’t any openings for this session length right now.";
+  form.hidden=false;
+}
+async function loadView(minutes){
+  const sequence=++viewSequence;
+  $("invite-details").hidden=true;
+  submit.disabled=true;notice.textContent="Checking available times…";
+  try {
+    const result=await run("view",minutes===undefined?{}:{minutes});
+    if(sequence!==viewSequence)return;
+    renderView(result);submit.disabled=false;
+  }catch(e){if(sequence===viewSequence)notice.textContent=e.message;}
+}
 $("date").onchange=showTimes;
+$("invite-choices").onchange=e=>{if(e.target.name==="session-length")loadView(Number(e.target.value));};
 form.onsubmit=async e=>{
   e.preventDefault();
-  const submit=form.querySelector("button");
   if(submit.disabled)return;
-  submit.disabled=true;notice.textContent="Confirming your appointment…";
+  submit.disabled=true;$("invite-length").disabled=true;notice.textContent="Confirming your appointment…";
   try {
-    const d=await run("book",{start:$("time").value,name:$("name").value,email:$("email").value,phone:$("phone").value});
+    const d=await run("book",{minutes:selected,start:$("time").value,name:$("name").value,email:$("email").value,phone:$("phone").value});
     form.hidden=true;form.reset();
     const when=new Date(d.start);
-    notice.textContent="You’re booked for "+dayFmt.format(when)+" at "+timeFmt.format(when)+" Pacific. "+d.address+". "+(d.emailAccepted?"Check your inbox for your confirmation.":"Your appointment is confirmed, but the confirmation email may be delayed.");
-  } catch(e){notice.textContent=e.message;submit.disabled=false;}
+    notice.textContent="Your "+d.minutes+"-minute massage is booked for "+dayFmt.format(when)+" at "+timeFmt.format(when)+" Pacific. "+d.address+". "+
+      (d.cashCents?cashDue(d.cashCents)+". ":"")+(d.emailAccepted?"Check your inbox for your confirmation.":"Your appointment is confirmed, but the confirmation email may be delayed.");
+  }catch(e){notice.textContent=e.message;submit.disabled=false;$("invite-length").disabled=false;}
 };
-(async()=>{
-  if(!/^[0-9a-f]{64}$/.test(key)){notice.textContent="Open the private link Mason shared with you.";return;}
-  try{
-    const {slots}=await run("view");
-    for(const x of slots){const day=dayFmt.format(new Date(x));if(!dates.has(day))dates.set(day,[]);dates.get(day).push(x);}
-    if(!dates.size){notice.textContent="There aren’t any times open right now. Check back later.";return;}
-    $("date").replaceChildren(...Array.from(dates.keys(),x=>option(x,x)));
-    showTimes();notice.textContent="";form.hidden=false;
-  }catch(e){notice.textContent=e.message;}
-})();
+if(/^[0-9a-f]{64}$/.test(key))loadView();
+else notice.textContent="Open the private link Mason shared with you.";
 
 // Scroll without replacing the private invitation fragment.
 const motion=matchMedia("(prefers-reduced-motion: reduce)");

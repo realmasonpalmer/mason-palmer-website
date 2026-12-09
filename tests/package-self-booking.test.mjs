@@ -108,7 +108,7 @@ test("recovery is generic and throttled without returning another person's packa
  assert.ok(await claimRecovery(db,"fixture-independent",now+60000,60000,1));
 });
 
-test("a private 30-minute invite exposes no slots without its proof and permits only one booking",async t=>{
+for(const duration of [30,60,90])test(`a private ${duration}-minute appointment requires an invite and books once without online payment`,async t=>{
  const {createHash}=await import("node:crypto");
  const testKey="f3".repeat(32), testHash=createHash("sha256").update(testKey).digest("hex");
  const code=source.replace(/const compedInviteDigest="[0-9a-f]{64}";/,`const compedInviteDigest="${testHash}";`);
@@ -127,16 +127,33 @@ test("a private 30-minute invite exposes no slots without its proof and permits 
  assert.equal((await send(testKey,{action:"view"},"https://outside.invalid")).status,404);
  const view=await send(testKey,{action:"view"});
  assert.equal(view.status,200);
- const {slots}=await view.json();
+ const {slots,offers}=await view.json();
  assert.ok(slots.includes(slot));
- const body={action:"book",start:slot,name:"Fixture",email:"fixture@example.invalid",phone:"5035550123"};
+ assert.deepEqual(offers,[{minutes:30,cashCents:0},{minutes:60,cashCents:7500},{minutes:90,cashCents:15000}]);
+ const alt=await send(testKey,{action:"view",minutes:duration});
+ const altSlots=(await alt.json()).slots;
+ const late="2026-12-15T01:00:00.000Z"; // 5 p.m. Pacific: only the free 30-minute slot fits.
+ assert.equal(altSlots.includes(late),duration===30);
+ assert.equal((await send(testKey,{action:"view",minutes:45})).status,400);
+ const body={action:"book",minutes:duration,start:slot,name:"Fixture",email:"fixture@example.invalid",phone:"5035550123",
+  cashCents:1}; // Client cannot modify the server-side amount.
+
  const res=await Promise.all([send(testKey,body),send(testKey,body)]);
  assert.deepEqual(res.map(r=>r.status),[200,409]);
  assert.equal(events.size,1);
  const event=[...events.values()][0];
- assert.equal(Date.parse(event.end.dateTime)-Date.parse(event.start.dateTime),1800000);
+ assert.equal(Date.parse(event.end.dateTime)-Date.parse(event.start.dateTime),duration*60000);
+ const expected=duration===60?7500:duration===90?15000:0;
+ const row=sql.prepare("SELECT duration_minutes,invite_cash_terms FROM practice_manual_visits").get();
+ assert.equal(row.invite_cash_terms,expected?`${duration}:${expected}`:null);
+ assert.equal((await res[0].json()).cashCents,expected);
+ const {manualBlockedWindows}=await import("../src/admin-quick-booking.mjs");
+ assert.deepEqual(await manualBlockedWindows(env.PRACTICE_DB,Date.parse(slot),Date.parse(slot)+7200000),
+  [[Date.parse(slot),Date.parse(slot)+duration*60000]]);
  assert.equal(messages.length,1);
- assert.match(messages[0].text,/complimentary 30-minute massage/);
+ assert.match(messages[0].text,new RegExp(duration+"-minute massage"));
+ if(expected)assert.ok(messages[0].text.includes("$"+(expected/100)+" cash due at your visit"));
+
  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM practice_payments").get().n,1);
  assert.equal((await send(testKey,{action:"view"})).status,409);
 });

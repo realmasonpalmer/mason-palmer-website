@@ -1,3 +1,4 @@
+import {inviteCashCents,encodeInviteCash,readInviteCash,manualVisitMinutes,inviteCashDue,inviteCashLabel,prepareInviteCashLedger} from "./src/invite-cash.mjs";
 import {ensureCommunicationSchema,contactLink,loadContact,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback} from "./src/admin-communications.mjs";
 import {contactScript,contactCss,voiceSdkUrl,voiceSdkIntegrity} from "./src/admin-contact-ui.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.mjs";
@@ -203,7 +204,7 @@ function slotOk(t, busy, now, days=DAYS, duration=LENGTH) {
 }
 
 function adminFlexibleSlot(t,busy,now,duration=LENGTH) {
-  if(![30*60000,LENGTH].includes(duration)||t%SLOT||t<now+LENGTH/2||t+duration>now+DAYS*86400000)return false;
+  if(![30*60000,60*60000,LENGTH].includes(duration)||t%SLOT||t<now+LENGTH/2||t+duration>now+DAYS*86400000)return false;
   const p=Object.fromEntries(partsFmt.formatToParts(new Date(t)).map(x=>[x.type,x.value]));
   const m=Number(p.hour)*60+Number(p.minute);
   return PRACTICE_DAYS.includes(p.weekday)&&m>=PRACTICE_OPEN&&m+(duration+BUFFER)/60000<=PRACTICE_CLOSE
@@ -253,7 +254,7 @@ const esc = x => String(x ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const firstName = n => String(n || "").trim().split(/\s+/)[0] || "there";
 
 function icsFor(m) {
-  const s = new Date(m.start), e = new Date(s.getTime() + (m.durationMinutes===30?30*60000:LENGTH)), z = d => d.toISOString().replace(/[-:]|\.\d{3}/g, "");
+  const s = new Date(m.start), e = new Date(s.getTime() + ([30,60,90].includes(m.durationMinutes)?m.durationMinutes*60000:LENGTH)), z = d => d.toISOString().replace(/[-:]|\.\d{3}/g, "");
   return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Mason Palmer//Booking//EN", "METHOD:REQUEST", "BEGIN:VEVENT",
     `UID:${m.event}@masonpalmer.co`, `DTSTAMP:${z(new Date(m.createdAt || m.start))}`, `DTSTART:${z(s)}`, `DTEND:${z(e)}`,
     "SUMMARY:Massage with Mason Palmer", `LOCATION:${ADDRESS}`, `ORGANIZER;CN=Mason Palmer:mailto:${SENDER}`,
@@ -544,24 +545,52 @@ async function compedInviteId(proof,now) {
   return digest===compedInviteDigest ? digest.slice(0,32) : null;
 }
 
+async function confirmInviteVisit(env,options){
+  const {operationId,start,client,phone,minutes,cashTerms,now}=options;
+  const length=minutes*60000, cash=readInviteCash({invite_cash_terms:cashTerms});
+  const desc=cash?inviteCashDue(cash.cents):"Complimentary · no payment due";
+  const service=cash?`${minutes}-minute massage`:"complimentary 30-minute massage";
+  return confirmQuickBooking({db:env.PRACTICE_DB,env,gcal,
+    busyTimes:(e,from,to)=>adminOccupied(e,from,to,operationId),
+    slotOk:(t,busy,when)=>adminFlexibleSlot(t,busy,when,length),length,buffer:BUFFER,now,sendMail,
+    eventFactory(v){return {id:v.id,summary:service+" · "+v.name,visibility:"private",status:"confirmed",
+      location:ADDRESS,description:"Private invitation · "+desc,
+      start:{dateTime:v.starts_at,timeZone:zone},end:{dateTime:new Date(Date.parse(v.starts_at)+length).toISOString(),timeZone:zone},
+      extendedProperties:{private:{manualBooking:v.id}}};},
+    emailFactory(v){
+      const when=whenFmt.format(new Date(v.starts_at))+" Pacific";
+      return manualVisitMessage(env,v,{to:v.email,subject:"You’re booked: "+when,
+        text:"Your "+service+" with Mason is confirmed.\n\nWhen: "+when+"\nWhere: "+ADDRESS+
+          "\n"+desc+". No online payment was taken.\n\nReply to this email if you need to change your appointment.",
+        ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at,durationMinutes:minutes})});
+    }
+  },{operationId,slot:start,clientId:client.id||null,name:client.name,email:client.email,
+     reviewedName:client.name,reviewedEmail:client.email,durationMinutes:minutes,phone,
+     inviteCashTerms:cashTerms,selectedPackage:null,creditsBefore:null});
+}
 async function compedInviteRequest(req,env,u) {
   const unavailable=()=>reply({error:"This invitation isn’t available."},404);
   if (!quickBookingEnabled(env)||!resendReady(env.RESEND_API_KEY)||!env.GOOGLE_SERVICE_ACCOUNT_JSON) return unavailable();
-  const a=await selfPayload(req,u),now=Date.now(),length=30*60000,db=env.PRACTICE_DB;
+  const a=await selfPayload(req,u),now=Date.now(),db=env.PRACTICE_DB;
   const operationId=a&&["view","book"].includes(a.action)&&await compedInviteId(a.proof,now);
   if (!operationId) return unavailable();
   const visit=await loadManualVisit(db,operationId);
   if (visit&&(visit.cancelled_at||visit.state==="released"||visit.state==="confirmed"))
     return reply({error:"This invitation has already been used."},409);
-  const slot=(t,busy,when)=>adminFlexibleSlot(t,busy,when,length);
-  const occupied=(e,from,to)=>adminOccupied(e,from,to,operationId);
+  let cashEnabled=false;
+  try{cashEnabled=await prepareInviteCashLedger(db);}catch{console.error("Private cash upgrades unavailable");}
+  const availableMinutes=cashEnabled?[30,60,90]:[30];
+  const offers=(visit?[manualVisitMinutes(visit)]:availableMinutes).map(minutes=>({minutes,cashCents:inviteCashCents(minutes)||0}));
+  const minutes=a.minutes??offers[0].minutes, chosen=offers.find(x=>x.minutes===minutes);
+  if(!chosen)return reply({error:"Choose one of the session lengths shown."},400);
+  const length=minutes*60000;
   if (a.action==="view") {
     const stop=now+DAYS*86400000;
-    const busy=await occupied(env,now,stop+BUFFER),slots=[];
+    const busy=await adminOccupied(env,now,stop+BUFFER,operationId),slots=[];
     if(visit) slots.push(visit.starts_at);
     else for(let t=Math.ceil(now/SLOT)*SLOT;t+length<=stop;t+=SLOT)
-      if(slot(t,busy,now))slots.push(new Date(t).toISOString());
-    return reply({slots,timeZone:zone});
+      if(adminFlexibleSlot(t,busy,now,length))slots.push(new Date(t).toISOString());
+    return reply({slots,timeZone:zone,offers,minutes});
   }
   const time=Date.parse(a.start),name=clean(a.name,80),email=clean(a.email,120).toLowerCase(),phone=bookingPhone(a.phone);
   if(!name||!email||!phone||!Number.isFinite(time)||new Date(time).toISOString()!==a.start)
@@ -569,21 +598,8 @@ async function compedInviteRequest(req,env,u) {
   const client=await prepareQuickClient(db,{name,email});
   if(!client)return reply({error:"Check your contact details and try again."},400);
   try {
-    const booked=await confirmQuickBooking({db,env,gcal,busyTimes:occupied,slotOk:slot,length,buffer:BUFFER,now,sendMail,
-      eventFactory(v){return {id:v.id,summary:"Complimentary 30-minute massage · "+v.name,visibility:"private",status:"confirmed",
-        location:ADDRESS,description:"Private invitation · complimentary 30-minute session",
-        start:{dateTime:v.starts_at,timeZone:zone},end:{dateTime:new Date(Date.parse(v.starts_at)+length).toISOString(),timeZone:zone},
-        extendedProperties:{private:{manualBooking:v.id}}};},
-      emailFactory(v){
-        const when=whenFmt.format(new Date(v.starts_at))+" Pacific";
-        return manualVisitMessage(env,v,{to:v.email,subject:"You’re booked: "+when,
-          text:"Your complimentary 30-minute massage with Mason is confirmed.\n\nWhen: "+when+"\nWhere: "+ADDRESS+
-            "\n\nReply to this email if you need to change your appointment.",
-          ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at,durationMinutes:30})});
-      }
-    },{operationId,slot:a.start,clientId:client.id||null,name,email,reviewedName:client.name,reviewedEmail:client.email,
-       durationMinutes:30,phone,selectedPackage:null,creditsBefore:null});
-    return reply({ok:true,start:booked.starts_at,address:ADDRESS,emailAccepted:booked.mail_state==="accepted"});
+    const booked=await confirmInviteVisit(env,{operationId,start:a.start,client,phone,minutes,cashTerms:encodeInviteCash(minutes),now});
+    return reply({ok:true,start:booked.starts_at,address:ADDRESS,minutes,cashCents:chosen.cashCents,emailAccepted:booked.mail_state==="accepted"});
   }catch(e){
     if(e?.code==="slot_changed")return reply({error:"That time is no longer free. Reload and choose another time."},409);
     if(e?.code==="invalid"||e?.code==="client_changed")return reply({error:"Check your details. If you already submitted, check your inbox."},409);
@@ -1438,7 +1454,7 @@ async function visibleCalendarAppointments(db,range){
       FROM practice_bookings b JOIN clients c ON c.id=b.client_id
       WHERE b.starts_at>=? AND b.starts_at<? AND b.cancelled_at IS NULL
       ORDER BY b.starts_at LIMIT 180`).bind(start,end).run(),
-    db.prepare(`SELECT v.id,v.starts_at,v.state,v.duration_minutes,c.id AS client_id,c.name
+    db.prepare(`SELECT v.*,c.id AS client_id,c.name
       FROM practice_manual_visits v JOIN clients c ON c.id=v.client_id
       WHERE v.starts_at>=? AND v.starts_at<? AND v.state IN ('confirmed','pending')
       ORDER BY v.starts_at LIMIT 180`).bind(start,end).run(),
@@ -1446,9 +1462,9 @@ async function visibleCalendarAppointments(db,range){
   return [...(paid.results||[]),...(manual.results||[])].flatMap(r=>{
     const t=Date.parse(r.starts_at);
     if(!Number.isFinite(t)||!clientProfileId.test(r.client_id||""))return [];
-    return [{start:new Date(t).toISOString(),end:new Date(t+(r.duration_minutes===30?30*60000:LENGTH)).toISOString(),
+    return [{start:new Date(t).toISOString(),end:new Date(t+manualVisitMinutes(r)*60000).toISOString(),
       href:"/admin/clients/"+encodeURIComponent(r.client_id)+"?tab=appointments",
-      name:String(r.name||"").slice(0,100)+(r.duration_minutes===30?" · Complimentary":""),status:r.state==="confirmed"?"confirmed":"pending"}];
+      name:String(r.name||"").slice(0,100)+(inviteCashLabel(r)?" · "+inviteCashLabel(r):r.duration_minutes===30?" · Complimentary":""),status:r.state==="confirmed"?"confirmed":"pending"}];
   });
 }
 async function formatQuickCalendar(req,env){
@@ -1509,7 +1525,7 @@ async function quickChangeAction(req,env,scope,f,a){
   if(!bookingFormat.test(a.visitId||""))return ownerFailure("Booking not found.",404);
   const visit=await loadManualVisit(db,a.visitId);
   if(!visit)return ownerFailure("Booking not found.",404);
-  const duration=visit.duration_minutes===30?30*60000:LENGTH;
+  const duration=manualVisitMinutes(visit)*60000;
   const moveSlotOk=(time,busy,now,length=duration)=>adminFlexibleSlot(time,busy,now,length);
   const context={db,env,gcal,busyTimes,slotOk:moveSlotOk,length:LENGTH,buffer:BUFFER,now};
   const format=iso=>esc(adminWhen(iso));
@@ -1548,12 +1564,13 @@ async function quickChangeAction(req,env,scope,f,a){
     const actionName=action.kind==="move"?"rescheduled":"canceled";
     const time=action.kind==="move"?action.target_start:action.expected_start;
     const seq=Math.floor(Date.parse(action.started_at)/1000);
-    let ics=icsFor({event:v.id,start:time,name:v.name,email:v.email,createdAt:action.started_at,durationMinutes:v.duration_minutes})
+    let ics=icsFor({event:v.id,start:time,name:v.name,email:v.email,createdAt:action.started_at,durationMinutes:manualVisitMinutes(v)})
        .replace("END:VEVENT","SEQUENCE:"+seq+"\r\nEND:VEVENT");
     if(action.kind==="cancel")ics=ics.replace("METHOD:REQUEST","METHOD:CANCEL").replace("STATUS:CONFIRMED","STATUS:CANCELLED");
     const prior=action.kind==="move"?" Previous time: "+adminWhen(action.expected_start)+".":"";
+    const cash=readInviteCash(v);
     return {to:v.email,subject:"Your massage appointment was "+actionName,text:"Your "+(v.duration_minutes===30?"complimentary 30-minute massage":"session")+" with Mason on "+when+" was "+actionName+"."+prior+
-      (action.kind==="move"?" Location: "+ADDRESS+".":"")+" Reply to this email if you need help.",ics};
+      (action.kind==="move"?" Location: "+ADDRESS+"."+(cash?" "+inviteCashDue(cash.cents)+".":""):"")+" Reply to this email if you need help.",ics};
   };
   try{
     const outcome=await changeManualVisit({...context,sendMail,emailFactory:notice},a);
@@ -1574,9 +1591,18 @@ async function quickAction(req,env,scope,f,a){
   const now=Date.now(),db=env.PRACTICE_DB;
   if(scope==="quick-retry"){
     if(!bookingFormat.test(a.operationId||""))return ownerFailure("Booking not found.",404);
-    const visit=await db.prepare(`SELECT v.id,v.starts_at,v.client_id,v.package_id,v.credits_before,v.duration_minutes,v.phone_e164,c.name,c.email
+    const visit=await db.prepare(`SELECT v.*,c.name,c.email
       FROM practice_manual_visits v JOIN clients c ON c.id=v.client_id WHERE v.id=? AND v.state!='released'`).bind(a.operationId).first();
     if(!visit)return ownerFailure("Booking not found.",404);
+    const inviteCash=readInviteCash(visit);
+    if(inviteCash){
+      try{
+        const result=await confirmInviteVisit(env,{operationId:visit.id,start:visit.starts_at,
+          client:{id:visit.client_id,name:visit.name,email:visit.email},phone:visit.phone_e164,
+          minutes:inviteCash.minutes,cashTerms:visit.invite_cash_terms,now});
+        return practiceHtml("<h1>Appointment confirmed</h1><p>"+esc(inviteCashLabel(visit))+". "+(result.mail_state==="accepted"?"Confirmation accepted.":"Email needs review.")+"</p>",200,"today");
+      }catch{return ownerFailure("Appointment or confirmation still needs review. No payment was taken.",503);}
+    }
     a={...a,slot:visit.starts_at,clientId:visit.client_id,reviewedEmail:visit.email,reviewedName:visit.name,durationMinutes:visit.duration_minutes??90,phone:visit.phone_e164??null,
       packages:visit.package_id?[{id:visit.package_id,remaining:visit.credits_before}]:[]};
     f.set("package",visit.package_id||"none");
@@ -1899,8 +1925,7 @@ async function ledgerAdmin(req, db, env) {
   if(quickBookingEnabled(env)){
     try{
       const mayChange=quickChangesEnabled(env);
-      const {results=[]}=await db.prepare(`SELECT c.id AS client_id,c.name,v.id,v.starts_at,v.state,v.mail_state,v.package_id,v.duration_minutes
-        ${mayChange?",v.cancelled_at,v.last_change_id":""}
+      const {results=[]}=await db.prepare(`SELECT v.*,c.name
        FROM practice_manual_visits v JOIN clients c ON c.id=v.client_id
        WHERE (v.state!='released'${mayChange?" OR v.cancelled_at IS NOT NULL":""}) AND (v.starts_at>=? OR v.state='pending')
        ORDER BY v.starts_at LIMIT 100`).bind(window).all();
@@ -1915,9 +1940,9 @@ async function ledgerAdmin(req, db, env) {
         const managing=mayChange&&!change&&v.state==="confirmed"&&Date.parse(v.starts_at)>Date.now()?
           ownerForm("quick-edit",await signAdminForm(req,{action:"quick-edit",visitId:v.id,expectedStart:v.starts_at}),
             '<button name="kind" value="move">Reschedule</button> <button name="kind" value="cancel">Cancel</button>'):"";
-        return '<tr><td>'+esc(adminWhen(v.starts_at))+(v.duration_minutes===30?'<br>Complimentary 30 minutes':'')+'</td><td><a href="/admin/clients/'+esc(encodeURIComponent(v.client_id))+'">'+esc(v.name)+'</a></td><td>'+
+        return '<tr><td>'+esc(adminWhen(v.starts_at))+(inviteCashLabel(v)?'<br>'+esc(inviteCashLabel(v)):v.duration_minutes===30?'<br>Complimentary 30 minutes':'')+'</td><td><a href="/admin/clients/'+esc(encodeURIComponent(v.client_id))+'">'+esc(v.name)+'</a></td><td>'+
          (v.cancelled_at?"Canceled":v.state==="confirmed"?"Confirmed":"Needs Calendar review")+'</td><td>'+
-         (v.package_id?(v.cancelled_at?"Package credit restored":"Package credit"):"No online charge")+'</td><td>'+
+         (v.package_id?(v.cancelled_at?"Package credit restored":"Package credit"):inviteCashLabel(v)?"Cash at visit, not collected online":"No online charge")+'</td><td>'+
          (v.cancelled_at?"Open Calendar for visit history":v.mail_state==="accepted"?"Accepted by Resend":v.state==="confirmed"?"Needs email review":"Not sent")+
          changeRetry+sendRetry+managing+'</td></tr>';
       }))).join("");
@@ -2018,9 +2043,9 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   if(quickBookingEnabled(env)){
     try{
       const changed=quickChangesEnabled(env);
-      manualVisits=(await run(`SELECT v.id,v.starts_at,v.state AS calendar_status,v.package_id,v.mail_state,v.duration_minutes ${changed?",v.cancelled_at":""}
+      manualVisits=(await run(`SELECT v.*,v.state AS calendar_status
        FROM practice_manual_visits v WHERE v.client_id=? AND (v.state!='released'${changed?" OR v.cancelled_at IS NOT NULL":""}) ORDER BY v.starts_at DESC LIMIT 100`,id))
-       .map(x=>({...x,manual:true,plan:x.duration_minutes===30?"Complimentary 30-minute massage":"Staff-booked appointment"}));
+       .map(x=>({...x,manual:true,plan:inviteCashLabel(x)||(x.duration_minutes===30?"Complimentary 30-minute massage":"Staff-booked appointment")}));
     }catch{}
   }
   const next=[nextAppointment[0],...manualVisits.filter(v=>v.calendar_status==="confirmed"&&Date.parse(v.starts_at)>Date.now())]
