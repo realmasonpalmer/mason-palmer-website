@@ -20,7 +20,7 @@ import { listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmail
 const zone = "America/Los_Angeles";
 const calendar = "c_a46c051f3318a9c412dc4146b015d7b554b7957708f9e76133aa2635244e87a1@group.calendar.google.com";
 const ADDRESS = "1311 SE Miller St, Portland, OR 97202";
-const SLOT = 1800000, LENGTH = 5400000, BUFFER = 1800000, DAYS = 30, HOLD_SECONDS = 1920;
+const SLOT = 1800000, LENGTH = 5400000, BUFFER = 1800000, DAYS = 30, BOOKING_HORIZON = 90, HOLD_SECONDS = 1920;
 
 // One entry per Stripe price. installments > 1 means a monthly plan that stops after that many payments.
 // price null means the sandbox price is not created yet.
@@ -187,8 +187,8 @@ async function busyTimes(env, from, to) {
 }
 
 const partsFmt = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-function slotOk(t, busy, now) {
-  if (t % SLOT || t < now + LENGTH / 2 || t + LENGTH > now + DAYS * 86400000) return false;
+function slotOk(t, busy, now, days=DAYS) {
+  if (t % SLOT || t < now + LENGTH / 2 || t + LENGTH > now + days * 86400000) return false;
   const p = Object.fromEntries(partsFmt.formatToParts(new Date(t)).map(x => [x.type, x.value]));
   const m = Number(p.hour) * 60 + Number(p.minute);
   // Sessions start every 2 hours from 9 AM: 90 minutes of massage plus 30 minutes to reset.
@@ -746,9 +746,14 @@ const routes = {
   },
   "POST /api/booking/reschedule": rescheduleRequest,
   "POST /api/booking/launch-check": launchCheck,
-  "GET /api/booking/availability": async (req, env) => {
-    const now = Date.now(), end = now + DAYS * 86400000, busy = await busyTimes(env, now, end), slots = [];
-    for (let t = Math.ceil(now / SLOT) * SLOT; t + LENGTH <= end; t += SLOT) if (slotOk(t, busy, now)) slots.push(new Date(t).toISOString());
+  "GET /api/booking/availability": async (req, env, u) => {
+    const extended = u.searchParams.get("days")==="90", horizonDays=extended?BOOKING_HORIZON:DAYS;
+    const now = Date.now(), end = now + horizonDays * 86400000;
+    const [busy,pending]=await Promise.all([busyTimes(env,now,end+BUFFER),selfLive(env)?quickPendingTimes(env.PRACTICE_DB,now,end+BUFFER):[]]);
+    busy.push(...pending.map(t=>[t,t+LENGTH+BUFFER]));
+    const slots=[];
+    for (let t = Math.ceil(now / SLOT) * SLOT; t + LENGTH <= end; t += SLOT) if (slotOk(t, busy, now,horizonDays)) slots.push(new Date(t).toISOString());
+    if(extended)return reply({slots,timeZone:zone,horizonDays,windowStart:new Date(now).toISOString(),windowEnd:new Date(end).toISOString()});
     const config = checkoutConfig(env);
     const packages=Object.keys(config?.priceIds||{}).filter(packagePlan);
     const validPackages=new Set();
@@ -821,7 +826,7 @@ const routes = {
     }
     const checkoutBusy=await busyTimes(env,start-LENGTH,start+2*LENGTH);
     if(selfLive(env))checkoutBusy.push(...(await quickPendingTimes(env.PRACTICE_DB,start-LENGTH,start+2*LENGTH)).map(x=>[x,x+LENGTH+BUFFER]));
-    if (!slotOk(start,checkoutBusy,now)) return reply({ error: "taken" }, 409);
+    if (!slotOk(start,checkoutBusy,now,staffAttempt?DAYS:BOOKING_HORIZON)) return reply({ error: "taken" }, 409);
 
     const held = await gcal(env, "", "POST", { id: m.event, ...eventBody(m, "tentative") });
     if (held?.id !== m.event) throw new Fail("calendar_hold_not_created");

@@ -131,7 +131,18 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 #compact-location{margin:0 0 .3rem;font-size:.9rem}
 #pick-day,#timeStep h2{margin:0 0 .4rem}
 #day-month{margin:0 0 .35rem;color:#57534f;font-weight:600;font-size:.88rem}
-.day-heading{display:flex;align-items:center;justify-content:space-between;gap:.6rem}
+.day-heading{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
+.day-options,.month-nav{display:flex;align-items:center;gap:.55rem}
+.day-options>.link{min-height:44px;font-size:.88rem}
+.month-nav{justify-content:space-between;margin:.4rem 0}
+.month-nav button,.month-grid button{font:inherit;min-height:44px;min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--ink);cursor:pointer;padding:0}
+.month-nav button{min-width:44px;font-size:1.25rem}.month-nav button:disabled{opacity:.45;cursor:default}
+.month-grid,.month-weekdays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
+.month-weekdays{font-size:.76rem;color:var(--soft);margin:.45rem 0}
+.month-grid button:disabled{background:none;border-color:transparent;color:#80786d;cursor:default}
+.month-grid button[aria-pressed=true]{background:#29251f;color:#f5efe6;border-color:#29251f}
+.month-status{min-height:1em;margin:.4rem 0}
+
 .day-arrows{display:flex;gap:.35rem}
 .day-arrows button{font:inherit;font-size:1.3rem;line-height:1;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);min-width:44px;min-height:44px;cursor:pointer}
 .day-arrows button:disabled{opacity:.4;cursor:default}
@@ -230,14 +241,14 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 
   <section>
     <div class="day-heading"><h2 id="pick-day" tabindex="-1">Choose a day</h2>
-      <div class="day-arrows" id="day-arrows" hidden><button type="button" id="earlier-days" aria-label="Show earlier dates" aria-controls="days">‹</button><button type="button" id="later-days" aria-label="Show later dates" aria-controls="days">›</button></div>
+      <div class="day-options"><button type="button" id="more-dates" class="link" aria-haspopup="dialog">See more dates</button><div class="day-arrows" id="day-arrows" hidden><button type="button" id="earlier-days" aria-label="Show earlier dates" aria-controls="days">‹</button><button type="button" id="later-days" aria-label="Show later dates" aria-controls="days">›</button></div></div>
     </div>
     <p id="day-month" aria-hidden="true"></p>
     <div class="days" id="days"><div class="skel" style="flex:1"></div></div>
   </section>
 
   <section class="step" id="timeStep" hidden>
-    <h2>Choose a time <span class="note">Pacific time</span></h2>
+    <h2 id="choose-time-heading" tabindex="-1">Choose a time <span class="note">Pacific time</span></h2>
     <div class="times" id="times"></div>
     <div id="mobile-payment"></div>
   </section>
@@ -285,6 +296,18 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
   <iframe id="intake-frame" title="Optional massage intake" hidden></iframe>
   <p class="note">Check your booking confirmation email for your appointment details.</p>
 </div>
+<dialog class="booking-dialog" id="date-dialog" aria-labelledby="date-dialog-title">
+  <h2 id="date-dialog-title">See more dates</h2>
+  <p class="note">Choose an available day. Appointments are shown in Pacific time.</p>
+  <p id="month-status" class="note month-status" role="status"></p>
+  <div id="month-calendar" hidden>
+    <div class="month-nav"><button type="button" id="month-prev" aria-label="Previous month">‹</button>
+      <strong id="month-heading" aria-live="polite"></strong><button type="button" id="month-next" aria-label="Next month">›</button></div>
+    <div class="month-weekdays" aria-hidden="true"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
+    <div class="month-grid" id="month-grid" role="group" aria-labelledby="month-heading"></div>
+  </div>
+  <button class="link" type="button" data-close-dialog>Back to booking</button>
+</dialog>
 <dialog class="booking-dialog" id="package-dialog" aria-labelledby="package-dialog-title">
   <h2 id="package-dialog-title">Already have a package?</h2>
   <p class="note">We’ll email you a private link to book with your credits.</p>
@@ -339,6 +362,96 @@ function press(group, btn) { for (const b of group.children) b.setAttribute("ari
 function notice(text) { $("#notice").textContent = text; $("#notice").hidden = !text; }
 
 const DIRECT = { single: "single" };
+const monthFmt=fmt({year:"numeric",month:"long"}), calendarDateFmt=fmt({year:"numeric",month:"long",day:"numeric",weekday:"long"});
+const monthParts=fmt({year:"numeric",month:"numeric"});
+let dateWindow=null, visibleMonth=0, quickDayKeys=[];
+function monthAt(time){
+  const p=Object.fromEntries(monthParts.formatToParts(time).map(x=>[x.type,x.value]));
+  return Number(p.year)*12+Number(p.month)-1;
+}
+function dateFor(month,day){
+  return new Date(Date.UTC(Math.floor(month/12),month%12,day,12));
+}
+function addOpenSlots(slots,groups){
+  for(const t of slots){
+    const time=new Date(t);
+    if(!Number.isFinite(time.getTime()))continue;
+    const k=dayKey.format(time);
+    if(!groups.has(k))groups.set(k,[]);
+    if(!groups.get(k).includes(t))groups.get(k).push(t);
+  }
+}
+function selectAvailableDay(k){
+  if(!state.groups.has(k))return;
+  if(state.day!==k){state.day=k;state.start=null;state.review=false;}
+  renderDays();
+  const picked=$("#days .day[aria-pressed=true]");
+  if(picked)$("#days").scrollLeft=picked.offsetLeft-$("#days").offsetLeft-1;
+  requestAnimationFrame(updateDayMonth);
+  renderTimes();update();
+}
+async function fetchWiderDates(){
+  const r=await fetch("/api/booking/availability?days=90",{cache:"no-store"});
+  if(!r.ok)throw Error();
+  const d=await r.json();
+  if(d.horizonDays!==90||!Array.isArray(d.slots)||!Number.isFinite(Date.parse(d.windowStart))||!Number.isFinite(Date.parse(d.windowEnd)))throw Error();
+  return d;
+}
+function drawMonth(){
+  if(!dateWindow)return;
+  const from=monthAt(new Date(dateWindow.windowStart)),to=monthAt(new Date(dateWindow.windowEnd));
+  visibleMonth=Math.max(from,Math.min(to,visibleMonth));
+  $("#month-prev").disabled=visibleMonth===from;$("#month-next").disabled=visibleMonth===to;
+  const first=dateFor(visibleMonth,1);
+  $("#month-heading").textContent=monthFmt.format(first);
+  const grid=$("#month-grid");grid.replaceChildren();
+  for(let i=0;i<first.getUTCDay();i++){
+    const blank=document.createElement("span");blank.setAttribute("aria-hidden","true");grid.append(blank);
+  }
+  const length=dateFor(visibleMonth+1,0).getUTCDate();let available=0;
+  for(let day=1;day<=length;day++){
+    const d=dateFor(visibleMonth,day),key=dayKey.format(d),b=document.createElement("button");
+    b.type="button";b.textContent=String(day);
+    b.disabled=!state.groups.has(key);
+    b.setAttribute("aria-label",calendarDateFmt.format(d)+(b.disabled?", unavailable":""));
+    if(!b.disabled){
+      available++;
+      b.setAttribute("aria-pressed",String(state.day===key));
+      b.onclick=()=>{
+        $("#date-dialog").close();
+        selectAvailableDay(key);
+        $("#choose-time-heading").focus({preventScroll:true});
+        $("#timeStep").scrollIntoView({block:"nearest"});
+      };
+    }
+    grid.append(b);
+  }
+  $("#month-status").textContent=available?"":"No available days this month. Try another month.";
+}
+$("#month-prev").onclick=()=>{visibleMonth--;drawMonth();};
+$("#month-next").onclick=()=>{visibleMonth++;drawMonth();};
+$("#more-dates").onclick=async()=>{
+  const dialog=$("#date-dialog");
+  if(dialog.open)return;
+  $("#month-status").textContent="Checking available dates…";
+  $("#month-calendar").hidden=true;dialog.showModal();
+  try{
+    dateWindow=await fetchWiderDates();
+    state.groups=new Map();addOpenSlots(dateWindow.slots,state.groups);
+    quickDayKeys=quickDayKeys.filter(k=>state.groups.has(k));
+    const selected=state.groups.get(state.day)?.[0];
+    if(!selected){
+      state.day=quickDayKeys[0]||state.groups.keys().next().value||null;state.start=null;state.review=false;
+      renderDays();renderTimes();update();
+    }else if(state.start&&!state.groups.get(state.day).includes(state.start)){
+      state.start=null;state.review=false;renderTimes();update();
+    }
+    visibleMonth=monthAt(new Date(selected||state.groups.get(state.day)?.[0]||dateWindow.windowStart));
+    if(dialog.open){$("#month-calendar").hidden=false;drawMonth();}
+  }catch{
+    $("#month-status").textContent="Couldn’t load more dates. Close this and try again.";
+  }
+};
 
 function bringCalendarIntoView() {
   if (!entryId || !mobileBooking.matches) return;
@@ -414,16 +527,23 @@ window.addEventListener("resize",updateDayMonth);
 function renderDays() {
   const box = $("#days");
   box.replaceChildren();
-  $("#day-month").textContent=state.groups.size?longMonth.format(new Date(state.groups.values().next().value[0])):"";
-  if (!state.groups.size) { box.innerHTML = '<p class="note">No open times in the next 30 days. Check back soon.</p>'; return; }
-  for (const [k, list] of state.groups) {
+  let keys=quickDayKeys;
+  if(state.day&&!keys.includes(state.day)){
+    const dates=Array.from(state.groups.keys()),i=dates.indexOf(state.day);
+    if(i>=0)keys=dates.slice(Math.max(0,i-2),i+8);
+  }
+  $("#day-month").textContent=keys.length?longMonth.format(new Date(state.groups.get(keys[0])[0])):"";
+  if (!keys.length) { box.innerHTML = '<p class="note">No openings in the next 30 days. See more dates above.</p>'; return; }
+  for (const k of keys) {
+    const list=state.groups.get(k);
+    if(!list?.length)continue;
     const d = new Date(list[0]), b = document.createElement("button");
     b.className = "day"; b.type = "button";
     b.dataset.month = longMonth.format(d);
     b.innerHTML = `<small>${wk.format(d)}</small><b>${dnum.format(d)}</b><small class="tile-month">${mon.format(d)}</small>`;
     b.setAttribute("aria-pressed", String(k === state.day));
     b.setAttribute("aria-label", long.format(d));
-    b.onclick = () => { state.day = k; state.start = null; state.review = false; press(box, b); renderTimes(); update(); };
+    b.onclick = () => { if(state.day!==k){state.day=k;state.start=null;state.review=false;} press(box,b);renderTimes();update(); };
     box.append(b);
   }
 }
@@ -498,7 +618,11 @@ async function load(keepChoice) {
   $("#smsOptIn").disabled = !smsAvailable;
   if (!smsAvailable) $("#smsOptIn").checked = false;
   state.plans = d.plans; state.pricingVersion=d.pricingVersion; state.enabled = d.bookingEnabled; state.groups = new Map();
-  for (const t of d.slots) { const k = dayKey.format(new Date(t)); if (!state.groups.has(k)) state.groups.set(k, []); state.groups.get(k).push(t); }
+  addOpenSlots(d.slots,state.groups);quickDayKeys=Array.from(state.groups.keys());
+  if(keepChoice&&dateWindow){
+    try{dateWindow=await fetchWiderDates();state.groups=new Map();addOpenSlots(dateWindow.slots,state.groups);quickDayKeys=quickDayKeys.filter(k=>state.groups.has(k));}
+    catch{dateWindow=null;}
+  }
   if (!keepChoice || !state.groups.has(state.day)) state.day = state.groups.keys().next().value || null;
   if (!state.groups.get(state.day)?.includes(state.start)) { state.start = null; state.review = false; }
   renderDays(); renderTimes(); if (state.preset) { state.preset = false; renderPlans(); } else update();

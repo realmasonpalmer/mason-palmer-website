@@ -25,7 +25,7 @@ test("checkbox starts off, stays disabled until explicitly enabled, and resets w
   const details = {};
   let enabled = "true";
   const sandbox = {
-    Map, state: {},
+    Map, state: {}, quickDayKeys: [], addOpenSlots() {},
     fetch: async () => ({ ok: true, json: async () => ({ smsOptInEnabled: enabled, slots: [] }) }),
     $: id => ({ "#smsConsent": consentRow, "#smsOptIn": opt, "#phone": phone, "#details": details }[id]),
     renderDays() {}, renderTimes() {}, update() {},
