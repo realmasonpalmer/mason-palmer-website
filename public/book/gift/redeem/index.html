@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Book with a gift card | Mason Palmer</title>
+<link rel="stylesheet" href="/practice-type.css">
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#f8f4ed;color:#29251f;font:16px/1.5 var(--practice-text,system-ui)}main{width:min(100% - 2rem,30rem);margin:1.5rem auto}a{color:inherit}h1{font:500 2.4rem/1.12 var(--practice-display,Georgia);margin:.7rem 0}
+label{display:block;margin:.65rem 0}input,select,button{font:inherit;min-height:44px;max-width:100%;padding:.45rem .7rem;border:1px solid #bcad9b;border-radius:8px;background:#fff;color:inherit}input,select{display:block;width:100%}
+button{cursor:pointer;background:#29251f;color:#fff}button:disabled{opacity:.55;cursor:default}.note{color:#5e5349}
+</style>
+<main><a href="/book/">← Back to booking</a><h1>Book with a gift card</h1><p>One private, 90-minute massage in Portland. No payment card needed.</p>
+<form id="redeem-form" hidden>
+<label>Gift card code<input name="code" required maxlength="38" autocomplete="off" autocapitalize="characters"></label>
+<label>Your name<input name="name" required maxlength="100" autocomplete="name"></label>
+<label>Your email<input name="email" type="email" required maxlength="254" autocomplete="email"></label>
+<label>Available time (Pacific)<select name="slot" required><option value="">Choose a time</option></select></label>
+<p class="note">One session uses $250 of your gift card balance.</p>
+<button type="submit">Book with gift card</button>
+</form><p id="status" role="status">Checking booking availability…</p></main>
+<script defer src="/book/gift/redeem/redeem.js"></script></html>

@@ -1,3 +1,4 @@
+import {reconcileGiftRefunds,reserveGiftRedemption,finishGiftRedemption} from "./src/gift-card-ledger.mjs";
 import {GIFT_FLOW,giftSku,giftLineItem,verifiedGift,issuePaidGift} from "./src/gift-card-cart.mjs";
 import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,selfOperationId,pacificDate,availableForPackage,goodPackagePayment,claimRecovery,packageRecoveryKey} from "./src/package-self-booking.mjs";
 import { importB2BLeads } from "./src/b2b-lead-import.mjs";
@@ -258,16 +259,93 @@ async function sendMail(env, idempotency, { to, subject, text, html, ics }) {
 
 const SMS_DISCLOSURE_VERSION = "booking-sms-v1";
 
-async function giftCheckoutReady(env){
-  if(env.PRACTICE_GIFT_PURCHASE!=="enabled" || !env.PRACTICE_DB || !isLiveKey(env.STRIPE_SECRET_KEY)
-      || !/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET||"") || !resendReady(env.RESEND_API_KEY))return false;
-  try{return Boolean(await env.PRACTICE_DB.prepare("SELECT 1 FROM sqlite_schema WHERE name='practice_gift_cards' AND type='table'").first());}
+async function giftLedgerReady(env){
+  if(!env.PRACTICE_DB||!isLiveKey(env.STRIPE_SECRET_KEY)||!resendReady(env.RESEND_API_KEY))return false;
+  try{return (await env.PRACTICE_DB.prepare("SELECT count(*) AS ready FROM sqlite_schema WHERE name IN ('practice_gift_cards','practice_gift_redemptions') AND type='table'").first())?.ready===2;}
   catch{return false;}
 }
+const giftCheckoutReady=async env=>env.PRACTICE_GIFT_PURCHASE==="enabled"&&/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET||"")&&await giftLedgerReady(env);
+const giftRedemptionReady=async env=>env.PRACTICE_GIFT_REDEMPTION==="enabled"&&Boolean(env.BOOKING_LOCK)&&await giftLedgerReady(env);
 async function fulfillGift(env,session,serviceCents=0){
   const gift=verifiedGift(session,{live:true,serviceCents});
   if(!gift)throw new Fail("paid_gift_mismatch");
   await issuePaidGift(env.PRACTICE_DB,session,gift,(key,message)=>sendMail(env,key,message));
+}
+const giftCodePattern=/^MP-(?:[A-F0-9]{8}-){3}[A-F0-9]{8}$/;
+const providerId=(x,prefix)=>typeof x==="string"&&x.startsWith(prefix)&&/^[A-Za-z0-9_]+$/.test(x)?x:null;
+async function freshGiftRefundState(env,intent){
+  if(!providerId(intent,"pi_"))throw new Fail("gift_refund_source_invalid");
+  const pi=await stripe(env,"payment_intents/"+intent);
+  const chargeId=providerId(typeof pi.latest_charge==="string"?pi.latest_charge:pi.latest_charge?.id,"ch_");
+  if(pi.id!==intent||pi.livemode!==true||!chargeId)throw new Fail("gift_refund_source_invalid");
+  const charge=await stripe(env,"charges/"+chargeId), refunds=[];
+  let cursor;
+  for(let i=0;i<5;i++){
+    const params=new URLSearchParams({charge:chargeId,limit:"100",...(cursor?{starting_after:cursor}:{})});
+    const page=await stripe(env,"refunds?"+params);
+    if(!Array.isArray(page.data)||typeof page.has_more!=="boolean")throw new Fail("gift_refund_source_invalid");
+    refunds.push(...page.data);
+    if(!page.has_more)return reconcileGiftRefunds(env.PRACTICE_DB,charge,refunds,{live:true});
+    cursor=providerId(page.data.at(-1)?.id,"re_");
+    if(!cursor)break;
+  }
+  throw new Fail("gift_refund_source_invalid");
+}
+async function giftRedemption(req,env,u){
+  const unavailable=(status=409)=>reply({error:"This gift card can’t be used for that time. Check the code or try another time."},status);
+  if(!await giftRedemptionReady(env))return reply({error:"Gift-card redemption is not available."},404);
+  const a=await selfPayload(req,u),now=Date.now(),db=env.PRACTICE_DB;
+  const code=typeof a?.code==="string"?a.code.trim().toUpperCase():"";
+  const t=Date.parse(a?.slot||"");
+  if(!giftCodePattern.test(code)||!Number.isFinite(t)||new Date(t).toISOString()!==a.slot||
+    typeof a.operation!=="string"||!/^[-a-f0-9]{36}$/.test(a.operation))return unavailable(400);
+  const client=await prepareQuickClient(db,{name:a.name,email:a.email});
+  if(!client)return reply({error:"Enter a name and email for the booking."},400);
+  const card=await db.prepare("SELECT stripe_intent_id FROM practice_gift_cards WHERE code=?").bind(code).first();
+  if(!card)return unavailable();
+  const slot=a.slot;
+  const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode([a.operation,code,client.email,slot].join("|")));
+  const operationId=Array.from(new Uint8Array(hash).slice(0,16),x=>x.toString(16).padStart(2,"0")).join("");
+  const funds=await freshGiftRefundState(env,card.stripe_intent_id);
+  if(funds.status!=="allocated")return unavailable();
+  const busyGuard=async(e,from,to)=>[...await busyTimes(e,from,to),...(await manualMoveTargets(db,from,to)).map(start=>[start,start+LENGTH+BUFFER])];
+  const existing=await loadManualVisit(db,operationId);
+  if(!existing){
+    const from=t-LENGTH-BUFFER,end=t+LENGTH+BUFFER;
+    const pending=await quickPendingTimes(db,from,end);
+    if(!slotOk(t,[...await busyGuard(env,from,end),...pending.map(start=>[start,start+LENGTH+BUFFER])],now))return unavailable();
+  }
+  const identity={operationId,bookingRef:operationId};
+  const credit=await reserveGiftRedemption(db,{...identity,code,amountCents:EXPECTED_CENTS.single});
+  if(!["reserved","redeemed"].includes(credit.status))return unavailable();
+  try{
+    const visit=await confirmQuickBooking({db,env,gcal,busyTimes:busyGuard,slotOk,length:LENGTH,buffer:BUFFER,now,
+      async sendMail(e,key,message){
+        if((await finishGiftRedemption(db,{...identity,outcome:"redeemed"})).status!=="redeemed")return null;
+        return sendMail(e,key,message);
+      },
+      eventFactory(v){return {id:v.id,summary:"Massage · "+v.name,visibility:"private",status:"confirmed",location:ADDRESS,
+        description:"Gift card · 90-minute massage",start:{dateTime:v.starts_at,timeZone:zone},
+        end:{dateTime:new Date(Date.parse(v.starts_at)+LENGTH).toISOString(),timeZone:zone},extendedProperties:{private:{manualBooking:v.id}}};},
+      emailFactory(v){
+        const when=whenFmt.format(new Date(v.starts_at))+" Pacific";
+        return {to:v.email,subject:"You’re booked: "+when,text:"Your 90-minute massage is confirmed. Your gift card covered this booking. No card was charged.\n\nWhen: "+when+"\nWhere: "+ADDRESS,
+          ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at})};
+      }
+    },{operationId,slot,clientId:client.id,reviewedEmail:client.email,reviewedName:client.name,name:client.name,email:client.email,selectedPackage:null});
+    if((await finishGiftRedemption(db,{...identity,outcome:"redeemed"})).status!=="redeemed")
+      return reply({error:"We need to verify that booking. Tap Check again before choosing another time.",retry:true},503);
+    return reply({ok:true,start:visit.starts_at,emailAccepted:visit.mail_state==="accepted"});
+  }catch(e){
+    if(["slot_changed","client_changed"].includes(e?.code)){
+      const visit=await loadManualVisit(db,operationId);
+      if(!visit||visit.state==="released"){
+        await finishGiftRedemption(db,{...identity,outcome:"released"});
+        return unavailable();
+      }
+    }
+    return reply({error:"We couldn’t verify the booking. Tap Check again before choosing another time.",retry:true},503);
+  }
 }
 function smsOptInEnabled(env, config) {
   return env.PRACTICE_SMS_OPT_IN === "enabled" && Boolean(env.PRACTICE_DB && config?.priceIds.single);
@@ -872,6 +950,7 @@ const routes = {
       if(gift){
         Object.assign(params,giftLineItem(gift,1));
         params["payment_intent_data[description]"]+=" · Massage gift card";
+        params["payment_intent_data[metadata][practice_mixed_gift]"]="yes";
         params["custom_text[submit][message]"]+=` A $${gift.sku} gift card is paid in full today.`;
       }
       const session = await stripe(env, "checkout/sessions", params,"POST",staffAttempt?"admin-checkout-"+staffAttempt:undefined);
@@ -937,12 +1016,12 @@ const routes = {
 
   "GET /api/gift-card": async (_req,env,u) => {
     if(u.origin!==LIVE_ORIGIN)return reply({enabled:false},404);
-    return reply({enabled:await giftCheckoutReady(env)});
+    return reply({enabled:await giftCheckoutReady(env),redemptionEnabled:await giftRedemptionReady(env)});
   },
   "POST /api/gift-card": async (req,env,u) => {
     if(u.origin!==LIVE_ORIGIN||req.headers.get("Origin")!==LIVE_ORIGIN||["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")||"")
         ||!/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||"")||!await giftCheckoutReady(env))return reply({error:"Gift card checkout is unavailable."},404);
-    const b=await req.json().catch(()=>null),gift=giftSku(b?.sku),attempt=b?.attempt;
+    const b=await selfPayload(req,u),gift=giftSku(b?.sku),attempt=b?.attempt;
     if(!gift||!/^[-a-f0-9]{36}$/.test(attempt||""))return reply({error:"Choose a gift card amount."},400);
     const params={mode:"payment","payment_method_types[0]":"card",customer_creation:"always",
       ...giftLineItem(gift),"metadata[flow]":GIFT_FLOW,
@@ -950,12 +1029,21 @@ const routes = {
     const session=await stripe(env,"checkout/sessions",params,"POST","gift-checkout:"+gift.sku+":"+attempt);
     return reply({url:session.url});
   },
+  "POST /api/gift-card/redeem":giftRedemption,
   "POST /api/stripe/webhook": async (req, env) => {
     const evt = await verifyWebhook(req, env), s = evt.data?.object;
     if(evt.livemode===true&&s?.livemode===true&&s.metadata?.flow===GIFT_FLOW){
       if(["checkout.session.completed","checkout.session.async_payment_succeeded"].includes(evt.type)&&s.payment_status==="paid")
         await fulfillGift(env,s);
       return reply({received:true});
+    }
+    if(["refund.created","refund.updated","charge.refunded","charge.dispute.created"].includes(evt.type)&&evt.livemode===true
+      &&providerId(typeof s?.payment_intent==="string"?s.payment_intent:s?.payment_intent?.id,"pi_")&&env.PRACTICE_DB){
+      const intent=typeof s.payment_intent==="string"?s.payment_intent:s.payment_intent.id;
+      let tracked;
+      try{tracked=await env.PRACTICE_DB.prepare("SELECT 1 FROM practice_gift_cards WHERE stripe_intent_id=?").bind(intent).first();}
+      catch(e){if(!/no such table.*practice_gift_cards/i.test(e?.message||""))throw e;}
+      if(tracked)await freshGiftRefundState(env,intent);
     }
     if (["refund.created","refund.updated"].includes(evt.type) && evt.livemode === true && s?.livemode === true && actionEmailSettings(env)?.mode==="live") {
       const id=await reconcileRefundEmail(env.PRACTICE_DB,path=>stripe(env,path),s);
@@ -2003,7 +2091,7 @@ export default {
     const route = routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
     try {
-      if (["/api/booking/checkout", "/api/booking/confirm", "/api/booking/release", "/api/booking/reschedule", "/api/stripe/webhook"].includes(u.pathname)) {
+      if (["/api/booking/checkout", "/api/booking/confirm", "/api/booking/release", "/api/booking/reschedule", "/api/gift-card/redeem", "/api/stripe/webhook"].includes(u.pathname)) {
         if (u.origin !== LIVE_ORIGIN || !env.BOOKING_LOCK) throw new Fail("booking_runtime_not_available");
         if (u.pathname === "/api/booking/checkout" && !checkoutConfig(env)) throw new Fail("checkout_not_configured");
         return await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(req);

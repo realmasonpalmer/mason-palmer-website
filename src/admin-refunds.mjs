@@ -70,6 +70,7 @@ function validateRefund(r, row, live) {
 
 async function stripeState(stripe, row, live) {
   const pi = await stripe("payment_intents/" + row.stripe_intent_id);
+  if(pi?.metadata?.practice_mixed_gift==="yes")fail("mixed_gift_refund_needs_allocation");
   const charge = refId(pi?.latest_charge);
   if (pi?.id !== row.stripe_intent_id || pi.livemode !== live || pi.status !== "succeeded" ||
       pi.currency !== row.currency || pi.amount_received !== row.amount_cents || !chargeId.test(charge) ||
