@@ -8,7 +8,7 @@ export const SHORT_PRICES=Object.freeze({
 export const SHORT_CENTS=Object.freeze({"short-single":single.upfrontCents,"short-6-full":six.upfrontCents,"short-6-3":six.installments.amountCents});
 export const shortPlan=id=>Object.hasOwn(SHORT_PRICES,id||"");
 export const singlePlan=id=>id==="single"||id==="short-single";
-export const serviceMinutes=id=>shortPlan(id)?60:90;
+export const serviceMinutes=id=>shortPlan(id)||id==="invite-60"?60:90;
 export const shortPackageId=id=>typeof id==="string"&&/^short-6-(?:full|3):/.test(id);
 export const SHORT_TERMS="fixed-short-monthly-v1";
 const newView=`CREATE VIEW practice_self_book_packages AS

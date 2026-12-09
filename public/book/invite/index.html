@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#f5f1e9">
 <link rel="stylesheet" href="/site.css">
 <link rel="stylesheet" href="./style.css?v=cash1">
-<script src="./flow.js?v=cash1" defer></script>
+<script src="./flow.js?v=stripe2" defer></script>
 </head>
 <body>
 <header class="bar"><div class="wrap"><span class="wordmark brand-lockup">Mason Palmer</span><div class="header-right"><button class="btn primary header-book" type="button" data-jump="reserve">Choose a time</button></div></div></header>
@@ -28,8 +28,9 @@
   </div>
 </section>
 <section id="reserve" class="wrap invite-reserve" aria-labelledby="reserve-title"><div class="invite-panel">
-<p class="eyebrow">Exclusive invitation</p><h2 id="reserve-title" tabindex="-1">Your complimentary 30-minute massage</h2><p>Choose your free 30-minute visit or take $100 off a longer massage. Upgrades are paid in cash at the appointment.</p>
+<p class="eyebrow">Exclusive invitation</p><h2 id="reserve-title" tabindex="-1">Your complimentary 30-minute massage</h2><p>Choose your free 30-minute visit or take $100 off a longer massage. Pay online to confirm an upgrade.</p>
 <p id="notice" role="status" aria-live="polite">Checking your invitation…</p>
+<div id="resume" hidden><p><a class="btn primary" id="resume-pay">Return to payment</a></p><button type="button" id="cancel-pay">Cancel checkout and choose again</button></div>
 <form id="booking" hidden>
 <fieldset id="invite-length"><legend>Choose your session</legend><div class="invite-choices" id="invite-choices"></div></fieldset>
 <div id="invite-details" hidden>

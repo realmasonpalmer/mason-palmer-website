@@ -403,7 +403,7 @@ function notice(text) { $("#notice").textContent = text; $("#notice").hidden = !
 
 const DIRECT = { single: "single" };
 const isSingle=id=>id==="single"||id==="short-single";
-const planMinutes=id=>id?.startsWith("short-")?60:90;
+const planMinutes=id=>id?.startsWith("short-")||id==="invite-60"?60:90;
 const chosenKey=id=>state.minutes===60?"short-"+id:id;
 const durationQuery=()=>state.minutes===60?"&minutes=60":"";
 state.minutes=90;

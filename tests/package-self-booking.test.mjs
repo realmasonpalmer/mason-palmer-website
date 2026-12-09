@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
-import {generateKeyPairSync} from "node:crypto";
+import {createHmac,generateKeyPairSync} from "node:crypto";
 import {selfPackageProof,readSelfPackageProof,claimRecovery,goodPackagePayment} from "../src/package-self-booking.mjs";
 import {createIntakeToken} from "../src/booking-intake.mjs";
+import {INVITE_PLANS} from "../src/invite-stripe.mjs";
 import {monthAfter} from "../src/fixed-installments.mjs";
 import {SHORT_CENTS,SHORT_PRICES,SHORT_TERMS,enableShortPackageLedger} from "../src/short-booking.mjs";
 const source=readFileSync(new URL("../worker.js",import.meta.url),"utf8").replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL("../src/"+f,import.meta.url).href+'"');
@@ -110,53 +111,94 @@ test("recovery is generic and throttled without returning another person's packa
  assert.ok(await claimRecovery(db,"fixture-independent",now+60000,60000,1));
 });
 
-for(const duration of [30,60,90])test(`a private ${duration}-minute appointment requires an invite and books once without online payment`,async t=>{
+for(const duration of [30,60,90])test(`private ${duration} minute booking: one invite, card online for upgrades, correct confirmation`,async t=>{
  const {createHash}=await import("node:crypto");
  const testKey="f3".repeat(32), testHash=createHash("sha256").update(testKey).digest("hex");
  const code=source.replace(/const compedInviteDigest="[0-9a-f]{64}";/,`const compedInviteDigest="${testHash}";`);
  const {default:runtime,BookingLock:InviteLock}=await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"));
  t.mock.timers.enable({apis:["Date"],now});
  const {sql,env}=fixture();
- env.PRACTICE_QUICK_BOOKING="enabled";
- env.PRACTICE_QUICK_CHANGES="enabled";
+ Object.assign(env,{PRACTICE_QUICK_BOOKING:"enabled",PRACTICE_QUICK_CHANGES:"enabled",STRIPE_BOOKING_MODE:"live",
+   STRIPE_WEBHOOK_SECRET:"whsec_fixture",PRACTICE_INVITE_STRIPE:"enabled",PRACTICE_OWNER_CC_SINCE:"2026-12-08T20:00:00Z"});
  for(const f of ["0026_comped_admin_visits.sql","0027_admin_visit_phone.sql"]){
   sql.exec(readFileSync(new URL("../migrations/"+f,import.meta.url),"utf8"));
  }
  const lock=new InviteLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
- const {events,messages}=calendarMock(t);
+ const {events,messages}=calendarMock(t), original=globalThis.fetch;
+ let checkout=null, checkoutCount=0;
+ t.mock.method(globalThis,"fetch",async(url,opts={})=>{
+   if(url.includes("/v1/prices/")){
+     const id=url.split("/").at(-1), o=Object.values(INVITE_PLANS).find(p=>p.price===id);
+     return Response.json({id,livemode:true,currency:"usd",type:"one_time",active:true,unit_amount:o.cents});
+   }
+   if(url.endsWith("/v1/checkout/sessions")&&opts.method==="POST"){
+     const raw=opts.body, config=INVITE_PLANS["invite-"+duration];
+     assert.equal(raw.get("line_items[0][price]"),config.price);
+     assert.doesNotMatch(raw.toString(),new RegExp(testKey));
+     checkoutCount++;
+     checkout={id:"cs_live_Upgrade"+checkoutCount, mode:"payment",livemode:true,currency:"usd",amount_total:config.cents,
+       status:"open",payment_status:"unpaid",url:"https://checkout.stripe.com/c/pay/fixture",
+       created:now/1000,payment_intent:"pi_upgrade"+checkoutCount,metadata:{}};
+     for(const [k,v] of raw)if(k.startsWith("metadata["))checkout.metadata[k.slice(9,-1)]=v;
+     return Response.json(checkout);
+   }
+   if(url.endsWith("/"+checkout?.id+"/expire")){
+     checkout={...checkout,status:"expired"};return Response.json(checkout);
+   }
+   if(url.endsWith("/v1/checkout/sessions/"+checkout?.id))return Response.json(checkout);
+   if(url.includes("/events/")&&["PATCH","DELETE"].includes(opts.method)){
+     const id=url.split("/events/")[1], e=events.get(id);
+     if(!e)return Response.json({}, {status:404});
+     if(opts.method==="DELETE"){events.delete(id);return new Response(null,{status:204});}
+     const next={...e,...JSON.parse(opts.body)};events.set(id,next);return Response.json(next);
+   }
+   return original(url,opts);
+ });
  const send=(proof,body={},site=origin)=>runtime.fetch(req(proof,body,site,"/api/booking/invite"),env);
+ const webhook=async obj=>{
+   const ts=Date.now()/1000,body=JSON.stringify({livemode:true,type:"checkout.session.completed",data:{object:obj}});
+   const sig=createHmac("sha256",env.STRIPE_WEBHOOK_SECRET).update(ts+"."+body).digest("hex");
+   return runtime.fetch(new Request(origin+"/api/stripe/webhook",{method:"POST",body,headers:{"stripe-signature":`t=${ts},v1=${sig}`}}),env);
+ };
  assert.equal((await send("0".repeat(64),{action:"view"})).status,404);
  assert.equal((await send(testKey,{action:"view"},"https://outside.invalid")).status,404);
  const view=await send(testKey,{action:"view"});
- assert.equal(view.status,200);
+ assert.equal(view.status,200,await view.clone().text());
  const {slots,offers}=await view.json();
  assert.ok(slots.includes(slot));
- assert.deepEqual(offers,[{minutes:30,cashCents:0},{minutes:60,cashCents:7500},{minutes:90,cashCents:15000}]);
+ assert.deepEqual(offers,[{minutes:30,cents:0},{minutes:60,cents:7500},{minutes:90,cents:15000}]);
  const alt=await send(testKey,{action:"view",minutes:duration});
- const altSlots=(await alt.json()).slots;
- const late="2026-12-15T01:00:00.000Z"; // 5 p.m. Pacific: only the free 30-minute slot fits.
- assert.equal(altSlots.includes(late),duration===30);
- assert.equal((await send(testKey,{action:"view",minutes:45})).status,400);
- const body={action:"book",minutes:duration,start:slot,name:"Fixture",email:"fixture@example.invalid",phone:"5035550123",
-  cashCents:1}; // Client cannot modify the server-side amount.
-
- const res=await Promise.all([send(testKey,body),send(testKey,body)]);
- assert.deepEqual(res.map(r=>r.status),[200,409]);
+ assert.equal((await alt.json()).slots.includes("2026-12-15T01:00:00.000Z"),duration===30);
+ const book={action:"book",minutes:duration,start:slot,name:"Fixture",email:"fixture@example.invalid",phone:"5035550123",cents:1};
+ const results=await Promise.all([send(testKey,book),send(testKey,book)]);
+ assert.deepEqual(results.map(r=>r.status),duration===30?[200,409]:[200,200]);
+ if(duration===30){
+   assert.equal(checkoutCount,0);
+   assert.equal(sql.prepare("SELECT duration_minutes FROM practice_manual_visits").get().duration_minutes,30);
+ }else{
+   assert.equal(checkoutCount,1);
+   assert.equal((await results[1].json()).pending,true);
+   assert.equal(messages.length,0);
+   assert.equal((await webhook(checkout)).status,200); // No payment, no fulfillment.
+   assert.equal(messages.length,0);
+   assert.equal((await send(testKey,{action:"cancel"})).status,200);
+   assert.equal(events.size,0);
+   assert.equal((await send(testKey,book)).status,200);
+   checkout={...checkout,status:"complete",payment_status:"paid"};
+   assert.equal((await webhook({...checkout,amount_total:1})).status,503);
+   assert.equal(messages.length,0);
+   const paid=await webhook(checkout);assert.equal(paid.status,200,await paid.text());
+   assert.equal((await webhook(checkout)).status,200);
+   const pay=sql.prepare("SELECT amount_cents FROM practice_payments WHERE stripe_intent_id=?").get(checkout.payment_intent);
+   assert.equal(pay.amount_cents,INVITE_PLANS["invite-"+duration].cents);
+ }
  assert.equal(events.size,1);
  const event=[...events.values()][0];
+ assert.equal(event.status,"confirmed");
  assert.equal(Date.parse(event.end.dateTime)-Date.parse(event.start.dateTime),duration*60000);
- const expected=duration===60?7500:duration===90?15000:0;
- const row=sql.prepare("SELECT duration_minutes,invite_cash_terms FROM practice_manual_visits").get();
- assert.equal(row.invite_cash_terms,expected?`${duration}:${expected}`:null);
- assert.equal((await res[0].json()).cashCents,expected);
- const {manualBlockedWindows}=await import("../src/admin-quick-booking.mjs");
- assert.deepEqual(await manualBlockedWindows(env.PRACTICE_DB,Date.parse(slot),Date.parse(slot)+7200000),
-  [[Date.parse(slot),Date.parse(slot)+duration*60000]]);
  assert.equal(messages.length,1);
- assert.match(messages[0].text,new RegExp(duration+"-minute massage"));
- if(expected)assert.ok(messages[0].text.includes("$"+(expected/100)+" cash due at your visit"));
-
- assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM practice_payments").get().n,1);
+ assert.deepEqual(messages[0].cc,["hello@masonpalmer.co"]);
+ assert.match(messages[0].text,new RegExp(duration+"-minute"));
  assert.equal((await send(testKey,{action:"view"})).status,409);
 });
 
@@ -217,4 +259,25 @@ test("all three public 60-minute Stripe prices are verified and each checkout ho
      assert.match(params["custom_text[submit][message]"],/3 monthly payments of \$350\.00/);
    }else assert.equal(params["line_items[0][price]"],SHORT_PRICES[plan]);
  }
+});
+
+test("Stripe installment events notify the owner once for a matching paid website invoice",async t=>{
+ t.mock.timers.enable({apis:["Date"],now});
+ const {env,sql}=fixture(true);
+ env.STRIPE_WEBHOOK_SECRET="whsec_fixture";env.PRACTICE_OWNER_CC_SINCE="2026-12-08T20:00:00Z";
+ sql.exec("PRAGMA defer_foreign_keys=ON; BEGIN; UPDATE purchases SET stripe_session_id='cs_live_fixture'; UPDATE practice_fixed_installments SET checkout_session_id='cs_live_fixture'; COMMIT;");
+ const {messages}=calendarMock(t);
+ const body={id:"in_fixture",livemode:true,status:"paid",currency:"usd",amount_paid:50000,customer:"cus_fixture",
+  parent:{subscription_details:{metadata:{booking_checkout_session:"cs_live_fixture",booking_installment_plan:"6-3"}}}};
+ const post=async invoice=>{
+  const timestamp=now/1000,raw=JSON.stringify({livemode:true,created:timestamp,type:"invoice.payment_succeeded",data:{object:invoice}});
+  const signature=createHmac("sha256",env.STRIPE_WEBHOOK_SECRET).update(timestamp+"."+raw).digest("hex");
+  return worker.fetch(new Request(origin+"/api/stripe/webhook",{method:"POST",body:raw,headers:{"stripe-signature":"t="+timestamp+",v1="+signature}}),env);
+ };
+ assert.equal((await post({...body,customer:"cus_wrong"})).status,200);
+ assert.equal(messages.length,0);
+ const delivered=await post(body);assert.equal(delivered.status,200,await delivered.text());
+ assert.equal((await post(body)).status,200);
+ assert.equal(messages.length,1);assert.deepEqual(messages[0].to,["hello@masonpalmer.co"]);
+ assert.match(messages[0].subject,/\$500\.00/);
 });

@@ -1,6 +1,7 @@
 "use strict";
 const $=id=>document.getElementById(id), form=$("booking"), notice=$("notice");
-const key=location.hash.slice(1), dates=new Map();
+const key=location.hash.slice(1)||new URLSearchParams(location.search).has("returned")&&sessionStorage.getItem("practice-invite-return"), dates=new Map();
+if(key&&!location.hash&&/^[0-9a-f]{64}$/.test(key))history.replaceState(null,"","/book/invite/#"+key);
 const dayFmt=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",dateStyle:"full"});
 const timeFmt=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",timeStyle:"short"});
 const option=(value,label)=>new Option(label,value);
@@ -12,24 +13,33 @@ async function run(action,details={}){
 }
 let selected=30, viewSequence=0;
 const submit=form.querySelector("button[type=submit]");
-const cashDue=cents=>"$"+(cents/100)+" cash due at your visit";
+const dollars=cents=>"$"+(cents/100);
+function openPayment(url){
+  sessionStorage.setItem("practice-invite-return",key);
+  location.assign(url);
+}
+function showPending(url){
+  form.hidden=true;$("resume").hidden=false;$("resume-pay").href=url;
+  notice.textContent="Your time is held while you finish payment.";
+}
 function showTimes(){
   $("time").replaceChildren(option("","Select a time"),...(dates.get($("date").value)||[]).map(x=>option(x,timeFmt.format(new Date(x)))));
 }
 function choices(offers){
-  const elements=offers.map(({minutes,cashCents})=>{
+  const elements=offers.map(({minutes,cents})=>{
     const label=document.createElement("label"), radio=document.createElement("input");
     const title=document.createElement("strong"), price=document.createElement("small");
     label.className="invite-choice";
     radio.type="radio";radio.name="session-length";radio.value=String(minutes);radio.checked=minutes===selected;
     title.textContent=minutes+" minutes";
-    price.textContent=cashCents?"$"+(cashCents/100)+" cash":"Free";
+    price.textContent=cents?dollars(cents)+" · Save $100":"Free";
     label.append(radio,title,price);
     return label;
   });
   $("invite-choices").replaceChildren(...elements);
 }
 function renderView(data){
+  $("resume").hidden=true;
   const {slots,offers,minutes}=data;
   selected=minutes;
   choices(offers);
@@ -37,9 +47,9 @@ function renderView(data){
   for(const x of slots){const day=dayFmt.format(new Date(x));if(!dates.has(day))dates.set(day,[]);dates.get(day).push(x);}
   $("date").replaceChildren(option("","Select a day"),...Array.from(dates.keys(),x=>option(x,x)));
   showTimes();
-  const cents=offers.find(x=>x.minutes===selected)?.cashCents||0;
-  $("invite-due").textContent=cents?cashDue(cents)+". No payment online.":"Free · No payment due.";
-  submit.textContent="Confirm "+selected+"-minute appointment";
+  const cents=offers.find(x=>x.minutes===selected)?.cents||0;
+  $("invite-due").textContent=cents?dollars(cents)+" due online.":"Free · No payment due.";
+  submit.textContent=cents?"Continue to payment":"Confirm free appointment";
   $("invite-details").hidden=!dates.size;
   notice.textContent=dates.size?"":"There aren’t any openings for this session length right now.";
   form.hidden=false;
@@ -51,9 +61,20 @@ async function loadView(minutes){
   try {
     const result=await run("view",minutes===undefined?{}:{minutes});
     if(sequence!==viewSequence)return;
+    if(result.pending){showPending(result.url);return;}
     renderView(result);submit.disabled=false;
   }catch(e){if(sequence===viewSequence)notice.textContent=e.message;}
 }
+$("resume-pay").onclick=e=>{e.preventDefault();openPayment(e.currentTarget.href);};
+$("cancel-pay").onclick=async e=>{
+  const button=e.currentTarget;button.disabled=true;
+  try{
+    const result=await run("cancel");
+    if(result.pending)showPending(result.url);
+    else {renderView(result);submit.disabled=false;$("invite-length").disabled=false;}
+  }catch(e){notice.textContent=e.message;}
+  finally{button.disabled=false;}
+};
 $("date").onchange=showTimes;
 $("invite-choices").onchange=e=>{if(e.target.name==="session-length")loadView(Number(e.target.value));};
 form.onsubmit=async e=>{
@@ -62,10 +83,11 @@ form.onsubmit=async e=>{
   submit.disabled=true;$("invite-length").disabled=true;notice.textContent="Confirming your appointment…";
   try {
     const d=await run("book",{minutes:selected,start:$("time").value,name:$("name").value,email:$("email").value,phone:$("phone").value});
+    if(d.url){openPayment(d.url);return;}
     form.hidden=true;form.reset();
     const when=new Date(d.start);
     notice.textContent="Your "+d.minutes+"-minute massage is booked for "+dayFmt.format(when)+" at "+timeFmt.format(when)+" Pacific. "+d.address+". "+
-      (d.cashCents?cashDue(d.cashCents)+". ":"")+(d.emailAccepted?"Check your inbox for your confirmation.":"Your appointment is confirmed, but the confirmation email may be delayed.");
+      (d.emailAccepted?"Check your inbox for your confirmation.":"Your appointment is confirmed, but the confirmation email may be delayed.");
   }catch(e){notice.textContent=e.message;submit.disabled=false;$("invite-length").disabled=false;}
 };
 if(/^[0-9a-f]{64}$/.test(key))loadView();
