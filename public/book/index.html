@@ -121,7 +121,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
     <label class="field"><span>Phone number</span><input name="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="entry-phone"></label>
     <p class="note">We use your contact details to process this booking or respond to your gift card request.</p>
     <p class="note" id="entry-phone">Include the country code for numbers outside the U.S. <a href="/privacy-policy/">Privacy Policy</a></p>
-    <button class="cta" id="entry-submit">Continue to booking</button>
+    <button class="cta" id="entry-submit">Next</button>
   </form>
   <p id="entry-gift-fallback" hidden><a id="entry-gift-email">Email Mason to request this gift card</a></p>
   <a class="back" id="entry-done-back" href="/massage-therapy-portland-oregon/" hidden>‹ Massage</a>
@@ -418,7 +418,7 @@ function showEntry(enabled){
   if(gift){
     $("#entry-title").textContent="Request a $"+gift+" gift card.";
     $("#entry-intro").textContent="Share your details so Mason can follow up. No payment is taken here.";
-    $("#entry-submit").textContent="Send gift card request";
+    $("#entry-submit").textContent="Next";
     if(!enabled){
       $("#entry-form").hidden=true;
       $("#entry-gift-email").href="mailto:hello@masonpalmer.co?subject="+encodeURIComponent("Request a $"+gift+" massage gift card");
@@ -437,13 +437,15 @@ $("#entry-form").onsubmit=async e=>{
   e.preventDefault();
   const form=e.currentTarget, fields=Object.fromEntries(new FormData(form)), button=$("#entry-submit");
   if(!validPhone(fields.phone)){entryMessage("Enter a valid phone number with its country code if outside the U.S.");form.elements.phone.focus();return;}
-  entryAttempt ||= crypto.randomUUID();
+  const submittedId=entryAttempt ||= crypto.randomUUID();
+  const inputs=[...form.querySelectorAll("input")];
+  inputs.forEach(i=>i.readOnly=true);
   button.disabled=true;const before=button.textContent;button.textContent="Saving…";
   try{
-    const response=await fetch("/api/booking/lead-entry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...fields,id:entryAttempt,source})});
+    const response=await fetch("/api/booking/lead-entry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...fields,id:submittedId,source})});
     const data=await response.json();
     if(!response.ok||!data.saved){entryMessage(data.error||"Could not save your details. Try again.");return;}
-    entryId=entryAttempt;
+    entryId=submittedId;
     if(gift){
       $("#entry-title").textContent="Gift card request received.";
       $("#entry-intro").textContent="No payment was taken. Mason will follow up using the contact details you provided.";
@@ -456,7 +458,7 @@ $("#entry-form").onsubmit=async e=>{
     $("#entry-contact").hidden=true;beginBooking();
     const heading=$("#booking h1");heading.tabIndex=-1;heading.focus();
   }catch{entryMessage("Could not save your details. Try again.");}
-  finally{button.disabled=false;button.textContent=before;}
+  finally{inputs.forEach(i=>i.readOnly=false);button.disabled=false;button.textContent=before;}
 };
 async function startFlow(){
   $("#entry-loading").hidden=true;
