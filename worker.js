@@ -1,3 +1,4 @@
+import {GIFT_FLOW,giftSku,giftLineItem,verifiedGift,issuePaidGift} from "./src/gift-card-cart.mjs";
 import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,selfOperationId,pacificDate,availableForPackage,goodPackagePayment,claimRecovery,packageRecoveryKey} from "./src/package-self-booking.mjs";
 import { importB2BLeads } from "./src/b2b-lead-import.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript } from "./src/admin-lead-pipelines.mjs";
@@ -257,6 +258,17 @@ async function sendMail(env, idempotency, { to, subject, text, html, ics }) {
 
 const SMS_DISCLOSURE_VERSION = "booking-sms-v1";
 
+async function giftCheckoutReady(env){
+  if(env.PRACTICE_GIFT_PURCHASE!=="enabled" || !env.PRACTICE_DB || !isLiveKey(env.STRIPE_SECRET_KEY)
+      || !/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET||"") || !resendReady(env.RESEND_API_KEY))return false;
+  try{return Boolean(await env.PRACTICE_DB.prepare("SELECT 1 FROM sqlite_schema WHERE name='practice_gift_cards' AND type='table'").first());}
+  catch{return false;}
+}
+async function fulfillGift(env,session,serviceCents=0){
+  const gift=verifiedGift(session,{live:true,serviceCents});
+  if(!gift)throw new Fail("paid_gift_mismatch");
+  await issuePaidGift(env.PRACTICE_DB,session,gift,(key,message)=>sendMail(env,key,message));
+}
 function smsOptInEnabled(env, config) {
   return env.PRACTICE_SMS_OPT_IN === "enabled" && Boolean(env.PRACTICE_DB && config?.priceIds.single);
 }
@@ -580,7 +592,9 @@ async function confirm(env, session, { notifyClient = true } = {}) {
       || !/^cs_live_[A-Za-z0-9]+$/.test(session.id || "")) return { status: "not_found" };
   if (session.status !== "complete" || session.payment_status !== "paid") return { status: "pending" };
   const m = { ...session.metadata, session: session.id, createdAt: Number(session.created) * 1000 };
-  if ((m.plan !== "single"&&!packagePlan(m.plan)) || session.mode !== "payment" || session.amount_total !== expectedCents(m.plan,m.care_pricing) || (m.care_pricing && m.care_pricing!==PLAN_PRICING_V2 && m.care_pricing!==PLAN_PRICING_CURRENT) || session.currency !== "usd"
+  const serviceCents=expectedCents(m.plan,m.care_pricing);
+  const mixedGift=m.gift_sku?verifiedGift(session,{live:true,serviceCents}):null;
+  if ((m.plan !== "single"&&!packagePlan(m.plan)) || (m.gift_sku&&!mixedGift) || session.mode !== "payment" || session.amount_total !== serviceCents+(mixedGift?.cents||0) || (m.care_pricing && m.care_pricing!==PLAN_PRICING_V2 && m.care_pricing!==PLAN_PRICING_CURRENT) || session.currency !== "usd"
       || !/^[0-9a-f]{32}$/.test(m.event || "")) throw new Fail("paid_session_mismatch");
   if(actionsEnabled(env)){
     const state=await env.PRACTICE_DB.prepare(`SELECT b.cancelled_at,b.starts_at, p.stripe_session_id
@@ -599,7 +613,7 @@ async function confirm(env, session, { notifyClient = true } = {}) {
     try{
       await recordSingleBooking(env.PRACTICE_DB,session,m,"pending");
       await ensureInstallmentSchedule({db:env.PRACTICE_DB,transport:(...args)=>stripe(env,...args),
-        session,bookingId:m.event,plan:m.plan,priceId,terms:paymentTerms(m.plan,m.care_pricing),live:true});
+        session,bookingId:m.event,plan:m.plan,priceId,terms:paymentTerms(m.plan,m.care_pricing),live:true,extraCents:mixedGift?.cents||0});
     }catch{throw new Fail("installment_schedule_pending");}
   }
   let event, consent;
@@ -766,7 +780,7 @@ const routes = {
        ...(p.total?{terms:paymentTerms(id,version),disclosure:installmentDisclosure(id,paymentTerms(id,version))}:{}),
        available:id==="single"?Boolean(config?.priceIds[id]):validPackages.has(id)};
     });
-    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), pricingVersion: version, smsOptInEnabled: smsOptInEnabled(env, config) });
+    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), pricingVersion: version, smsOptInEnabled: smsOptInEnabled(env, config), giftPurchaseEnabled: Boolean(config)&&await giftCheckoutReady(env) });
   },
 
   "POST /api/booking/checkout": async (req, env, u, staffAttempt = null) => {
@@ -779,6 +793,9 @@ const routes = {
     const config = checkoutConfig(env);
     if (!config || u.origin !== LIVE_ORIGIN) throw new Fail("checkout_not_configured");
     const version=config.version;
+    const gift=giftSku(b.giftSku);
+    if(b.giftSku!=null&&(!gift||staffAttempt||!await giftCheckoutReady(env)||req.headers.get("Origin")!==LIVE_ORIGIN))
+      return reply({error:"This gift card is not available. Remove it to continue booking."},400);
     if(!staffAttempt&&b.plan!=="single"&&version!==b.pricingVersion)
       return reply({error:"The plan prices changed. Refresh to review the current prices."},409);
     const terms=paymentTerms(b.plan,version);
@@ -852,6 +869,11 @@ const routes = {
         Object.assign(params,installmentCheckout({plan:b.plan,price,terms}));
         params["custom_text[submit][message]"]=installmentDisclosure(b.plan,terms);
       }
+      if(gift){
+        Object.assign(params,giftLineItem(gift,1));
+        params["payment_intent_data[description]"]+=" · Massage gift card";
+        params["custom_text[submit][message]"]+=` A $${gift.sku} gift card is paid in full today.`;
+      }
       const session = await stripe(env, "checkout/sessions", params,"POST",staffAttempt?"admin-checkout-"+staffAttempt:undefined);
       try {
         const updated = await gcal(env, "/" + m.event, "PATCH", { extendedProperties: { private: { booking: "hold", stripe: session.id, ...consent } } });
@@ -913,15 +935,42 @@ const routes = {
     return reply({ ok: true });
   },
 
+  "GET /api/gift-card": async (_req,env,u) => {
+    if(u.origin!==LIVE_ORIGIN)return reply({enabled:false},404);
+    return reply({enabled:await giftCheckoutReady(env)});
+  },
+  "POST /api/gift-card": async (req,env,u) => {
+    if(u.origin!==LIVE_ORIGIN||req.headers.get("Origin")!==LIVE_ORIGIN||["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")||"")
+        ||!/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||"")||!await giftCheckoutReady(env))return reply({error:"Gift card checkout is unavailable."},404);
+    const b=await req.json().catch(()=>null),gift=giftSku(b?.sku),attempt=b?.attempt;
+    if(!gift||!/^[-a-f0-9]{36}$/.test(attempt||""))return reply({error:"Choose a gift card amount."},400);
+    const params={mode:"payment","payment_method_types[0]":"card",customer_creation:"always",
+      ...giftLineItem(gift),"metadata[flow]":GIFT_FLOW,
+      success_url:LIVE_ORIGIN+"/book/gift/?paid=1",cancel_url:LIVE_ORIGIN+"/book/gift/?amount="+gift.sku};
+    const session=await stripe(env,"checkout/sessions",params,"POST","gift-checkout:"+gift.sku+":"+attempt);
+    return reply({url:session.url});
+  },
   "POST /api/stripe/webhook": async (req, env) => {
     const evt = await verifyWebhook(req, env), s = evt.data?.object;
+    if(evt.livemode===true&&s?.livemode===true&&s.metadata?.flow===GIFT_FLOW){
+      if(["checkout.session.completed","checkout.session.async_payment_succeeded"].includes(evt.type)&&s.payment_status==="paid")
+        await fulfillGift(env,s);
+      return reply({received:true});
+    }
     if (["refund.created","refund.updated"].includes(evt.type) && evt.livemode === true && s?.livemode === true && actionEmailSettings(env)?.mode==="live") {
       const id=await reconcileRefundEmail(env.PRACTICE_DB,path=>stripe(env,path),s);
       if(id && ["failed","queued","unavailable"].includes(await actionEmail(env,"refund",id))) throw new Fail("refund_email_not_accepted");
       return reply({ received: true });
     }
     if (evt.livemode !== true || s?.livemode !== true || s?.metadata?.flow !== BOOKING_FLOW) return reply({ received: true });
-    if (evt.type === "checkout.session.completed" || evt.type === "checkout.session.async_payment_succeeded") await confirm(env, s);
+    if (evt.type === "checkout.session.completed" || evt.type === "checkout.session.async_payment_succeeded"){
+      const booking=confirm(env,s);
+      if(s.metadata?.gift_sku&&s.payment_status==="paid"){
+        const expected=expectedCents(s.metadata.plan,s.metadata.care_pricing);
+        if(!Number.isSafeInteger(expected)||expected<=0)throw new Fail("paid_gift_mismatch");
+        await Promise.all([booking,fulfillGift(env,s,expected)]);
+      }else await booking;
+    }
     if (evt.type === "checkout.session.expired" && s.metadata?.event) await release(env, s.metadata.event);
     return reply({ received: true });
   },

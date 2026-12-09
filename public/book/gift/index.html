@@ -6,9 +6,10 @@
 <title>Massage Gift Cards | Mason Palmer</title>
 <meta name="description" content="Request a gift card for private, 90-minute massage therapy in Sellwood, Portland.">
 <link rel="stylesheet" href="/practice-type.css">
+<link rel="stylesheet" href="/book/gift/design.css">
 <style>
 :root{color-scheme:light;--paper:#f8f4ed;--ink:#29251f;--muted:#64574a;--line:#d8cbbd;--card:#fffcf7}
-*,*::before,*::after{box-sizing:border-box}
+*,*::before,*::after{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--paper);color:var(--ink);font:400 1rem/1.55 Inter,system-ui,sans-serif}
 a{color:inherit;text-underline-offset:.21em}
 a:focus-visible{outline:2px solid #875d42;outline-offset:4px}
@@ -25,6 +26,7 @@ h1{font:500 clamp(2.5rem,7vw,4.5rem)/1 Newsreader,Georgia,serif;letter-spacing:n
 .amount{font:500 2.4rem/1 Newsreader,Georgia,serif;margin:.7rem 0}
 .request{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:.5rem .95rem;border-radius:.3rem;background:var(--ink);color:var(--card);font-weight:600;font-size:.92rem;text-decoration:none;margin-top:auto}
 .request:hover{background:#47392d}
+#gift-store{max-width:29rem}#gift-store select{display:block;min-height:44px;padding:.35rem;width:100%;margin:.25rem 0 .75rem;font:inherit}#gift-store button{border:0;cursor:pointer}
 .note{color:var(--muted);font-size:.9rem;margin:1rem 0 0}
 @media(max-width:42rem){.options{grid-template-columns:1fr}.options li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.1rem .7rem;padding:.8rem .95rem}.options h2,.amount{grid-column:1}.amount{margin:0;font-size:2rem}.request{grid-area:1/2/3/3;margin:0}}
 </style>
@@ -35,12 +37,26 @@ h1{font:500 clamp(2.5rem,7vw,4.5rem)/1 Newsreader,Georgia,serif;letter-spacing:n
   <a class="back" href="/book/">← Back to booking</a>
   <h1>Give a massage as a gift</h1>
   <p class="intro">Private, 90-minute massage sessions in Sellwood, Portland. Choose a gift amount to get started.</p>
-  <ul class="options" aria-label="Gift card amounts">
+  <ul id="legacy-gift-options" class="options" aria-label="Gift card amounts">
     <li><h2>One session</h2><p class="amount">$250</p><a class="request" href="/book/?gift=250" aria-label="Request a $250 gift card">Request gift card</a></li>
     <li><h2>Two sessions</h2><p class="amount">$500</p><a class="request" href="/book/?gift=500" aria-label="Request a $500 gift card">Request gift card</a></li>
     <li><h2>Three sessions</h2><p class="amount">$750</p><a class="request" href="/book/?gift=750" aria-label="Request a $750 gift card">Request gift card</a></li>
   </ul>
-  <p class="note">No payment is taken here. Mason will follow up to arrange your gift card.</p>
+  <p class="note" id="legacy-gift-note">No payment is taken here. Mason will follow up to arrange your gift card.</p>
+  <section id="gift-store" hidden>
+<div class="gift-design" aria-label="Digital gift card preview">
+  <p class="eyebrow">MASON PALMER · MASSAGE GIFT CARD</p>
+  <p class="value" id="gift-preview-value">$250</p>
+  <p id="gift-preview-sessions">One private, 90-minute massage</p>
+  <p class="gift-code">SAMPLE GIFT CARD CODE<strong>MP-DEMO-7K4Q</strong></p>
+</div>
+  <form id="gift-store-form"><label for="gift-amount">Gift card amount</label>
+    <select id="gift-amount" name="amount"><option value="250">$250 · One session</option><option value="500">$500 · Two sessions</option><option value="750">$750 · Three sessions</option></select>
+    <button class="request">Purchase gift card</button>
+  </form>
+  <p class="note">Your digital gift card is emailed after payment.</p>
+  <p role="status" id="gift-status"></p></section>
 </main>
+<script src="/book/gift/shop.js" defer></script>
 </body>
 </html>

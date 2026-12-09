@@ -259,26 +259,26 @@ header.bar .brand-lockup{position:relative}
 <section class="massage-section gift-section" aria-labelledby="gift-cards">
   <p class="eyebrow">Holiday gift cards</p>
   <h2 id="gift-cards">Give someone time for themselves.</h2>
-  <p>Choose a gift card for a private, in-person massage in Portland. Request a gift card and Mason will follow up. No payment is taken on this page.</p>
+  <p id="gift-buy-intro">Choose a gift card for a private, in-person massage in Portland. Request a gift card and Mason will follow up. No payment is taken on this page.</p>
   <div class="massage-grid gift-grid">
     <article>
       <h3>One session</h3>
       <p class="massage-price">$250</p>
       <p>Covers one personalized 90-minute massage at the current rate.</p>
-      <a class="btn " href="/book/?gift=250">Request a $250 gift card</a>
+      <a class="btn " href="/book/?gift=250" data-buy-gift="250">Request a $250 gift card</a>
     </article>
     <article class="gift-featured">
       <p class="eyebrow gift-tag">Featured gift</p>
       <h3>Two sessions</h3>
       <p class="massage-price">$500</p>
       <p>Covers two 90-minute massages at the current rate.</p>
-      <a class="btn primary" href="/book/?gift=500">Request a $500 gift card</a>
+      <a class="btn primary" href="/book/?gift=500" data-buy-gift="500">Request a $500 gift card</a>
     </article>
     <article>
       <h3>Three sessions</h3>
       <p class="massage-price">$750</p>
       <p>Covers three 90-minute massages at the current rate.</p>
-      <a class="btn " href="/book/?gift=750">Request a $750 gift card</a>
+      <a class="btn " href="/book/?gift=750" data-buy-gift="750">Request a $750 gift card</a>
     </article>
   </div>
 </section>
@@ -322,5 +322,6 @@ header.bar .brand-lockup{position:relative}
     if (mobile.matches) { reviews.style.scrollSnapType = "none"; frame = requestAnimationFrame(drift); }
   }
 </script>
+<script src="/book/gift/landing.js" defer></script>
 </body>
 </html>

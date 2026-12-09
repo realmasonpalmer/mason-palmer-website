@@ -7,6 +7,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Book a massage | Mason Palmer</title>
 <link rel="stylesheet" href="/practice-type.css">
+<link rel="stylesheet" href="/book/gift/design.css">
 <style>
 :root{--ink:#1d1d1f;--soft:#6e6e73;--line:#d9d4cc;--bg:#f6f2eb;--card:#fff;--accent:#1d1d1f;--r:16px}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -82,6 +83,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .bar-in{max-width:680px;margin:auto;display:flex;align-items:center;gap:16px}
 .bar-in div{flex:1;min-width:0;font-size:15px;line-height:1.3}
 .bar-in div b{display:block;font-size:16px}
+.bar-in:has(#gift-cart-row:not([hidden])){flex-wrap:wrap}#gift-cart-row{flex:1 0 100%;font-size:.86rem}
 .cta{appearance:none;border:0;border-radius:980px;background:var(--accent);color:#fff;font:600 17px/1 inherit;font-family:inherit;padding:16px 26px;cursor:pointer;white-space:nowrap;transition:opacity .15s,transform .1s;text-decoration:none;display:inline-block}
 .cta:active{transform:scale(.97)}
 .cta:disabled{opacity:.35;cursor:default}
@@ -297,13 +299,19 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 </dialog>
 <dialog class="booking-dialog" id="gift-dialog" aria-labelledby="gift-dialog-title">
   <h2 id="gift-dialog-title">Give a massage as a gift</h2>
-  <p class="note">Request a gift card using the contact details you already entered. No payment is taken here.</p>
+  <p class="note" id="inline-gift-intro">Request a gift card using the contact details you already entered. No payment is taken here.</p><div hidden id="inline-gift-preview" class="gift-design" aria-label="Digital gift card preview">
+  <p class="eyebrow">MASON PALMER · MASSAGE GIFT CARD</p>
+  <p class="value" id="gift-preview-value">$250</p>
+  <p id="gift-preview-sessions">One private, 90-minute massage</p>
+  <p class="gift-code">SAMPLE GIFT CARD CODE<strong>MP-DEMO-7K4Q</strong></p>
+</div>
   <form id="inline-gift-form">
     <label for="inline-gift-amount">Gift amount</label>
     <select id="inline-gift-amount" name="amount"><option value="250">$250 · One session</option><option value="500">$500 · Two sessions</option><option value="750">$750 · Three sessions</option></select>
-    <button class="cta">Request gift card</button>
+    <button class="cta" id="inline-gift-action">Request gift card</button>
   </form>
   <p id="inline-gift-note" role="status"></p>
+  <a class="link" href="/book/gift/" id="buy-gift-only" hidden>Purchase a gift card only</a>
   <button class="link" type="button" data-close-dialog>Back to booking</button>
 </dialog>
 </main>
@@ -312,6 +320,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 <div class="bar" id="bar">
   <div class="bar-in">
     <div id="summary"></div>
+    <div id="gift-cart-row" hidden><span id="gift-cart-label"></span> <button id="remove-gift" type="button" class="link">Remove</button></div>
     <button class="cta" id="pay" disabled>Continue</button>
   </div>
 </div>
@@ -333,7 +342,7 @@ try {
   if (/^[0-9a-f]{32}$/.test(saved||"")) bookingReferral=saved;
 } catch { if (/^[0-9a-f]{32}$/.test(referralParam)) bookingReferral=referralParam; }
 
-const state = { review:false, submitting:false, kind: "single", plan: "single", day: null, start: null, plans: [], groups: new Map(), enabled: false };
+const state = { giftSku:null, giftPurchase:false, review:false, submitting:false, kind: "single", plan: "single", day: null, start: null, plans: [], groups: new Map(), enabled: false };
 
 function press(group, btn) { for (const b of group.children) b.setAttribute("aria-pressed", String(b === btn)); }
 function notice(text) { $("#notice").textContent = text; $("#notice").hidden = !text; }
@@ -471,6 +480,13 @@ function update() {
   $("#summary b").textContent = `${(mobileBooking.matches ? shortDate : long).format(d)} · ${tfmt.format(d)}`;
   $("#summary span").textContent = plan.id === "single" ? plan.amount : `${state.kind} sessions · ${plan.total ? plan.total+" total" : plan.amount+(plan.installments !== 1 ? "/mo" : "")}`;
   const open = state.enabled && plan.available !== false;
+  const cart=$("#gift-cart-row");
+  cart.hidden=!state.giftSku;
+  if(state.giftSku){
+    const amount=Number(state.giftSku);
+    const bookingCharge=Number(plan.amount.replace(/[^0-9.]/g,""));
+    $("#gift-cart-label").textContent="Gift card · $"+amount+" · $"+(amount+bookingCharge).toLocaleString("en-US")+" due today";
+  }
   const ack=$("#installment-ack"), terms=$("#installment-terms");
   const installments=open&&plan.installments>1;
   if(ack&&terms){
@@ -493,6 +509,7 @@ async function load(keepChoice) {
   const r = await fetch("/api/booking/availability");
   if (!r.ok) throw Error();
   const d = await r.json();
+  state.giftPurchase=d.giftPurchaseEnabled===true;
   const smsAvailable = d.smsOptInEnabled === true;
   $("#smsConsent").hidden = !smsAvailable;
   $("#smsOptIn").disabled = !smsAvailable;
@@ -533,7 +550,7 @@ $("#pay").onclick = async () => {
   try {
     const r = await fetch("/api/booking/checkout", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leadId:entryId, referral:bookingReferral, plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, pricingVersion:state.pricingVersion, installmentTerms:$("#installment-ack")?.checked?(state.plans.find(x=>x.id===state.plan)?.terms||"fixed-monthly-v1"):null }),
+      body: JSON.stringify({ leadId:entryId, referral:bookingReferral, giftSku:state.giftSku, plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, pricingVersion:state.pricingVersion, installmentTerms:$("#installment-ack")?.checked?(state.plans.find(x=>x.id===state.plan)?.terms||"fixed-monthly-v1"):null }),
     });
     const d = await r.json();
     if (r.ok && d.url) return location.assign(d.url);
@@ -660,17 +677,34 @@ $("#inline-package-form").onsubmit=async e=>{
   }catch{msg.textContent="We couldn’t send a link right now. Please try again.";}
   finally{button.disabled=false;}
 };
+const giftNames={250:"One private, 90-minute massage",500:"Two private, 90-minute massages",750:"Three private, 90-minute massages"};
+function giftPreview(){
+  const amount=$("#inline-gift-amount").value;
+  $("#gift-preview-value").textContent="$"+amount;
+  $("#gift-preview-sessions").textContent=giftNames[amount];
+}
+$("#inline-gift-amount").onchange=giftPreview;
+$("#remove-gift").onclick=()=>{state.giftSku=null;update();};
 let giftAttempt=null;
 $("#open-gift-request").onclick=e=>{
-  if(!entryId||!canOpenDialog(e))return;
-  e.preventDefault();$("#gift-dialog").showModal();
+  if((!entryId&&!state.giftPurchase)||!canOpenDialog(e))return;
+  e.preventDefault();
+  if(state.giftPurchase){
+    $("#inline-gift-preview").hidden=false;
+    $("#buy-gift-only").hidden=false;
+    $("#inline-gift-intro").textContent="Choose a digital gift card to add to your checkout.";
+    $("#inline-gift-action").textContent="Add to cart";
+    giftPreview();
+  }
+  $("#gift-dialog").showModal();
 };
 $("#inline-gift-form").onsubmit=async e=>{
   e.preventDefault();
   const form=e.currentTarget, button=form.querySelector("button"), msg=$("#inline-gift-note");
-  if(!entryId||button.disabled)return;
+  if((!entryId&&!state.giftPurchase)||button.disabled)return;
   const amount=form.elements.amount.value;
   if(!["250","500","750"].includes(amount))return;
+  if(state.giftPurchase){state.giftSku=amount;$("#gift-dialog").close();update();return;}
   if(giftAttempt?.amount!==amount)giftAttempt={amount,id:crypto.randomUUID()};
   const {first,last,email,phone}=Object.fromEntries(new FormData($("#entry-form")));
   button.disabled=true;form.elements.amount.disabled=true;msg.textContent="Sending request…";
@@ -686,6 +720,10 @@ $("#inline-gift-form").onsubmit=async e=>{
 async function startFlow(){
   $("#entry-loading").hidden=true;
   if(q.get("session_id"))return showConfirmation(q.get("session_id"));
+  if(gift){
+    const result=await fetch("/api/gift-card",{cache:"no-store"}).then(r=>r.json()).catch(()=>null);
+    if(result?.enabled){location.replace("/book/gift/?amount="+gift);return;}
+  }
   if(q.get("release")){
     fetch("/api/booking/release",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({event:q.get("release")})}).catch(()=>{});
     notice("Payment canceled. Pick a new time when you’re ready.");

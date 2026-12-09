@@ -46,15 +46,15 @@ export function installmentCheckout({plan,price,terms=TERMS_VERSION}){
   "metadata[installment_price]":price.id,
  };
 }
-export function assertPaidInstallment(session,payment,{plan,priceId,live,terms=TERMS_VERSION}){
+export function assertPaidInstallment(session,payment,{plan,priceId,live,terms=TERMS_VERSION,extraCents=0}){
  const p=installmentSpec(plan,terms);
  const customer=linkedId(session.customer), paymentMethod=linkedId(payment.payment_method);
- check(p&&id(priceId,"price_")&&session.metadata?.installment_terms===terms&&session.metadata?.installment_price===priceId
+ check(p&&Number.isSafeInteger(extraCents)&&extraCents>=0&&id(priceId,"price_")&&session.metadata?.installment_terms===terms&&session.metadata?.installment_price===priceId
    &&session.livemode===live&&session.payment_status==="paid"&&session.status==="complete"&&session.mode==="payment"
-   &&session.currency==="usd"&&session.amount_total===p.cents&&id(customer,"cus_")
+   &&session.currency==="usd"&&session.amount_total===p.cents+extraCents&&id(customer,"cus_")
    &&id(paymentMethod,"pm_")&&id(payment.id,"pi_")&&linkedId(session.payment_intent)===payment.id
    &&payment.livemode===live&&payment.status==="succeeded"&&payment.currency==="usd"
-   &&payment.amount_received===p.cents&&linkedId(payment.customer)===customer
+   &&payment.amount_received===p.cents+extraCents&&linkedId(payment.customer)===customer
    &&payment.setup_future_usage==="off_session","invalid_first_installment");
  return {customer,paymentMethod,firstPaidAt:payment.created};
 }
@@ -85,11 +85,11 @@ export function validFixedSchedule(s,{plan,priceId,customer,paymentMethod,start,
 }
 // A durable claim prevents automatic recreation after Stripe may have pruned its
 // idempotency cache. The aim is to fail closed, not create a second schedule.
-export async function ensureInstallmentSchedule({db,transport,session,bookingId,plan,priceId,terms=TERMS_VERSION,now=Math.floor(Date.now()/1000),live}){
+export async function ensureInstallmentSchedule({db,transport,session,bookingId,plan,priceId,terms=TERMS_VERSION,now=Math.floor(Date.now()/1000),live,extraCents=0}){
  const piId=linkedId(session.payment_intent);
  check(id(piId,"pi_"),"missing_installment_payment");
  const payment=await transport("payment_intents/"+piId);
- const {customer,paymentMethod,firstPaidAt}=assertPaidInstallment(session,payment,{plan,priceId,live,terms});
+ const {customer,paymentMethod,firstPaidAt}=assertPaidInstallment(session,payment,{plan,priceId,live,terms,extraCents});
  const start=monthAfter(firstPaidAt);
  await db.prepare(`INSERT INTO practice_fixed_installments
  (checkout_session_id,stripe_payment_intent_id,booking_id,plan,stripe_price_id,stripe_customer_id,first_due_at,creating_since)
