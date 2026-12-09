@@ -148,11 +148,14 @@ for(const legacy of [false,true])test(`prepaid checkout finalizes a signed ${leg
    throw Error('Unexpected fake provider route:'+u);
  });
  const av=await(await worker.fetch(new Request(origin+'/api/booking/availability'),env)).json();
- assert.deepEqual(av.plans.filter(x=>x.available).map(x=>x.id),['single','3-full','6-full','12-full']);
- const req=new Request(origin+"/api/booking/checkout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
-   pricingVersion:av.pricingVersion,plan:"6-full",start:av.slots[0],name:"Sample Package",email:"package@example.invalid",phone:"5035550123"
+ assert.deepEqual(av.plans.filter(x=>x.available).map(x=>x.id),['single','6-full','12-full']);
+ assert.ok(!av.plans.some(p=>p.id==="3-full"));
+ const request=plan=>new Request(origin+"/api/booking/checkout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+   pricingVersion:av.pricingVersion,plan,start:av.slots[0],name:"Sample Package",email:"package@example.invalid",phone:"5035550123"
  })});
- const r=await worker.fetch(req,env);assert.equal(r.status,200,await r.clone().text());
+ assert.equal((await worker.fetch(request("3-full"),env)).status,400);
+ assert.equal(checkout,null);
+ const r=await worker.fetch(request("6-full"),env);assert.equal(r.status,200,await r.clone().text());
  assert.equal(checkout.metadata.plan,'6-full');
  assert.equal(checkout.metadata.care_pricing,'care-plan-v3');
  if(legacy){delete checkout.metadata.care_pricing;checkout.amount_total=120000;}

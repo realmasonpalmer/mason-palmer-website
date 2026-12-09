@@ -158,7 +158,6 @@ h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font
     <h2>Choose your option</h2>
     <div class="seg" id="kinds">
       <button class="opt" data-kind="single" aria-pressed="false"><b>1 session</b><span>One visit</span><span class="price">$250</span></button>
-      <button class="opt" data-kind="3" aria-pressed="false"><b>3 sessions</b><span>Once a month</span><span class="price">$750 paid in full</span></button>
       <button class="opt" data-kind="6" aria-pressed="false"><b>6 sessions</b><span>Every other week · Recommended</span><span class="price">From $1,350</span></button>
       <button class="opt" data-kind="12" aria-pressed="false"><b>12 sessions</b><span>Every week</span><span class="price">From $2,400</span></button>
     </div>
@@ -259,14 +258,14 @@ const state = { kind: "single", plan: "single", day: null, start: null, plans: [
 function press(group, btn) { for (const b of group.children) b.setAttribute("aria-pressed", String(b === btn)); }
 function notice(text) { $("#notice").textContent = text; $("#notice").hidden = !text; }
 
-const DIRECT = { single: "single", 3: "3-full" };
+const DIRECT = { single: "single" };
 
 function view(v) {
   $("#kinds").hidden = v !== "kinds"; $("#plans").hidden = v !== "plans"; $("#chosen").hidden = v !== "chosen";
   $("#rest").hidden = v !== "chosen";
   if (v === "chosen") {
     const p = state.plans.find(x => x.id === state.plan);
-    $("#chosenName").textContent = p.id === "single" ? "1 session" : p.id === "3-full" ? "3 sessions" : `${state.kind} sessions · ${p.label}`;
+    $("#chosenName").textContent = p.id === "single" ? "1 session" : `${state.kind} sessions · ${p.label}`;
     $("#chosenPrice").textContent = p.installments !== 1 ? (p.total ? `${p.total} total · ${p.note}` : `${p.amount}/mo · ${p.note}`) : p.note ? `${p.amount} · ${p.note}` : p.amount;
     const packageNote=$("#package-first-visit");
     if(packageNote)packageNote.hidden=!(p.available&&p.id!=="single");
@@ -438,7 +437,7 @@ async function showConfirmation(id) {
 
 let entryId=null, entryAttempt=null;
 const gift=["250","500","750"].includes(q.get("gift"))?q.get("gift"):null;
-const requested=["single","3","6","12"].includes(q.get("plan"))?q.get("plan"):null;
+const requested=["single","6","12"].includes(q.get("plan"))?q.get("plan"):null;
 const placement=["booking-header","booking-hero","booking-final"].includes(q.get("from"))?q.get("from"):"booking-direct";
 const source=gift?"gift-"+gift:requested?"pricing-"+requested:placement;
 const entryMessage=text=>{$("#entry-status").textContent=text;$("#entry-status").hidden=!text;};

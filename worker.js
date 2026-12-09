@@ -111,8 +111,8 @@ function checkoutConfig(env) {
   const priceIds={single:LIVE_SINGLE};
   if(env.PRACTICE_DB){
     if((env.PRACTICE_PREPAID_MODE||"verified")==="verified"){
-      for(const id of String(env.PRACTICE_PREPAID_PLANS??"3-full,6-full,12-full").split(",").map(s=>s.trim())){
-        if(prepaidPlan(id))priceIds[id]=NEW_PRICES[id];
+      for(const id of String(env.PRACTICE_PREPAID_PLANS??"6-full,12-full").split(",").map(s=>s.trim())){
+        if(id==="6-full"||id==="12-full")priceIds[id]=NEW_PRICES[id];
       }
     }
     if((env.PRACTICE_INSTALLMENT_MODE||"provider_verified")==="provider_verified"){
@@ -652,7 +652,7 @@ const routes = {
       }));
     }
     const version=config?.version;
-    const plans=Object.keys(PLANS).filter(id=>version!==PLAN_PRICING_CURRENT||id==="single"||Object.hasOwn(NEW_OFFERS,id)).map(id=>{
+    const plans=Object.keys(PLANS).filter(id=>id!=="3-full"&&(version!==PLAN_PRICING_CURRENT||id==="single"||Object.hasOwn(NEW_OFFERS,id))).map(id=>{
       const p=offer(id,version);
       return {id,name:p.name,label:p.label,amount:p.amount,note:p.note,total:p.total,installments:p.installments,
        ...(p.total?{terms:paymentTerms(id,version),disclosure:installmentDisclosure(id,paymentTerms(id,version))}:{}),
