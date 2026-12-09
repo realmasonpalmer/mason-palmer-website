@@ -83,7 +83,9 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .bar-in{max-width:680px;margin:auto;display:flex;align-items:center;gap:16px}
 .bar-in div{flex:1;min-width:0;font-size:15px;line-height:1.3}
 .bar-in div b{display:block;font-size:16px}
-.bar-in:has(#gift-cart-row:not([hidden])){flex-wrap:wrap}#gift-cart-row{flex:1 0 100%;font-size:.86rem}
+.bar-in:has(#gift-cart-row:not([hidden])),.bar-in:has(#payment-auth:not([hidden])){flex-wrap:wrap}
+#payment-auth{flex:1 0 100%;display:flex;align-items:flex-start;gap:9px;font-size:.82rem}#payment-auth input{flex:none;margin:.15em 0 0}#pay-hint{flex:1 0 100%;margin:0;font-size:.79rem}
+#gift-cart-row{flex:1 0 100%;font-size:.86rem}
 .cta{appearance:none;border:0;border-radius:980px;background:var(--accent);color:#fff;font:600 17px/1 inherit;font-family:inherit;padding:16px 26px;cursor:pointer;white-space:nowrap;transition:opacity .15s,transform .1s;text-decoration:none;display:inline-block}
 .cta:active{transform:scale(.97)}
 .cta:disabled{opacity:.35;cursor:default}
@@ -110,6 +112,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .time[aria-pressed=true]{background:#29251f;color:#f5efe6;border-color:#29251f}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
+.return-booking{display:flex;flex-wrap:wrap;column-gap:1rem}.return-booking a{display:inline-flex;align-items:center;min-height:44px;text-underline-offset:.2em}
 .entry-visit{margin:-8px 0 18px}
 .cancel-card{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:16px 0 12px;background:var(--card);font-size:.9rem}
 .cancel-card h3,.cancel-card p{margin:0}
@@ -201,7 +204,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 <p id="entry-loading" role="status">Loading booking…</p>
 <section id="entry-contact" hidden>
   <h1 id="entry-title">Book a massage.</h1>
-  <p class="sub" id="entry-intro">Start with your contact details. Next, choose a time.</p>
+  <p class="sub" id="entry-intro">90-minute massage · $250</p>
   <p class="note entry-visit">Sellwood, Portland<span class="entry-hours"> · Mon–Wed, 9 am–5 pm Pacific</span></p>
   <p class="msg" id="entry-status" role="status" hidden></p>
   <form id="entry-form">
@@ -209,11 +212,11 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
     <label class="field"><span>Last name</span><input name="last" autocomplete="family-name" maxlength="39" required></label>
     <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" maxlength="120" required></label>
     <label class="field"><span>Phone number</span><input name="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="entry-phone"></label>
-    <p class="note">We use your contact details to process this booking or respond to your gift card request.</p>
+    <p class="note" id="entry-use">We’ll use these details to confirm your booking.</p>
     <p class="note" id="entry-phone">Include the country code for numbers outside the U.S. <a href="/privacy-policy/">Privacy Policy</a></p>
-    <button class="cta" id="entry-submit">Next</button>
+    <button class="cta" id="entry-submit">Next: Choose a time</button>
   </form>
-  <p class="note package-entry" id="package-entry"><a data-package-dialog href="/book/package/">Already have a package?</a></p>
+  <nav class="note package-entry return-booking" id="package-entry" aria-label="Returning customers"><a data-package-dialog href="/book/package/">Book with a package</a><a href="/book/gift/redeem/">Redeem a gift card</a></nav>
   <p id="entry-gift-fallback" hidden><a id="entry-gift-email">Email Mason to request this gift card</a></p>
   <a class="back" id="entry-done-back" href="/massage-therapy-portland-oregon/" hidden>‹ Massage</a>
 </section>
@@ -260,7 +263,6 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
     <h2 class="visually-hidden" id="review-title" tabindex="-1">Review your booking</h2>
     <div id="installment-terms" hidden>
       <p class="note" id="installment-disclosure"></p>
-      <label class="field"><span><input id="installment-ack" type="checkbox" autocomplete="off"> I authorize the fixed monthly payment plan described above.</span></label>
     </div>
     <div id="booking-contact-fields"><label class="field"><span>Name</span><input id="name" autocomplete="name" required></label>
     <label class="field"><span>Email</span><input id="email" type="email" autocomplete="email" inputmode="email" required></label>
@@ -340,11 +342,13 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 </main>
 
 <div id="desktop-payment"></div>
-<div class="bar" id="bar">
+<div class="bar" id="bar" hidden>
   <div class="bar-in">
     <div id="summary"></div>
     <div id="gift-cart-row" hidden><span id="gift-cart-label"></span> <button id="remove-gift" type="button" class="link">Remove</button></div>
-    <button class="cta" id="pay" disabled>Continue</button>
+    <label id="payment-auth" hidden><input id="installment-ack" type="checkbox" autocomplete="off" aria-describedby="installment-disclosure"><span id="installment-ack-label"></span></label>
+    <button class="cta" id="pay" aria-describedby="pay-hint" disabled>Review booking</button>
+    <p class="note" id="pay-hint" role="status" hidden></p>
   </div>
 </div>
 
@@ -592,6 +596,7 @@ function update() {
   const hasSlot = Boolean(state.start && plan && !$("#rest").hidden && !$("#booking").hidden);
   const destination = $(mobile ? (state.review ? "#mobile-review-payment" : "#mobile-payment") : "#desktop-payment");
   if (bar.parentNode !== destination) destination.append(bar);
+  bar.hidden = !hasSlot;
   bar.classList.toggle("show", hasSlot);
   $("#details").hidden = !hasSlot || (mobile && !state.review);
   if (!hasSlot) { $("#pay").disabled = true; return; }
@@ -602,26 +607,34 @@ function update() {
   const open = state.enabled && plan.available !== false;
   const cart=$("#gift-cart-row");
   cart.hidden=!state.giftSku;
+  const bookingCharge=Number(plan.amount.replace(/[^0-9.]/g,""));
+  const money = n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:Number.isInteger(n)?0:2}).format(n);
+  const dueToday=bookingCharge+Number(state.giftSku||0);
   if(state.giftSku){
     const amount=Number(state.giftSku);
-    const bookingCharge=Number(plan.amount.replace(/[^0-9.]/g,""));
     $("#gift-cart-label").textContent="Gift card · $"+amount+" · $"+(amount+bookingCharge).toLocaleString("en-US")+" due today";
   }
   const ack=$("#installment-ack"), terms=$("#installment-terms");
   const installments=open&&plan.installments>1;
+  const needsReview=mobile&&!state.review;
+  $("#payment-auth").hidden=!installments||needsReview;
   if(ack&&terms){
     terms.hidden=!installments;
     if(ack.dataset.plan!==plan.id){ack.dataset.plan=plan.id;ack.checked=false;}
     if(installments){
+      const remaining=plan.installments-1;
+      $("#installment-ack-label").textContent="I authorize "+money(bookingCharge)+" today for the package + "+remaining+" monthly "+(remaining===1?"payment":"payments")+" of "+money(bookingCharge)+"."+(state.giftSku?" The gift card is a separate one-time charge.":"");
       const amt=Number(plan.amount.replace(/[^0-9.]/g,""));
       const total=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(amt*plan.installments);
       $("#installment-disclosure").textContent=plan.disclosure||`${plan.installments} monthly payments of ${plan.amount} (${total} total). The first is due today; the remaining payment${plan.installments===2?"":"s"} will be charged automatically monthly. No automatic renewal.`;
     }
   }
   if (!state.submitting) {
-    const needsReview = mobile && !state.review;
-    $("#pay").disabled = !open || (!needsReview && (!valid() || (installments&&!ack?.checked)));
-    $("#pay").textContent = open ? (needsReview ? "Continue" : "Continue to payment") : "Booking opens soon";
+    const hint=!open||needsReview?"":!valid()?"Enter your contact details to continue.":
+      installments&&!ack?.checked?"Check the authorization box to continue.":"";
+    $("#pay-hint").textContent=hint;$("#pay-hint").hidden=!hint;
+    $("#pay").disabled = !open || Boolean(hint);
+    $("#pay").textContent = open ? (needsReview ? "Review booking" : "Continue to Stripe · "+money(dueToday)+" due today") : "Booking opens soon";
   }
 }
 
@@ -654,6 +667,7 @@ $("#details").oninput = e => {
   if (e.target === $("#phone")) $("#smsOptIn").checked = false;
   update();
 };
+$("#installment-ack").onchange=update;
 $("#plansBack").onclick = () => view("kinds");
 $("#change").onclick = () => view(DIRECT[state.kind] ? "kinds" : "plans");
 
@@ -726,9 +740,9 @@ const requested=["single","6","12"].includes(q.get("plan"))?q.get("plan"):null;
 const placement=["booking-header","booking-hero","booking-final"].includes(q.get("from"))?q.get("from"):"booking-direct";
 const source=gift?"gift-"+gift:requested?"pricing-"+requested:placement;
 const entryMessage=text=>{$("#entry-status").textContent=text;$("#entry-status").hidden=!text;};
-function beginBooking(){
+function beginBooking(defaultToSingle=false){
   $("#booking").hidden=false;
-  if(requested){ state.kind=requested; state.preset=true; }
+  if(requested||defaultToSingle){ state.kind=requested||"single"; state.preset=true; }
   load().catch(()=>{$("#days").innerHTML='<p class="note">Availability is unavailable right now. Please try again shortly.</p>';});
 }
 function showEntry(enabled){
@@ -738,13 +752,17 @@ function showEntry(enabled){
     $("#entry-title").textContent="Request a $"+gift+" gift card.";
     $("#entry-intro").textContent="Share your details so Mason can follow up. No payment is taken here.";
     $("#entry-submit").textContent="Next";
+    $("#entry-use").textContent="Mason will use these details to follow up.";
     if(!enabled){
       $("#entry-form").hidden=true;
       $("#entry-gift-email").href="mailto:hello@masonpalmer.co?subject="+encodeURIComponent("Request a $"+gift+" massage gift card");
       $("#entry-gift-fallback").hidden=false;
     }
-  }else if(requested){
-    $("#entry-intro").textContent=requested==="single"?"Single session · $250. Enter your contact details to choose a time.":requested+"-session package. Enter your details to continue.";
+  }else if(requested==="6"||requested==="12"){
+    const six=requested==="6";
+    $("#entry-intro").textContent=six?"6 sessions · $1,350 upfront or 3 monthly payments of $500 ($1,500 total)":
+      "12 sessions · $2,400 upfront or 3 monthly payments of $1,000 ($3,000 total)";
+    $("#entry-submit").textContent="Next: Choose payment option";
   }
 }
 $("#entry-form").oninput=()=>{entryAttempt=null;entryMessage("");};
@@ -770,7 +788,7 @@ $("#entry-form").onsubmit=async e=>{
     $("#name").value=(fields.first.trim()+" "+fields.last.trim()).replace(/\s+/g," ");
     $("#email").value=fields.email.trim();$("#phone").value=fields.phone.trim();
     $("#booking-contact-fields").hidden=true;
-    $("#entry-contact").hidden=true;beginBooking();
+    $("#entry-contact").hidden=true;beginBooking(true);
     const heading=$("#booking h1");heading.tabIndex=-1;heading.focus();
   }catch{entryMessage("Could not save your details. Try again.");}
   finally{inputs.forEach(i=>i.readOnly=false);button.disabled=false;button.textContent=before;}
