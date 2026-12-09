@@ -16,25 +16,67 @@ export const pacificDay=date=>dayFmt.format(date);
 export function quickRange(now,start,mode){
   const today=pacificDay(new Date(now)), max=dateShift(today,29);
   const valid=/^\d{4}-\d{2}-\d{2}$/.test(start||"")&&Number.isFinite(Date.parse(start+"T12:00:00Z"))&&dateShift(start,0)===start;
-  const first=valid&&start>=today&&start<=max?start:today, days=mode==="day"?1:7;
-  return {today, first,max,mode:days===1?"day":"week",days:Array.from({length:days},(_,i)=>dateShift(first,i)).filter(x=>x<=max),
-    prev:dateShift(first,-days)<today?today:dateShift(first,-days),next:dateShift(first,days)>max?max:dateShift(first,days),
-    from:Date.parse(first+"T00:00:00Z"),to:Date.parse(dateShift(first,days+1)+"T00:00:00Z")};
+  const first=valid&&start>=today&&start<=max?start:today, view=["day","week","month"].includes(mode)?mode:"week";
+  const month=first.slice(0,7)+"-01", nextMonth=new Date(month+"T12:00:00Z");nextMonth.setUTCMonth(nextMonth.getUTCMonth()+1);
+  const after=nextMonth.toISOString().slice(0,10);
+  const days=view==="day"?1:view==="month"?Math.round((Date.parse(after)-Date.parse(month))/DAY):7;
+  const fromDay=view==="month"?month:first;
+  const last=view==="month"?after:dateShift(first,days+1);
+  return {today,first,max,mode:view,days:Array.from({length:days},(_,i)=>dateShift(fromDay,i)).filter(x=>x<=max),
+    prev:view==="month"?today:dateShift(first,-days)<today?today:dateShift(first,-days),
+    next:view==="month"?after<=max?after:max:dateShift(first,days)>max?max:dateShift(first,days),
+    from:Date.parse(fromDay+"T00:00:00Z"),to:Date.parse(dateShift(last,1)+"T00:00:00Z")};
 }
 
 export function quickBookingCalendar(range,open,proof){
   const url=(day,view)=>"/admin?quickDate="+encodeURIComponent(day)+"&quickView="+view+"#quick-booking";
-  const times=Object.fromEntries(range.days.map(day=>[day,[]]));
-  for(const iso of open) if(times[pacificDay(new Date(iso))])times[pacificDay(new Date(iso))].push(iso);
-  const days=range.days.map(day=>`<div class="quick-day"><b>${esc(labelDay.format(new Date(day+"T12:00:00Z")))}</b>${times[day].length
-   ? times[day].map(iso=>`<button name="slot" value="${esc(iso)}" aria-label="Book ${esc(labelDay.format(new Date(day+"T12:00:00Z")))} at ${esc(timeFmt.format(new Date(iso)))}">${esc(timeFmt.format(new Date(iso)))}</button>`).join("")
-   : "<small class=\"muted\">No open times</small>"}</div>`).join("");
-  return `<section id="quick-booking" aria-label="Quick booking"><h2>Book a client</h2><p>Choose an open 90-minute visit. Pacific time. No card charge.</p>
-  <nav aria-label="Booking calendar controls" class="quick-nav">
-    <a href="${url(range.prev,range.mode)}">← Previous</a> <a href="${url(range.today,range.mode)}">Today</a> <a href="${url(range.next,range.mode)}">Next →</a>
+  const times=new Map();
+  for(const iso of open){
+    const dt=new Date(iso);times.set(pacificDay(dt)+"|"+timeFmt.format(dt),iso);
+  }
+  const monthStart=range.first.slice(0,7)+"-01", monthStamp=new Date(monthStart+"T12:00:00Z");
+  const monthFmt=new Intl.DateTimeFormat("en-US",{month:"long",year:"numeric",timeZone:"UTC"});
+  const monthStep=n=>{const date=new Date(monthStamp);date.setUTCMonth(date.getUTCMonth()+n);return date.toISOString().slice(0,10);};
+  const titles=["S","M","T","W","T","F","S"].map(name=>`<span class="mini-label">${name}</span>`).join("");
+  const days=Array.from({length:42},(_,i)=>{
+    const d=dateShift(monthStart,i-monthStamp.getUTCDay()), date=new Date(d+"T12:00:00Z"), n=date.getUTCDate();
+    if(!d.startsWith(monthStart.slice(0,7)))return '<span aria-hidden="true"></span>';
+    if(d<range.today||d>range.max)return `<span class="mini-off">${n}</span>`;
+    return `<a href="${url(d,range.mode)}" aria-label="${esc(labelDay.format(date))}"${d===range.first?' aria-current="date"':""}>${n}</a>`;
+  }).join("");
+  const header=range.days.map(d=>`<th scope="col"${d===range.first?' class="selected-date"':""}>${esc(labelDay.format(new Date(d+"T12:00:00Z")))}</th>`).join("");
+  const rows=["9:00 AM","11:00 AM","1:00 PM","3:00 PM"].map(time=>{
+    const cols=range.days.map(d=>{
+      const iso=times.get(d+"|"+time), name=labelDay.format(new Date(d+"T12:00:00Z"));
+      if(iso)return `<td><button name="slot" value="${esc(iso)}" aria-label="Book ${esc(name)} at ${time}">Open <span aria-hidden="true">+</span></button></td>`;
+      const weekday=new Date(d+"T12:00:00Z").getUTCDay();
+      return `<td class="unavailable">${[1,2,3].includes(weekday)?"Unavailable":"Closed"}</td>`;
+    }).join("");
+    return `<tr><th scope="row">${time}</th>${cols}</tr>`;
+  }).join("");
+  const after=monthStep(1);
+  const corner=range.mode==="month"?monthFmt.format(monthStamp):range.mode==="day"?labelDay.format(new Date(range.first+"T12:00:00Z")):"Week of "+labelDay.format(new Date(range.first+"T12:00:00Z"));
+  const monthly=`<div class="quick-scroll" tabindex="0" aria-label="Monthly appointments"><div class="quick-month">${["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(x=>`<strong>${x}</strong>`).join("")}${
+    Array.from({length:42},(_,i)=>{
+      const d=dateShift(monthStart,i-monthStamp.getUTCDay()),n=new Date(d+"T12:00:00Z").getUTCDate();
+      if(!d.startsWith(monthStart.slice(0,7)))return '<span aria-hidden="true"></span>';
+      const count=open.filter(iso=>pacificDay(new Date(iso))===d).length;
+      if(d<range.today||d>range.max)return `<span class="mini-off">${n}</span>`;
+      return `<a href="${url(d,"day")}" aria-label="${esc(labelDay.format(new Date(d+"T12:00:00Z")))}: ${count} open slots">${n}<small>${count?count+" open":"No openings"}</small></a>`;
+    }).join("")}</div></div>`;
+  return `<section id="quick-booking" aria-label="Quick booking"><h2>Book a client</h2><p>Click an open 90-minute slot, then find or add a client. Pacific time. No card charge.</p>
+   <div class="quick-layout"><div class="quick-mini"><div class="mini-nav"><b>${esc(monthFmt.format(monthStamp))}</b>
+   ${monthStart>range.today?`<a href="${url(range.today,range.mode)}" aria-label="Previous month">‹</a>`:""}
+   ${after<=range.max?`<a href="${url(after,range.mode)}" aria-label="Next month">›</a>`:""}</div>
+   <div class="mini-dates" aria-label="Choose booking date">${titles}${days}</div></div>
+   <div class="quick-schedule"><div class="quick-title"><strong>${esc(corner)}</strong></div>
+   <nav aria-label="Booking calendar controls" class="quick-nav">
+    <a href="${url(range.today,range.mode)}">Today</a>
     <a href="${url(range.first,"day")}"${range.mode==="day"?' aria-current="true"':""}>Day</a>
     <a href="${url(range.first,"week")}"${range.mode==="week"?' aria-current="true"':""}>Week</a>
-  </nav><form action="/admin/actions/quick-client" method="post"><input type="hidden" name="proof" value="${esc(proof)}"><div class="quick-grid">${days}</div></form></section>`;
+    <a href="${url(range.first,"month")}"${range.mode==="month"?' aria-current="true"':""}>Month</a>
+    <a href="${url(range.prev,range.mode)}" aria-label="Previous dates">‹</a> <a href="${url(range.next,range.mode)}" aria-label="Next dates">›</a>
+   </nav>${range.mode==="month"?monthly:`<form action="/admin/actions/quick-client" method="post"><input type="hidden" name="proof" value="${esc(proof)}"><div class="quick-scroll" tabindex="0" aria-label="Appointment times"><table class="quick-time"><thead><tr><th scope="col">Time</th>${header}</tr></thead><tbody>${rows}</tbody></table></div></form>`}</div></div></section>`;
 }
 
 const editDistance=(a,b)=>{
