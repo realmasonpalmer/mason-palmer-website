@@ -1,3 +1,5 @@
+import {GIFT_FLOW,verifiedGift,issuePaidGift} from "./src/gift-card-cart.mjs";
+import {reserveGiftRedemption,finishGiftRedemption} from "./src/gift-card-ledger.mjs";
 import {quickPackages,confirmQuickBooking,changeManualVisit} from "./src/admin-quick-booking.mjs";
 import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION} from "./src/fixed-installments.mjs";
 import {prepareAdminRefund, confirmAdminRefund} from "./src/admin-refunds.mjs";
@@ -604,14 +606,57 @@ async function verifyQuickBookingSandbox(env,token,cfg){
     created.mail_state==="accepted"&&moved.action?.mail_state==="accepted"&&stopped.action?.mail_state==="accepted",stripeWasNotCalled:true},ok?200:503);
 }
 
+async function sandboxGiftExercise(env,u,b){
+  if(env.STRIPE_BOOKING_MODE!=="sandbox"||!isTestKey(env.STRIPE_SECRET_KEY)||!sandboxCalendarId(env)||!env.PRACTICE_DB||
+    !/^cs_test_[A-Za-z0-9]+$/.test(b.id||""))return reply({error:"Sandbox only"},403);
+  const db=env.PRACTICE_DB;
+  if((await db.prepare("SELECT isolated FROM sandbox_gift_qa_marker WHERE isolated=1").first())?.isolated!==1)
+    return reply({error:"Isolated gift ledger is not bound"},409);
+  const checkout=await stripe(env,"checkout/sessions/"+b.id);
+  if(checkout.livemode!==false||checkout.metadata?.flow!=="gift-checkout-preview"||checkout.metadata?.gift_sku!=="500"||
+    ![50000,75000].includes(checkout.amount_total))return reply({error:"Not an isolated gift verification payment"},409);
+  const serviceCents=checkout.amount_total-50000;
+  const s={...checkout,metadata:{...checkout.metadata,flow:serviceCents?"sandbox-gift-mixed":GIFT_FLOW},customer_details:{email:env.SANDBOX_TEST_EMAIL}};
+  const gift=verifiedGift(s,{live:false,serviceCents}),recipient=String(env.SANDBOX_TEST_EMAIL||"").trim().toLowerCase();
+  if(!gift||!recipient||!/^pi_[A-Za-z0-9]+$/.test(s.payment_intent||""))return reply({error:"Test checkout has not paid"},409);
+  const email=async(key,msg)=>{
+    const reseller=String(env.RESEND_API_KEY||"").trim();
+    if(!/^re_[A-Za-z0-9_-]+$/.test(reseller)||msg.to!==recipient)throw new Fail("gift_sandbox_delivery_unavailable");
+    const rr=await fetch("https://api.resend.com/emails",{method:"POST",headers:{
+      Authorization:"Bearer "+reseller,"Content-Type":"application/json","Idempotency-Key":"sandbox/"+key},
+      body:JSON.stringify({from:RESEND_SENDER,to:[recipient],subject:"[Sandbox] "+msg.subject,reply_to:SENDER,
+        text:msg.text.replaceAll("https://masonpalmer.co/book/gift/redeem/",u.origin+"/book/gift/"),
+        html:msg.html.replaceAll("https://masonpalmer.co/book/gift/redeem/",u.origin+"/book/gift/")})});
+    const ack=await rr.json().catch(()=>null);
+    if(!rr.ok||!ack?.id)throw new Fail("gift_sandbox_delivery_failed");
+    return ack.id;
+  };
+  await issuePaidGift(db,s,gift,email);
+  await issuePaidGift(db,s,gift,email);
+  const card=await db.prepare("SELECT code,email_accepted_at FROM practice_gift_cards WHERE stripe_session_id=?").bind(s.id).first();
+  if(!card?.code||!card.email_accepted_at)throw new Fail("gift_sandbox_issue_failed");
+  const identity={operationId:"qa:"+s.id,bookingRef:"qa-booking:"+s.id};
+  const hold=await reserveGiftRedemption(db,{...identity,code:card.code,amountCents:25000});
+  const debit=await finishGiftRedemption(db,{...identity,outcome:"redeemed"});
+  const replay=await reserveGiftRedemption(db,{...identity,code:card.code,amountCents:25000});
+  const codeCount=(await db.prepare("SELECT COUNT(*) AS n FROM practice_gift_cards WHERE stripe_session_id=?").bind(s.id).first())?.n;
+  const redemptionCount=(await db.prepare("SELECT COUNT(*) AS n FROM practice_gift_redemptions WHERE stripe_session_id=?").bind(s.id).first())?.n;
+  if(!["reserved","redeemed"].includes(hold.status)||debit.status!=="redeemed"||replay.status!=="redeemed"||codeCount!==1||redemptionCount!==1)
+    throw new Fail("gift_sandbox_debit_failed");
+  const before=await db.prepare("SELECT remaining_cents,revoked_at FROM practice_gift_cards WHERE stripe_session_id=?").bind(s.id).first();
+  if(before.remaining_cents!==25000&&!before.revoked_at)throw new Fail("gift_sandbox_balance_mismatch");
+  return reply({testMode:true,payment:"paid",giftCents:gift.cents,issueCount:codeCount,deliveryAccepted:true,debitCount:redemptionCount,
+    remainingCents:before.remaining_cents,noAppointmentCreated:true});
+}
 const routes = {
   "POST /api/booking/sandbox-gift-checkout": async (req,env,u) => {
     const provided=(req.headers.get("Authorization")||"").slice(0,90);
     const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(provided.replace(/^Bearer /,""))))).map(b=>b.toString(16).padStart(2,"0")).join("");
     let mismatch=0, expected="ce86947a2b5c0edfe530ef8c3728e2e22df30fe589df82a80b892a4337e3d829";
     for(let i=0;i<expected.length;i++)mismatch|=digest.charCodeAt(i)^expected.charCodeAt(i);
-    if(mismatch||!provided.startsWith("Bearer ")||Date.now()>1796800204572||u.origin!==GMAIL_SETUP_ORIGIN||!isTestKey(env.STRIPE_SECRET_KEY))return reply({error:"Not found"},404);
+    if(mismatch||!provided.startsWith("Bearer ")||Date.now()>1796800622301||u.origin!==GMAIL_SETUP_ORIGIN||!isTestKey(env.STRIPE_SECRET_KEY))return reply({error:"Not found"},404);
     const b=await req.json().catch(()=>null);
+    if(b?.case==="exercise")return sandboxGiftExercise(env,u,b);
     if(b?.case==="status"){
       if(!/^cs_test_[a-zA-Z0-9]+$/.test(b.id||""))return reply({error:"Not found"},404);
       const s=await stripe(env,"checkout/sessions/"+b.id);
