@@ -1,18 +1,46 @@
 // Transactional message copy only. This module never sends mail and callers must
 // gate the admin entry points with owner authorization and CSRF protection.
-const PLACEHOLDERS = Object.freeze(["first_name","appointment_date","location","support_email"]);
-const allowed = new Set(PLACEHOLDERS);
-const ID = "booking_confirmation";
-const DEFAULT = Object.freeze({
-  id: ID,
-  name: "Client booking confirmation",
-  subject: "You're booked: {{appointment_date}}",
-  body: "Hi {{first_name}},\n\nYou're booked for a 90-minute session with Mason.\n\nWhen: {{appointment_date}}\nWhere: {{location}}\n\nNeed to change your time? Reply to this email or contact {{support_email}}.\n\nSee you soon,\nMason",
-});
+const TEMPLATES = new Map(Object.entries({
+  booking_confirmation: {
+    name: "Booking confirmation",
+    placeholders: ["first_name","appointment_date","location","support_email"],
+    required: ["appointment_date","location"],
+    missing: "missing_appointment_details",
+    subject: "You're booked: {{appointment_date}}",
+    body: "Hi {{first_name}},\n\nYou're booked for a 90-minute session with Mason.\n\nWhen: {{appointment_date}}\nWhere: {{location}}\n\nNeed to change your time? Reply to this email or contact {{support_email}}.\n\nSee you soon,\nMason",
+  },
+  reschedule_confirmation: {
+    name: "Reschedule confirmation",
+    placeholders: ["previous_appointment_date","appointment_date","support_email"],
+    required: ["appointment_date"],
+    missing: "missing_appointment_details",
+    subject: "Your massage appointment was rescheduled",
+    body: "Your massage appointment moved from {{previous_appointment_date}} to {{appointment_date}}. Please reply if you have any questions.",
+  },
+  refund_confirmation: {
+    name: "Refund confirmation",
+    placeholders: ["refund_amount","support_email"],
+    required: ["refund_amount"],
+    missing: "missing_refund_amount",
+    subject: "Your massage payment refund",
+    body: "A refund of {{refund_amount}} was issued to your original payment method. Your payment provider may take several business days to show the refund. This refund does not change your appointment. Please reply with any questions.",
+  },
+  gift_card_confirmation: {
+    name: "Gift Card confirmation",
+    placeholders: ["gift_card_value","support_email"],
+    required: [],
+    draftOnly: true,
+    subject: "Your Mason Palmer gift card",
+    body: "Thank you for purchasing a Mason Palmer gift card. Your gift card value: {{gift_card_value}}. If you have any questions, contact {{support_email}}.",
+  },
+}));
 const SAMPLE = Object.freeze({
   first_name: "Sample Client",
+  previous_appointment_date: "Monday, May 17 at 9:00 AM Pacific",
   appointment_date: "Tuesday, May 18 at 10:00 AM Pacific",
   location: "Sample Studio, Portland, OR",
+  refund_amount: "$50.00",
+  gift_card_value: "$250.00",
   support_email: "hello@masonpalmer.co",
 });
 const TOKEN = /{{\s*([a-z_]+)\s*}}/g;
@@ -22,13 +50,15 @@ const INLINE_UNSAFE_CHAR = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/gu;
 export class EmailTemplateError extends Error {
   constructor(code, status = 400) { super(code); this.code = code; this.status = status; }
 }
-function checkID(id) {
-  if (id !== ID) throw new EmailTemplateError("unknown_template", 404);
+function definition(id) {
+  const template=TEMPLATES.get(id);
+  if (!template) throw new EmailTemplateError("unknown_template", 404);
+  return template;
 }
 function checkDB(db) {
   if (typeof db?.prepare !== "function") throw new EmailTemplateError("templates_unavailable", 503);
 }
-function checkTemplate(input) {
+function checkTemplate(input, template) {
   if (typeof input?.subject !== "string" || typeof input?.body !== "string") {
     throw new EmailTemplateError("invalid_template");
   }
@@ -39,13 +69,13 @@ function checkTemplate(input) {
   if (!body || body.length > 4000 || UNSAFE_CHAR.test(body)) throw new EmailTemplateError("invalid_body");
   for (const field of [subject, body]) {
     for (const [,name] of field.matchAll(TOKEN)) {
-      if (!allowed.has(name)) throw new EmailTemplateError("unknown_placeholder");
+      if (!template.placeholders.includes(name)) throw new EmailTemplateError("unknown_placeholder");
     }
     if (/{{|}}/.test(field.replace(TOKEN,""))) throw new EmailTemplateError("invalid_placeholder");
   }
   const bodyTokens = new Set(Array.from(body.matchAll(TOKEN), ([,name]) => name));
-  if (!bodyTokens.has("appointment_date") || !bodyTokens.has("location")) {
-    throw new EmailTemplateError("missing_appointment_details");
+  if (template.required.some(key=>!bodyTokens.has(key))) {
+    throw new EmailTemplateError(template.missing);
   }
   return { subject, body };
 }
@@ -64,47 +94,50 @@ function render(template, context) {
     + escapeHtml(text).split(/\n{2,}/).map(part => "<p>"+part.replace(/\n/g,"<br>")+"</p>").join("") + "</div>";
   return { subject, text, html };
 }
-function record(row) {
-  const data = row ? checkTemplate(row) : DEFAULT;
-  return { id: ID, name: DEFAULT.name, subject: data.subject, body: data.body,
-    updatedAt: row?.updated_at ?? null, isDefault: !row, placeholders: [...PLACEHOLDERS] };
+function record(id, row) {
+  const base=definition(id), data=row ? checkTemplate(row,base) : base;
+  return { id, name: base.name, subject: data.subject, body: data.body,
+    updatedAt: row?.updated_at ?? null, isDefault: !row, placeholders: [...base.placeholders],
+    ...(base.draftOnly ? {draftOnly:true} : {}) };
 }
 function select(db, id) {
   return db.prepare("SELECT subject,body,updated_at FROM email_templates WHERE id=?").bind(id).first();
 }
-export async function listEmailTemplates(db) {
+export async function getEmailTemplate(db, id) {
+  definition(id);
   checkDB(db);
-  return [record(await select(db, ID))];
+  return record(id,await select(db,id));
+}
+export async function listEmailTemplates(db) {
+  return await Promise.all(Array.from(TEMPLATES.keys(),id=>getEmailTemplate(db,id)));
 }
 export function previewEmailTemplate(id, input, context = SAMPLE) {
-  checkID(id);
-  return render(checkTemplate(input), context);
+  return render(checkTemplate(input,definition(id)), context);
 }
 export async function saveEmailTemplate(db, id, input) {
-  checkID(id);
-  const template = checkTemplate(input);
+  const template = checkTemplate(input,definition(id));
   render(template, SAMPLE);
   checkDB(db);
   const updatedAt = new Date().toISOString();
   await db.prepare(`INSERT INTO email_templates(id,subject,body,updated_at) VALUES(?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET subject=excluded.subject,body=excluded.body,updated_at=excluded.updated_at`)
     .bind(id, template.subject, template.body, updatedAt).run();
-  return record({ ...template, updated_at: updatedAt });
+  return record(id,{ ...template, updated_at: updatedAt });
 }
 export async function resetEmailTemplate(db, id) {
-  checkID(id);
+  definition(id);
   checkDB(db);
   await db.prepare("DELETE FROM email_templates WHERE id=?").bind(id).run();
-  return record(null);
+  return record(id,null);
 }
 // Null means send the existing immutable production message with its rich layout.
 export async function renderEmailTemplate(db, id, context, { onError } = {}) {
-  checkID(id);
-  if (!db) return null;
+  const template=definition(id);
+  if (!db || template.draftOnly) return null;
   try {
     checkDB(db);
     const row = await select(db, id);
-    return row ? render(checkTemplate(row), context) : null;
+    return row ? render(checkTemplate(row,template), context) : null;
   } catch {
     if (typeof onError === "function") onError("email_template_fallback");
     return null;

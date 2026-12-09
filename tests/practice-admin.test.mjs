@@ -13,7 +13,7 @@ function dbMock() {
  const sql=new DatabaseSync(':memory:');
  for(const m of migrations) sql.exec(m);
  const run=(stmt,args)=>stmt.columns().length ? {results:stmt.all(...args)} : {success:true,meta:stmt.run(...args)};
- return {sql, prepare(query){ const st=sql.prepare(query);return {bind(...args){return {exec:()=>run(st,args),run:async()=>run(st,args)}},exec:()=>run(st,[])}},
+ return {sql, prepare(query){ const st=sql.prepare(query);return {bind(...args){return {exec:()=>run(st,args),run:async()=>run(st,args),first:async()=>st.get(...args)}},exec:()=>run(st,[])}},
   async batch(items){sql.exec('BEGIN');try{const results=items.map(x=>x.exec());sql.exec('COMMIT');return results;}
    catch(e){sql.exec('ROLLBACK');throw e;}}};
 }
@@ -68,13 +68,33 @@ test('authorized admin is private, searchable and escapes user fields',async t=>
  const automations=await worker.fetch(new Request(origin+'/admin/automations',{headers:own}),env);
  assert.equal(automations.status,200);
  assert.match(automations.headers.get('Cache-Control'),/no-store/);
- assert.match(await automations.text(),/<h1>Templates<[/]h1><section><h2>Booking confirmation/);
- const confirmations=await worker.fetch(new Request(origin+'/admin/automations/confirmations',{headers:own}),env);
+ assert.match(await automations.text(),/<h1>Templates<[/]h1><section><h2>No reusable templates yet/);
+ const confirmations=await worker.fetch(new Request(origin+'/admin/automations/confirmations',{headers:own}),{...env,PRACTICE_ADMIN_ACTIONS:'enabled'});
  const confirmationHtml=await confirmations.text();
  assert.match(confirmationHtml,/<h1>Confirmations<[/]h1>/);
+ for(const title of ["Booking confirmation","Reschedule confirmation","Refund confirmation","Gift Card confirmation"])
+   assert.ok(confirmationHtml.includes("<h2>"+title+"</h2>"));
+ assert.equal((confirmationHtml.match(/Preview changes/g)||[]).length,4);
  assert.match(confirmationHtml,/Example &lt;Name&gt;.*Accepted by Resend/);
- const sequences=await worker.fetch(new Request(origin+'/admin/automations/sequences',{headers:own}),env);
- assert.match(await sequences.text(),/No sequences active/);
+ db.sql.exec(await readFile(new URL("../migrations/0019_admin_sequence_drafts.sql",import.meta.url),"utf8"));
+ const sequenceUrl=origin+'/admin/automations/sequences';
+ const sequences=await worker.fetch(new Request(sequenceUrl,{headers:own}),env);
+ const draftHtml=await sequences.text();
+ assert.match(draftHtml,/Sequence builder/);
+ assert.match(sequences.headers.get("Content-Security-Policy"),/script-src 'nonce-/);
+ const proof=draftHtml.match(/name="proof" value="([^"]+)"/)[1];
+ const id=draftHtml.match(/&quot;id&quot;:&quot;([^&]+)&quot;/)[1];
+ const draft=JSON.stringify({id,revision:0,name:"Fictional workflow",trigger:"lead_created",steps:[{type:"wait",amount:1,unit:"days"}]});
+ const submit=(site,token=proof)=>worker.fetch(new Request(sequenceUrl,{method:"POST",headers:{...own,Origin:site},body:new URLSearchParams({proof:token,draft})}),env);
+ assert.equal((await submit("https://other.example.invalid")).status,403);
+ assert.equal((await submit(origin,proof+"x")).status,400);
+ const saved=await submit(origin);
+ assert.equal(saved.status,303);
+ assert.match(saved.headers.get("Location"),/[?]id=.*saved=1/);
+ const reload=await worker.fetch(new Request(origin+saved.headers.get("Location"),{headers:own}),env);
+ assert.match(await reload.text(),/Draft saved. No messages were sent/);
+ assert.equal(db.sql.prepare("SELECT count(*) AS n FROM practice_sequence_drafts").get().n,1);
+ assert.equal((await submit(origin)).status,409);
  const html=await resp.text();
  assert.match(html,/<summary>Automations<[/]summary><a href="[/]admin[/]automations[/]templates"/);
  assert.doesNotMatch(html,/<section id="(?:email|clients|today)">/);

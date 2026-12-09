@@ -1,3 +1,4 @@
+import {renderEmailTemplate} from "./admin-templates.mjs";
 const RETRY_WINDOW = 22 * 60 * 60 * 1000; // Remain inside Resend's idempotency retention.
 const RETRY_DELAY = 15_000;
 const idPattern = /^[a-z0-9-]{16,64}$/;
@@ -5,6 +6,13 @@ const emailPattern = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 const query = (db, sql, ...args) => db.prepare(sql).bind(...args);
 const kinds = new Set(["refund","cancel","reschedule"]);
 const usd = new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
+const timing=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"long",month:"long",day:"numeric",hour:"numeric",minute:"2-digit"});
+const timeLabel=iso=>Number.isFinite(Date.parse(iso||""))?timing.format(new Date(iso))+" Pacific":"";
+const replyTo="hello@masonpalmer.co";
+async function withSavedCopy(db,id,vars,fallback){
+ const custom=await renderEmailTemplate(db,id,{...vars,support_email:replyTo});
+ return custom?{...fallback,subject:custom.subject,body:custom.text}:fallback;
+}
 
 export function actionEmailSettings(env) {
   const key = env.STRIPE_SECRET_KEY || "";
@@ -17,24 +25,30 @@ export function actionEmailSettings(env) {
   return null;
 }
 
-async function messageFor(db, mode, kind, id) {
+async function messageFor(db, mode, kind, id, renderNewCopy=false) {
   if (kind === "refund") {
     const r = await query(db,`SELECT r.amount_cents,r.currency,c.email FROM practice_admin_refunds r
       JOIN practice_bookings b ON b.id=r.booking_id JOIN clients c ON c.id=b.client_id
       WHERE r.id=? AND r.stripe_status='succeeded' AND r.stripe_refund_id IS NOT NULL AND r.livemode=?`,
       id,Number(mode==="live")).first();
     if (!r || r.currency!=="usd" || !Number.isSafeInteger(r.amount_cents) || r.amount_cents<=0) return null;
-    return {recipient:r.email,subject:"Your massage payment refund",body:
-      `A refund of ${usd.format(r.amount_cents/100)} was issued to your original payment method. Your payment provider may take several business days to show the refund. This refund does not change your appointment. Please reply with any questions.`};
+    const amount=usd.format(r.amount_cents/100);
+    const fallback={recipient:r.email,subject:"Your massage payment refund",body:
+      `A refund of ${amount} was issued to your original payment method. Your payment provider may take several business days to show the refund. This refund does not change your appointment. Please reply with any questions.`};
+    return renderNewCopy?withSavedCopy(db,"refund_confirmation",{refund_amount:amount},fallback):fallback;
   }
-  const r = await query(db,`SELECT s.notice_subject,s.notice_body,c.email FROM practice_schedule_actions s
+  const r = await query(db,`SELECT s.notice_subject,s.notice_body,s.expected_start,s.target_start,c.email FROM practice_schedule_actions s
     JOIN practice_bookings b ON b.id=s.booking_id JOIN clients c ON c.id=b.client_id
     WHERE s.id=? AND s.kind=? AND s.status='completed'
       AND ((s.kind='cancel' AND b.cancelled_at IS NOT NULL) OR
         (s.kind='reschedule' AND b.cancelled_at IS NULL AND b.starts_at=s.target_start))
       AND NOT EXISTS (SELECT 1 FROM practice_schedule_actions newer
         WHERE newer.booking_id=s.booking_id AND newer.status='completed' AND newer.rowid>s.rowid)`,id,kind).first();
-  return r?.notice_subject && r?.notice_body ? {recipient:r.email,subject:r.notice_subject,body:r.notice_body} : null;
+  if(!r?.notice_subject||!r?.notice_body)return null;
+  const fallback={recipient:r.email,subject:r.notice_subject,body:r.notice_body};
+  if(kind!=="reschedule"||!renderNewCopy)return fallback;
+  return withSavedCopy(db,"reschedule_confirmation",{previous_appointment_date:timeLabel(r.expected_start),
+    appointment_date:timeLabel(r.target_start)},fallback);
 }
 
 export async function dispatchActionEmail({db,env,sendMail,now=Date.now()}, kind, id, {retry=false}={}) {
@@ -45,7 +59,7 @@ export async function dispatchActionEmail({db,env,sendMail,now=Date.now()}, kind
   let item = await get();
   if (item?.status==="accepted" && item.delivery_mode===settings.mode) return "accepted";
   if (retry && !item) return "not_applicable";
-  const message = await messageFor(db,settings.mode,kind,id);
+  const message = await messageFor(db,settings.mode,kind,id,!item);
   if (!message) return item ? "stale" : "not_applicable";
   if (!item) {
     const to = settings.recipient || message.recipient;

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, sign, createHmac } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
+import { saveEmailTemplate } from "../src/admin-templates.mjs";
 import { dispatchActionEmail } from "../src/admin-action-emails.mjs";
 import { signAdminForm } from "../src/admin-action-forms.mjs";
 
@@ -100,4 +101,20 @@ test("only authenticated verified Stripe success releases pending admin refund n
  assert.equal((await submit(refundObject)).status,200);
  assert.equal((await submit(refundObject)).status,200);
  assert.equal(mail.length,1);assert.match(mail[0].text,/\$50\.00/);assert.deepEqual(mail[0].to,["customer@example.invalid"]);
+});
+
+test("custom notices render only for new queue entries and keep confirmed Stripe amounts",async()=>{
+ const db=setup(), mail=[];
+ const sendMail=async(...args)=>{mail.push(args);if(mail.length===1)throw Error("unknown result");return "receipt";};
+ await saveEmailTemplate(db,"reschedule_confirmation",{subject:"New time confirmed",body:"Time: {{appointment_date}}"});
+ assert.equal(await dispatchActionEmail({db,env:sandbox,sendMail,now:0},"reschedule",reschedule),"failed");
+ await saveEmailTemplate(db,"reschedule_confirmation",{subject:"New copy should not retry",body:"Time: {{appointment_date}}"});
+ assert.equal(await dispatchActionEmail({db,env:sandbox,sendMail,now:16000},"reschedule",reschedule,{retry:true}),"accepted");
+ assert.deepEqual(mail[0],mail[1]);
+ assert.match(mail[0][1].subject,/New time confirmed/);
+ assert.match(mail[0][1].text,/11:00 AM Pacific/);
+ db.sql.exec("UPDATE practice_admin_refunds SET stripe_status='succeeded'");
+ await saveEmailTemplate(db,"refund_confirmation",{subject:"Verified refund",body:"Issued {{refund_amount}}."});
+ assert.equal(await dispatchActionEmail({db,env:live,sendMail,now:17000},"refund",refund),"accepted");
+ assert.equal(mail[2][1].text,"Issued $50.00.");
 });

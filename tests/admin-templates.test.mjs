@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { listEmailTemplates, previewEmailTemplate, saveEmailTemplate, resetEmailTemplate, renderEmailTemplate } from "../src/admin-templates.mjs";
+import { getEmailTemplate, listEmailTemplates, previewEmailTemplate, saveEmailTemplate, resetEmailTemplate, renderEmailTemplate } from "../src/admin-templates.mjs";
 
 const ID = "booking_confirmation";
 const copy = { subject:"Your session with Mason", body:"Hi {{first_name}}\n\n{{appointment_date}}\n{{location}}\n{{support_email}}" };
@@ -63,4 +63,33 @@ test("missing/corrupt storage or context preserve immutable production fallback"
   assert.equal(await renderEmailTemplate(null,ID,{}),null);
   await saveEmailTemplate(db,ID,copy);
   assert.equal(await renderEmailTemplate(db,ID,{}),null);
+});
+
+test("all four confirmations have independent edits, defaults, and placeholders",async()=>{
+  const db=store();
+  const drafts=await listEmailTemplates(db);
+  assert.deepEqual(drafts.map(d=>d.id),["booking_confirmation","reschedule_confirmation","refund_confirmation","gift_card_confirmation"]);
+  for (const d of drafts) assert.ok(previewEmailTemplate(d.id,d).text);
+  await saveEmailTemplate(db,"reschedule_confirmation",{subject:"New time",body:"Moved to {{appointment_date}}."});
+  await saveEmailTemplate(db,"refund_confirmation",{subject:"Refund complete",body:"Refunded {{refund_amount}}."});
+  assert.equal((await renderEmailTemplate(db,"reschedule_confirmation",{appointment_date:"Tuesday afternoon Pacific"})).text,"Moved to Tuesday afternoon Pacific.");
+  assert.equal((await renderEmailTemplate(db,"refund_confirmation",{refund_amount:"$125.00"})).text,"Refunded $125.00.");
+  for (const [id,body,code] of [
+    ["reschedule_confirmation","Moved to {{refund_amount}}.","unknown_placeholder"],
+    ["reschedule_confirmation","Moved.","missing_appointment_details"],
+    ["refund_confirmation","Refunded.","missing_refund_amount"],
+    ["gift_card_confirmation","Here is your code: {{gift_card_code}}.","unknown_placeholder"],
+  ]) await assert.rejects(saveEmailTemplate(db,id,{subject:"Update",body}),{code});
+  await resetEmailTemplate(db,"reschedule_confirmation");
+  assert.equal((await getEmailTemplate(db,"reschedule_confirmation")).isDefault,true);
+  assert.equal((await getEmailTemplate(db,"refund_confirmation")).isDefault,false);
+  assert.equal((await getEmailTemplate(db,"booking_confirmation")).isDefault,true);
+});
+
+test("gift card is previewable and saveable but will never render for delivery",async()=>{
+  const db=store(),id="gift_card_confirmation";
+  const saved=await saveEmailTemplate(db,id,{subject:"Gift card",body:"Gift card value: {{gift_card_value}}."});
+  assert.equal(saved.draftOnly,true);
+  assert.match(previewEmailTemplate(id,saved).text,/\$250\.00/);
+  assert.equal(await renderEmailTemplate(db,id,{gift_card_value:"$50.00"}),null);
 });

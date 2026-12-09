@@ -1,3 +1,5 @@
+import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src/admin-sequence-editor.mjs";
+import {sequenceId,parseSequenceDraft,listSequenceDrafts,loadSequenceDraft,saveSequenceDraft} from "./src/admin-sequence-drafts.mjs";
 import {findQuickLeads,loadQuickLead} from "./src/admin-lead-picker.mjs";
 import {renderAdminClientDirectory} from "./src/admin-client-directory.mjs";
 import {leadGateEnabled,entryOption,parseBookingLead,insertBookingLead,chooseBookingLead,linkBookingLead} from "./src/booking-lead-gate.mjs";
@@ -796,10 +798,10 @@ const adminHeaders = {
   "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
 };
-function practiceHtml(body, status = 200, active = "", datePicker = "") {
+function practiceHtml(body, status = 200, active = "", datePicker = "", extra = {}) {
   const picker=body.includes('aria-label="Quick booking"');
-  const nonce=picker?crypto.randomUUID().replaceAll("-",""):"";
-  const headers=picker?{...adminHeaders,"Content-Security-Policy":adminHeaders["Content-Security-Policy"]+`; script-src 'nonce-${nonce}'; connect-src 'self'`}:adminHeaders;
+  const nonce=picker||extra.script?crypto.randomUUID().replaceAll("-",""):"";
+  const headers=nonce?{...adminHeaders,"Content-Security-Policy":adminHeaders["Content-Security-Policy"]+`; script-src 'nonce-${nonce}'; connect-src 'self'`}:adminHeaders;
 
   const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"]].map(([key,label])=>
     `<a href="${key==="leads"||key==="clients"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
@@ -828,8 +830,10 @@ a{color:#69452e;text-underline-offset:.25em}a:focus-visible,button:focus-visible
 #quick-picker-body .quick-selected-time{margin:.5rem 0}
 ${quickBookingCalendarCss}
 .quick-page-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0}.quick-page-header h2{margin:0}.admin-client-lookup{display:flex;gap:6px;align-items:center;min-width:0}.admin-client-lookup input{width:clamp(12rem,25vw,22rem);min-width:0;border:1px solid #d3c8b9;border-radius:7px;padding:9px 11px;background:#fffdf8;font:inherit}.admin-client-lookup button{border:1px solid #c8b8a3;border-radius:7px;background:#efe8dd;color:#493524;cursor:pointer;padding:9px 12px;font:inherit}@media(max-width:580px){.quick-page-header{align-items:stretch;flex-direction:column}.admin-client-lookup input{flex:1}}
+.confirmation-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,25rem),1fr));gap:1rem}.confirmation-editor{margin:0;min-width:0}.confirmation-editor textarea,.confirmation-editor input:not([type=checkbox]){width:100%;font:inherit}.confirmation-editor textarea{resize:vertical}
+${extra.css||""}
 </style>
-<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong>${datePicker}<nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside><main id="admin-content">${body}</main>${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}</html>`, { status, headers });
+<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong>${datePicker}<nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside><main id="admin-content">${body}</main>${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}${extra.script?`<script nonce="${nonce}">${extra.script}</script>`:""}</html>`, { status, headers });
 }
 function adminWhen(iso) {
   const date = new Date(iso);
@@ -1117,18 +1121,19 @@ async function adminAction(req,env,u){
     }
     if(scope==="template-preview"){
       const subject=String(f.get("subject")||"").trim(), body=String(f.get("body")||"").trim();
-      const draft=await previewEmailTemplate("booking_confirmation",{subject,body});
-      const proof=await signAdminForm(req,{action:"template-save",subject,body});
-      return practiceHtml(`<h2>Confirmation email preview</h2><p><b>${esc(draft.subject)}</b></p><pre>${esc(draft.text)}</pre><p>Saving only changes future booking confirmations. Nothing will be sent now.</p>${ownerForm("template-save",proof,'<button>Save for future confirmations</button>')}`);
+      const templateId=a.templateId||"booking_confirmation";
+      const draft=await previewEmailTemplate(templateId,{subject,body});
+      const proof=await signAdminForm(req,{action:"template-save",templateId,subject,body});
+      return practiceHtml(`<h2>Confirmation email preview</h2><p><b>${esc(draft.subject)}</b></p><pre>${esc(draft.text)}</pre><p>${templateId==="gift_card_confirmation"?"Gift card checkout is not live. This copy is a draft.":"Saving updates future notices of this type."} Nothing will be sent now.</p>${ownerForm("template-save",proof,'<button>Save confirmation template</button>')} <a href="/admin/automations/confirmations">Back to Confirmations</a>`);
     }
     if(scope==="template-reset"){
       if(f.get("restore")!=="yes") return ownerFailure("Confirm the reset before submitting.");
-      await resetEmailTemplate(db,"booking_confirmation");
-      return practiceHtml('<p>Default template restored. No email was sent.</p><a href="/admin/automations/templates">Back to Templates</a>');
+      await resetEmailTemplate(db,a.templateId||"booking_confirmation");
+      return practiceHtml('<p>Default template restored. No email was sent.</p><a href="/admin/automations/confirmations">Back to Confirmations</a>');
     }
     if(scope==="template-save"){
-      await saveEmailTemplate(db,"booking_confirmation",{subject:a.subject,body:a.body});
-      return practiceHtml('<p>Template saved. No email was sent.</p><a href="/admin/automations/templates">Back to Templates</a>');
+      await saveEmailTemplate(db,a.templateId||"booking_confirmation",{subject:a.subject,body:a.body});
+      return practiceHtml('<p>Template saved. No email was sent.</p><a href="/admin/automations/confirmations">Back to Confirmations</a>');
     }
     if(scope==="confirm"){
       if(f.get("confirm")!=="yes") return ownerFailure("Confirm the action before submitting.");
@@ -1189,24 +1194,53 @@ async function adminAction(req,env,u){
     return ownerFailure("I couldn’t verify the action. Check the appointment or payment status before retrying.",e?.status>=400&&e.status<500?e.status:503);
   }
 }
+async function sequenceAdmin(req,db){
+  const active="automations-sequences",path="/admin/automations/sequences",url=new URL(req.url);
+  if(!db)return practiceHtml("<h1>Sequences</h1><p>Draft storage is unavailable.</p>",503,active);
+  async function show(draft,notice="",status=200){
+    const proof=await signAdminForm(req,{action:"sequence-save",id:draft.id,revision:draft.revision});
+    const drafts=await listSequenceDrafts(db);
+    return practiceHtml(renderSequenceEditor({drafts,draft,proof,notice}),status,active,"",{css:sequenceEditorCss,script:sequenceEditorScript});
+  }
+  if(req.method==="GET"||req.method==="HEAD"){
+    const id=url.searchParams.get("id");
+    if(id){
+      const draft=sequenceId.test(id)?await loadSequenceDraft(db,id):null;
+      if(!draft)return practiceHtml('<h1>Draft not found</h1><p><a href="/admin/automations/sequences">Back to Sequences</a></p>',404,active);
+      return show(draft,url.searchParams.get("saved")==="1"?"Draft saved. No messages were sent.":"");
+    }
+    return show({id:crypto.randomUUID(),revision:0,name:"Untitled sequence",trigger:"booking_confirmed",steps:[]});
+  }
+  if(!safeAdminPost(req,LIVE_ORIGIN))return practiceHtml("<h1>Sequence form not available</h1>",403,active);
+  if(Number(req.headers.get("Content-Length")||0)>150000)return practiceHtml("<h1>Sequence is too long</h1>",413,active);
+  const text=await req.text();
+  if(text.length>150000)return practiceHtml("<h1>Sequence is too long</h1>",413,active);
+  const f=new URLSearchParams(text), incoming=parseSequenceDraft(f.get("draft"));
+  const proof=await verifyAdminForm(req,f.get("proof"),"sequence-save");
+  if(!proof||!incoming||proof.id!==incoming.id||proof.revision!==incoming.revision)
+    return practiceHtml('<h1>Draft not saved</h1><p>The form expired or a field was invalid. Use Back to keep editing, or <a href="/admin/automations/sequences">return to Sequences</a>.</p>',400,active);
+  if(!await saveSequenceDraft(db,incoming))return show({...incoming,id:crypto.randomUUID(),revision:0},
+    "This draft changed in another tab. Your edits are below. Saving from here creates a new copy.",409);
+  return new Response(null,{status:303,headers:{...adminHeaders,Location:path+"?id="+encodeURIComponent(incoming.id)+"&saved=1"}});
+}
 async function adminAutomations(req, db, env, view) {
   const active="automations-"+view;
   if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,active);
-  if(view==="sequences")return practiceHtml('<h1>Sequences</h1><section><h2>No sequences active</h2><p>Timed reminders and follow-ups aren’t configured. Existing booking confirmations still send on their own.</p></section>',200,active);
   if(!db)return practiceHtml("<h1>Automations</h1><p>Practice records are unavailable.</p>",503,active);
   const editing=actionsEnabled(env);
-  if(view==="templates"){
-    let emailEditor="";
-    if(editing){
-      const template=(await listEmailTemplates(db)).find(x=>x.id==="booking_confirmation");
-    if(template)emailEditor=ownerForm("template-preview",await signAdminForm(req,{action:"template-preview"}),
-      `<p>Edit the client booking confirmation. Placeholders: ${esc((template.placeholders||[]).join(", "))}.</p>
-      <label>Subject <input name="subject" maxlength="160" required value="${esc(template.subject)}"></label>
-      <p><label>Body<br><textarea rows="9" cols="60" maxlength="4000" name="body" required>${esc(template.body)}</textarea></label></p><button>Preview changes</button>`);
-    if(template&&!template.isDefault)emailEditor+=ownerForm("template-reset",await signAdminForm(req,{action:"template-reset"}),
-      '<p><label><input type="checkbox" name="restore" value="yes" required> Restore the standard confirmation for future bookings</label> <button>Restore default</button></p>');
-  }
-    return practiceHtml(`<h1>Templates</h1><section><h2>Booking confirmation</h2>${emailEditor||"<p>The template editor is unavailable.</p>"}</section>`,200,active);
+  if(view==="templates")return practiceHtml('<h1>Templates</h1><section><h2>No reusable templates yet</h2><p>The booking confirmation has its own editor in <a href="/admin/automations/confirmations">Confirmations</a>.</p></section>',200,active);
+  let emailEditor="";
+  if(editing){
+    const templates=await listEmailTemplates(db);
+    emailEditor=(await Promise.all(templates.map(async template=>{
+      const editor=ownerForm("template-preview",await signAdminForm(req,{action:"template-preview",templateId:template.id}),
+        `<p class="muted">Placeholders: ${esc(template.placeholders.map(x=>"{{"+x+"}}").join(", "))}</p>
+        <label>Subject <input name="subject" maxlength="160" required value="${esc(template.subject)}"></label>
+        <p><label>Body<br><textarea rows="8" cols="60" maxlength="4000" name="body" required>${esc(template.body)}</textarea></label></p><button>Preview changes</button>`);
+      const reset=!template.isDefault?ownerForm("template-reset",await signAdminForm(req,{action:"template-reset",templateId:template.id}),
+        '<p><label><input type="checkbox" name="restore" value="yes" required> Restore the default wording</label> <button>Restore default</button></p>'):"";
+      return `<section class="confirmation-editor" aria-label="${esc(template.name)}"><h2>${esc(template.name)}</h2>${template.draftOnly?'<p class="muted">Draft only · No gift card messages send yet.</p>':""}${editor}${reset}</section>`;
+    }))).join("");
   }
   const table=(headers,rows,empty)=>rows?`<div class="table-scroll"><table><thead><tr>${headers.map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`:`<p>${empty}</p>`;
   let confirmations="",actionEmails="";
@@ -1226,7 +1260,7 @@ async function adminAutomations(req, db, env, view) {
       actionEmails=`<section><h2>Appointment and refund notices</h2>${table(["Created","Email","Status"],rows,"No appointment or refund notices recorded yet.")}</section>`;
     } catch { actionEmails="<p>Appointment and refund email history unavailable.</p>"; }
   }
-  return practiceHtml(`<h1>Confirmations</h1><section><h2>Booking confirmations</h2><p class="muted">Accepted means Resend accepted the send, not verified inbox delivery.</p>${confirmations}</section>${actionEmails}`,200,active);
+  return practiceHtml(`<h1>Confirmations</h1><p>Preview and edit each confirmation. Saving won’t send a message.</p><div class="confirmation-grid">${emailEditor||"<p>The confirmation editor is unavailable.</p>"}</div><section><h2>Booking confirmation history</h2><p class="muted">Accepted means Resend accepted the send, not verified inbox delivery.</p>${confirmations}</section>${actionEmails}`,200,active);
 }
 async function ledgerAdmin(req, db, env) {
   const editing=actionsEnabled(env);
@@ -1575,7 +1609,7 @@ async function adminPage(req,env) {
   }
   const automationPath=/^[/]admin[/]automations(?:[/](templates|confirmations|sequences))?[/]?$/.exec(path);
   if(automationPath){
-    try{return await adminAutomations(req,env.PRACTICE_DB,env,automationPath[1]||"templates");}
+    try{return automationPath[1]==="sequences"?await sequenceAdmin(req,env.PRACTICE_DB):await adminAutomations(req,env.PRACTICE_DB,env,automationPath[1]||"templates");}
     catch{return practiceHtml("<h1>Automations</h1><p>Email settings are temporarily unavailable.</p>",503,"automations");}
   }
   const demo=/^\/admin\/demo-client(?:\/intake\/([a-z-]+))?$/.exec(path);
