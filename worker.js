@@ -1218,10 +1218,48 @@ const adminHeaders = {
   "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
 };
+
+const dialDrawerCss = `
+#dialer-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(100%,440px);height:100%;height:100dvh;max-width:none;max-height:none;border:0;border-left:1px solid #ded7ca;padding:0;background:#f8f5ef;color:#292723;box-shadow:-12px 0 40px #29241f22}
+#dialer-drawer[open]{display:flex;flex-direction:column}
+#dialer-drawer::backdrop{background:#29241f42}
+.dialer-drawer-bar{display:flex;align-items:center;justify-content:space-between;padding:.8rem 1.1rem;border-bottom:1px solid #ded7ca;background:#fffdf8}
+.dialer-drawer-bar button{min-width:44px;min-height:44px;border:1px solid #ded7ca;border-radius:6px;background:#fffdf8;color:inherit;cursor:pointer;font:inherit}
+#dialer-drawer iframe{width:100%;flex:1;min-height:0;border:0}
+#dialer-drawer-note{margin:.5rem 1.1rem;font-size:.875rem;color:#654c36}
+`;
+const dialDrawerMarkup='<dialog id="dialer-drawer" aria-labelledby="dialer-drawer-title"><div class="dialer-drawer-bar"><strong id="dialer-drawer-title">Dialer</strong><button type="button" id="dialer-drawer-close" autofocus>Close</button></div><p id="dialer-drawer-note" role="status" hidden></p><iframe title="Contact dialer" allow="microphone \'self\'"></iframe></dialog>';
+const dialDrawerScript = `
+(()=>{
+  const drawer=document.getElementById("dialer-drawer"), frame=drawer.querySelector("iframe"), note=document.getElementById("dialer-drawer-note");
+  let trigger=null;
+  const close=()=>{
+    if(frame.contentDocument?.getElementById("dial-end")?.matches(":enabled")){
+      note.textContent="Hang up before closing the dialer.";note.hidden=false;return;
+    }
+    drawer.close();
+  };
+  document.getElementById("dialer-drawer-close").onclick=close;
+  drawer.addEventListener("cancel",event=>{event.preventDefault();close();});
+  drawer.addEventListener("click",event=>{if(event.target===drawer)close();});
+  drawer.addEventListener("close",()=>{frame.removeAttribute("src");note.hidden=true;trigger?.focus();trigger=null;});
+  frame.addEventListener("load",()=>{frame.contentDocument?.addEventListener("keydown",event=>{if(event.key==="Escape"&&!frame.contentDocument.querySelector("dialog[open]")){event.preventDefault();close();}});});
+  document.addEventListener("click",event=>{
+    if(event.defaultPrevented||event.button!==0||event.altKey||event.ctrlKey||event.shiftKey||event.metaKey)return;
+    const link=event.target.closest?.('a[href^="/admin/contact?"]');
+    if(!link||link.textContent.replace(/[^0-9]/g,"").length<10)return;
+    const dest=new URL(link.href);
+    if(dest.origin!==location.origin||dest.pathname!=="/admin/contact"||dest.searchParams.has("tab"))return;
+    event.preventDefault();trigger=link;dest.searchParams.set("panel","dialer");frame.src=dest.href;drawer.showModal();
+  });
+})();
+`;
 function practiceHtml(body, status = 200, active = "", datePicker = "", extra = {}) {
   const picker=body.includes('aria-label="Quick booking"');
-  const nonce=picker||extra.script?crypto.randomUUID().replaceAll("-",""):"";
-  const headers=nonce?{...adminHeaders,"Content-Security-Policy":adminHeaders["Content-Security-Policy"]+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":""}`}:adminHeaders;
+  const dialer=!extra.embedded&&body.includes('href="/admin/contact?');
+  const nonce=picker||extra.script||dialer?crypto.randomUUID().replaceAll("-",""):"";
+  const policy=extra.embedded?adminHeaders["Content-Security-Policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'"):adminHeaders["Content-Security-Policy"];
+  const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":""}`}:adminHeaders;
 
   const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["referrals","Referrals"]].map(([key,label])=>
     key==="leads"?`<details class="nav-group"${active.startsWith("leads")?" open":""}><summary>Leads</summary><a href="${leadUrl("b2b")}"${active==="leads-b2b"?' aria-current="page"':""}>B2B</a><a href="${leadUrl("b2c")}"${active==="leads-b2c"?' aria-current="page"':""}>B2C</a></details>`:
@@ -1252,9 +1290,9 @@ a{color:#69452e;text-underline-offset:.25em}a:focus-visible,button:focus-visible
 ${quickBookingCalendarCss}
 .quick-page-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0}.quick-page-header h2{margin:0}.admin-client-lookup{display:flex;gap:6px;align-items:center;min-width:0}.admin-client-lookup input{width:clamp(12rem,25vw,22rem);min-width:0;border:1px solid #d3c8b9;border-radius:7px;padding:9px 11px;background:#fffdf8;font:inherit}.admin-client-lookup button{border:1px solid #c8b8a3;border-radius:7px;background:#efe8dd;color:#493524;cursor:pointer;padding:9px 12px;font:inherit}@media(max-width:580px){.quick-page-header{align-items:stretch;flex-direction:column}.admin-client-lookup input{flex:1}}
 .confirmation-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,25rem),1fr));gap:1rem}.confirmation-editor{margin:0;min-width:0}.confirmation-editor textarea,.confirmation-editor input:not([type=checkbox]){width:100%;font:inherit}.confirmation-editor textarea{resize:vertical}
-${extra.css||""}
+${extra.css||""}${dialer?dialDrawerCss:""}
 </style>
-<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong>${datePicker}<nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside><main id="admin-content">${body}</main>${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}${extra.voice?`<script nonce="${nonce}" src="${voiceSdkUrl}" crossorigin="anonymous" integrity="${voiceSdkIntegrity}"></script>`:""}${extra.script?`<script nonce="${nonce}">${extra.script}</script>`:""}</html>`, { status, headers });
+${extra.embedded?"":`<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong>${datePicker}<nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside>`}<main id="admin-content">${body}</main>${dialer?dialDrawerMarkup+`<script nonce="${nonce}">${dialDrawerScript}</script>`:""}${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}${extra.voice?`<script nonce="${nonce}" src="${voiceSdkUrl}" crossorigin="anonymous" integrity="${voiceSdkIntegrity}"></script>`:""}${extra.script?`<script nonce="${nonce}">${extra.script}</script>`:""}</html>`, { status, headers });
 }
 function adminWhen(iso) {
   const date = new Date(iso);
@@ -2167,7 +2205,9 @@ async function adminContact(req,env,u){
     if(!c)return req.method==="POST"?reply({error:"Contact not found."},404):practiceHtml("<h1>Contact not found</h1>",404);
     if(req.method==="POST")return await communicationAction(req,env,c,sendMail,LIVE_ORIGIN);
     const {body,voice}=await contactView(env.PRACTICE_DB,env,c,u.searchParams.get("tab"),adminWhen);
-    return practiceHtml(body,200,c.kind==="client"?"clients":"leads-"+c.kind,"",{script:contactScript,css:contactCss,voice});
+    const embedded=u.searchParams.get("panel")==="dialer"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
+    const css=contactCss+(embedded?'main#admin-content{margin:0;padding:16px}main>p:first-child,.profile-nav{display:none}main h1{font-size:1.7rem}main section{margin:12px 0}#dial-call,#dial-end,#dial-mute{min-height:44px}':"");
+    return practiceHtml(body,200,c.kind==="client"?"clients":"leads-"+c.kind,"",{script:contactScript,css,voice,embedded});
   }catch{return req.method==="POST"?reply({error:"Communication could not be verified. Check Activity before retrying."},503):practiceHtml("<h1>Communication is temporarily unavailable</h1>",503);}
 }
 async function adminPage(req,env) {
