@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {createHmac} from "node:crypto";
+import {DatabaseSync} from "node:sqlite";
+import {readFile} from "node:fs/promises";
+import worker from "../worker.js";
+import {communicationAction,communicationHistory,contactLink,contactView,dialPhone,twilioCallback,verifyTwilio} from "../src/admin-communications.mjs";
+const org="https://masonpalmer.co", contact={id:"example",kind:"b2c",email:"fixture@example.invalid",phone:"+15035550102",name:"Fixture"};
+const other={...contact,id:"other"};
+const ac="AC"+"a".repeat(32), sk="SK"+"1".repeat(32), ap="AP"+"2".repeat(32), ca="CA"+"3".repeat(32), mg="MG"+"4".repeat(32);
+async function fixture(){
+ const sql=new DatabaseSync(":memory:");
+ for(const f of ["0013_checkout_leads.sql","0030_contact_activity.sql"])sql.exec(await readFile(new URL("../migrations/"+f,import.meta.url),"utf8"));
+ sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES(?, 'browse', '', ?, ?, ?)").run(contact.id,contact.name,contact.email,contact.phone);
+ const db={prepare(q){const p=sql.prepare(q);return {bind(...x){return {run:async()=>({meta:{changes:Number(p.run(...x).changes)}}),first:async()=>p.get(...x),all:async()=>({results:p.all(...x)})}}};}};
+ return {PRACTICE_DB:db,RESEND_API_KEY:"re_test",TWILIO_ACCOUNT_SID:ac,TWILIO_API_KEY_SID:sk,TWILIO_API_KEY_SECRET:"fixture",TWILIO_VOICE_APP_SID:ap,TWILIO_AUTH_TOKEN:"fake-token",TWILIO_FROM_NUMBER:"+15035550101",TWILIO_MESSAGING_SERVICE_SID:mg,PRACTICE_TWILIO_VOICE:"enabled",PRACTICE_TWILIO_SMS:"enabled"};
+}
+const req=data=>new Request(org+"/admin/contact",{method:"POST",headers:{"Content-Type":"application/json","Origin":org},body:JSON.stringify(data)});
+const hook=(env,path,params,forged=false)=>{
+ const values={AccountSid:ac,...params}, u=org+"/api/twilio/"+path;
+ const sig=createHmac("sha1",env.TWILIO_AUTH_TOKEN).update(u+Object.keys(values).sort().map(k=>k+values[k]).join("")).digest("base64");
+ return new Request(u,{method:"POST",headers:{"X-Twilio-Signature":forged?"not-a-signature":sig},body:new URLSearchParams(values)});
+};
+test("dialer rejects invalid destinations and anonymous admin access",async()=>{
+ assert.equal(dialPhone("503-555-0102"),contact.phone);
+ assert.equal(dialPhone("911"),null);assert.equal(dialPhone("+19005550102"),null);assert.equal(dialPhone("+442070000000"),null);
+ assert.match(contactLink("client","fixture",contact.phone),/admin\/contact/);
+ assert.equal((await worker.fetch(new Request(org+"/admin/contact?kind=b2c&id=example"),{PRACTICE_COMMUNICATIONS:"enabled"},{})).status,403);
+});
+test("call grant binds one record, requires signed Twilio callbacks, and records a duration",async()=>{
+ const env=await fixture(), id=crypto.randomUUID();
+ const r=await communicationAction(req({id,action:"call",destination:"+15035550999"}),env,contact,null,org);
+ assert.equal(r.status,200);
+ const {token}=await r.json(), [,payload]=token.split(".");
+ assert.equal(JSON.parse(Buffer.from(payload,"base64url")).grants.voice.outgoing.application_sid,ap);
+ const data={intent:id,CallSid:ca,From:"client:practice_"+id.replaceAll("-","")};
+ assert.equal((await twilioCallback(hook(env,"voice",data,true),env,org)).status,403);
+ const dial=await (await twilioCallback(hook(env,"voice",data),env,org)).text();
+ assert.match(dial,/\+15035550102<\/Number>/);assert.doesNotMatch(dial,/5550999/);
+ assert.match(await (await twilioCallback(hook(env,"voice",data),env,org)).text(),/<Hangup/);
+ await twilioCallback(hook(env,"voice-result?id="+id,{CallSid:ca,DialCallStatus:"completed",DialCallDuration:"19"}),env,org);
+ const [call]=await communicationHistory(env.PRACTICE_DB,contact);
+ assert.equal(call.status,"completed");assert.equal(call.duration_seconds,19);
+});
+test("emails require explicit Send, preserve exact content and never send a duplicate retry",async()=>{
+ const env=await fixture(), id=crypto.randomUUID();let calls=0;
+ const payload={id,action:"email",subject:"One-to-one",body:"Hi, quick follow-up.",to:"different@example.invalid"};
+ const send=async(_env,key,data)=>{calls++;assert.equal(data.to,contact.email);assert.equal(key,"practice-contact/"+id);return "fixture-receipt";};
+ assert.equal((await communicationAction(req(payload),env,contact,send,org)).status,400);
+ assert.equal((await communicationAction(req({...payload,confirmed:true}),env,contact,send,org)).status,200);
+ assert.equal((await communicationAction(req({...payload,confirmed:true}),env,contact,send,org)).status,409);assert.equal(calls,1);
+ const [email]=await communicationHistory(env.PRACTICE_DB,contact);assert.equal(email.body,payload.body);assert.equal(email.status,"accepted");
+ assert.equal((await communicationHistory(env.PRACTICE_DB,{...other,email:"other@example.invalid",phone:"+15035550202"})).length,0);
+});
+test("texts default to blocked, and a signed STOP prevents re-enabling",async()=>{
+ const env=await fixture(), id=crypto.randomUUID();
+ const before=await communicationAction(req({id,action:"sms",confirmed:true,body:"Hello"}),env,contact,null,org);
+ assert.equal(before.status,409);
+ const consent=()=>communicationAction(req({id,action:"consent",confirmed:true,evidence:"Opted in by phone today"}),env,contact,null,org);
+ assert.equal((await consent()).status,200);
+ const stop=hook(env,"inbound-sms",{From:contact.phone,Body:"STOP"});
+ assert.equal((await twilioCallback(stop,env,org)).status,200);
+ assert.equal((await consent()).status,409);
+ assert.match((await contactView(env.PRACTICE_DB,env,contact,"phone",x=>x)).body,/opted out/);
+});
