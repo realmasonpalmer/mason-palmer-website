@@ -84,15 +84,18 @@
 .massage-price {font-size:clamp(2rem,4vw,3rem);line-height:1.1;margin-block:1rem;}
 .massage-section details {border-top:1px solid #a89b8b66;padding-block:1rem;}
 .massage-section summary {cursor:pointer;font-weight:600;}
-.pricing-grid .payment-options {margin:1rem 0;display:block;}
-.pricing-grid {grid-template-columns:repeat(3,minmax(0,1fr));}
-.pricing-grid .care-recommended{border-color:#ae7c61;}
-.pricing-grid .per {font-size:.45em;font-weight:400;}
-.pricing-grid h3 {font-size:clamp(1.5rem,2.2vw,2rem);line-height:1.15;}
-@media(max-width:900px){.pricing-grid {grid-template-columns:repeat(2,minmax(0,1fr));}}
-@media(max-width:700px){.pricing-grid {grid-template-columns:1fr;}}
-.pricing-grid .payment-options div {display:block;padding-block:.75rem;}
-.pricing-grid .payment-options dd {margin:0;}
+.pricing-grid {grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(.75rem,2vw,1.25rem);margin-top:1.35rem;}
+.pricing-grid article {display:flex;flex-direction:column;align-items:flex-start;padding:clamp(1rem,2vw,1.65rem);}
+.pricing-grid .care-recommended {border-color:#ae7c61;}
+.pricing-grid .care-card-title {min-height:3.65rem;margin-bottom:.75rem;}
+.pricing-grid h3 {display:flex;flex-wrap:wrap;align-items:baseline;gap:.12rem .55rem;margin:0;font-size:clamp(1.4rem,2.15vw,1.85rem);line-height:1.15;}
+.pricing-grid .care-badge {font:600 .75rem/1.2 Inter,system-ui,sans-serif;color:#6b4735;white-space:nowrap;}
+.pricing-grid .care-cadence,.pricing-grid .care-monthly {margin:.3rem 0 0;color:#554b42;font-size:.9rem;line-height:1.35;}
+.pricing-grid .massage-price {margin:0;line-height:1.15;}
+.pricing-grid .care-upfront {font:500 .9rem/1.35 Inter,system-ui,sans-serif;white-space:nowrap;}
+.pricing-grid .care-card-price {margin:0 0 1.2rem;}
+.pricing-grid .btn {margin-top:auto;line-height:1.25;}
+@media(max-width:760px){.pricing-grid {grid-template-columns:1fr;}.pricing-grid .care-card-title {min-height:0;margin-bottom:.55rem;}.pricing-grid .care-card-price {margin-bottom:.9rem;}}
 .massage-note {font-size:.9rem;margin-top:1.5rem;}
 .massage-final {text-align:center;border:0;}
 .final-cover {align-items:center;min-height:min(60vh,520px);text-align:center;}
@@ -227,13 +230,25 @@ header.bar .brand-lockup{position:relative}
 <section class="massage-section" aria-labelledby="pricing">
   <p class="eyebrow">Investment</p>
   <h2 id="pricing">Massage pricing</h2>
-  <p>What would you like to do more comfortably? We’ll start there. Each private, 90-minute session combines hands-on massage with movements you can practice at home. Start with one visit or choose a three-month plan.</p>
+  <p>All sessions are private and 90 minutes.</p>
   <div class="massage-grid pricing-grid">
-    <article><h3>Single session</h3><p class="massage-price">$250</p><p>One private, 90-minute visit</p><a class="btn primary" href="/book/?plan=single">Book one session</a></article>
-    <article class="care-recommended"><p class="eyebrow">Recommended starting point</p><h3>Every other week · 6 sessions</h3><p class="massage-price">$1,350</p><p>Paid in full · $225 per session · <strong>Save $150</strong><br>Or pay <strong>$1,500 total</strong> in three monthly payments.</p><a class="btn primary" href="/book/?plan=6">Choose 6 sessions</a></article>
-    <article><h3>Every week · 12 sessions</h3><p class="massage-price">$2,400</p><p>Paid in full · $200 per session · <strong>Save $600 vs. booking individually</strong><br>Or pay <strong>3 monthly payments of $1,000</strong> ($3,000 total).</p><a class="btn primary" href="/book/?plan=12">Choose 12 sessions</a></article>
+    <article>
+      <div class="care-card-title"><h3>Single session</h3></div>
+      <div class="care-card-price"><p class="massage-price">$250</p></div>
+      <a class="btn primary" href="/book/?plan=single">Book a session</a>
+    </article>
+    <article class="care-recommended">
+      <div class="care-card-title"><h3>6 sessions <span class="care-badge">Recommended</span></h3><p class="care-cadence">Every other week</p></div>
+      <div class="care-card-price"><p class="massage-price">$1,350 <span class="care-upfront">upfront</span></p><p class="care-monthly">or 3 × $500 ($1,500 total)</p></div>
+      <a class="btn primary" href="/book/?plan=6">Choose 6 sessions</a>
+    </article>
+    <article>
+      <div class="care-card-title"><h3>12 sessions</h3><p class="care-cadence">Weekly</p></div>
+      <div class="care-card-price"><p class="massage-price">$2,400 <span class="care-upfront">upfront</span></p><p class="care-monthly">or 3 × $1,000 ($3,000 total)</p></div>
+      <a class="btn primary" href="/book/?plan=12">Choose 12 sessions</a>
+    </article>
   </div>
-  <p class="massage-note">Use package sessions within three months of your first visit. If you pick 12 sessions, plan your remaining visits early so there’s room to reschedule. Installments don’t extend the deadline.</p>
+  <p class="massage-note">Packages expire three months after your first visit.</p>
 </section>
 <section class="massage-section gift-section" aria-labelledby="gift-cards">
   <p class="eyebrow">Holiday gift cards</p>
