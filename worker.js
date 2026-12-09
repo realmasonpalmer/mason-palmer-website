@@ -626,7 +626,7 @@ const routes = {
     if (!validStripePrice(price, b.plan, config)) throw new Fail("stripe_price_mismatch");
     const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: phoneNumber,
       event: staffAttempt || [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join("") };
-    const gate=!staffAttempt&&leadGateEnabled(env);
+    const gate=!staffAttempt&&Object.hasOwn(b,"leadId")&&b.leadId!==null&&leadGateEnabled(env);
     if(gate && !await chooseBookingLead(env.PRACTICE_DB,b.leadId,m))
       return reply({error:"Please reload and enter your contact details before booking."},400);
     let captured=false;
