@@ -70,9 +70,10 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .field input:focus,.field textarea:focus{box-shadow:0 0 0 2px var(--accent)}
 .field span{display:block;font-size:14px;color:var(--soft);margin:0 0 6px 4px}
 .link{background:none;border:0;padding:0;font:inherit;color:var(--soft);text-decoration:underline;cursor:pointer}
-.booking-policies,.sms-consent p{font-size:.875rem;color:var(--soft);margin:6px 0 14px}
+.booking-policies{font-size:.875rem;color:var(--soft);margin:6px 0 14px}
 .booking-policies a{color:inherit;text-decoration:underline;text-underline-offset:.18em}
 .sms-consent label{display:flex;align-items:flex-start;gap:9px;font-size:.93rem;padding:8px 0;cursor:pointer}
+.sms-disclosure{display:block;margin-top:3px;font-size:.875rem;color:var(--soft)}
 .sms-consent input{accent-color:var(--accent);width:18px;height:18px;flex:none}
 .sms-consent input:focus-visible,.booking-policies a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .note{color:var(--soft);font-size:15px}
@@ -221,15 +222,16 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
     <label class="field"><span>Phone number</span><input id="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="phone-hint"></label>
     <p class="note" id="phone-hint">Required for your booking. Include the country code for numbers outside the U.S. Text updates are optional.</p></div>
     <div class="sms-consent" id="smsConsent" hidden>
-      <label for="smsOptIn"><input id="smsOptIn" type="checkbox" autocomplete="off" aria-describedby="smsDisclosure" disabled> <span>Text me appointment confirmations, reminders, and booking or refund updates from Mason Palmer at the phone number you entered.</span></label>
-      <p id="smsDisclosure">Texts are optional. Frequency varies. Msg &amp; data rates may apply. Reply STOP to opt out or HELP for help.</p>
+      <label for="smsOptIn">
+        <input id="smsOptIn" type="checkbox" autocomplete="off" aria-labelledby="smsLabel" aria-describedby="smsDisclosure" disabled>
+        <span><span id="smsLabel">Text me booking updates, reminders, and refund notices from Mason Palmer.</span> <span id="smsDisclosure" class="sms-disclosure">Optional. Frequency varies. Msg &amp; data rates may apply. Reply STOP to opt out or HELP for help.</span></span>
+      </label>
     </div>
     <section class="cancel-card" aria-labelledby="cancel-title">
       <h3 id="cancel-title">Cancellation &amp; rescheduling</h3>
       <p>Give at least 24 hours’ notice to cancel or reschedule. Late cancellations and no-shows are charged in full. Late cancellations aren’t eligible for a refund or credit.</p>
       <a href="/massage-therapy-portland-oregon/#cancellation" target="_blank" rel="noopener">Read the full policy (opens in a new tab)</a>
     </section>
-    <p class="booking-policies" id="booking-contact-summary" hidden><button id="edit-booking-contact" type="button" class="link">Edit contact details</button></p>
     <p class="booking-policies"><a href="/sms-terms/">SMS Terms</a> · <a href="/privacy-policy/">Privacy Policy</a></p>
   </form>
   <div id="mobile-review-payment"></div>
@@ -535,10 +537,6 @@ function showEntry(enabled){
     $("#entry-intro").textContent=requested==="single"?"Single session · $250. Enter your contact details to choose a time.":requested+"-session package. Enter your details to continue.";
   }
 }
-$("#edit-booking-contact").onclick=()=>{
-  $("#bar").classList.remove("show");$("#smsOptIn").checked=false;
-  entryId=null;entryAttempt=null;showEntry(true);$("#entry-form").elements.first.focus();
-};
 $("#entry-form").oninput=()=>{entryAttempt=null;entryMessage("");};
 $("#entry-form").onsubmit=async e=>{
   e.preventDefault();
@@ -561,7 +559,7 @@ $("#entry-form").onsubmit=async e=>{
     }
     $("#name").value=(fields.first.trim()+" "+fields.last.trim()).replace(/\s+/g," ");
     $("#email").value=fields.email.trim();$("#phone").value=fields.phone.trim();
-    $("#booking-contact-fields").hidden=true;$("#booking-contact-summary").hidden=false;
+    $("#booking-contact-fields").hidden=true;
     $("#entry-contact").hidden=true;beginBooking();
     const heading=$("#booking h1");heading.tabIndex=-1;heading.focus();
   }catch{entryMessage("Could not save your details. Try again.");}
