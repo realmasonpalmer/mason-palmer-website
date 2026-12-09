@@ -1,3 +1,4 @@
+import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
 import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src/admin-sequence-editor.mjs";
 import {sequenceId,parseSequenceDraft,listSequenceDrafts,loadSequenceDraft,saveSequenceDraft} from "./src/admin-sequence-drafts.mjs";
 import {findQuickLeads,loadQuickLead} from "./src/admin-lead-picker.mjs";
@@ -483,6 +484,10 @@ async function confirm(env, session, { notifyClient = true } = {}) {
   if (notifyClient||packagePlan(m.plan)) {
     try { await recordSingleBooking(env.PRACTICE_DB, session, m, "confirmed", consent); }
     catch (e) { ledgerError = e; console.error("Practice ledger write failed"); }
+    if(!ledgerError&&notifyClient&&referralsOn(env)&&referralCode(m.referral)){
+      try{await recordReferral(env.PRACTICE_DB,m.referral,m.event);}
+      catch{ledgerError=new Fail("referral_ledger_write_pending");console.error("Referral attribution pending");}
+    }
     if (notifyClient&&await notify(env, m, event)) throw new Fail("booking_confirmation_email_pending");
     if (ledgerError) throw new Fail("practice_ledger_write_pending");
   }
@@ -568,7 +573,19 @@ async function launchCheck(req, env, u) {
   return reply({ ok, checks }, ok ? 200 : 503);
 }
 
+const referralsOn=env=>env.PRACTICE_REFERRALS==="enabled"&&Boolean(env.PRACTICE_DB);
 const routes = {
+  "GET /api/referrals/status": async(_req,env,u)=>reply({enabled:u.origin===LIVE_ORIGIN&&referralsOn(env)}),
+  "POST /api/referrals/register": async(req,env,u)=>{
+    if(u.origin!==LIVE_ORIGIN||!referralsOn(env))return reply({error:"Referrals aren’t available yet."},503);
+    if(req.headers.get("Origin")!==LIVE_ORIGIN||["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")||"")||!/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||""))return reply({error:"Open the referral page and try again."},403);
+    if(Number(req.headers.get("Content-Length")||0)>1000)return reply({error:"Please check your details."},400);
+    const raw=await req.text();if(raw.length>1000)return reply({error:"Please check your details."},400);
+    let data;try{data=parseReferrer(JSON.parse(raw));}catch{}
+    if(!data)return reply({error:"Please enter your name and email."},400);
+    const code=await registerReferrer(env.PRACTICE_DB,data).catch(()=>undefined);
+    return code?reply({code},201):reply({error:code===null?"If you’ve already joined, use your original link or email Mason for help.":"Couldn’t create a link. Please try again."},code===null?409:503);
+  },
   "GET /api/booking/lead-entry": async (_req,env,u) => {
     if(u.origin!==LIVE_ORIGIN)return reply({enabled:false},404);
     return reply({enabled:leadGateEnabled(env)});
@@ -668,6 +685,10 @@ const routes = {
         "custom_text[submit][message]": `${whenFmt.format(start)} Pacific · ${ADDRESS}. Your time is held for about 30 minutes.`,
       };
       params["metadata[flow]"] = BOOKING_FLOW;
+      if(!staffAttempt&&referralsOn(env)&&req.headers.get("Origin")===LIVE_ORIGIN&&referralCode(b.referral)){
+        const code=await validReferralFor(env.PRACTICE_DB,b.referral,m.email).catch(()=>null);
+        if(code)params["metadata[referral]"]=code;
+      }
       for (const k of ["plan", "start", "name", "email", "event"]) params[`metadata[${k}]`] = m[k];
       params["payment_intent_data[description]"] = `${plan.name} · ${plan.label} · ${whenFmt.format(start)} Pacific`;
       params.customer_creation="always";
@@ -803,8 +824,8 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const nonce=picker||extra.script?crypto.randomUUID().replaceAll("-",""):"";
   const headers=nonce?{...adminHeaders,"Content-Security-Policy":adminHeaders["Content-Security-Policy"]+`; script-src 'nonce-${nonce}'; connect-src 'self'`}:adminHeaders;
 
-  const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"]].map(([key,label])=>
-    `<a href="${key==="leads"||key==="clients"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
+  const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["referrals","Referrals"]].map(([key,label])=>
+    `<a href="${key==="leads"||key==="clients"||key==="referrals"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
     `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
      [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"]].map(([part,label])=>
      `<a href="/admin/automations/${part}"${active==="automations-"+part?' aria-current="page"':''}>${label}</a>`).join("")}</details>`;
@@ -1595,9 +1616,67 @@ async function checkoutLeadsPage(req,env) {
   } catch { console.error("Checkout lead view unavailable"); return practiceHtml("<h1>Leads</h1><p>Checkout lead records are temporarily unavailable.</p>",503,"leads"); }
 }
 
+async function referralsAdmin(req,env){
+  const active="referrals", db=env.PRACTICE_DB;
+  if(!referralsOn(env))return practiceHtml("<h1>Referrals</h1><p>Referral registration is disabled.</p>",200,active);
+  if(req.method==="POST"){
+    if(!safeAdminPost(req,LIVE_ORIGIN)||Number(req.headers.get("Content-Length")||0)>4500)return practiceHtml("<h1>Referrals</h1><p>Action unavailable.</p>",403,active);
+    const raw=await req.text();if(raw.length>4500)return practiceHtml("<h1>Referrals</h1><p>Form too long.</p>",413,active);
+    const f=new URLSearchParams(raw), op=f.get("op");
+    const proof=await verifyAdminForm(req,f.get("proof"),"referral-"+op);
+    const done=(text,status=200)=>practiceHtml('<h1>Referrals</h1><p>'+esc(text)+'</p><p><a href="/admin/referrals">Back to Referrals</a></p>',status,active);
+    if(!proof||f.get("confirm")!=="yes")return done("Confirm the exact action before submitting.",400);
+    if(op==="redeem"){
+      const units=Number(f.get("units")), kind=f.get("kind"), note=clean(f.get("note"),120);
+      return await useReferralReward(db,proof.opId,proof.code,kind,units,note)
+        ?done("Reward use recorded. No appointment or payment was changed."):done("Could not record the reward. Check the balance, note, and reward type.",409);
+    }
+    if(!["award","invite"].includes(op))return done("Action unavailable.",400);
+    const visit=await visitForOwner(db,proof.bookingId);
+    if(!visit)return done("This visit is not eligible. Check its payment, time and status.",409);
+    if(op==="award"){
+      try{
+        const intent=await stripe(env,"payment_intents/"+visit.stripe_intent_id+"?expand%5B%5D=latest_charge");
+        if(!fullyPaidUnrefunded(intent,visit.amount_cents))return done("The payment isn’t fully paid and unrefunded. No credit was issued.",409);
+        return await awardReferral(db,visit.id)?done("The referrer earned one $50 reward. No email was sent."):done("No new reward was issued. It may already be credited or not a first paid booking.",409);
+      }catch{return done("Could not verify the payment. No credit was issued.",503);}
+    }
+    if(!resendReady(env.RESEND_API_KEY))return done("Email sending is not configured.",503);
+    if(!await claimReferralInvite(db,visit.id))return done("An invitation was already attempted for this booking. No duplicate was sent.",409);
+    try{
+      const id=await sendMail(env,"practice-referral-invite/"+visit.id,{to:visit.email,subject:"Know someone who’d love a massage?",
+        text:"Hi "+firstName(visit.name)+",\n\nThanks for coming in. If you know someone in Portland who’d enjoy a massage, you can get a personal referral link here: "+LIVE_ORIGIN+"/refer/\n\nWhen a new client books through your link and completes their first paid visit, you earn $50 toward a future massage. The referral page explains all reward options.\n\nMason"});
+      await finishReferralInvite(db,visit.id,"accepted",id);
+      return done("The email provider accepted the post-visit referral invitation.");
+    }catch{await finishReferralInvite(db,visit.id,"needs_review").catch(()=>{});return done("Delivery needs review. To avoid a duplicate, it will not retry automatically.",503);}
+  }
+  if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Referrals</h1>",405,active);
+  try{
+    const dash=await referralDashboard(db);
+    const form=(op,proof,fields,label)=>'<form action="/admin/referrals" method="post"><input type="hidden" name="op" value="'+esc(op)+'"><input type="hidden" name="proof" value="'+esc(proof)+'">'+fields+'<label><input type="checkbox" name="confirm" value="yes" required> I confirm</label> <button>'+esc(label)+'</button></form>';
+    const people=await Promise.all(dash.people.map(async p=>{
+      const proof=await signAdminForm(req,{action:"referral-redeem",code:p.code,opId:crypto.randomUUID().replaceAll("-","")});
+      const controls=p.available>0?form("redeem",proof,'<label>Reward <select name="kind"><option value="credit">Credit applied</option><option value="upgrade">30-minute upgrade arranged</option></select></label> <label>Rewards used <input name="units" type="number" min="1" max="'+Math.min(5,p.available)+'" value="1" required></label> <label>Booking or receipt reference <input name="note" maxlength="120" required></label> ','Record reward used'):"";
+      return '<tr><td>'+esc(p.name)+'<br><a href="mailto:'+esc(p.email)+'">'+esc(p.email)+'</a></td><td>'+p.available+' available · $'+(p.available*50)+'</td><td><a href="/book/?ref='+esc(p.code)+'">Share link</a></td><td>'+controls+'</td></tr>';
+    }));
+    const visits=await Promise.all(dash.visits.map(async v=>{
+      const proof=await signAdminForm(req,{action:"referral-award",bookingId:v.booking_id});
+      const controls=v.earned_at?"Credit recorded":v.cancelled_at?"Canceled":form("award",proof,"","Confirm attended and award $50");
+      return '<tr><td>'+esc(v.client)+'</td><td>'+esc(v.referrer)+'</td><td>'+esc(adminWhen(v.starts_at))+'</td><td>'+controls+'</td></tr>';
+    }));
+    const invites=await Promise.all(dash.recent.map(async v=>{
+      const proof=await signAdminForm(req,{action:"referral-invite",bookingId:v.id});
+      return '<tr><td>'+esc(v.name)+'</td><td>'+esc(adminWhen(v.starts_at))+'</td><td>'+(v.state?esc(v.state):form("invite",proof,"","Confirm attended and send invite"))+'</td></tr>';
+    }));
+    const table=(heads,rows)=>'<div class="table-scroll"><table><thead><tr>'+heads.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+(rows.join('')||'<tr><td colspan="'+heads.length+'">No records yet.</td></tr>')+'</tbody></table></div>';
+    return practiceHtml('<h1>Referrals</h1><p><a href="/refer/">Public referral signup</a></p><section><h2>Pending and earned referrals</h2><p>Confirm only after the referred client attended. Stripe is checked before a credit is issued.</p>'+table(["Client","Referrer","Appointment","Reward"],visits)+'</section><section><h2>Balances</h2><p>Arrange and apply the reward first, then record its use here. This does not reserve calendar time or change a charge.</p>'+table(["Referrer","Balance","Personal link","Record use"],people)+'</section><section><h2>Post-visit invitations</h2><p>Send an invitation only after the client attended. Nothing sends automatically.</p>'+table(["Client","Appointment","Invitation"],invites)+'</section>',200,active);
+  }catch{console.error("Referral dashboard unavailable");return practiceHtml("<h1>Referrals</h1><p>Referral records are temporarily unavailable.</p>",503,active);}
+}
+
 async function adminPage(req,env) {
   if (new URL(req.url).origin !== LIVE_ORIGIN || !await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
   const path = new URL(req.url).pathname;
+  if(path==="/admin/referrals"||path==="/admin/referrals/")return referralsAdmin(req,env);
   if(path==="/admin/leads/new")return adminAddLead(req,env);
   if (path === "/admin/leads" || path === "/admin/leads/") return checkoutLeadsPage(req,env);
   if(path==="/admin/clients"||path==="/admin/clients/"){

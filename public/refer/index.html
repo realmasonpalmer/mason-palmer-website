@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>Refer a friend | Mason Palmer</title>
+<link rel="stylesheet" href="/site.css">
+<style>
+main{max-width:44rem;margin:auto;padding:clamp(24px,7vw,76px) 24px 52px}
+h1{font-size:clamp(2.7rem,8vw,4.2rem);letter-spacing:normal}
+h2{font-size:1.75rem;letter-spacing:normal}
+label{display:block;margin:.65rem 0} input{display:block;width:100%;font:inherit;padding:.65rem .75rem;border:1px solid #a79786;border-radius:5px;background:#fffdf8;color:inherit} button{font:inherit}
+section,details{background:#fffdf8;border:1px solid #d6cec1;border-radius:8px;padding:1.1rem 1.25rem;margin:1.15rem 0}
+small{display:block;margin-block:1rem;color:#514e46}.hide-field{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}.error{color:#863e2b}
+</style>
+<header class="bar"><div class="wrap"><a class="wordmark" href="/">Mason Palmer</a><a href="/massage-therapy-portland-oregon/">Massage Therapy</a></div></header>
+<main><p class="eyebrow">Sellwood · Portland</p><h1>Refer a friend</h1>
+<p>Know someone who’d love a massage? Get a personal link to share. You don’t need to be a client to join.</p>
+<p><strong>Earn $50 toward a future massage</strong> when a new client books through your link and completes their first paid visit. Save five rewards for a $250 single session, or use one for 30 extra minutes on a paid visit when there’s time available.</p>
+<p id="status" role="status">Checking referral availability…</p>
+<section id="signup" hidden aria-labelledby="signup-title">
+<h2 id="signup-title">Get my link</h2>
+<form id="refer-form">
+<label>Name<input name="name" autocomplete="name" maxlength="80" required></label>
+<label>Email<input name="email" type="email" autocomplete="email" maxlength="120" required></label>
+<label class="hide-field" aria-hidden="true">Leave blank<input name="website" autocomplete="off" tabindex="-1"></label>
+<small>We use your information to track your referrals and help you claim your reward. <a href="/privacy-policy/">Privacy policy</a></small>
+<button class="btn primary" type="submit">Create my link</button>
+</form>
+</section>
+<section id="share" hidden aria-labelledby="share-title"><h2 id="share-title">Your referral link</h2><p>Copy this link and save it somewhere you can find it again. Anyone you share it with can use it to book.</p><label>Share link<input id="share-link" readonly></label><button class="btn primary" id="copy">Copy link</button><p id="copy-status" role="status"></p></section>
+<details><summary>How rewards work</summary><p>One reward per new client. Self-referrals, no-shows, canceled visits, and refunded payments don’t qualify. Rewards have no cash value. To use a reward, <a href="mailto:hello@masonpalmer.co?subject=Referral%20reward">email Mason</a> before booking. Rewards aren’t applied automatically at checkout.</p></details>
+</main>
+<script src="/refer/referrals.js" defer></script>
+</html>

@@ -245,6 +245,15 @@ const fmt = o => new Intl.DateTimeFormat("en-US", { timeZone: zone, ...o });
 const dayKey = fmt({ year: "numeric", month: "2-digit", day: "2-digit" }), wk = fmt({ weekday: "short" }), dnum = fmt({ day: "numeric" }), mon = fmt({ month: "short" });
 const tfmt = fmt({ hour: "numeric", minute: "2-digit" }), long = fmt({ weekday: "long", month: "long", day: "numeric" });
 const q = new URLSearchParams(location.search);
+const referralParam=q.get("ref")||"";
+let bookingReferral=null;
+try {
+  if (/^[0-9a-f]{32}$/.test(referralParam)) sessionStorage.setItem("practice-referral",referralParam);
+  if (q.has("session_id")) sessionStorage.removeItem("practice-referral");
+  const saved=sessionStorage.getItem("practice-referral");
+  if (/^[0-9a-f]{32}$/.test(saved||"")) bookingReferral=saved;
+} catch { if (/^[0-9a-f]{32}$/.test(referralParam)) bookingReferral=referralParam; }
+
 const state = { kind: "single", plan: "single", day: null, start: null, plans: [], groups: new Map(), enabled: false };
 
 function press(group, btn) { for (const b of group.children) b.setAttribute("aria-pressed", String(b === btn)); }
@@ -383,7 +392,7 @@ $("#pay").onclick = async () => {
   try {
     const r = await fetch("/api/booking/checkout", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leadId:entryId, plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, installmentTerms:$("#installment-ack")?.checked?"fixed-monthly-v1":null }),
+      body: JSON.stringify({ leadId:entryId, referral:bookingReferral, plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, installmentTerms:$("#installment-ack")?.checked?"fixed-monthly-v1":null }),
     });
     const d = await r.json();
     if (r.ok && d.url) return location.assign(d.url);

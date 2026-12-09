@@ -174,9 +174,13 @@ test('owner-only Leads page shows the selected payment variant without exposing 
 });
 test('verified duplicate sandbox-shaped mock of live Stripe webhook persists one booking and two accepted receipts',async t=>{
  const db=dbMock();
+ for (const file of ["0006_admin_scheduling.sql","0020_practice_referrals.sql"]) db.sql.exec(await readFile(new URL("../migrations/"+file,import.meta.url),"utf8"));
+ const code="b".repeat(32);
+ db.sql.prepare("INSERT INTO practice_referrers(code,email,name) VALUES(?,?,?)").run(code,"referrer@example.invalid","Test referrer");
+ const referredSession={...session,metadata:{...session.metadata,referral:code}};
  const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
  let event={id:sample.event,status:'tentative',extendedProperties:{private:{booking:'hold',stripe:session.id}}};
- const env={PRACTICE_DB:db,STRIPE_WEBHOOK_SECRET:'whsec_fake',RESEND_API_KEY:'re_fake',
+ const env={PRACTICE_DB:db,PRACTICE_REFERRALS:'enabled',STRIPE_WEBHOOK_SECRET:'whsec_fake',RESEND_API_KEY:'re_fake',
   GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:'example@example.invalid'})};
  const lock=new BookingLock(null,env);
  env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
@@ -190,7 +194,7 @@ test('verified duplicate sandbox-shaped mock of live Stripe webhook persists one
   if(u==='https://api.resend.com/emails'){++deliveries;return Response.json({id:'mock-'+deliveries});}
   assert.fail('Unexpected outbound call');
  });
- const body=JSON.stringify({type:'checkout.session.completed',livemode:true,data:{object:session}});
+ const body=JSON.stringify({type:'checkout.session.completed',livemode:true,data:{object:referredSession}});
  const now=Math.floor(Date.now()/1000);
  const sig=createHmac('sha256',env.STRIPE_WEBHOOK_SECRET).update(now+'.'+body).digest('hex');
  const req=()=>new Request(origin+'/api/stripe/webhook',{method:'POST',body,headers:{'stripe-signature':`t=${now},v1=${sig}`}});
@@ -200,6 +204,10 @@ test('verified duplicate sandbox-shaped mock of live Stripe webhook persists one
  assert.equal(db.sql.prepare('SELECT count(*) AS n FROM practice_payments').get().n,1);
  assert.equal(db.sql.prepare("SELECT count(*) AS n FROM email_attempts WHERE status='accepted'").get().n,2);
  assert.equal(deliveries,2);
+ const referrals=db.sql.prepare("SELECT referrer_code,earned_at FROM practice_referral_attributions").all();
+ assert.equal(referrals.length,1);
+ assert.equal(referrals[0].referrer_code,code);
+ assert.equal(referrals[0].earned_at,null);
 });
 
 test('calendar cards contain only the requested owner-visible appointment data',async()=>{
