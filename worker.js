@@ -1,7 +1,7 @@
 import {ensureCommunicationSchema,contactLink,loadContact,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback} from "./src/admin-communications.mjs";
 import {contactScript,contactCss,voiceSdkUrl,voiceSdkIntegrity} from "./src/admin-contact-ui.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.mjs";
-import {OFFER_ID,DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer} from "./src/first-visit-offer.mjs";
+import {OFFER_ID,DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer,WELCOME_ID,WELCOME_CENTS,welcomeReady,welcomeEmail,welcomeMatch,knownOffer,requestWelcome} from "./src/first-visit-offer.mjs";
 import {reconcileGiftRefunds,reserveGiftRedemption,finishGiftRedemption} from "./src/gift-card-ledger.mjs";
 import {GIFT_FLOW,giftSku,giftLineItem,verifiedGift,issuePaidGift} from "./src/gift-card-cart.mjs";
 import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,selfOperationId,pacificDate,availableForPackage,goodPackagePayment,claimRecovery,packageRecoveryKey} from "./src/package-self-booking.mjs";
@@ -806,7 +806,7 @@ async function release(env, eventId) {
     const s = await stripe(env, "checkout/sessions/" + p.stripe);
     if (s.status === "complete") return confirm(env, s, { notifyClient: false });
     const expired=s.status==="open"?await stripe(env, `checkout/sessions/${s.id}/expire`, {}):s;
-    if(expired.status==="expired"&&expired.payment_status==="unpaid"&&s.metadata?.booking_offer===OFFER_ID)await clearOffer(env.PRACTICE_DB,eventId,s.id);
+    if(expired.status==="expired"&&expired.payment_status==="unpaid"&&knownOffer(s.metadata?.booking_offer))await clearOffer(env.PRACTICE_DB,eventId,s.id);
   }
   await gcal(env, "/" + eventId, "DELETE");
 }
@@ -933,15 +933,34 @@ const routes = {
        ...(p.total?{terms:paymentTerms(id,version),disclosure:installmentDisclosure(id,paymentTerms(id,version))}:{}),
        available:id==="single"?Boolean(config?.priceIds[id]):validPackages.has(id)};
     });
-    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), pricingVersion: version, smsOptInEnabled: smsOptInEnabled(env, config), firstVisitOffer:Boolean(config)&&offerEnabled(env), giftPurchaseEnabled: Boolean(config)&&await giftCheckoutReady(env) });
+    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), pricingVersion: version, smsOptInEnabled: smsOptInEnabled(env, config), firstVisitOffer:Boolean(config)&&(offerEnabled(env)||welcomeReady(env)), giftPurchaseEnabled: Boolean(config)&&await giftCheckoutReady(env) });
   },
 
+  "GET /api/booking/welcome": async (_req,env,u)=>reply({enabled:u.origin===LIVE_ORIGIN&&Boolean(checkoutConfig(env))&&welcomeReady(env)}),
+  "POST /api/booking/welcome": async (req,env,u)=>{
+    if(u.origin!==LIVE_ORIGIN||req.headers.get("Origin")!==LIVE_ORIGIN||!welcomeReady(env)||!checkoutConfig(env))return reply({error:"The offer isn’t available right now."},400);
+    if(Number(req.headers.get("Content-Length")||0)>600||!req.body)return reply({error:"Please enter a valid email address."},400);
+    const reader=req.body.getReader(), decoder=new TextDecoder();let raw="",size=0;
+    for(;;){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;
+      if(size>600){await reader.cancel();return reply({error:"Please enter a valid email address."},400);}
+      raw+=decoder.decode(value,{stream:true});
+    }
+    raw+=decoder.decode();
+    let data;try{data=JSON.parse(raw);}catch{}
+    const email=welcomeEmail(data?.email), ip=req.headers.get("CF-Connecting-IP");
+    if(!email||!ip)return reply({error:"Please enter a valid email address."},400);
+    try{
+      const status=await requestWelcome(env,email,ip,Date.now(),(key,message)=>sendMail(env,key,message));
+      return status==="limited"?reply({error:"Too many requests. Try again tomorrow."},429):reply({ok:true});
+    }catch{return reply({error:"Couldn’t send the email. Please try again."},503);}
+  },
   "POST /api/booking/offer": async (req,env,u)=>{
-    if(u.origin!==LIVE_ORIGIN||req.headers.get("Origin")!==LIVE_ORIGIN||!offerEnabled(env)||!checkoutConfig(env))
+    if(u.origin!==LIVE_ORIGIN||req.headers.get("Origin")!==LIVE_ORIGIN||(!offerEnabled(env)&&!welcomeReady(env))||!checkoutConfig(env))
       return reply({error:"Discount codes are unavailable."},400);
     if(Number(req.headers.get("Content-Length")||0)>512)return reply({error:"Invalid code."},400);
     const b=await req.json().catch(()=>null);
-    return codeMatches(env,b?.code)?reply({discount:DISCOUNT_CENTS}):reply({error:"That discount code isn’t valid."},400);
+    const discount=codeMatches(env,b?.code)?DISCOUNT_CENTS:await welcomeMatch(env,b?.code)?WELCOME_CENTS:0;
+    return discount?reply({discount}):reply({error:"That discount code isn’t valid."},400);
   },
   "POST /api/booking/checkout": async (req, env, u, staffAttempt = null) => {
     const b = await req.json().catch(() => ({}));
@@ -954,7 +973,10 @@ const routes = {
     if (!config || u.origin !== LIVE_ORIGIN) throw new Fail("checkout_not_configured");
     const version=config.version;
     const discounted=b.offerCode!=null&&b.offerCode!=="";
-    if(discounted&&(b.plan!=="single"||staffAttempt||req.headers.get("Origin")!==LIVE_ORIGIN||!offerEnabled(env)||!codeMatches(env,b.offerCode)))
+    const allowedOffer=discounted&&b.plan==="single"&&!staffAttempt&&req.headers.get("Origin")===LIVE_ORIGIN;
+    const discountId=allowedOffer?(offerEnabled(env)&&codeMatches(env,b.offerCode)?OFFER_ID:await welcomeMatch(env,b.offerCode,email)?WELCOME_ID:null):null;
+    const discountCents=discountId===WELCOME_ID?WELCOME_CENTS:DISCOUNT_CENTS;
+    if(discounted&&!discountId)
       return reply({error:"This discount code can’t be used for that booking."},400);
     const gift=giftSku(b.giftSku);
     if(b.giftSku!=null&&(!gift||staffAttempt||!await giftCheckoutReady(env)||req.headers.get("Origin")!==LIVE_ORIGIN))
@@ -1041,9 +1063,9 @@ const routes = {
         Object.assign(params,{
           "line_items[0][price_data][currency]":"usd",
           "line_items[0][price_data][product_data][name]":"Single 90-minute massage",
-          "line_items[0][price_data][product_data][description]":"Includes a $51 friends and family discount",
-          "line_items[0][price_data][unit_amount]":String(price.unit_amount-DISCOUNT_CENTS),
-          "metadata[booking_offer]":OFFER_ID,
+          "line_items[0][price_data][product_data][description]":discountId===WELCOME_ID?"Includes 10% off your first massage":"Includes a $51 friends and family discount",
+          "line_items[0][price_data][unit_amount]":String(price.unit_amount-discountCents),
+          "metadata[booking_offer]":discountId,
         });
       }
       if(gift){
@@ -1163,7 +1185,7 @@ const routes = {
       }else await confirm(env,s);
     }
     if (evt.type === "checkout.session.expired" && s.metadata?.event) {
-      if(s.status==="expired"&&s.payment_status==="unpaid"&&s.metadata.booking_offer===OFFER_ID)
+      if(s.status==="expired"&&s.payment_status==="unpaid"&&knownOffer(s.metadata.booking_offer))
         await clearOffer(env.PRACTICE_DB,s.metadata.event,s.id);
       await release(env, s.metadata.event);
     }

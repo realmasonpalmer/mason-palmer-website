@@ -1,4 +1,5 @@
 export const OFFER_ID="friends-family-v1", DISCOUNT_CENTS=5100;
+export const WELCOME_ID="welcome-ten-v1", WELCOME_CENTS=2500;
 const cleanCode=s=>typeof s==="string"&&s.length<=64?s.trim().toUpperCase():"";
 export const offerEnabled=env=>Boolean(env.PRACTICE_DB&&cleanCode(env.PRACTICE_FIRST_VISIT_CODE));
 export function codeMatches(env,value){
@@ -40,8 +41,8 @@ export async function clearOffer(db,event,session=null){
 export function pricedBooking(session, regularCents) {
   const m=session?.metadata;
   if(!m?.booking_offer)return regularCents;
-  if(m.booking_offer!==OFFER_ID||m.plan!=="single"||regularCents!==25000)return NaN;
-  return regularCents-DISCOUNT_CENTS;
+  if(m.plan!=="single"||regularCents!==25000||!knownOffer(m.booking_offer))return NaN;
+  return regularCents-(m.booking_offer===WELCOME_ID?WELCOME_CENTS:DISCOUNT_CENTS);
 }
 export async function validPaidOffer(db,session){
   const m=session.metadata;
@@ -49,4 +50,41 @@ export async function validPaidOffer(db,session){
   const r=await db.prepare("SELECT 1 AS valid FROM practice_first_visit_offer WHERE event_id=? AND stripe_session_id=? AND email=?")
     .bind(m.event,session.id,String(m.email||"").trim().toLowerCase()).first();
   return r?.valid===1;
+}
+
+export const knownOffer=id=>id===OFFER_ID||id===WELCOME_ID;
+export const welcomeReady=env=>Boolean(env.PRACTICE_DB&&env.RESEND_API_KEY&&/^[a-f0-9]{64}$/i.test(env.PRACTICE_INTAKE_SECRET||""));
+export const welcomeEmail=value=>typeof value==="string"&&value.trim().length<=120&&/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(value.trim())?value.trim().toLowerCase():"";
+const enc=new TextEncoder();
+const hex=bytes=>Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
+async function welcomeHash(env,purpose,value){
+ const key=await crypto.subtle.importKey("raw",enc.encode(env.PRACTICE_INTAKE_SECRET),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ return hex(await crypto.subtle.sign("HMAC",key,enc.encode("welcome-ten:"+purpose+":"+value)));
+}
+export async function welcomeMatch(env,value,email=null){
+ const code=cleanCode(value);
+ if(!welcomeReady(env)||!/^WELCOME-[A-F0-9]{16}$/.test(code))return false;
+ const hash=await welcomeHash(env,"stored-code",code);
+ const row=await env.PRACTICE_DB.prepare("SELECT email_hash FROM practice_welcome_codes WHERE code_hash=?").bind(hash).first().catch(()=>null);
+ return Boolean(row&&(email===null||row.email_hash===await welcomeHash(env,"email",welcomeEmail(email))));
+}
+export async function requestWelcome(env,email,ip,now,send){
+ const db=env.PRACTICE_DB,day=Math.floor(now/86400000),ipHash=await welcomeHash(env,"rate",ip);
+ await db.batch([
+   db.prepare("CREATE TABLE IF NOT EXISTS practice_welcome_codes(code_hash TEXT PRIMARY KEY,email_hash TEXT NOT NULL UNIQUE,last_day INTEGER NOT NULL)"),
+   db.prepare("CREATE TABLE IF NOT EXISTS practice_welcome_rate(actor TEXT PRIMARY KEY,day INTEGER NOT NULL,requests INTEGER NOT NULL)")
+ ]);
+ const rate=await db.prepare("INSERT INTO practice_welcome_rate(actor,day,requests) VALUES(?,?,1) ON CONFLICT(actor) DO UPDATE SET requests=CASE WHEN day=excluded.day THEN requests+1 ELSE 1 END,day=excluded.day WHERE day<>excluded.day OR requests<6").bind(ipHash,day).run();
+ if(rate.meta.changes!==1)return "limited";
+ const [emailHash,codeMaterial]=await Promise.all([welcomeHash(env,"email",email),welcomeHash(env,"code",email)]);
+ const code="WELCOME-"+codeMaterial.slice(0,16).toUpperCase(), codeHash=await welcomeHash(env,"stored-code",code);
+ const claim=await db.prepare("INSERT INTO practice_welcome_codes(code_hash,email_hash,last_day) VALUES(?,?,?) ON CONFLICT(email_hash) DO UPDATE SET last_day=excluded.last_day WHERE last_day<excluded.last_day").bind(codeHash,emailHash,day).run();
+ if(claim.meta.changes!==1)return "already";
+ try{
+   await send("first-massage/"+emailHash+"/"+day,{to:email,subject:"Your 10% off massage code",text:"Use "+code+" at checkout for $25 off your first 90-minute massage ($225 instead of $250). Book with this same email address. The code doesn’t apply to packages or gift cards.\n\nBook your massage: https://masonpalmer.co/book/"});
+ }catch(error){
+   await db.prepare("UPDATE practice_welcome_codes SET last_day=? WHERE email_hash=? AND last_day=?").bind(day-1,emailHash,day).run().catch(()=>{});
+   throw error;
+ }
+ return "sent";
 }

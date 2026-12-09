@@ -222,6 +222,21 @@ header.bar .brand-lockup{position:relative}
 .final-cover .final-media video{z-index:0;object-position:50% 40%}
 @media(max-width:760px){.massage-section.final-cover{grid-template-columns:minmax(0,1fr);grid-template-areas:"video" "copy"}.final-cover .final-media{min-height:0;aspect-ratio:16/10}.final-cover .final-copy{padding:2.2rem var(--massage-gutter) 2.75rem}}
 @media(prefers-reduced-motion:reduce){.massage-section.final-cover{grid-template-columns:minmax(0,1fr);grid-template-areas:"copy"}.final-cover .final-media{display:none}}
+
+.welcome-strip[hidden]{display:none}
+.welcome-strip{position:fixed;z-index:8;inset:auto 0 0;display:flex;align-items:center;justify-content:center;gap:clamp(.45rem,2vw,.9rem);min-height:50px;padding:2px max(.5rem,env(safe-area-inset-right)) calc(2px + env(safe-area-inset-bottom)) max(.65rem,env(safe-area-inset-left));background:#f5f1e9;color:#252722;border-top:1px solid #d6cec1;box-shadow:0 -4px 22px #221d1712;font:600 clamp(.71rem,3.3vw,.88rem)/1.2 var(--sans)}
+.welcome-strip button,.welcome-dialog button{cursor:pointer;font:inherit}
+.welcome-strip button{min-height:44px;flex:none}
+.welcome-strip [data-welcome-open]{border:0;padding:0 .14rem;background:none;color:#59422e;text-decoration:underline;text-underline-offset:.2em}
+.welcome-strip [data-welcome-dismiss]{width:44px;border:0;background:none;color:#393329;font-size:1.25rem}
+body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-inset-bottom))}
+.welcome-dialog{border-radius:10px;padding:1.35rem;width:min(390px,calc(100vw - 24px));background:#f5f1e9;color:#252722}
+.welcome-dialog h2{font-size:clamp(1.8rem,7vw,2.5rem);margin:.12rem 0 .5rem}
+.welcome-dialog p{margin:.3rem 0 .9rem}
+.welcome-dialog input{display:block;width:100%;min-height:46px;padding:.65rem;font:inherit;margin:.25rem 0 .75rem;border:1px solid #8d7c6b;background:#fffdf7;color:#252722;border-radius:3px}
+.welcome-dialog .btn{width:100%}
+.welcome-dialog form[hidden]{display:none}
+.welcome-dialog [data-welcome-close]{float:right;min-height:44px;min-width:44px;border:0;background:none;color:inherit}
 </style>
 
 </head>
@@ -344,6 +359,48 @@ header.bar .brand-lockup{position:relative}
     mobile.addEventListener("change", () => { reviews.style.scrollSnapType = ""; frame = 0; if (mobile.matches) { reviews.style.scrollSnapType = "none"; frame = requestAnimationFrame(drift); } });
     if (mobile.matches) { reviews.style.scrollSnapType = "none"; frame = requestAnimationFrame(drift); }
   }
+</script>
+
+<aside class="welcome-strip" aria-label="First massage offer" hidden>
+  <span>10% off your first massage</span>
+  <button type="button" data-welcome-open aria-haspopup="dialog">Email me a code</button>
+  <button type="button" data-welcome-dismiss aria-label="Dismiss massage offer">×</button>
+</aside>
+<dialog class="welcome-dialog" aria-labelledby="welcome-title">
+  <button type="button" data-welcome-close aria-label="Close email form">×</button>
+  <h2 id="welcome-title">10% off your first massage</h2>
+  <p>$225 for your first 90-minute session. We’ll email you a code. No mailing-list signup.</p>
+  <form>
+    <label for="welcome-email">Email address</label>
+    <input id="welcome-email" name="email" type="email" autocomplete="email" maxlength="120" required>
+    <button class="btn primary" type="submit">Email me a code</button>
+  </form>
+  <p role="status" data-welcome-status tabindex="-1"></p>
+</dialog>
+<script>
+(() => {
+  const key="mason-welcome-dismissed-v1";
+  try{if(localStorage.getItem(key))return;}catch{}
+  const strip=document.querySelector(".welcome-strip"), dialog=document.querySelector(".welcome-dialog"),
+    opener=strip.querySelector("[data-welcome-open]"), form=dialog.querySelector("form"), status=dialog.querySelector("[data-welcome-status]"), email=form.elements.email;
+  fetch("/api/booking/welcome",{cache:"no-store"}).then(r=>r.json()).then(r=>{if(r.enabled===true)strip.hidden=false;}).catch(()=>{});
+  opener.onclick=()=>{dialog.showModal();(form.hidden?status:email).focus();};
+  strip.querySelector("[data-welcome-dismiss]").onclick=()=>{strip.hidden=true;try{localStorage.setItem(key,"1");}catch{}};
+  dialog.querySelector("[data-welcome-close]").onclick=()=>dialog.close();
+  dialog.addEventListener("close",()=>opener.focus());
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const button=form.querySelector("button");if(button.disabled)return;
+    button.disabled=true;status.textContent="Sending…";
+    try{
+      const r=await fetch("/api/booking/welcome",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:email.value})});
+      const result=await r.json();
+      if(!r.ok||!result.ok)throw Error(result.error||"Couldn’t send the code. Try again.");
+      form.hidden=true;status.textContent="Check your inbox for your code. If you already requested it today, look for “Your 10% off massage code.”";status.focus();
+    }catch(error){status.textContent=error.message;}
+    finally{button.disabled=false;}
+  };
+})();
 </script>
 </body>
 </html>
