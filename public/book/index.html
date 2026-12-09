@@ -112,6 +112,30 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 .col strong,.price,#summary{font-variant-numeric:tabular-nums}
 #pick-day{scroll-margin-top:1rem}
 #booking.mobile-scheduled .mobile-only,.mobile-only{display:none}
+#booking.mobile-scheduled h1{margin:0 0 .2rem}
+#booking.mobile-scheduled>.sub,#booking.mobile-scheduled #option-heading,#package-first-visit{display:none}
+#booking.mobile-scheduled>section,#booking.mobile-scheduled #rest>section{margin-block:0;padding-block:.65rem}
+#booking.mobile-scheduled #chosen{background:transparent;box-shadow:none;padding:0;gap:.7rem;align-items:baseline;flex-wrap:wrap;animation:none}
+#booking.mobile-scheduled #chosen b,#booking.mobile-scheduled #chosen span{display:inline;font-size:1rem;color:var(--ink)}
+#booking.mobile-scheduled #chosen b{font-weight:650}
+#booking.mobile-scheduled #chosen span::before{content:" · "}
+.chosen-actions{display:flex;align-items:center;flex-wrap:wrap;gap:0 1rem}
+.chosen-actions>*{display:inline-flex;align-items:center;min-height:44px;font-size:.88rem}
+#compact-location{margin:0 0 .3rem;font-size:.9rem}
+#pick-day,#timeStep h2{margin:0 0 .4rem}
+#day-month{margin:0 0 .35rem;color:#57534f;font-weight:600;font-size:.88rem}
+.day-heading{display:flex;align-items:center;justify-content:space-between;gap:.6rem}
+.day-arrows{display:flex;gap:.35rem}
+.day-arrows button{font:inherit;font-size:1.3rem;line-height:1;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);min-width:44px;min-height:44px;cursor:pointer}
+.day-arrows button:disabled{opacity:.4;cursor:default}
+#days{margin:0;padding:2px 1px 7px;scroll-padding-inline:1px;gap:8px}
+.day{min-height:58px;border-radius:12px;padding:.5rem 0}
+.day .tile-month{display:none}
+.day[aria-pressed=true]{background:#29251f;color:#f5efe6;border-color:#29251f}
+.day[aria-pressed=true] small{color:inherit}
+#mobile-package-note{margin:.4rem 0 0;font-size:.86rem}
+.sms-consent{margin:.5rem 0}
+@media(max-width:760px){.day-arrows{display:none}#booking.mobile-scheduled #chosen{row-gap:0}}
 @media(max-width:760px){
   main{padding-inline:16px}
   #booking.mobile-scheduled{scroll-margin-top:.65rem}
@@ -177,7 +201,6 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 <div id="booking" hidden>
   <h1>Book a massage.</h1>
   <p class="sub">90 minutes, one-on-one.</p>
-  <div class="where"><p><b>Hours</b>Monday to Wednesday, 9 AM to 5 PM Pacific</p><p><b>Location</b><a href="https://maps.apple.com/?q=1311%20SE%20Miller%20St%2C%20Portland%2C%20OR%2097202" target="_blank" rel="noopener">1311 SE Miller St, Portland, OR 97202</a></p></div>
   <p class="msg" id="notice" role="status" hidden></p>
 
   <section>
@@ -192,15 +215,17 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
       <p class="plans-title" id="plansTitle"></p>
       <div class="cols" id="cols"></div>
     </div>
-    <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span><p class="note" id="package-first-visit" hidden>Choose your first appointment below. Use the private link in your confirmation email to book your remaining sessions. Use all sessions within six months of your first visit. Installments don’t extend the deadline.</p></div><button type="button" class="link" id="change">Change</button></div>
+    <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span><p class="note" id="package-first-visit" hidden>Choose your first appointment below. Use the private link in your confirmation email to book your remaining sessions. Use all sessions within six months of your first visit. Installments don’t extend the deadline.</p></div><div class="chosen-actions"><button type="button" class="link" id="change">Change</button><a class="link" href="/book/package/">Already have a package?</a></div></div>
   </section>
 
   <div id="rest" hidden>
-  <p class="mobile-only" id="compact-location"><a href="https://maps.apple.com/?q=1311%20SE%20Miller%20St%2C%20Portland%2C%20OR%2097202" target="_blank" rel="noopener">1311 SE Miller St, Portland <span aria-hidden="true">↗</span></a></p>
+  <p id="compact-location"><a href="https://maps.apple.com/?q=1311%20SE%20Miller%20St%2C%20Portland%2C%20OR%2097202" target="_blank" rel="noopener">1311 SE Miller St, Portland <span aria-hidden="true">↗</span></a></p>
 
   <section>
-    <h2 id="pick-day" tabindex="-1">Choose a day</h2>
-    <p class="mobile-only" id="day-month" aria-hidden="true"></p>
+    <div class="day-heading"><h2 id="pick-day" tabindex="-1">Choose a day</h2>
+      <div class="day-arrows" id="day-arrows" hidden><button type="button" id="earlier-days" aria-label="Show earlier dates" aria-controls="days">‹</button><button type="button" id="later-days" aria-label="Show later dates" aria-controls="days">›</button></div>
+    </div>
+    <p id="day-month" aria-hidden="true"></p>
     <div class="days" id="days"><div class="skel" style="flex:1"></div></div>
   </section>
 
@@ -210,7 +235,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
     <div id="mobile-payment"></div>
   </section>
 
-  <p class="mobile-only note" id="mobile-package-note" hidden></p>
+  <p class="note" id="mobile-package-note" hidden></p>
   <form class="step" id="details" hidden novalidate>
     <h2 class="visually-hidden" id="review-title" tabindex="-1">Review your booking</h2>
     <div id="installment-terms" hidden>
@@ -224,13 +249,13 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
     <div class="sms-consent" id="smsConsent" hidden>
       <label for="smsOptIn">
         <input id="smsOptIn" type="checkbox" autocomplete="off" aria-labelledby="smsLabel" aria-describedby="smsDisclosure" disabled>
-        <span><span id="smsLabel">Text me booking updates, reminders, and refund notices from Mason Palmer.</span> <span id="smsDisclosure" class="sms-disclosure">Optional. Frequency varies. Msg &amp; data rates may apply. Reply STOP to opt out or HELP for help.</span></span>
+        <span><span id="smsLabel">Text me appointment reminders and updates from Mason Palmer.</span> <span id="smsDisclosure" class="sms-disclosure">Optional. Frequency varies. Msg &amp; data rates may apply. Reply STOP to opt out or HELP for help.</span></span>
       </label>
     </div>
     <section class="cancel-card" aria-labelledby="cancel-title">
       <h3 id="cancel-title">Cancellation &amp; rescheduling</h3>
-      <p>Give at least 24 hours’ notice to cancel or reschedule. Late cancellations and no-shows are charged in full. Late cancellations aren’t eligible for a refund or credit.</p>
-      <a href="/massage-therapy-portland-oregon/#cancellation" target="_blank" rel="noopener">Read the full policy (opens in a new tab)</a>
+      <p>Cancel or reschedule at least 24 hours ahead. Late cancellations and no-shows are charged in full.</p>
+      <a href="/massage-therapy-portland-oregon/#cancellation" target="_blank" rel="noopener">Read the full policy <span class="visually-hidden">(opens in a new tab)</span></a>
     </section>
     <p class="booking-policies"><a href="/sms-terms/">SMS Terms</a> · <a href="/privacy-policy/">Privacy Policy</a></p>
   </form>
@@ -305,11 +330,12 @@ function view(v) {
   if (v === "chosen") {
     const p = state.plans.find(x => x.id === state.plan);
     $("#chosenName").textContent = p.id === "single" ? "1 session" : `${state.kind} sessions · ${p.label}`;
-    $("#chosenPrice").textContent = p.id==="single"&&mobileBooking.matches ? "90 min · "+p.amount : p.installments !== 1 ? (p.total ? `${p.total} total · ${p.note}` : `${p.amount}/mo · ${p.note}`) : p.note ? `${p.amount} · ${p.note}` : p.amount;
+    $("#chosenPrice").textContent = p.id==="single" ? "90 min · "+p.amount : p.installments !== 1 ? (p.total ? `${p.total} total · ${p.note}` : `${p.amount}/mo · ${p.note}`) : p.note ? `${p.amount} · ${p.note}` : p.amount;
     const packageNote=$("#package-first-visit");
     if(packageNote)packageNote.hidden=!(p.available&&p.id!=="single");
     $("#mobile-package-note").textContent=packageNote.textContent;
     $("#mobile-package-note").hidden=packageNote.hidden;
+    requestAnimationFrame(updateDayMonth);
     bringCalendarIntoView();
   }
   update();
@@ -339,8 +365,23 @@ function updateDayMonth() {
   const days=$("#days"), left=days.getBoundingClientRect().left;
   const visible=[...days.querySelectorAll(".day")].find(b=>b.getBoundingClientRect().right>left+20);
   $("#day-month").textContent=visible?.dataset.month||"";
+  const max = days.scrollWidth - days.clientWidth;
+  $("#day-arrows").hidden = max < 2;
+  $("#earlier-days").disabled = days.scrollLeft < 2;
+  $("#later-days").disabled = days.scrollLeft >= max - 2;
 }
 $("#days").addEventListener("scroll",updateDayMonth,{passive:true});
+function browseDays(direction) {
+  const days = $("#days");
+  const tile = days.querySelector(".day");
+  if (!tile) return;
+  const stride = tile.getBoundingClientRect().width + 8;
+  const count = Math.max(1, Math.floor(days.clientWidth / stride) - 1);
+  days.scrollBy({left:direction * count * stride,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
+}
+$("#earlier-days").onclick=()=>browseDays(-1);
+$("#later-days").onclick=()=>browseDays(1);
+window.addEventListener("resize",updateDayMonth);
 
 function renderDays() {
   const box = $("#days");

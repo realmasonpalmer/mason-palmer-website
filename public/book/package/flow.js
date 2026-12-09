@@ -43,7 +43,8 @@ async function openPackage(){
  try{
   const {status,data}=await call("view");
   if(status!==200)throw Error(data.error||"This link could not be opened.");
-  $("#balance").textContent=data.remaining+" "+(data.remaining===1?"session":"sessions")+" left · Use before "+headerDate.format(new Date(data.expires+"T00:00:00Z"));
+  $("#balance").textContent=data.remaining>0?"90 min · Use 1 of "+data.remaining+" remaining "+(data.remaining===1?"session":"sessions"):"No package credits remaining";
+  if($("#expiry"))$("#expiry").textContent="Use before "+headerDate.format(new Date(data.expires+"T00:00:00Z"));
   slots=data.slots;$("#booking").hidden=false;$("#status").hidden=true;
   const days=$("#days");days.replaceChildren();
   for(const k of new Set(slots.map(x=>day.format(new Date(x))))){
