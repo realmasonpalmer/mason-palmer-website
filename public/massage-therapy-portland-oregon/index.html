@@ -150,6 +150,7 @@
 .practice-footer nav a{text-decoration:underline;text-underline-offset:.2em}
 .massage-section .benefits-intro {max-width:57ch;margin:0 auto;text-align:center;font-size:clamp(1rem,2vw,1.18rem);text-wrap:pretty;}
 .practice-footer-details{display:flex;flex-direction:column;gap:.35rem}.practice-footer-details address{font-style:normal;font-size:.92rem}.practice-footer-details address a{text-decoration:underline;text-underline-offset:.2em}.practice-footer a{overflow-wrap:anywhere}
+@media(max-width:600px){#restore-title{white-space:normal;text-wrap:balance;font-size:clamp(2.45rem,9.4vw,3.65rem)}}
 </style>
 
 </head>
@@ -161,7 +162,7 @@
   <video class="embody-hero-video" width="1280" height="674" poster="/images/embody-hero.webp"
     src="/videos/embody-hero.mp4" aria-hidden="true" loop muted playsinline preload="none"></video>
   <div class="wrap embody-hero-copy">
-    <h1 id="restore-title">Functional&nbsp;Massage&nbsp;Therapy</h1>
+    <h1 id="restore-title">Functional Massage Therapy</h1>
     <p class="hero-subtitle"><em>Anatomy-informed massage</em>, tailored to how you move.</p>
     <div class="offer-actions"><a class="btn primary" href="/book/?from=booking-hero">BOOK NOW</a></div>
     <p class="visit-line"><a href="#visit">Sellwood, Portland</a> <span aria-hidden="true">·</span> Mon–Wed, 9 am–5 pm Pacific</p>
@@ -214,6 +215,7 @@
   const headline = document.getElementById("restore-title");
   function fitHeadline() {
     headline.style.fontSize = "";
+    if (matchMedia("(max-width: 600px)").matches) return;
     const available = headline.clientWidth;
     if (available && headline.scrollWidth > available) {
       headline.style.fontSize = `${parseFloat(getComputedStyle(headline).fontSize) * available / headline.scrollWidth * 0.98}px`;

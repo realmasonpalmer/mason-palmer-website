@@ -1,0 +1,4 @@
+/* Public practice typography. No third-party requests or private admin changes. */
+@font-face{font-family:Newsreader;src:url("/fonts/newsreader.woff2") format("woff2");font-style:normal;font-weight:400 600;font-display:swap}
+@font-face{font-family:Inter;src:url("/fonts/inter.woff2") format("woff2");font-style:normal;font-weight:400 750;font-display:swap}
+:root{--practice-display:Newsreader,Georgia,"Times New Roman",serif;--practice-text:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}

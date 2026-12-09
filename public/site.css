@@ -1,3 +1,4 @@
+@import url("/practice-type.css");
 :root{--paper:#f5f1e9;--ink:#252722;--muted:#514e46;--line:#d6cec1;--edge:clamp(20px,5vw,72px);--serif:Georgia,'Times New Roman',serif;--sans:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 *,*::before,*::after{box-sizing:border-box}[hidden]{display:none!important}html{scroll-padding-top:1rem}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 var(--sans)}a{color:inherit}img{display:block;max-width:100%;height:auto}h1,h2,h3{font:400 1.03 var(--serif);margin:0 0 .35em;text-wrap:balance}h1{font-size:clamp(3.4rem,8.7vw,8.4rem);letter-spacing:-.073em}h2{font-size:clamp(2.0rem,4.5vw,3.75rem);letter-spacing:-.045em}h3{font-size:clamp(1.85rem,3vw,2.85rem);letter-spacing:-.04em}p{margin:0 0 1.15em}em{color:#8b5035;font-weight:400}
 .wrap{max-width:1400px;margin-inline:auto;padding-inline:var(--edge)}.bar,.footer{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding-block:1.2rem}.bar{background:#3a3a3a;color:#fff;border-bottom:1px solid #2a2a2a;width:100%;padding-inline:0}.bar .wrap{flex:1;display:flex;justify-content:space-between;align-items:center;gap:1rem;padding-inline:var(--edge)}.footer{border-top:1px solid var(--line);margin-top:clamp(38px,8vw,100px);min-height:94px}.wordmark{font:700 .82rem var(--sans);letter-spacing:.15em;text-transform:uppercase;text-decoration:none;white-space:nowrap}.bar nav{display:flex;align-items:center;gap:.6rem 1.3rem;flex-wrap:wrap}.bar nav a{font-size:.89rem;text-decoration:none;padding-block:.35em}.bar nav a[aria-current],.bar nav a:hover{text-decoration:underline;text-underline-offset:.3rem}
@@ -24,3 +25,7 @@ dialog{width:min(480px,calc(100% - 32px));max-width:none;border:0;border-radius:
 
 .header-right{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
 .header-book{padding:.55rem 1.1rem;font-size:.8rem;letter-spacing:.08em;white-space:nowrap;background:var(--paper);color:var(--ink);border-color:var(--paper)}
+
+/* Shared public headings and body typography. */
+:root{--serif:var(--practice-display);--sans:var(--practice-text)}
+h1,h2,h3{font-weight:500;font-optical-sizing:auto}
