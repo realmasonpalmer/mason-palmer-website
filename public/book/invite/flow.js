@@ -1,6 +1,6 @@
 "use strict";
 const $=id=>document.getElementById(id), form=$("booking"), notice=$("notice");
-const promo=location.pathname.startsWith("/book/promo");
+const promo=/^\/promo(?:\/|\.html)?$/.test(location.pathname)||location.pathname.startsWith("/book/promo");
 const promoStore="practice-massage-promo-access";
 const accessNonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,"0")).join("");
 let access;

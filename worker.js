@@ -606,7 +606,7 @@ async function compedInviteId(proof,now) {
 }
 
 const promoEnabled=env=>env.PRACTICE_MASSAGE_PROMO==="enabled";
-const promoRoot="/book/promo/";
+const promoRoot="/promo";
 async function preparePromoAccess(db){
   await db.prepare(`CREATE TABLE IF NOT EXISTS practice_massage_promo_access (
     event_id TEXT PRIMARY KEY, access_digest TEXT NOT NULL UNIQUE
@@ -2590,7 +2590,9 @@ export default {
       if(!env.BOOKING_LOCK||u.origin!==LIVE_ORIGIN)return reply({error:"This invitation isn’t available."},404);
       return env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(req);
     }
-    if((u.pathname===promoRoot||u.pathname==="/book/promo"||u.pathname==="/book/promo/index.html")&&!promoEnabled(env))
+    if(["/book/promo","/book/promo/","/book/promo/index.html"].includes(u.pathname)&&["GET","HEAD"].includes(req.method))
+      return Response.redirect(LIVE_ORIGIN+promoRoot+u.search,302);
+    if([promoRoot,promoRoot+"/",promoRoot+".html"].includes(u.pathname)&&!promoEnabled(env))
       return new Response("This promotion isn’t available.",{status:404});
     if(u.pathname==="/api/booking/package/recovery"&&req.method==="POST")return packageRecovery(req,env,u,ctx);
     if(u.pathname==="/api/booking/package"&&req.method==="POST"){

@@ -298,7 +298,7 @@ test("shareable promo serves multiple guests, deduplicates emails, and isolates 
    }
    if(url.endsWith("/v1/checkout/sessions")&&opts.method==="POST"){
      const raw=opts.body, config=Object.values(INVITE_PLANS).find(p=>p.price===raw.get("line_items[0][price]"));
-     assert.equal(raw.get("cancel_url"),origin+"/book/promo/?returned=1");
+     assert.equal(raw.get("cancel_url"),origin+"/promo?returned=1");
      const id="cs_live_Promo"+(sessions.size+1);
      const session={id,mode:"payment",livemode:true,currency:"usd",amount_total:config.cents,status:"open",payment_status:"unpaid",
        url:"https://checkout.stripe.com/c/pay/"+id,created:now/1000,payment_intent:"pi_Promo"+(sessions.size+1),metadata:{}};
@@ -349,4 +349,9 @@ test("shareable promo serves multiple guests, deduplicates emails, and isolates 
  assert.equal(events.get(s.metadata.event).status,"confirmed");
  assert.equal((await parsed(await send("view",guest(5)))).resetAccess,true);
  assert.equal((await send("book",guest(6),payload("paid2@example.invalid",30,"2026-12-16T20:00:00.000Z"))).status,409);
+});
+
+test("legacy landing page redirects to the canonical promo and preserves a Stripe return",async()=>{
+ const r=await worker.fetch(new Request(origin+"/book/promo/?returned=1"),{});
+ assert.equal(r.status,302);assert.equal(r.headers.get("Location"),origin+"/promo?returned=1");
 });
