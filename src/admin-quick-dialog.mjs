@@ -1,11 +1,11 @@
 // The modal enhances only the existing signed, owner-only booking forms.
 // Standard form navigation remains available if dialog or fetch is unsupported.
-export const quickDialogMarkup='<dialog id="quick-picker" aria-labelledby="quick-picker-title"><div class="quick-picker-bar"><strong id="quick-picker-title">Book a client</strong><button type="button" id="quick-picker-close" aria-label="Close client picker">×</button></div><p id="quick-picker-status" role="status" hidden></p><div id="quick-picker-body"></div></dialog>';
+export const quickDialogMarkup='<dialog id="quick-picker" aria-labelledby="quick-picker-title"><span id="quick-picker-title" class="quick-sr-only" tabindex="-1">Choose a client</span><p id="quick-picker-status" role="status" hidden></p><div id="quick-picker-body"></div></dialog>';
 export const quickDialogScript=String.raw`
 (() => {
   const dialog=document.getElementById("quick-picker");
   if(!dialog||typeof dialog.showModal!=="function"||typeof fetch!=="function")return;
-  const panel=document.getElementById("quick-picker-body"), notice=document.getElementById("quick-picker-status"), closeButton=document.getElementById("quick-picker-close");
+  const panel=document.getElementById("quick-picker-body"), notice=document.getElementById("quick-picker-status"), title=document.getElementById("quick-picker-title");
   const allowed=new Set(["/admin/actions/quick-client","/admin/actions/quick-review","/admin/actions/quick-confirm","/admin/actions/quick-retry"]);
   let opener=null,busy=false,confirmed=false,timer=0,lookup=null,generation=0;
   const announce=text=>{notice.textContent=text;notice.hidden=!text};
@@ -32,7 +32,7 @@ export const quickDialogScript=String.raw`
     if(busy)return;
     stopLookup();
     if(initial){opener=e.submitter;confirmed=false;panel.replaceChildren();dialog.showModal();}
-    busy=true;closeButton.disabled=true;
+    busy=true;
     const btn=e.submitter;
     announce(initial?"Opening client search…":path.pathname.endsWith("quick-confirm")?"Booking appointment…":"Loading…");
     try{
@@ -43,14 +43,14 @@ export const quickDialogScript=String.raw`
       if(heading?.textContent.trim()==="Choose a client")heading.remove();
       panel.replaceChildren(...requested.childNodes);
       announce("");
-      const first=panel.querySelector("#quick-search")||panel.querySelector("h1,h2")||closeButton;
+      const first=panel.querySelector("#quick-search")||panel.querySelector("h1,h2")||title;
       if(first.matches("h1,h2"))first.tabIndex=-1;
       first.focus();
     }catch{
       announce(initial?"Couldn’t open client search. Close this box and try the slot again.":path.pathname.endsWith("quick-confirm")?
         "Couldn’t verify the result. Check the calendar before starting a new booking; retrying this review won’t duplicate it.":
         "Couldn’t load that step. Your selection is still here; try again.");
-    }finally{busy=false;closeButton.disabled=false;}
+    }finally{busy=false;}
   });
   panel.addEventListener("input",e=>{
     const input=e.target;
@@ -73,7 +73,13 @@ export const quickDialogScript=String.raw`
     },220);
   });
   dialog.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
-  closeButton.addEventListener("click",()=>{if(!busy)dialog.close();});
+  const outside=e=>{
+    const r=dialog.getBoundingClientRect();
+    return e.target===dialog&&(e.clientX<r.left||e.clientX>=r.right||e.clientY<r.top||e.clientY>=r.bottom);
+  };
+  let downOutside=false;
+  dialog.addEventListener("pointerdown",e=>{downOutside=outside(e);});
+  dialog.addEventListener("click",e=>{if(downOutside&&outside(e)&&!busy)dialog.close();downOutside=false;});
   panel.addEventListener("click",e=>{
     const link=e.target.closest?.("a");
     if(!link)return;
