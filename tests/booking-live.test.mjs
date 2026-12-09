@@ -26,7 +26,7 @@ test("installments stop before the extra charge even for month-end anchors",()=>
   assert.equal(new Date(installmentStop(t,2)*1000).toISOString(),"2027-03-31T15:00:00.000Z");
   assert.equal(new Date(installmentStop(t,3)*1000).toISOString(),"2027-04-30T15:00:00.000Z");
 });
-test("checkout retains the first overlapping Calendar hold and rejects the other",async ()=>{
+test("a date past 30 days checks out once and an overlapping or out-of-range hold is rejected",async ()=>{
   const pair=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
   const private_key = "-----BEGIN PRIVATE KEY-----\n"+Buffer.from(await crypto.subtle.exportKey("pkcs8",pair.privateKey)).toString("base64")+"\n-----END PRIVATE KEY-----";
   const env={...config,GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key,client_email:"sample@example.invalid"})};
@@ -55,12 +55,13 @@ test("checkout retains the first overlapping Calendar hold and rejects the other
   };
   const now=Date.now();
   const la=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"short",hour:"numeric",hourCycle:"h23"});
-  const start=Array.from({length:8*24},(_,i)=>new Date(Math.floor(now/3600000)*3600000+48*3600000+i*3600000)).find(t=>{const p=Object.fromEntries(la.formatToParts(t).map(x=>[x.type,x.value]));return ["Mon","Tue","Wed"].includes(p.weekday)&&p.hour==="11";});
+  const start=Array.from({length:8*24},(_,i)=>new Date(Math.floor(now/3600000)*3600000+45*24*3600000+i*3600000)).find(t=>{const p=Object.fromEntries(la.formatToParts(t).map(x=>[x.type,x.value]));return ["Mon","Tue","Wed"].includes(p.weekday)&&p.hour==="11";});
   const req=(ms,plan="single",phone="(503) 555-0123")=>new Request(origin+"/api/booking/checkout",{method:"POST",body:JSON.stringify({plan,name:"Sample",email:"sample@example.invalid",phone,note:"Private calendar note",start:new Date(+start+ms).toISOString()})});
   try {
     const lock=new BookingLock(null,env);
     assert.equal((await lock.fetch(req(0,"6-full"))).status,400);
     assert.equal((await lock.fetch(req(0,"single",""))).status,400);
+    assert.equal((await lock.fetch(req(56*86400000))).status,409);
     assert.equal(stripeSessions,0);
     const resp=await Promise.all([lock.fetch(req(0)),lock.fetch(req(0))]);
     assert.deepEqual(resp.map(r=>r.status),[200,409]);

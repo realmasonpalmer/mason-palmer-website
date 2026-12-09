@@ -100,8 +100,12 @@ test('authorized admin is private, searchable and escapes user fields',async t=>
  assert.doesNotMatch(html,/<section id="(?:email|clients|today)">/);
  assert.match(html,/href="[/]admin[/]clients">Clients/);
  assert.match(html,/href="[/]admin[/]appointments">Appointment records/);
- assert.match(html,/Example &lt;Name&gt;/); assert.doesNotMatch(html,/<Name>/);
- assert.match(html,/\$250\.00/); assert.doesNotMatch(html,/SECRET DO NOT STORE/);
+ assert.doesNotMatch(html,/Example &lt;Name&gt;|Verified paid checkouts/);
+ const payments=await worker.fetch(new Request(origin+'/admin/payments',{headers:own}),env);
+ assert.equal(payments.status,200);
+ const paidHtml=await payments.text();
+ assert.match(paidHtml,/Example &lt;Name&gt;/); assert.doesNotMatch(paidHtml,/<Name>/);
+ assert.match(paidHtml,/\$250\.00/); assert.doesNotMatch(paidHtml,/SECRET DO NOT STORE/);
  const r=await worker.fetch(new Request(origin+'/admin/clients',{headers:own,method:'POST',body:new URLSearchParams({q:'nOtFoUnD'})}),env);
  assert.match(await r.text(),/No clients match that search/);
 });
@@ -212,7 +216,7 @@ test('verified duplicate sandbox-shaped mock of live Stripe webhook persists one
 
 test('calendar cards contain only the requested owner-visible appointment data',async()=>{
  const db=dbMock();
- db.sql.exec("ALTER TABLE practice_bookings ADD COLUMN cancelled_at TEXT; CREATE TABLE practice_manual_visits (id TEXT,client_id TEXT,starts_at TEXT,state TEXT)");
+ db.sql.exec("ALTER TABLE practice_bookings ADD COLUMN cancelled_at TEXT; CREATE TABLE practice_manual_visits (id TEXT,client_id TEXT,starts_at TEXT,state TEXT,duration_minutes INTEGER DEFAULT 90)");
  await recordSingleBooking(db,session,sample,'confirmed');
  const from=Date.parse(sample.start)-60000, to=from+86400000;
  const result=await visibleCalendarAppointments(db,{from,to});

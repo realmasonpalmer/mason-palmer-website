@@ -1,6 +1,7 @@
 const ID = /^[A-Za-z0-9-]{1,128}$/;
 const OP = /^[a-f0-9]{32}$/;
 const DAY = 86400000;
+const visitLength=(visit,fallback)=>visit.duration_minutes===30?30*60000:fallback;
 const dayFmt = new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Los_Angeles",year:"numeric",month:"2-digit",day:"2-digit"});
 const labelDay = new Intl.DateTimeFormat("en-US",{timeZone:"UTC",weekday:"short",month:"short",day:"numeric"});
 const timeFmt = new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",hour:"numeric",minute:"2-digit"});
@@ -64,7 +65,7 @@ export const quickBookingCalendarCss=`
 function appointmentGrid(range,open,appointments,externalBusy,url){
   const perDay=new Map(range.days.map(d=>[d,[]]));
   function add(item,busy,slot){
-    const start=Date.parse(slot?item:item?.start), end=slot?start+90*60_000:Date.parse(item?.end);
+    const start=Date.parse(slot?item:item?.start), end=slot?start+30*60_000:Date.parse(item?.end);
     if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||(!busy&&!slot&&["cancelled","canceled","released"].includes(String(item?.status||"").toLowerCase())))return;
     const startDay=pacificDay(new Date(start)),endDay=pacificDay(new Date(end));
     if(slot&&(startDay<range.today||startDay>range.max))return;
@@ -105,7 +106,7 @@ function appointmentGrid(range,open,appointments,externalBusy,url){
       return g.entries.map(e=>{
         const style=`--quick-top:${percent(e.a)};--quick-length:${((e.b-e.a)/((max-min)*60)*100).toFixed(5)}%;--quick-left:${e.lane/lanes.length*100}%;--quick-width:${100/lanes.length}%`;
         const at=`${time(e.a)}–${time(e.b)}`;
-        const content=`<strong>${esc(e.name)}${e.slot?' <span aria-hidden="true">+</span>':''}</strong><small>${esc(at)}</small>`;
+        const content=e.slot?`<strong>${esc(time(e.a))} <span aria-hidden="true">+</span></strong>`:`<strong>${esc(e.name)}</strong><small>${esc(at)}</small>`;
         if(e.slot)return `<button class="quick-entry quick-open" name="slot" value="${esc(e.slot)}" style="${style}" aria-label="Book ${esc(labelDay.format(utcDate(d)))} at ${time(e.a)}">${content}</button>`;
         const attrs=`class="quick-entry quick-event ${e.tone}" style="${style}"`;
         return e.href?`<a ${attrs} href="${esc(e.href)}">${content}</a>`:`<div ${attrs}>${content}</div>`;
@@ -142,7 +143,7 @@ export function quickBookingCalendar(range,open,proof,inSidebar=false,{appointme
    ${monthStart>range.today?`<a href="${url(range.today,range.mode)}" aria-label="Previous month">‹</a>`:""}
    ${after<=range.max?`<a href="${url(after,range.mode)}" aria-label="Next month">›</a>`:""}</div>
    <div class="mini-dates" aria-label="Choose booking date">${titles}${days}</div></div>`;
-  const calendar=`<section id="quick-booking" aria-label="Quick booking"><div class="quick-page-header"><h2>Book a client</h2><form class="admin-client-lookup" role="search" action="/admin/clients" method="post"><input type="search" name="q" placeholder="Search by client name" aria-label="Search by client name" maxlength="100" required autocomplete="off"><button>Search</button></form></div><p>Click an open 90-minute slot, then find or add a client. Pacific time. No card charge to reserve a package visit.</p>
+  const calendar=`<section id="quick-booking" aria-label="Quick booking"><div class="quick-page-header"><h2>Book a client</h2><form class="admin-client-lookup" role="search" action="/admin/clients" method="post"><input type="search" name="q" placeholder="Search by client name" aria-label="Search by client name" maxlength="100" required autocomplete="off"><button>Search</button></form></div><p>Click an open start, then choose the session length and find or add a client. Pacific time. No card charge to reserve a package visit.</p>
    <div class="quick-layout${inSidebar?" quick-layout-sidebar":""}">${inSidebar?"":datePicker}
    <div class="quick-schedule"><div class="quick-toolbar"><div class="quick-title"><strong>${esc(corner)}</strong></div>
    <nav aria-label="Booking calendar controls" class="quick-nav">
@@ -213,21 +214,41 @@ export async function quickPendingTimes(db,from,to){
   return results.map(x=>Date.parse(x.starts_at));
 }
 
+// Raw intervals: callers add directional or symmetric buffers as appropriate.
+export async function manualBlockedWindows(db,from,to,{excludeVisit=null,excludeMove=null,includeMoves=false}={}){
+  const start=new Date(from-120*60000).toISOString(),end=new Date(to).toISOString();
+  const {results=[]}=await db.prepare(`SELECT v.* FROM practice_manual_visits v
+    WHERE v.starts_at>=? AND v.starts_at<? AND v.id<>COALESCE(?, '') AND v.state IN ('pending','confirmed')`)
+    .bind(start,end,excludeVisit).all();
+  let occupied=results;
+  if(includeMoves){
+    const moves=await db.prepare(`SELECT v.*,a.target_start FROM practice_manual_schedule_actions a JOIN practice_manual_visits v ON v.id=a.visit_id
+      WHERE a.state='pending' AND a.kind='move' AND a.target_start>=? AND a.target_start<? AND a.id<>COALESCE(?, '')`)
+      .bind(start,end,excludeMove).all();
+    occupied=occupied.concat((moves.results||[]).map(v=>({...v,starts_at:v.target_start})));
+  }
+  return occupied.map(v=>{const t=Date.parse(v.starts_at);return [t,t+visitLength(v,90*60000)];}).filter(([a,b])=>b>from-30*60000&&a<to);
+}
+
 const loadVisit=(db,id)=>db.prepare(`SELECT v.*,c.name,c.email FROM practice_manual_visits v JOIN clients c ON c.id=v.client_id WHERE v.id=?`).bind(id).first();
 function matchesEvent(event,visit,start,length){
  return event?.id===visit.id&&event.status==="confirmed"&&Date.parse(event.start?.dateTime)===start&&Date.parse(event.end?.dateTime)===start+length
   &&event.extendedProperties?.private?.manualBooking===visit.id;
 }
 export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,buffer,sendMail,emailFactory,eventFactory,now,packagesForSlot=quickPackages}, input){
-  const {operationId,slot,selectedPackage,creditsBefore}=input,t=canonical(slot);
-  assert(OP.test(operationId||"")&&Number.isFinite(t),"invalid");
+  const {operationId,slot,selectedPackage,creditsBefore}=input,t=canonical(slot),phone=input.phone??null;
+  assert(phone===null||/^\+[1-9][0-9]{7,14}$/.test(phone),"invalid");
+  const minutes=input.durationMinutes??90;
+  assert(OP.test(operationId||"")&&Number.isFinite(t)&&(minutes===90||minutes===30)&&
+    (minutes===90||!selectedPackage),"invalid");
+  if(minutes===30)length=30*60000;
   const existing=await loadVisit(db,operationId);
   const client=await prepareQuickClient(db,input);
   assert(client&&client.email===input.reviewedEmail&&client.name===input.reviewedName,"client_changed");
   assert(!selectedPackage||(client.id&&Number.isSafeInteger(creditsBefore)&&creditsBefore>0),"package_changed");
   if(existing){
     assert(existing.starts_at===slot&&existing.email===client.email&&existing.package_id===(selectedPackage||null)
-     &&existing.credits_before===(selectedPackage?creditsBefore:null),"invalid");
+     &&(existing.duration_minutes??90)===minutes&&(existing.phone_e164??null)===phone&&existing.credits_before===(selectedPackage?creditsBefore:null),"invalid");
     assert(existing.state!=="released","slot_changed");
   }else{
     assert(slotOk(t,await busyTimes(env,t-length-buffer,t+length+buffer),now),"slot_changed");
@@ -237,9 +258,13 @@ export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,b
       assert(packages.some(p=>p.id===selectedPackage&&p.remaining===creditsBefore),"package_changed");
     }
     try{
-      const createVisit=db.prepare(`INSERT INTO practice_manual_visits(id,client_id,starts_at,package_id,credits_before,created_at)
-        SELECT ?,c.id,?,?,?,? FROM clients c WHERE c.email=? AND c.name=?
-        ON CONFLICT(id) DO NOTHING`).bind(operationId,slot,selectedPackage||null,selectedPackage?creditsBefore:null,new Date(now).toISOString(),client.email,client.name);
+      const createVisit=(minutes===30||phone)
+        ?db.prepare(`INSERT INTO practice_manual_visits(id,client_id,starts_at,package_id,credits_before,created_at,duration_minutes,phone_e164)
+          SELECT ?,c.id,?,?,?,?,?,? FROM clients c WHERE c.email=? AND c.name=? ON CONFLICT(id) DO NOTHING`)
+          .bind(operationId,slot,selectedPackage||null,selectedPackage?creditsBefore:null,new Date(now).toISOString(),minutes,phone,client.email,client.name)
+        :db.prepare(`INSERT INTO practice_manual_visits(id,client_id,starts_at,package_id,credits_before,created_at)
+          SELECT ?,c.id,?,?,?,? FROM clients c WHERE c.email=? AND c.name=?
+          ON CONFLICT(id) DO NOTHING`).bind(operationId,slot,selectedPackage||null,selectedPackage?creditsBefore:null,new Date(now).toISOString(),client.email,client.name);
       if(client.id)await createVisit.run();
       else await db.batch([
         db.prepare("INSERT INTO clients(id,email,name) VALUES(?,?,?) ON CONFLICT(email) DO NOTHING").bind(crypto.randomUUID(),client.email,client.name),
@@ -311,10 +336,12 @@ export async function canMoveManualVisit({db,env,gcal,busyTimes,slotOk,length,bu
   const v=await loadVisit(db,visitId),to=canonical(target);
   if(!v||v.state!=="confirmed"||!Number.isFinite(to)||canonical(v.starts_at)===to)return false;
   const fromMs=to-length-buffer,toMs=to+length+buffer;
-  const [calendar,pending,targets]=await Promise.all([
-    busyTimes(env,fromMs,toMs),quickPendingTimes(db,fromMs,toMs),manualMoveTargets(db,fromMs,toMs,operationId)
+  const duration=visitLength(v,length);
+  const [calendar,manual]=await Promise.all([
+    busyTimes(env,fromMs,toMs),manualBlockedWindows(db,fromMs,toMs,{excludeVisit:visitId,excludeMove:operationId,includeMoves:true})
   ]);
-  if(!slotOk(to,[...calendar,...[...pending,...targets].map(t=>[t,t+length+buffer])],now))return false;
+  const occupied=[...calendar,...manual];
+  if(!slotOk(to,occupied,now,duration))return false;
   if(!v.package_id)return true;
   // A move preserves the debit, so an exhausted balance isn't an obstacle; expiry still applies.
   const normal=await db.prepare(`SELECT 1 AS eligible FROM practice_quick_book_packages
@@ -332,6 +359,7 @@ export async function changeManualVisit({db,env,gcal,busyTimes,slotOk,length,buf
     (kind==="cancel"||kind==="move"&&Number.isFinite(canonical(target))&&target!==expectedStart),"invalid");
   let v=await loadVisit(db,visitId),a=await loadManualChange(db,operationId);
   assert(v,"not_found");
+  const duration=visitLength(v,length);
   const toEmail=a?.recipient_email||input.reviewedEmail,toName=a?.recipient_name||input.reviewedName;
   assert(toEmail===v.email&&toName===v.name,"client_changed");
   if(a){
@@ -353,10 +381,10 @@ export async function changeManualVisit({db,env,gcal,busyTimes,slotOk,length,buf
   }
   if(a.state==="pending"){
     let event=await gcal(env,"/"+visitId);
-    const moved=e=>matchesEvent(e,v,canonical(target),length)&&e.extendedProperties?.private?.manualAction===operationId;
+    const moved=e=>matchesEvent(e,v,canonical(target),duration)&&e.extendedProperties?.private?.manualAction===operationId;
     let verified=kind==="cancel"?Boolean(a.calendar_attempted_at&&(!event||event.status==="cancelled")):moved(event);
     if(!verified){
-      assert(matchesEvent(event,v,old,length)&&typeof event.etag==="string"&&event.etag.length,"calendar_pending");
+      assert(matchesEvent(event,v,old,duration)&&typeof event.etag==="string"&&event.etag.length,"calendar_pending");
       if(kind==="move"){
         const free=await canMoveManualVisit({db,env,gcal,busyTimes,slotOk,length,buffer,now},visitId,target,operationId);
         if(!free){
@@ -367,7 +395,7 @@ export async function changeManualVisit({db,env,gcal,busyTimes,slotOk,length,buf
       await db.prepare("UPDATE practice_manual_schedule_actions SET calendar_attempted_at=COALESCE(calendar_attempted_at,?) WHERE id=? AND state='pending'").bind(now,operationId).run();
       if(kind==="move"){
         try{
-          const body={start:{dateTime:target,timeZone:"America/Los_Angeles"},end:{dateTime:new Date(canonical(target)+length).toISOString(),timeZone:"America/Los_Angeles"},
+          const body={start:{dateTime:target,timeZone:"America/Los_Angeles"},end:{dateTime:new Date(canonical(target)+duration).toISOString(),timeZone:"America/Los_Angeles"},
            extendedProperties:{private:{...event.extendedProperties.private,manualAction:operationId}}};
           event=await gcal(env,"/"+visitId,"PATCH",body,{ifMatch:event.etag});
           verified=moved(event);

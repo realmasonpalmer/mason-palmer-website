@@ -5,12 +5,12 @@ const monday="2026-12-14", now=Date.parse(monday+"T16:00:00Z"), range=quickRange
 const open=["2026-12-14T17:00:00.000Z"];
 const event={start:'2026-12-14T19:00:00.000Z',end:'2026-12-14T20:30:00.000Z',name:'Drew <Sample>',status:'confirmed',href:'/admin/clients/demo'};
 const render=(options)=>quickBookingCalendar(range,open,'demo+proof',true,options);
-test('grid preserves owner signed slot button and exact 90-minute duration',()=>{
+test('grid shows a signed half-hour start alongside the exact 90-minute appointment',()=>{
  const {calendar,datePicker}=render({appointments:[event]});
  assert.match(calendar,/class="quick-time-grid quick-is-week"/);
  assert.match(calendar,/action="\/admin\/actions\/quick-client" method="post"/);
  assert.match(calendar,/name="proof" value="demo\+proof"/);
- assert.match(calendar,/name="slot" value="2026-12-14T17:00:00.000Z" style="--quick-top:0.00000%;--quick-length:18.75000%/);
+ assert.match(calendar,/name="slot" value="2026-12-14T17:00:00.000Z" style="--quick-top:0.00000%;--quick-length:6.25000%/);
  assert.match(calendar,/quick-event .*--quick-top:25.00000%;--quick-length:18.75000%/);
  assert.match(calendar,/11:00 AM–12:30 PM/);
  assert.match(calendar,/Drew &lt;Sample&gt;/);

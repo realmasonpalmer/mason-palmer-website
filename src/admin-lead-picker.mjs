@@ -29,6 +29,6 @@ export async function findQuickLeads(db,query){
 export async function loadQuickLead(db,id){
   if(typeof id!=="string"||!validId.test(id))return null;
   try{
-    return await db.prepare(`SELECT name,email FROM practice_checkout_leads WHERE id=? AND ${recent}`).bind(id).first()||null;
+    return await db.prepare(`SELECT name,email,phone FROM practice_checkout_leads WHERE id=? AND ${recent}`).bind(id).first()||null;
   }catch{return null;}
 }

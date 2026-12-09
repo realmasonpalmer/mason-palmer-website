@@ -6,7 +6,7 @@ export async function saveCheckoutLead(db,m){
 export async function attachCheckoutLead(db,id,session){
  await db.prepare("UPDATE practice_checkout_leads SET stripe_session_id=? WHERE id=? AND stripe_session_id IS NULL").bind(session,id).run();
 }
-export async function checkoutLeads(db,gate=false){
+export async function checkoutLeads(db,gate=false,allActivity=false){
  const {results=[]}=await db.prepare(`WITH latest AS (
  SELECT l.*,CASE WHEN p.stripe_session_id IS NOT NULL AND payment.booking_id IS NOT NULL THEN 'Paid'
  WHEN l.stripe_session_id IS NOT NULL THEN 'Checkout created'
@@ -20,6 +20,6 @@ export async function checkoutLeads(db,gate=false){
  SELECT *, row_number() OVER(PARTITION BY email,plan,starts_at${gate?",entry_cta":""} ORDER BY (status='Paid') DESC,
  (status='Checkout created') DESC, created_at DESC,id DESC) AS rk FROM latest
  )
- SELECT id,plan,starts_at,name,email,phone,created_at,status${gate?",entry_cta,entry_plan":""} FROM dedup WHERE rk=1 ORDER BY created_at DESC LIMIT 150`).all();
+ SELECT id,plan,starts_at,name,email,phone,created_at,status${gate?",entry_cta,entry_plan":""} FROM dedup ${allActivity?"":"WHERE rk=1"} ORDER BY created_at DESC,id DESC LIMIT 150`).all();
  return results;
 }

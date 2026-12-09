@@ -30,7 +30,7 @@ test("search finds leads with fuzzy names, rejects stale records, and prefers a 
 test("reviewing a gift lead allocates no record, plan or package; duplicate email resolves to the established client",async()=>{
  const {db,sql}=fixture();
  const lead=await loadQuickLead(db,giftId);
- assert.deepEqual({...lead},{name:"Jordan Example",email:"jordan@example.invalid"});
+ assert.deepEqual({...lead},{name:"Jordan Example",email:"jordan@example.invalid",phone:""});
  const draft=await prepareQuickClient(db,lead);
  assert.equal(draft.id,undefined);assert.equal(draft.plan,undefined);
  assert.deepEqual(await quickPackages(db,draft.id,new Date().toISOString()),[]);

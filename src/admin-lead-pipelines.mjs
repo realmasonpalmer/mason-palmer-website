@@ -34,10 +34,10 @@ export async function pipelineRows(db,segment,rows){
  for(let offset=0;offset<rows.length;offset+=75){
    const ids=rows.slice(offset,offset+75).map(r=>r.id);
    const marks=ids.map(()=>"?").join(",");
-   const {results=[]}=await db.prepare("SELECT lead_id,stage,revision FROM practice_lead_pipeline_stages WHERE segment=? AND lead_id IN ("+marks+")").bind(segment,...ids).all();
+   const {results=[]}=await db.prepare("SELECT lead_id,stage,revision,updated_at FROM practice_lead_pipeline_stages WHERE segment=? AND lead_id IN ("+marks+")").bind(segment,...ids).all();
    for(const x of results)states.set(x.lead_id,x);
  }
- return rows.map(row=>({...row,stage:stageFor(segment,row,states.get(row.id)),revision:states.get(row.id)?.revision||0}));
+ return rows.map(row=>({...row,stage:stageFor(segment,row,states.get(row.id)),revision:states.get(row.id)?.revision||0,stageUpdated:states.get(row.id)?.updated_at||""}));
 }
 export async function movePipelineLead(db,{segment,id,stage,revision}){
  if(!leadId(id)||!allowed(segment,stage)||!Number.isSafeInteger(revision)||revision<0)return false;
@@ -51,8 +51,29 @@ export async function movePipelineLead(db,{segment,id,stage,revision}){
      WHERE practice_lead_pipeline_stages.revision=?`).bind(segment,stage,id,revision,segment,revision,revision).run();
  return Number(res.meta?.changes)===1;
 }
+// Group only matching consumer contact details. The source records, IDs and
+// payment statuses remain intact; neither partial matches nor names are merged.
+export function groupConsumerLeads(rows){
+ const groups=new Map(), normalizedPhone=value=>{
+   const digits=String(value||"").replace(/[^0-9]/g,"");
+   return digits.length===10?"1"+digits:digits;
+ };
+ for(const row of rows){
+   const email=String(row.email||"").trim().toLowerCase(),phone=normalizedPhone(row.phone);
+   const key=email&&phone.length>=7?JSON.stringify([email,phone]):row.id;
+   if(!groups.has(key))groups.set(key,[]);
+   groups.get(key).push(row);
+ }
+ return Array.from(groups.values(),activity=>{
+   const best=activity.find(row=>row.status==="Paid")||activity.find(row=>row.status==="Checkout created")||activity[0];
+   const staged=activity.filter(row=>row.revision>0).sort((a,b)=>b.stageUpdated.localeCompare(a.stageUpdated)||b.revision-a.revision)[0];
+   const representative=best.status==="Paid"?best:(staged||best);
+   return {...best,id:representative.id,stage:representative.stage,revision:representative.revision,activity};
+ });
+}
 const hidden=(name,value)=>'<input type="hidden" name="'+e(name)+'" value="'+e(value)+'">';
 export function renderPipelines({segment,view,rows,auth,pretty,notice=""}){
+ if(segment==="b2c")rows=groupConsumerLeads(rows);
  const stages=STAGES[segment], noun=segment==="b2b"?"business":"consumer", count=rows.length;
  const views='<nav aria-label="Lead view" class="pipe-tabs"><a '+(view==="list"?'aria-current="page" ':"")+'href="'+leadUrl(segment)+'">List</a><a '+(view==="kanban"?'aria-current="page" ':"")+'href="'+leadUrl(segment,"kanban")+'">Kanban</a></nav>';
  // Keep B2B first visually in both lead types.
@@ -64,9 +85,17 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice=""}){
  };
  const b2b=segment==="b2b", facts=row=>b2b?[row.company,row.email,row.phone]:[row.email,row.phone,pretty.product(row),pretty.source(row),pretty.time(row),row.status];
  const tags=row=>b2b?'<p class="pipe-detail">'+e(row.company)+'</p>':'<p class="pipe-detail">'+e(pretty.product(row))+'</p><span class="pipe-tag">'+e(row.status)+'</span>';
- const card=row=>'<article class="pipe-card" data-lead-card'+(row.stage!=="paid"?' draggable="true"':"")+'><h3>'+e(row.name)+'</h3>'+tags(row)+'<p class="pipe-contact">'+e(row.email||"No email")+'<br>'+e(row.phone||"No phone")+'</p>'+move(row)+'</article>';
+ const countLabel=row=>row.activity.length+" "+(row.activity.length===1?"activity":"activities");
+ const history=row=>'<ol class="pipe-activity">'+row.activity.map(item=>'<li><strong>'+e(pretty.product(item)||"Undecided")+'</strong><span class="pipe-tag">'+e(item.status)+'</span><p>'+e(pretty.source(item))+' · '+e(pretty.activity?.(item)||item.created_at||"")+'</p><p>Appointment: '+e(pretty.time(item))+'</p></li>').join("")+'</ol>';
+ const card=row=>'<article class="pipe-card" data-lead-card'+(row.stage!=="paid"?' draggable="true"':"")+'>'+(b2b?'<h3>'+e(row.name)+'</h3>':'<details class="pipe-card-history"><summary>'+e(row.name)+' <small>'+e(countLabel(row))+'</small></summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+e(row.email||"No email")+'<br>'+e(row.phone||"No phone")+'</p>'+move(row)+'</article>';
  const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
- const list='<div class="table-scroll" tabindex="0" aria-label="'+noun+' lead list"><table><thead><tr>'+titles.map(t=>'<th scope="col">'+t+'</th>').join("")+'</tr></thead><tbody>'+(rows.length?rows.map(row=>'<tr><td><strong>'+e(row.name)+'</strong></td>'+facts(row).map(x=>'<td>'+e(x||"—")+'</td>').join("")+'<td>'+move(row)+'</td></tr>').join(""):'<tr><td colspan="'+titles.length+'">No '+noun+' leads yet.</td></tr>')+'</tbody></table></div>';
+ const listRow=row=>{
+   if(b2b)return '<tr><td><strong>'+e(row.name)+'</strong></td>'+facts(row).map(x=>'<td>'+e(x||"—")+'</td>').join("")+'<td>'+move(row)+'</td></tr>';
+   const id="lead-activity-"+e(row.id);
+   return '<tr class="pipe-lead-row" data-pipe-expand><td><button class="pipe-expand" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><span><strong>'+e(row.name)+'</strong><small>'+e(countLabel(row))+'</small></span></button></td>'+facts(row).map(x=>'<td>'+e(x||"—")+'</td>').join("")+'<td>'+move(row)+'</td></tr>'
+    +'<tr class="pipe-activity-row" id="'+id+'" hidden><td colspan="'+titles.length+'">'+history(row)+'</td></tr>';
+ };
+ const list='<div class="table-scroll" tabindex="0" aria-label="'+noun+' lead list"><table><thead><tr>'+titles.map(t=>'<th scope="col">'+t+'</th>').join("")+'</tr></thead><tbody>'+(rows.length?rows.map(listRow).join(""):'<tr><td colspan="'+titles.length+'">No '+noun+' leads yet.</td></tr>')+'</tbody></table></div>';
  const board='<div class="pipe-board" tabindex="0" aria-label="'+noun+' Kanban board">'+stages.map(([key,label])=>{
    const column=rows.filter(r=>r.stage===key);
    return '<section class="pipe-lane" aria-label="'+e(label)+'"'+(key==="paid"?"":' data-drop-stage="'+key+'"')+'><h2>'+e(label)+' <span class="pipe-count">'+column.length+'</span></h2>'+(column.length?column.map(card).join(""):'<p class="pipe-empty">No leads</p>')+'</section>';
@@ -76,6 +105,19 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice=""}){
  return body;
 }
 const pipelineStyles=`
+.pipe-lead-row{cursor:pointer}.pipe-lead-row:has(.pipe-expand[aria-expanded=true]){background:#f2ece2}
+.pipe-expand{display:flex;gap:.4rem;align-items:flex-start;text-align:left;border:0;background:none;color:inherit;font:inherit;padding:0;cursor:pointer}
+.pipe-expand small,.pipe-card-history small{display:block;color:#645a50;font-size:.75rem;font-weight:400}
+.pipe-chevron{display:inline-block;font-size:1.25rem;line-height:1.2}
+.pipe-expand[aria-expanded=true] .pipe-chevron{transform:rotate(90deg)}
+.pipe-activity-row[hidden]{display:none!important}
+.pipe-activity-row>td{padding:.35rem .75rem .75rem;background:#f6f0e6}
+.pipe-activity{margin:.35rem 0 .35rem .6rem;padding:0 0 0 1rem;border-left:1px solid #cabcab;list-style:none}
+.pipe-activity li{padding:.4rem 0;color:#312920}
+.pipe-activity li+li{border-top:1px solid #ded3c5}
+.pipe-activity li strong{margin-right:.5rem}.pipe-activity li p{margin:.15rem 0;font-size:.84rem;color:#60554a}
+.pipe-card-history summary{cursor:pointer;font-weight:650}
+
 .pipe-head,.pipe-toolbar,.pipe-tabs,.pipe-move{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
 .pipe-head,.pipe-toolbar{justify-content:space-between}.pipe-head p{margin:.15rem 0 .7rem}.pipe-toolbar{margin:0 0 1.1rem;justify-content:flex-start;gap:.9rem}
 .pipe-tabs{border:1px solid #ded7ca;border-radius:9px;padding:3px;background:#fffdf8}
@@ -93,6 +135,15 @@ const pipelineStyles=`
 `;
 export const pipelineScript=`
 (() => {
+const leadList=document.querySelector(".table-scroll");
+if(leadList)leadList.addEventListener("click",ev=>{
+ const row=ev.target.closest("tr[data-pipe-expand]");if(!row)return;
+ const btn=row.querySelector(".pipe-expand");
+ if(!btn||(ev.target.closest("a,button,select,input,label,form")&&!btn.contains(ev.target)))return;
+ const child=document.getElementById(btn.getAttribute("aria-controls"));if(!child)return;
+ child.hidden=btn.getAttribute("aria-expanded")==="true";
+ btn.setAttribute("aria-expanded",String(!child.hidden));
+});
 const board=document.querySelector(".pipe-board");if(!board)return;
 let card=null;
 function clear(){board.querySelectorAll("[data-over]").forEach(x=>x.removeAttribute("data-over"));}
