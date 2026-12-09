@@ -191,7 +191,39 @@ header.bar>.wrap,.embody-hero .embody-hero-copy,.massage-content,.education-sect
 .education-copy>*{max-width:620px}
 .education-cta{display:flex;justify-content:flex-start;margin-top:clamp(1.15rem,2.5vw,1.8rem)}
 .education-cta .btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px}
-.final-copy>*{margin-inline:auto}
+/* Keep the booking copy outside the moving portrait. */
+.final-cover {
+  display:grid;
+  grid-template-columns:minmax(0, 2fr) minmax(0, 3fr);
+  align-items:center;
+  min-height:0;
+  padding:0;
+  text-align:left;
+}
+.final-cover::before { content:none; }
+.final-cover .final-copy {
+  grid-area:1 / 1;
+  padding:clamp(2rem, 5vw, 6rem);
+}
+.final-cover .education-video {
+  grid-area:1 / 2;
+  z-index:auto;
+  object-position:center 25%;
+}
+@media(max-width:760px) {
+  .final-cover { display:block; }
+  .final-cover .education-video {
+    position:static;
+    height:auto;
+    vertical-align:middle;
+  }
+  .final-cover .final-copy { padding:2rem var(--massage-gutter); }
+}
+@media(prefers-reduced-motion:reduce) {
+  .final-cover { display:block; }
+  .final-cover .final-copy { padding-inline:var(--massage-gutter); }
+}
+
 header.bar .brand-lockup{display:inline-flex;flex-direction:row;align-items:center;gap:.4rem}
 .embody-hero{align-items:center;padding-block:clamp(3rem,7svh,6rem)}
 @media(max-width:700px){
