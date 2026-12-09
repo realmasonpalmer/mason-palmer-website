@@ -1250,28 +1250,48 @@ const dialDrawerCss = `
 #dialer-drawer iframe{width:100%;flex:1;min-height:0;border:0}
 #dialer-drawer-note{margin:.5rem 1.1rem;font-size:.875rem;color:#654c36}
 `;
-const dialDrawerMarkup='<dialog id="dialer-drawer" aria-labelledby="dialer-drawer-title"><div class="dialer-drawer-bar"><strong id="dialer-drawer-title">Dialer</strong><button type="button" id="dialer-drawer-close" autofocus>Close</button></div><p id="dialer-drawer-note" role="status" hidden></p><iframe title="Contact dialer" allow="microphone \'self\'"></iframe></dialog>';
+const dialDrawerMarkup='<dialog id="dialer-drawer" aria-labelledby="dialer-drawer-title"><div class="dialer-drawer-bar"><strong id="dialer-drawer-title">Contact</strong><button type="button" id="dialer-drawer-close" autofocus>Close</button></div><p id="dialer-drawer-note" role="status" hidden></p><iframe title="Contact tools" allow="microphone \'self\'"></iframe></dialog>';
 const dialDrawerScript = `
 (()=>{
   const drawer=document.getElementById("dialer-drawer"), frame=drawer.querySelector("iframe"), note=document.getElementById("dialer-drawer-note");
   let trigger=null;
+  const onCall=()=>frame.contentDocument?.getElementById("dial-end")?.matches(":enabled");
   const close=()=>{
-    if(frame.contentDocument?.getElementById("dial-end")?.matches(":enabled")){
+    if(onCall()){
       note.textContent="Hang up before closing the dialer.";note.hidden=false;return;
     }
+    if(frame.contentDocument?.getElementById("contact-send")?.disabled){note.textContent="Wait for the message to finish sending.";note.hidden=false;return;}
     drawer.close();
   };
   document.getElementById("dialer-drawer-close").onclick=close;
   drawer.addEventListener("cancel",event=>{event.preventDefault();close();});
   drawer.addEventListener("click",event=>{if(event.target===drawer)close();});
   drawer.addEventListener("close",()=>{frame.removeAttribute("src");note.hidden=true;trigger?.focus();trigger=null;});
-  frame.addEventListener("load",()=>{frame.contentDocument?.addEventListener("keydown",event=>{if(event.key==="Escape"&&!frame.contentDocument.querySelector("dialog[open]")){event.preventDefault();close();}});});
+  frame.addEventListener("load",()=>{
+    const doc=frame.contentDocument;
+    if(!doc)return;
+    note.hidden=true;
+    doc.addEventListener("keydown",event=>{if(event.key==="Escape"&&!doc.querySelector("dialog[open]")){event.preventDefault();close();}});
+    doc.querySelector(".profile-nav")?.addEventListener("click",event=>{
+      const link=event.target.closest?.("a[href]");
+      if(!link||event.defaultPrevented||event.button!==0||event.altKey||event.ctrlKey||event.shiftKey||event.metaKey)return;
+      const dest=new URL(link.href);
+      if(dest.origin!==location.origin||dest.pathname!=="/admin/contact")return;
+      event.preventDefault();
+      if(link.getAttribute("aria-current")==="page")return;
+      if(onCall()){note.textContent="Hang up before switching to email.";note.hidden=false;return;}
+      if(doc.getElementById("contact-send")?.disabled)return;
+      dest.searchParams.set("panel","dialer");frame.src=dest.href;
+    });
+  });
   document.addEventListener("click",event=>{
     if(event.defaultPrevented||event.button!==0||event.altKey||event.ctrlKey||event.shiftKey||event.metaKey)return;
     const link=event.target.closest?.('a[href^="/admin/contact?"]');
-    if(!link||link.textContent.replace(/[^0-9]/g,"").length<10)return;
+    if(!link)return;
     const dest=new URL(link.href);
-    if(dest.origin!==location.origin||dest.pathname!=="/admin/contact"||dest.searchParams.has("tab"))return;
+    if(dest.origin!==location.origin||dest.pathname!=="/admin/contact")return;
+    const tab=dest.searchParams.get("tab");
+    if(tab!=="email"&&(tab!==null||link.textContent.replace(/[^0-9]/g,"").length<10))return;
     event.preventDefault();trigger=link;dest.searchParams.set("panel","dialer");frame.src=dest.href;drawer.showModal();
   });
 })();
@@ -2228,7 +2248,7 @@ async function adminContact(req,env,u){
     if(req.method==="POST")return await communicationAction(req,env,c,sendMail,LIVE_ORIGIN);
     const {body,voice}=await contactView(env.PRACTICE_DB,env,c,u.searchParams.get("tab"),adminWhen);
     const embedded=u.searchParams.get("panel")==="dialer"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
-    const css=contactCss+(embedded?'main#admin-content{margin:0;padding:16px}main>p:first-child,.profile-nav{display:none}main h1{font-size:1.7rem}main section{margin:12px 0}#dial-call,#dial-end,#dial-mute{min-height:44px}':"");
+    const css=contactCss+(embedded?'main#admin-content{margin:0;padding:16px}main>p:first-child{display:none}main .profile-nav{margin:0 0 12px}main h1{font-size:1.7rem}main section{margin:12px 0}#dial-call,#dial-end,#dial-mute{min-height:44px}':"");
     return practiceHtml(body,200,c.kind==="client"?"clients":"leads-"+c.kind,"",{script:contactScript,css,voice,embedded});
   }catch{return req.method==="POST"?reply({error:"Communication could not be verified. Check Activity before retrying."},503):practiceHtml("<h1>Communication is temporarily unavailable</h1>",503);}
 }
