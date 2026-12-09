@@ -2,7 +2,7 @@ import {leadGateEnabled,entryOption,parseBookingLead,insertBookingLead,chooseBoo
 import {leadCaptureReady,saveCheckoutLead,attachCheckoutLead,checkoutLeads} from "./src/checkout-leads.mjs";
 import { quickDialogMarkup, quickDialogScript } from "./src/admin-quick-dialog.mjs";
 import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION} from "./src/fixed-installments.mjs";
-import {quickBookingEnabled,quickRange,quickBookingCalendar,findQuickClients,prepareQuickClient,quickPackages,quickPendingTimes,confirmQuickBooking,quickChangesEnabled,loadManualVisit,manualMoveTargets,manualChangesForAdmin,canMoveManualVisit,changeManualVisit} from "./src/admin-quick-booking.mjs";
+import {quickBookingEnabled,quickRange,quickBookingCalendar,quickBookingCalendarCss,findQuickClients,prepareQuickClient,quickPackages,quickPendingTimes,confirmQuickBooking,quickChangesEnabled,loadManualVisit,manualMoveTargets,manualChangesForAdmin,canMoveManualVisit,changeManualVisit} from "./src/admin-quick-booking.mjs";
 import { intakeReady, createIntakeToken, verifyIntakeToken, saveIntake } from "./src/booking-intake.mjs";
 import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
@@ -800,10 +800,11 @@ function practiceHtml(body, status = 200, active = "", datePicker = "") {
   const headers=picker?{...adminHeaders,"Content-Security-Policy":adminHeaders["Content-Security-Policy"]+`; script-src 'nonce-${nonce}'; connect-src 'self'`}:adminHeaders;
 
   const navigation=[["today","Today"],["clients","Clients"],["payments","Payments"],["leads","Leads"]].map(([key,label])=>
-    `<a href="${key==="leads"?"/admin/leads":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("");
+    `<a href="${key==="leads"?"/admin/leads":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
+    `<details class="nav-group"${active==="automations"?" open":""}><summary>Automations</summary><a href="/admin/automations#email"${active==="automations"?' aria-current="page"':''}>Email</a></details>`;
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Practice admin</title>
 <style>
-*{box-sizing:border-box}body{background:#f8f5ef;color:#292723;font:16px/1.55 system-ui;margin:0}main{max-width:1080px;margin-left:200px;padding:32px clamp(18px,4vw,58px)}section{background:#fffdf8;padding:clamp(14px,2vw,24px);margin:20px 0;border:1px solid #ded7ca;border-radius:12px}
+*{box-sizing:border-box}body{background:#f8f5ef;color:#292723;font:16px/1.55 system-ui;margin:0}main{min-width:0;margin-left:200px;padding:clamp(12px,2vw,24px)}section{background:#fffdf8;padding:clamp(14px,2vw,24px);margin:20px 0;border:1px solid #ded7ca;border-radius:12px}
 h1,h2,h3{line-height:1.25}.client-name{font-family:Georgia,serif}h1{font-size:clamp(2rem,5vw,3rem);margin:.3em 0}h2{margin-top:0}p{overflow-wrap:anywhere}table{width:100%;text-align:left;border-collapse:collapse;overflow-wrap:anywhere}td,th{padding:10px 8px;border-bottom:1px solid #ded7ca;vertical-align:top}
 a{color:#69452e;text-underline-offset:.25em}a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible,.table-scroll:focus-visible{outline:2px solid #755134;outline-offset:3px}input,button{padding:8px;max-width:100%}.side{position:fixed;inset:0 auto 0 0;width:200px;background:#f0ebe2;border-right:1px solid #ded7ca;padding:28px 16px;overflow:auto}.side strong{display:block;font:1.4rem Georgia,serif;padding:0 12px 24px}.side-mark{width:44px;height:42px;border-radius:50%;object-fit:contain;vertical-align:middle}.side strong small{font:12px system-ui;display:block;margin-top:4px}.side a,.profile-nav a{display:block;text-decoration:none;padding:10px 12px;min-height:44px}.side a:hover,.profile-nav a:hover,.side a[aria-current],.profile-nav a[aria-current]{background:#ebe1d4;border-radius:6px}.profile-nav{display:flex;gap:5px;flex-wrap:wrap;border-bottom:1px solid #ded7ca;padding-bottom:8px;margin:22px 0}.profile-nav a[aria-current]{font-weight:700;background:none;border-radius:0;border-bottom:2px solid #755134}.client-section{background:none;border:0;border-top:1px solid #ded7ca;border-radius:0;margin:0;padding:20px 0}.record-list{padding:0;list-style:none}.record-list li{padding:12px 0;border-bottom:1px solid #ded7ca}.record-list summary{cursor:pointer;padding:6px 0}.primary{display:inline-block;background:#69452e;color:#fffdf8;border-radius:6px;padding:10px 16px;margin:0 8px 4px 0;text-decoration:none}.mobile-nav{display:none}.money{white-space:nowrap}.muted{color:#655d51}.tag{display:inline-block;background:#eee8de;padding:3px 9px;border-radius:20px;font-size:.85rem}.table-scroll{overflow:auto}.intake-list dt{font-weight:650;padding-top:14px}.intake-list dd{margin:4px 0 14px}.skip-link{position:fixed;z-index:2;left:12px;top:-4rem;background:#fffdf8;padding:8px}.skip-link:focus{top:8px}
 @media(max-width:680px){.side{position:static;width:auto;padding:8px 14px;border-right:0;border-bottom:1px solid #ded7ca}.side strong{padding:4px 12px}.side .desktop-nav{display:none}.mobile-nav{display:block}.mobile-nav summary{cursor:pointer;padding:8px 12px;font-weight:650}.mobile-nav nav{display:flex;flex-wrap:wrap}main{margin:0;padding-top:20px}.profile-nav a{padding:10px 7px}.table-scroll table{min-width:440px}}
@@ -811,7 +812,7 @@ a{color:#69452e;text-underline-offset:.25em}a:focus-visible,button:focus-visible
 @media(max-width:760px){.booking-records,.booking-records tbody,.booking-records tr,.booking-records td{display:block;width:100%}.booking-records thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.booking-records tr{border-bottom:1px solid #ded7ca;padding:10px 0}.booking-records td{border:0;min-width:0;padding:5px 0;white-space:normal!important}.booking-records td::before{content:attr(data-label) " · ";font-weight:650}}
 .quick-nav{display:flex;flex-wrap:wrap;gap:.65rem;margin:0 0 1rem}.quick-nav a[aria-current]{font-weight:700}.quick-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:.45rem}.quick-day{background:#f2ece2;border-radius:7px;padding:.5rem;min-height:4.4rem}.quick-day button{display:block;margin-top:.35rem;width:100%;min-height:40px;border:1px solid #695a48;border-radius:6px;background:#fffdf8;color:#4e3828}.quick-day small{display:block;margin-top:.4rem}
 .quick-layout{display:grid;grid-template-columns:185px minmax(0,1fr);gap:1.15rem}.quick-mini{background:#f2ede4;border:1px solid #e6ddce;border-radius:10px;padding:12px;height:max-content}.mini-nav{display:flex;align-items:center;gap:8px;margin-bottom:8px}.mini-nav b{margin-right:auto}.mini-nav a,.quick-nav a{padding:5px 9px;background:#f0ebe1;border-radius:6px;text-decoration:none}.mini-dates{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));justify-items:stretch;align-items:center;text-align:center;font-size:.78rem;gap:1px}.mini-dates>*{min-width:0;max-width:100%;text-align:center}.mini-dates a{padding:5px 0;text-align:center;border-radius:6px;text-decoration:none;white-space:nowrap}.mini-dates a[aria-current=date],.quick-nav a[aria-current=true]{background:#523e2d;color:#fff8ed}.mini-off,.mini-label{color:#787168}.mini-label{font-size:.68rem;font-weight:700}.quick-scroll{overflow-x:auto}.quick-time th,.quick-time td{font-size:.81rem;border:1px solid #e4dbce;padding:5px 6px;min-width:71px}.quick-time thead th{white-space:nowrap;color:#57504a;background:#f4efe6}.quick-time .selected-date{background:#e9e0d1}.quick-time th:first-child{min-width:62px}.quick-time td.unavailable{text-align:center;color:#71695e;background:#f4f0eb}.quick-time td button{width:100%;background:#edeee2;border:1px solid #d5dbbd;border-radius:6px;color:#334020;cursor:pointer;white-space:nowrap;min-height:38px}.quick-time td button:hover{background:#d9e3c8}.quick-month{display:grid;grid-template-columns:repeat(7,minmax(59px,1fr));gap:1px;background:#e4dbce;border:1px solid #e4dbce;min-width:420px}.quick-month>*{background:#fffdf8;padding:7px;min-height:38px}.quick-month>a{display:block;min-height:62px;text-decoration:none}.quick-month>a:hover{background:#edeee2}.quick-month>span{min-height:62px;background:#f5f0e9}.quick-month small{display:block;font-size:.69rem}.quick-title{font-size:1.12rem;margin:.16rem 0 .65rem}@media(max-width:700px){.quick-layout{grid-template-columns:1fr}.quick-mini{max-width:300px}.mini-dates a{padding:7px 0}.quick-time th,.quick-time td{min-width:78px}}
-.quick-layout-sidebar{grid-template-columns:minmax(0,1fr)}.side .quick-mini{margin-top:18px;padding:7px}.side .quick-mini a{padding:3px 0;text-align:center;min-height:29px}.side .mini-nav a{min-width:23px}.side .mini-nav{font-size:.79rem}@media(max-width:680px){.side .quick-mini{margin:8px 10px 4px}}
+.quick-layout-sidebar{grid-template-columns:minmax(0,1fr)}.side .quick-mini{margin:0 0 18px;padding:7px}.nav-group summary{cursor:pointer;padding:10px 12px;color:#69452e}.side .nav-group>a{margin-left:16px}.mobile-nav nav .nav-group{flex-basis:100%}.side .quick-mini a{padding:3px 0;text-align:center;min-height:29px}.side .mini-nav a{min-width:23px}.side .mini-nav{font-size:.79rem}@media(max-width:680px){.side .quick-mini{margin:8px 10px 4px}}
 #quick-picker{width:min(29rem,calc(100% - 1.4rem));border:1px solid #d9cebf;border-radius:14px;padding:15px 20px 18px;background:#fffdf8;color:#292723;box-shadow:0 15px 45px #29241f35;max-height:85vh;margin:8vh auto auto}#quick-picker::backdrop{background:#2f261d50}.quick-picker-bar{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid #ded7ca;padding-bottom:6px}.quick-picker-bar button{border:0;background:transparent;border-radius:6px;cursor:pointer;min-width:42px;min-height:42px;font-size:1.2rem}#quick-picker-body h1,#quick-picker-body h2{font-size:1.32rem;margin:.8rem 0}#quick-picker-body input[type=search]{width:min(100%,20rem);min-height:42px;font-size:16px}#quick-picker-body form[action$=quick-client]{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}#quick-picker-body form[action$=quick-client] label{flex-basis:100%;font-weight:650}#quick-client-results .record-list li{padding:6px 0}#quick-client-results button{min-height:38px;border:1px solid #d0c3b1;background:#f5efe6;border-radius:6px;cursor:pointer}#quick-picker-status{color:#655d51}
 .quick-search-label,.quick-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #quick-picker .quick-picker-fallback{display:none}
@@ -821,8 +822,9 @@ a{color:#69452e;text-underline-offset:.25em}a:focus-visible,button:focus-visible
 #quick-picker-body details{margin-top:12px}
 #quick-picker-body summary{cursor:pointer;padding:6px 0}
 #quick-picker-body .quick-selected-time{margin:.5rem 0}
+${quickBookingCalendarCss}
 </style>
-<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong><nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details>${datePicker}</aside><main id="admin-content">${body}</main>${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}</html>`, { status, headers });
+<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong>${datePicker}<nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside><main id="admin-content">${body}</main>${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}</html>`, { status, headers });
 }
 function adminWhen(iso) {
   const date = new Date(iso);
@@ -849,14 +851,46 @@ async function actionEmailOutcome(req,status,kind,id){
     ownerForm("notice-retry",await signAdminForm(req,{action:"notice-retry",kind,id}),'<button>Retry client email</button>') : "";
   return `<p>${esc(actionEmailLabel(status))}</p>${retry}`;
 }
+async function visibleCalendarAppointments(db,range){
+  const start=new Date(range.from-LENGTH).toISOString(),end=new Date(range.to).toISOString();
+  // The owner-only admin view gets display names from practice records. Free/busy
+  // intervals for everything else never include a personal calendar title.
+  const [paid,manual]=await Promise.all([
+    db.prepare(`SELECT b.id,b.starts_at,b.calendar_status AS state,c.id AS client_id,c.name
+      FROM practice_bookings b JOIN clients c ON c.id=b.client_id
+      WHERE b.starts_at>=? AND b.starts_at<? AND b.cancelled_at IS NULL
+      ORDER BY b.starts_at LIMIT 180`).bind(start,end).run(),
+    db.prepare(`SELECT v.id,v.starts_at,v.state,c.id AS client_id,c.name
+      FROM practice_manual_visits v JOIN clients c ON c.id=v.client_id
+      WHERE v.starts_at>=? AND v.starts_at<? AND v.state IN ('confirmed','pending')
+      ORDER BY v.starts_at LIMIT 180`).bind(start,end).run(),
+  ]);
+  return [...(paid.results||[]),...(manual.results||[])].flatMap(r=>{
+    const t=Date.parse(r.starts_at);
+    if(!Number.isFinite(t)||!clientProfileId.test(r.client_id||""))return [];
+    return [{start:new Date(t).toISOString(),end:new Date(t+LENGTH).toISOString(),
+      href:"/admin/clients/"+encodeURIComponent(r.client_id)+"?tab=appointments",
+      name:String(r.name||"").slice(0,100),status:r.state==="confirmed"?"confirmed":"pending"}];
+  });
+}
 async function formatQuickCalendar(req,env){
   if(!quickBookingEnabled(env))return "";
   const query=new URL(req.url).searchParams,now=Date.now(),range=quickRange(now,query.get("quickDate"),query.get("quickView"));
   try{
-    const [busy,pending,moving]=await Promise.all([busyTimes(env,range.from-LENGTH-BUFFER,range.to),quickPendingTimes(env.PRACTICE_DB,range.from,range.to),quickChangesEnabled(env)?manualMoveTargets(env.PRACTICE_DB,range.from,range.to):[]]);
+    const [busy,pending,moving,appointments]=await Promise.all([
+      busyTimes(env,range.from-LENGTH-BUFFER,range.to),
+      quickPendingTimes(env.PRACTICE_DB,range.from,range.to),
+      quickChangesEnabled(env)?manualMoveTargets(env.PRACTICE_DB,range.from,range.to):[],
+      visibleCalendarAppointments(env.PRACTICE_DB,range).catch(()=>[]),
+    ]);
     const unavailable=[...busy,...[...pending,...moving].map(t=>[t,t+LENGTH+BUFFER])], open=[];
     for(let t=Math.ceil(range.from/SLOT)*SLOT;t<range.to;t+=SLOT)if(slotOk(t,unavailable,now))open.push(new Date(t).toISOString());
-    return quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}),true);
+    const reserved=appointments.map(a=>[Date.parse(a.start),Date.parse(a.end)]);
+    const external=reserved.reduce((ranges,[start,end])=>ranges.flatMap(([from,to])=>{
+      if(to<=start||from>=end)return [[from,to]];
+      return [[from,Math.min(to,start)],[Math.max(from,end),to]].filter(([a,b])=>a<b);
+    }),busy);
+    return quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}),true,{appointments,busy:external});
   }catch{return '<section id="quick-booking"><h2>Book a client</h2><p>Availability isn’t ready. <a href="/admin#quick-booking">Try again</a>.</p></section>';}
 }
 function quickReturn(){return '<a href="/admin#quick-booking">Back to calendar</a>';}
@@ -1065,7 +1099,7 @@ async function adminAction(req,env,u){
       noticeMode==="sandbox" ? "Any test email goes only to your configured test address." : "Automatic client email is off.";
     if(scope==="notice-retry"){
       const status=await actionEmail(env,a.kind,a.id,{retry:true});
-      return practiceHtml(`<h2>Client email</h2>${await actionEmailOutcome(req,status,a.kind,a.id)}<a href="/admin#email">Back to Email</a>`);
+      return practiceHtml(`<h2>Client email</h2>${await actionEmailOutcome(req,status,a.kind,a.id)}<a href="/admin/automations#email">Back to Email</a>`);
     }
     if(scope==="template-preview"){
       const subject=String(f.get("subject")||"").trim(), body=String(f.get("body")||"").trim();
@@ -1076,11 +1110,11 @@ async function adminAction(req,env,u){
     if(scope==="template-reset"){
       if(f.get("restore")!=="yes") return ownerFailure("Confirm the reset before submitting.");
       await resetEmailTemplate(db,"booking_confirmation");
-      return practiceHtml('<p>Default template restored. No email was sent.</p><a href="/admin#email">Back to Email</a>');
+      return practiceHtml('<p>Default template restored. No email was sent.</p><a href="/admin/automations#email">Back to Email</a>');
     }
     if(scope==="template-save"){
       await saveEmailTemplate(db,"booking_confirmation",{subject:a.subject,body:a.body});
-      return practiceHtml('<p>Template saved. No email was sent.</p><a href="/admin#email">Back to Email</a>');
+      return practiceHtml('<p>Template saved. No email was sent.</p><a href="/admin/automations#email">Back to Email</a>');
     }
     if(scope==="confirm"){
       if(f.get("confirm")!=="yes") return ownerFailure("Confirm the action before submitting.");
@@ -1141,6 +1175,30 @@ async function adminAction(req,env,u){
     return ownerFailure("I couldn’t verify the action. Check the appointment or payment status before retrying.",e?.status>=400&&e.status<500?e.status:503);
   }
 }
+async function adminAutomations(req, db, env) {
+  if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"automations");
+  if(!db)return practiceHtml("<h1>Automations</h1><p>Practice records are unavailable.</p>",503,"automations");
+  const editing=actionsEnabled(env);
+  const table=(headers,rows,empty)=>rows?`<div class="table-scroll"><table><thead><tr>${headers.map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`:`<p>${empty}</p>`;
+  let emailEditor="", actionEmails="";
+  if(editing && actionEmailSettings(env)){
+    try {
+      const notices=await db.prepare("SELECT kind,operation_id,subject,status,created_ms FROM practice_action_emails ORDER BY created_ms DESC LIMIT 50").bind().run();
+      const rows=(await Promise.all((notices.results||[]).map(async n=>`<tr><td>${esc(adminWhen(n.created_ms))}</td><td>${esc(n.subject)}</td><td>${await actionEmailOutcome(req,n.status,n.kind,n.operation_id)}</td></tr>`))).join("");
+      actionEmails=`<h3>Appointment and refund emails</h3>${table(["Created","Email","Status"],rows,"No appointment or refund emails recorded yet.")}`;
+    } catch { actionEmails="<p>Appointment and refund email history unavailable.</p>"; }
+  }
+  if(editing){
+    const template=(await listEmailTemplates(db)).find(x=>x.id==="booking_confirmation");
+    if(template)emailEditor=ownerForm("template-preview",await signAdminForm(req,{action:"template-preview"}),
+      `<p>Edit the client booking confirmation. Placeholders: ${esc((template.placeholders||[]).join(", "))}.</p>
+      <label>Subject <input name="subject" maxlength="160" required value="${esc(template.subject)}"></label>
+      <p><label>Body<br><textarea rows="9" cols="60" maxlength="4000" name="body" required>${esc(template.body)}</textarea></label></p><button>Preview changes</button>`);
+    if(template&&!template.isDefault)emailEditor+=ownerForm("template-reset",await signAdminForm(req,{action:"template-reset"}),
+      '<p><label><input type="checkbox" name="restore" value="yes" required> Restore the standard confirmation for future bookings</label> <button>Restore default</button></p>');
+  }
+  return practiceHtml(`<h1>Automations</h1><section id="email"><h2>Email</h2><p>Manage confirmation templates and review appointment and refund emails.</p><p class="muted">Accepted means Resend accepted the send, not verified inbox delivery. Sequences aren’t available yet.</p>${emailEditor}${actionEmails}</section>`,200,"automations");
+}
 async function ledgerAdmin(req, db, env) {
   const editing=actionsEnabled(env);
   const showIntake=intakeReady(env);
@@ -1196,23 +1254,6 @@ async function ledgerAdmin(req, db, env) {
       '<label>USD, optional <input inputmode="decimal" name="amount" placeholder="Full remaining amount"></label> <button name="kind" value="refund">Review refund</button>'):(editing?"Use Stripe for refunds":"");
     return `<tr><td>${esc(adminWhen(x.paid_at))}</td><td>${esc(x.name)}</td><td>$${esc((x.amount_cents/100).toFixed(2))}${editing&&x.refunded_cents?`<br>Refunded here: $${(x.refunded_cents/100).toFixed(2)}`:""}</td><td>${esc(x.stripe_session_id)}</td>${editing?`<td>${button}</td>`:""}</tr>`;
   }))).join("");
-  let emailEditor="", actionEmails="";
-  if(editing && actionEmailSettings(env)){
-    try {
-      const notices=await db.prepare("SELECT kind,operation_id,subject,status,created_ms FROM practice_action_emails ORDER BY created_ms DESC LIMIT 50").bind().run();
-      const rows=(await Promise.all((notices.results||[]).map(async n=>`<tr><td>${esc(adminWhen(n.created_ms))}</td><td>${esc(n.subject)}</td><td>${await actionEmailOutcome(req,n.status,n.kind,n.operation_id)}</td></tr>`))).join("");
-      actionEmails=`<h3>Appointment and refund emails</h3>${table(["Created","Email","Status"],rows,"No appointment or refund emails recorded yet.")}`;
-    } catch { actionEmails="<p>Appointment and refund email history unavailable.</p>"; }
-  }
-  if(editing){
-    const template=(await listEmailTemplates(db)).find(x=>x.id==="booking_confirmation");
-    if(template)emailEditor=ownerForm("template-preview",await signAdminForm(req,{action:"template-preview"}),
-      `<p>Edit the client booking confirmation. Placeholders: ${esc((template.placeholders||[]).join(", "))}.</p>
-      <label>Subject <input name="subject" maxlength="160" required value="${esc(template.subject)}"></label>
-      <p><label>Body<br><textarea rows="9" cols="60" maxlength="4000" name="body" required>${esc(template.body)}</textarea></label></p><button>Preview changes</button>`);
-    if(template&&!template.isDefault)emailEditor+=ownerForm("template-reset",await signAdminForm(req,{action:"template-reset"}),
-      '<p><label><input type="checkbox" name="restore" value="yes" required> Restore the standard confirmation for future bookings</label> <button>Restore default</button></p>');
-  }
   const quickCalendar=await formatQuickCalendar(req,env);
   let manual="";
   if(quickBookingEnabled(env)){
@@ -1247,8 +1288,7 @@ async function ledgerAdmin(req, db, env) {
 <section id="today"><h2>Today</h2>${table(bookingHeaders,await bookingRows(byDay),"No bookings today.")}
 <h3>Upcoming and calendar exceptions</h3>${table(bookingHeaders,await bookingRows(upcoming),"No upcoming bookings or calendar exceptions.")}<a href="https://calendar.google.com/">Open booking calendar</a>${manual}</section>
 <section id="clients"><h2>Clients</h2><p><a href="/admin/demo-client">Open demo client</a> · Sample data, separate from your clients.</p><form action="/admin" method="post"><label for="q">Search by name or email</label> <input id="q" name="q" value="${esc(query)}" maxlength="100"> <button>Search</button></form>${table(["Name","Email","Bookings"],clientRows,"No matching clients.")}</section>
-<section id="payments"><h2>Payments</h2><p>Verified paid checkouts recorded by this portal (latest 100). Refunds, installments, and older purchases must still be checked in Stripe.</p>${table(["Checkout started","Client","USD collected","Stripe session",...(editing?["Actions"]:[])],payRows,"No recorded payments yet.")}<a href="https://dashboard.stripe.com/">Open Stripe</a></section>
-<section id="email"><h2>Email</h2><p>Accepted means Resend accepted the send, not verified inbox delivery. Sequences aren’t available yet.</p>${emailEditor}${actionEmails}</section>`,200,"today",quickCalendar?.datePicker||"");
+<section id="payments"><h2>Payments</h2><p>Verified paid checkouts recorded by this portal (latest 100). Refunds, installments, and older purchases must still be checked in Stripe.</p>${table(["Checkout started","Client","USD collected","Stripe session",...(editing?["Actions"]:[])],payRows,"No recorded payments yet.")}<a href="https://dashboard.stripe.com/">Open Stripe</a></section>`,200,"today",quickCalendar?.datePicker||"");
 }
 const clientProfileId = /^[A-Za-z0-9_-]{1,128}$/;
 // Immutable form v1 copy; keep historical wording when a newer form ships.
@@ -1483,6 +1523,9 @@ async function adminPage(req,env) {
   if (new URL(req.url).origin !== LIVE_ORIGIN || !await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
   const path = new URL(req.url).pathname;
   if (path === "/admin/leads" || path === "/admin/leads/") return checkoutLeadsPage(req,env);
+  if(path==="/admin/automations"||path==="/admin/automations/"){
+    try{return await adminAutomations(req,env.PRACTICE_DB,env);}catch{return practiceHtml("<h1>Automations</h1><p>Email settings are temporarily unavailable.</p>",503,"automations");}
+  }
   const demo=/^\/admin\/demo-client(?:\/intake\/([a-z-]+))?$/.exec(path);
   if (demo) return demoClientProfile(req,demo[1]);
   if (path.startsWith("/admin/demo-client/")) return clientNotFound();

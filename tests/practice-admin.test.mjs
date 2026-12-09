@@ -4,8 +4,8 @@ import { createHmac, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 const source=(await readFile(new URL("../worker.js",import.meta.url),"utf8")).replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL("../src/"+f,import.meta.url).href+'"');
-const { default:worker, BookingLock, recordSingleBooking, recordConfirmation } = await import('data:text/javascript;base64,'+
- Buffer.from(source+'\nexport {recordSingleBooking,recordConfirmation};').toString('base64'));
+const { default:worker, BookingLock, recordSingleBooking, recordConfirmation, visibleCalendarAppointments } = await import('data:text/javascript;base64,'+
+ Buffer.from(source+'\nexport {recordSingleBooking,recordConfirmation,visibleCalendarAppointments};').toString('base64'));
 globalThis.crypto ??= webcrypto;
 const migrations=await Promise.all(["0001_practice.sql","0004_single_booking_admin.sql"].map(x=>readFile(new URL("../migrations/"+x,import.meta.url),"utf8")));
 const origin='https://masonpalmer.co';
@@ -64,7 +64,14 @@ test('authorized admin is private, searchable and escapes user fields',async t=>
  const resp=await worker.fetch(new Request(origin+'/admin',{headers:own}),env);
  assert.equal(resp.status,200);
  assert.match(resp.headers.get('cache-control'),/no-store/);
+ assert.equal((await worker.fetch(new Request(origin+'/admin/automations'),env)).status,403);
+ const automations=await worker.fetch(new Request(origin+'/admin/automations',{headers:own}),env);
+ assert.equal(automations.status,200);
+ assert.match(automations.headers.get('Cache-Control'),/no-store/);
+ assert.match(await automations.text(),/<h1>Automations<[/]h1><section id="email">/);
  const html=await resp.text();
+ assert.match(html,/<summary>Automations<[/]summary><a href="[/]admin[/]automations#email"/);
+ assert.doesNotMatch(html,/<section id="email">/);
  assert.match(html,/Example &lt;Name&gt;/); assert.doesNotMatch(html,/<Name>/);
  assert.match(html,/\$250\.00/); assert.doesNotMatch(html,/SECRET DO NOT STORE/);
  const r=await worker.fetch(new Request(origin+'/admin',{headers:own,method:'POST',body:new URLSearchParams({q:'nOtFoUnD'})}),env);
@@ -141,4 +148,18 @@ test('verified duplicate sandbox-shaped mock of live Stripe webhook persists one
  assert.equal(db.sql.prepare('SELECT count(*) AS n FROM practice_payments').get().n,1);
  assert.equal(db.sql.prepare("SELECT count(*) AS n FROM email_attempts WHERE status='accepted'").get().n,2);
  assert.equal(deliveries,2);
+});
+
+test('calendar cards contain only the requested owner-visible appointment data',async()=>{
+ const db=dbMock();
+ db.sql.exec("ALTER TABLE practice_bookings ADD COLUMN cancelled_at TEXT; CREATE TABLE practice_manual_visits (id TEXT,client_id TEXT,starts_at TEXT,state TEXT)");
+ await recordSingleBooking(db,session,sample,'confirmed');
+ const from=Date.parse(sample.start)-60000, to=from+86400000;
+ const result=await visibleCalendarAppointments(db,{from,to});
+ assert.equal(result.length,1);
+ assert.match(result[0].href,/^[/]admin[/]clients[/].+\?tab=appointments$/);
+ assert.equal(Date.parse(result[0].end)-Date.parse(result[0].start),90*60000);
+ assert.doesNotMatch(JSON.stringify(result),/test@example|SECRET DO NOT STORE|pi_mock/);
+ db.sql.exec("UPDATE practice_bookings SET cancelled_at='2027-01-04T17:00:00.000Z'");
+ assert.deepEqual(await visibleCalendarAppointments(db,{from,to}),[]);
 });

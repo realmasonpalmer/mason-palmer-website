@@ -29,10 +29,10 @@ function fixture(){
   emailFactory:visit=>({to:visit.email,text:"Fictional confirmation"})};
  return {sql,db,opts,map,calendar,mail};
 }
-test("calendar starts on the current Pacific day and shows only supplied open hours",()=>{
- const range=quickRange(base,undefined,undefined); assert.equal(range.first,"2026-12-09");assert.equal(range.days.length,7);
- const h=quickBookingCalendar(range,[start],'<"');
- assert.match(h,/Mon, Dec 14/);assert.match(h,/9:00 AM/);assert.match(h,/No card charge/);assert.match(h,/&lt;&quot;/);
+test("calendar aligns to Monday and shows only supplied bookable hours",()=>{
+ const range=quickRange(base,undefined,undefined); assert.equal(range.first,"2026-12-09");assert.deepEqual([range.days[0],range.days.at(-1)],["2026-12-07","2026-12-13"]);
+ const h=quickBookingCalendar(range,["2026-12-07T17:00:00.000Z","2026-12-09T17:00:00.000Z"],'<"');
+ assert.match(h,/Mon, Dec 7/);assert.doesNotMatch(h,/name="slot" value="2026-12-07/);assert.match(h,/name="slot" value="2026-12-09/);assert.match(h,/9:00 AM/);assert.match(h,/No card charge/);assert.match(h,/&lt;&quot;/);
  const sidebar=quickBookingCalendar(range,[start],"proof",true);
  assert.match(sidebar.datePicker,/Choose booking date/);
  assert.doesNotMatch(sidebar.calendar,/Choose booking date/);
