@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
-import {quickRange,quickBookingCalendar,rankQuickClients,findQuickClients,quickPackages,confirmQuickBooking,quickBookingEnabled} from "../src/admin-quick-booking.mjs";
+import {quickRange,quickBookingCalendar,rankQuickClients,findQuickClients,quickPackages,confirmQuickBooking,quickBookingEnabled,changeManualVisit,canMoveManualVisit} from "../src/admin-quick-booking.mjs";
 
 const start="2026-12-14T17:00:00.000Z",second="2026-12-15T17:00:00.000Z",base=Date.parse("2026-12-09T20:00:00Z");
 const ninety=90*60000,buffer=30*60000;
@@ -11,7 +11,7 @@ const clients=[["alpha","Jordan Sample","jordan@example.test"],["bravo","Sam Exa
 const input={operationId:id,clientId:"alpha",slot:start,reviewedName:"Jordan Sample",reviewedEmail:"jordan@example.test",selectedPackage:"p3",creditsBefore:2};
 function fixture(){
  const sql=new DatabaseSync(":memory:");
- for(const n of ["0001_practice.sql","0004_single_booking_admin.sql","0005_admin_refunds.sql","0006_admin_scheduling.sql","0015_admin_quick_booking.sql"])sql.exec(readFileSync(new URL("../migrations/"+n,import.meta.url),"utf8"));
+ for(const n of ["0001_practice.sql","0004_single_booking_admin.sql","0005_admin_refunds.sql","0006_admin_scheduling.sql","0015_admin_quick_booking.sql","0016_admin_manual_changes.sql"])sql.exec(readFileSync(new URL("../migrations/"+n,import.meta.url),"utf8"));
  const ins=sql.prepare("INSERT INTO clients(id,name,email) VALUES(?,?,?)");for(const c of clients)ins.run(...c);
  sql.exec("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES ('p3','alpha','cs_fixture','3-full',3); INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) VALUES ('first','alpha','p3','2026-12-07T17:00:00.000Z','confirmed'); INSERT INTO practice_payments(stripe_intent_id,booking_id,amount_cents,currency,paid_at) VALUES ('pi_fixture','first',72000,'usd','2026-12-07T15:00:00.000Z'); INSERT INTO session_ledger(id,purchase_id,event_id,delta) VALUES ('first-credit','p3','first',-1);");
  const db={prepare(q){return {bind(...v){return {first:()=>sql.prepare(q).get(...v)??null,all:()=>({results:sql.prepare(q).all(...v)}),run:()=>sql.prepare(q).run(...v)}}}},
@@ -19,7 +19,11 @@ function fixture(){
  const map=new Map(),calendar=[],mail=[];
  const opts={db,env:{PRACTICE_DB:db}, length:ninety,buffer,now:base,
   busyTimes:async()=>[],slotOk:(v,busy)=>!busy.length&&v>base,
-  gcal:async(_env,where,method="GET",item)=>{calendar.push({method,where});if(method==="POST"){map.set(item.id,item);return item}return map.get(where.slice(1))??null},
+  gcal:async(_env,where,method="GET",item)=>{calendar.push({method,where});if(method==="POST"){const written={...item,etag:'"orig"'};map.set(item.id,written);return written}
+    const key=where.slice(1),found=map.get(key);
+    if(method==="PATCH"){const written={...found,...item,etag:'"moved"'};map.set(key,written);return written}
+    if(method==="DELETE"){map.delete(key);return {}}
+    return found??null},
   sendMail:async(...args)=>{mail.push(args);return "receipt"},
   eventFactory:visit=>({id:visit.id,status:"confirmed",start:{dateTime:visit.starts_at},end:{dateTime:new Date(Date.parse(visit.starts_at)+ninety).toISOString()},extendedProperties:{private:{manualBooking:visit.id}}}),
   emailFactory:visit=>({to:visit.email,text:"Fictional confirmation"})};
@@ -75,4 +79,157 @@ test("an expired package or a payment under refund review never appears as usabl
  assert.deepEqual(await quickPackages(db,"alpha","2027-03-07T17:00:00.000Z"),[]);
  sql.exec("INSERT INTO practice_admin_refunds(id,stripe_intent_id,stripe_charge_id,booking_id,requested_by,amount_cents,currency,livemode,created_ms,stripe_status,updated_ms) VALUES ('refund-test','pi_fixture','ch_fixture','first','owner',1,'usd',1,1,'pending',1)");
  assert.deepEqual(await quickPackages(db,"alpha",start),[]);
+});
+test("owner Worker route requires access and signed review before writing",async t=>{
+ const {createPublicKey,generateKeyPairSync,sign}=await import("node:crypto");
+ const {db,sql}=fixture();
+ t.mock.timers.enable({apis:["Date"],now:base});
+ const source=readFileSync(new URL("../worker.js",import.meta.url),"utf8").replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL("../src/"+f,import.meta.url).href+'"');
+ const {default:worker,BookingLock}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
+ const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048,privateKeyEncoding:{type:"pkcs8",format:"pem"},publicKeyEncoding:{type:"spki",format:"pem"}});
+ const issuer="https://mock-access.cloudflareaccess.com",aud="fixture-quick", origin="https://masonpalmer.co";
+ const chunk=x=>Buffer.from(JSON.stringify(x)).toString("base64url");
+ const claims=chunk({alg:"RS256",kid:"t"})+"."+chunk({iss:issuer,aud:[aud],email:"hello@masonpalmer.co",exp:base/1000+1000});
+ const jwt=claims+"."+sign("RSA-SHA256",Buffer.from(claims),privateKey).toString("base64url");
+ const env={PRACTICE_DB:db,PRACTICE_QUICK_BOOKING:"enabled",PRACTICE_QUICK_CHANGES:"enabled",PRACTICE_ADMIN_ACTIONS:"enabled",ADMIN_ACCESS_ISSUER:issuer,ADMIN_ACCESS_AUD:aud,
+   GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:"mock@example.test"}),RESEND_API_KEY:"re_fixture"};
+ const lock=new BookingLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
+ let event=null, sent=0;
+ t.mock.method(globalThis,"fetch",async(u,i={})=>{
+   if(u===issuer+"/cdn-cgi/access/certs")return Response.json({keys:[{...createPublicKey(publicKey).export({format:"jwk"}),kid:"t"}]});
+   if(u.includes("oauth2.googleapis.com"))return Response.json({access_token:"fake"});
+   if(u.includes("/freeBusy")){const c=JSON.parse(i.body).items[0].id;return Response.json({calendars:{[c]:{busy:[]}}});}
+   if(u.endsWith("/events")&&i.method==="POST"){event={...JSON.parse(i.body),etag:'"calendar-v1"'};return Response.json(event);}
+   if(u.includes("/events/")){
+     if(i.method==="PATCH"){assert.equal(i.headers["If-Match"],'"calendar-v1"');event={...event,...JSON.parse(i.body),etag:'"calendar-v2"'};return Response.json(event);}
+     if(i.method==="DELETE"){assert.equal(i.headers["If-Match"],'"calendar-v2"');event=null;return new Response(null,{status:204});}
+     return event?Response.json(event):new Response(null,{status:404});
+   }
+   if(u==="https://api.resend.com/emails"){assert.equal(JSON.parse(i.body).to[0],"jordan@example.test");sent++;return Response.json({id:"mock-receipt"});}
+   throw new Error("Unexpected provider");
+ });
+ const signed=async(data)=>await (await import("../src/admin-action-forms.mjs")).signAdminForm(new Request(origin,{headers:{"Cf-Access-Jwt-Assertion":jwt}}),data);
+ const post=(path,body,withJWT=true,from=origin)=>worker.fetch(new Request(origin+"/admin/actions/"+path,{method:"POST",headers:{Origin:from,...(withJWT?{"Cf-Access-Jwt-Assertion":jwt}:{})},body:new URLSearchParams(body)}),env);
+ assert.equal((await post("quick-client",{slot:start},false)).status,403);
+ assert.equal((await post("quick-client",{slot:start},true,"https://example.test")).status,403);
+ const response=await post("quick-review",{clientId:"alpha",proof:await signed({action:"quick-review",slot:start})});
+ assert.equal(response.status,200);const page=await response.text();
+ assert.match(page,/2 → 1 available/);
+ assert.match(page,/No card will be charged/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM practice_manual_visits").get().n,0);
+ const proof=page.match(/name="proof" value="([^"]+)"/)[1];
+ const good=await post("quick-confirm",{package:"p3",proof});
+ assert.equal(good.status,200);
+ assert.match(await good.text(),/Appointment confirmed/);
+ assert.equal(sent,1);
+ assert.equal((await post("quick-confirm",{package:"p3",proof})).status,200);
+ assert.equal(sent,1);
+ const visitId=event.id;
+ const edit=await post("quick-edit",{kind:"move",proof:await signed({action:"quick-edit",visitId,expectedStart:start})});
+ assert.equal(edit.status,200);
+ const ep=(await edit.text()).match(/name="proof" value="([^"]+)"/)[1];
+ const preview=await post("quick-change-review",{target:second,proof:ep});
+ assert.equal(preview.status,200);assert.equal(event.start.dateTime,start);assert.equal(sent,1);
+ const mp=(await preview.text()).match(/name="proof" value="([^"]+)"/)[1];
+ const mr=await post("quick-change-apply",{proof:mp});
+ assert.match(await mr.text(),/Appointment rescheduled/);assert.equal(event.start.dateTime,second);assert.equal(sent,2);
+ const editCancel=await post("quick-edit",{kind:"cancel",proof:await signed({action:"quick-edit",visitId,expectedStart:second})});
+ const cancelHtml=await editCancel.text();
+ assert.match(cancelHtml,/One package credit will be restored/);assert.equal(sent,2);assert.ok(event);
+ const cp=cancelHtml.match(/name="proof" value="([^"]+)"/)[1];
+ assert.match(await (await post("quick-change-apply",{proof:cp})).text(),/Appointment canceled/);
+ assert.equal(event,null);assert.equal(sent,3);
+ assert.match(await (await post("quick-change-apply",{proof:cp})).text(),/Appointment canceled/);
+ assert.deepEqual(countDeltas(sql,visitId),[-1,1]);assert.equal(sent,3);
+ assert.equal(sql.prepare("SELECT count(*) n FROM practice_payments").get().n,1);
+});
+const changeId="a".repeat(32), cancelId="b".repeat(32);
+const contact={reviewedName:"Jordan Sample",reviewedEmail:"jordan@example.test"};
+const move={...contact,operationId:changeId,visitId:id,kind:"move",expectedStart:start,targetStart:second};
+const cancel={...contact,operationId:cancelId,visitId:id,kind:"cancel",expectedStart:start};
+const countDeltas=(sql,event)=>sql.prepare("SELECT delta FROM session_ledger WHERE event_id=? ORDER BY delta").all(event).map(v=>v.delta);
+
+test("manual reschedule keeps the original appointment ID and package debit on duplicate requests",async()=>{
+ const {db,sql,opts,map,calendar,mail}=fixture();
+ await confirmQuickBooking(opts,input);
+ const result=await changeManualVisit(opts,move);
+ assert.equal(result.visit.starts_at,second);
+ assert.equal(result.action.mail_state,"accepted");
+ assert.equal(map.get(id).start.dateTime,second);
+ assert.equal(map.get(id).extendedProperties.private.manualAction,changeId);
+ const repeat=await changeManualVisit(opts,move);
+ assert.equal(repeat.action.state,"applied");
+ assert.deepEqual(countDeltas(sql,id),[-1]);
+ assert.equal((await quickPackages(db,"alpha","2026-12-16T17:00:00.000Z"))[0].remaining,1);
+ assert.equal(calendar.filter(x=>x.method==="PATCH").length,1);
+ assert.equal(mail.length,2);
+});
+
+test("confirmed cancellation returns one credit and sends one notice, with no Stripe charge/refund",async()=>{
+ const {db,sql,opts,map,calendar,mail}=fixture();
+ await confirmQuickBooking(opts,input);
+ const first=await changeManualVisit(opts,cancel);
+ assert.equal(first.visit.state,"released");
+ assert.ok(first.visit.cancelled_at);
+ assert.equal(first.action.mail_state,"accepted");
+ assert.equal(map.has(id),false);
+ const retry=await changeManualVisit(opts,cancel);
+ assert.equal(retry.action.state,"applied");
+ assert.deepEqual(countDeltas(sql,id),[-1,1]);
+ assert.equal((await quickPackages(db,"alpha",second))[0].remaining,2);
+ assert.equal(sql.prepare("SELECT count(*) n FROM practice_payments").get().n,1);
+ assert.equal(sql.prepare("SELECT count(*) n FROM practice_admin_refunds").get().n,0);
+ assert.equal(calendar.filter(x=>x.method==="DELETE").length,1);
+ assert.equal(mail.length,2);
+});
+
+test("a move is denied if the new slot is busy or after package expiry",async()=>{
+ const f=fixture();
+ await confirmQuickBooking(f.opts,input);
+ assert.equal(await canMoveManualVisit(f.opts,id,"2027-03-07T17:00:00.000Z"),false);
+ f.opts.busyTimes=async()=>[[123,456]];
+ await assert.rejects(changeManualVisit(f.opts,move),/slot_changed/);
+ assert.equal(f.map.get(id).start.dateTime,start);
+ assert.equal(f.mail.length,1);
+ assert.deepEqual(countDeltas(f.sql,id),[-1]);
+});
+
+test("lost move/delete response reconciles without a duplicate event or credit change",async()=>{
+ const f=fixture();
+ await confirmQuickBooking(f.opts,input);
+ const original=f.opts.gcal;
+ f.opts.gcal=async(...args)=>{
+   const answer=await original(...args);
+   if(args[2]==="PATCH"||args[2]==="DELETE")throw Error("network dropped after provider committed");
+   return answer;
+ };
+ await changeManualVisit(f.opts,move);
+ await changeManualVisit(f.opts,{...cancel,expectedStart:second});
+ assert.deepEqual(countDeltas(f.sql,id),[-1,1]);
+ assert.equal(f.calendar.filter(x=>x.method==="PATCH").length,1);
+ assert.equal(f.calendar.filter(x=>x.method==="DELETE").length,1);
+ assert.equal(f.mail.length,3);
+});
+
+test("uncertain Calendar cancellation does not release a credit or email until confirmed",async()=>{
+ const f=fixture();
+ await confirmQuickBooking(f.opts,input);
+ const original=f.opts.gcal;
+ f.opts.gcal=async(...args)=>{if(args[2]==="DELETE")throw Error("provider timeout");return original(...args);};
+ await assert.rejects(changeManualVisit(f.opts,cancel),/calendar_pending/);
+ assert.deepEqual(countDeltas(f.sql,id),[-1]);assert.equal(f.mail.length,1);
+ f.opts.gcal=original;
+ await changeManualVisit(f.opts,cancel);
+ assert.deepEqual(countDeltas(f.sql,id),[-1,1]);assert.equal(f.mail.length,2);
+});
+
+test("moving the last allocated session does not require a spare credit",async()=>{
+ const f=fixture();
+ await confirmQuickBooking(f.opts,input);
+ await confirmQuickBooking(f.opts,{...input,operationId:other,slot:second,creditsBefore:1});
+ const later="2026-12-16T17:00:00.000Z";
+ assert.equal(await canMoveManualVisit(f.opts,id,later),true);
+ await changeManualVisit(f.opts,{...move,targetStart:later});
+ assert.deepEqual(countDeltas(f.sql,id),[-1]);
+ assert.deepEqual(await quickPackages(f.db,"alpha","2026-12-21T17:00:00.000Z"),[]);
 });

@@ -1,5 +1,5 @@
 import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION} from "./src/fixed-installments.mjs";
-import {quickBookingEnabled,quickRange,quickBookingCalendar,findQuickClients,prepareQuickClient,quickPackages,quickPendingTimes,confirmQuickBooking} from "./src/admin-quick-booking.mjs";
+import {quickBookingEnabled,quickRange,quickBookingCalendar,findQuickClients,prepareQuickClient,quickPackages,quickPendingTimes,confirmQuickBooking,quickChangesEnabled,loadManualVisit,manualMoveTargets,manualChangesForAdmin,canMoveManualVisit,changeManualVisit} from "./src/admin-quick-booking.mjs";
 import { intakeReady, createIntakeToken, verifyIntakeToken, saveIntake } from "./src/booking-intake.mjs";
 import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
@@ -793,8 +793,8 @@ async function formatQuickCalendar(req,env){
   if(!quickBookingEnabled(env))return "";
   const query=new URL(req.url).searchParams,now=Date.now(),range=quickRange(now,query.get("quickDate"),query.get("quickView"));
   try{
-    const [busy,pending]=await Promise.all([busyTimes(env,range.from-LENGTH-BUFFER,range.to),quickPendingTimes(env,range.from,range.to)]);
-    const unavailable=[...busy,...pending.map(t=>[t,t+LENGTH+BUFFER])], open=[];
+    const [busy,pending,moving]=await Promise.all([busyTimes(env,range.from-LENGTH-BUFFER,range.to),quickPendingTimes(env,range.from,range.to),quickChangesEnabled(env)?manualMoveTargets(env.PRACTICE_DB,range.from,range.to):[]]);
+    const unavailable=[...busy,...[...pending,...moving].map(t=>[t,t+LENGTH+BUFFER])], open=[];
     for(let t=Math.ceil(range.from/SLOT)*SLOT;t<range.to;t+=SLOT)if(slotOk(t,unavailable,now))open.push(new Date(t).toISOString());
     return quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}));
   }catch{return '<section id="quick-booking"><h2>Book a client</h2><p>Availability isn’t ready. <a href="/admin#quick-booking">Try again</a>.</p></section>';}
@@ -809,6 +809,77 @@ async function quickClientPanel(req,env,slot,q){
   const create=ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot}),
    '<p><label>Name <input required name="name" maxlength="100" autocomplete="off"></label></p><p><label>Email <input required name="email" maxlength="254" type="email" autocomplete="off"></label></p><button>Review booking</button>');
   return practiceHtml('<h1>Choose a client</h1><p>'+esc(adminWhen(slot))+'</p>'+search+choose+'<details><summary>Add a client</summary>'+create+'</details><p>'+quickReturn()+'</p>',200,"today");
+}
+async function quickChangeAction(req,env,scope,f,a){
+  if(!quickChangesEnabled(env)||!resendReady(env.RESEND_API_KEY))return ownerFailure("Staff-booking changes are not available.",404);
+  const db=env.PRACTICE_DB,now=Date.now();
+  if(scope==="quick-change-retry"){
+    if(!bookingFormat.test(a.operationId||""))return ownerFailure("Booking change not found.",404);
+    const action=await db.prepare("SELECT id,visit_id,kind,expected_start,target_start FROM practice_manual_schedule_actions WHERE id=? AND state!='rejected'").bind(a.operationId).first();
+    if(!action)return ownerFailure("Booking change not found.",404);
+    a={operationId:action.id,visitId:action.visit_id,kind:action.kind,expectedStart:action.expected_start,targetStart:action.target_start};
+  }
+  if(!bookingFormat.test(a.visitId||""))return ownerFailure("Booking not found.",404);
+  const visit=await loadManualVisit(db,a.visitId);
+  if(!visit)return ownerFailure("Booking not found.",404);
+  const context={db,env,gcal,busyTimes,slotOk,length:LENGTH,buffer:BUFFER,now};
+  const format=iso=>esc(adminWhen(iso));
+  if(scope==="quick-edit"||scope==="quick-change-review"){
+    if(visit.state!=="confirmed"||visit.starts_at!==a.expectedStart||Date.parse(visit.starts_at)<=now)return ownerFailure("That booking changed. Reopen it and review again.",409);
+    const kind=scope==="quick-edit"?f.get("kind"):a.kind;
+    if(kind!=="move"&&kind!=="cancel")return ownerFailure("Choose an appointment action.",400);
+    if(scope==="quick-edit"&&kind==="move"){
+      const from=now,end=now+DAYS*86400000;
+      const [busy,current,moving]=await Promise.all([busyTimes(env,from-LENGTH-BUFFER,end),quickPendingTimes(db,from,end),manualMoveTargets(db,from,end)]);
+      const blocked=[...busy,...[...current,...moving].map(t=>[t,t+LENGTH+BUFFER])],open=[];
+      let pkg=null;
+      if(visit.package_id){
+        pkg=await db.prepare("SELECT first_visit,expires_on FROM practice_quick_book_packages WHERE id=? AND client_id=?").bind(visit.package_id,visit.client_id).first();
+        if(!pkg)return ownerFailure("This package needs review before its appointment can move.",409);
+      }
+      for(let t=Math.ceil(from/SLOT)*SLOT;t<end;t+=SLOT){
+        const iso=new Date(t).toISOString();
+        if(iso!==visit.starts_at&&slotOk(t,blocked,now)&&(!pkg||iso>pkg.first_visit&&iso.slice(0,10)<pkg.expires_on))open.push(iso);
+      }
+      const signed=await signAdminForm(req,{action:"quick-change-review",visitId:visit.id,expectedStart:visit.starts_at,kind});
+      return practiceHtml('<h1>Move a staff booking</h1><p>'+esc(visit.name)+' · currently '+format(visit.starts_at)+'</p>'+
+        (open.length?ownerForm("quick-change-review",signed,'<label for="quick-next">New time (Pacific)</label> <select name="target" id="quick-next" required><option value="">Choose a time</option>'+
+         open.map(iso=>'<option value="'+esc(iso)+'">'+format(iso)+'</option>').join("")+'</select> <button>Review new time</button>'):"<p>No eligible times in the next 30 days.</p>")+'<p>'+quickReturn()+'</p>',200,"today");
+    }
+    const target=kind==="move"?f.get("target"):null;
+    if(kind==="move"&&!await canMoveManualVisit(context,visit.id,target))return ownerFailure("That time is no longer available to this booking.",409);
+    const operationId=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");
+    const signed=await signAdminForm(req,{action:"quick-change-apply",operationId,visitId:visit.id,expectedStart:visit.starts_at,kind,targetStart:target,reviewedEmail:visit.email,reviewedName:visit.name});
+    const credit=kind==="cancel"&&visit.package_id?" One package credit will be restored.":kind==="move"&&visit.package_id?" The same package credit stays attached.":"";
+    return practiceHtml('<h1>Review '+(kind==="cancel"?"cancellation":"new time")+'</h1><p>'+esc(visit.name)+' · '+format(visit.starts_at)+(target?' → '+format(target):'')+
+      '</p><p>No payment is taken or refunded.'+credit+' Confirmation will be sent to '+esc(visit.email)+' after Calendar updates.</p>'+
+      ownerForm("quick-change-apply",signed,'<button>'+ (kind==="cancel"?"Cancel visit and send notice":"Move visit and send notice")+'</button> <a href="/admin#quick-booking">Go back</a>'),200,"today");
+  }
+  const notice=(v,action)=>{
+    const when=adminWhen(action.kind==="move"?action.target_start:action.expected_start);
+    const actionName=action.kind==="move"?"rescheduled":"canceled";
+    const time=action.kind==="move"?action.target_start:action.expected_start;
+    const seq=Math.floor(Date.parse(action.started_at)/1000);
+    let ics=icsFor({event:v.id,start:time,name:v.name,email:v.email,createdAt:action.started_at})
+       .replace("END:VEVENT","SEQUENCE:"+seq+"\r\nEND:VEVENT");
+    if(action.kind==="cancel")ics=ics.replace("METHOD:REQUEST","METHOD:CANCEL").replace("STATUS:CONFIRMED","STATUS:CANCELLED");
+    const prior=action.kind==="move"?" Previous time: "+adminWhen(action.expected_start)+".":"";
+    return {to:v.email,subject:"Your massage appointment was "+actionName,text:"Your session with Mason on "+when+" was "+actionName+"."+prior+
+      (action.kind==="move"?" Location: "+ADDRESS+".":"")+" Reply to this email if you need help.",ics};
+  };
+  try{
+    const outcome=await changeManualVisit({...context,sendMail,emailFactory:notice},a);
+    const mail=outcome.stale?"A newer change exists. No old notice was sent.":outcome.action.mail_state==="accepted"?"The confirmation was accepted by Resend.":"The notice needs review; the Calendar change is saved.";
+    const credit=a.kind==="cancel"&&outcome.visit.package_id?" One package credit was restored.":"";
+    return practiceHtml('<h1>Appointment '+(a.kind==="cancel"?"canceled":"rescheduled")+'</h1><p>No card was charged or refunded.'+
+      esc(credit)+' '+esc(mail)+'</p><p>'+quickReturn()+'</p>',200,"today");
+  }catch(e){
+    const known={slot_changed:"That time is unavailable. Choose another.",visit_changed:"That visit changed. Reopen it and review again.",
+      change_pending:"A change is already pending. Use its Check change control before starting another.",client_changed:"The client’s contact details changed. Review the booking before retrying."};
+    if(known[e?.code])return ownerFailure(known[e.code],409);
+    const retry=ownerForm(scope,f.get("proof"),"<button>Check this change again</button>");
+    return practiceHtml('<h1>Calendar change needs review</h1><p>Do not repeat this as a new change. No card was charged or refunded.</p>'+retry,503,"today");
+  }
 }
 async function quickAction(req,env,scope,f,a){
   if(!quickBookingEnabled(env)||!resendReady(env.RESEND_API_KEY))return ownerFailure("Quick booking is not available.",404);
@@ -845,8 +916,10 @@ async function quickAction(req,env,scope,f,a){
   }
   const picked=f.get("package"),p=a.packages?.find(x=>x.id===picked);
   if(picked!=="none"&&!p)return ownerFailure("Choose a package shown in the review or book without a package.",400);
+  const guardedBusy=async(e,from,to)=>{const busy=await busyTimes(e,from,to);
+    return quickChangesEnabled(env)?[...busy,...(await manualMoveTargets(db,from,to)).map(x=>[x,x+LENGTH+BUFFER])]:busy;};
   const attempt=()=>confirmQuickBooking({
-    db,env,gcal,busyTimes,slotOk,length:LENGTH,buffer:BUFFER,sendMail,now,
+    db,env,gcal,busyTimes:guardedBusy,slotOk,length:LENGTH,buffer:BUFFER,sendMail,now,
     eventFactory(visit){return {id:visit.id,summary:"Massage · "+visit.name,visibility:"private",status:"confirmed",location:ADDRESS,
       description:visit.package_id?"Booked by Practice Admin · package session":"Booked by Practice Admin · no online charge",
       start:{dateTime:visit.starts_at,timeZone:zone},end:{dateTime:new Date(Date.parse(visit.starts_at)+LENGTH).toISOString(),timeZone:zone},
@@ -875,14 +948,14 @@ async function quickAction(req,env,scope,f,a){
 async function adminAction(req,env,u){
   if (!actionsEnabled(env)||!safeAdminPost(req,LIVE_ORIGIN)||!await adminIdentity(req,env)) return ownerFailure("Admin access required.",403);
   const scope=u.pathname.slice("/admin/actions/".length);
-  if(!["prepare","confirm","template-preview","template-save","template-reset","notice-retry","quick-client","quick-review","quick-confirm","quick-retry"].includes(scope)) return ownerFailure("Action not found.",404);
+  if(!["prepare","confirm","template-preview","template-save","template-reset","notice-retry","quick-client","quick-review","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry"].includes(scope)) return ownerFailure("Action not found.",404);
   if(Number(req.headers.get("Content-Length")||0)>22500) return ownerFailure("This form is too long.",413);
   const raw=await req.text();
   if(raw.length>22500) return ownerFailure("This form is too long.",413);
   const f=new URLSearchParams(raw), a=await verifyAdminForm(req,f.get("proof"),scope);
   if(!a) return ownerFailure("This form expired. Reopen the dashboard and try again.",400);
   if(scope.startsWith("quick-")){
-    try{return await quickAction(req,env,scope,f,a);}
+    try{return (scope==="quick-edit"||scope.startsWith("quick-change-"))?await quickChangeAction(req,env,scope,f,a):await quickAction(req,env,scope,f,a);}
     catch{console.error("Quick booking unavailable");return ownerFailure("Quick booking is temporarily unavailable.",503);}
   }
   const db=env.PRACTICE_DB, actor=SENDER;
@@ -1046,18 +1119,30 @@ async function ledgerAdmin(req, db, env) {
   let manual="";
   if(quickBookingEnabled(env)){
     try{
+      const mayChange=quickChangesEnabled(env);
       const {results=[]}=await db.prepare(`SELECT c.id AS client_id,c.name,v.id,v.starts_at,v.state,v.mail_state,v.package_id
+        ${mayChange?",v.cancelled_at,v.last_change_id":""}
        FROM practice_manual_visits v JOIN clients c ON c.id=v.client_id
-       WHERE v.state!='released' AND (v.starts_at>=? OR v.state='pending') ORDER BY v.starts_at LIMIT 100`).bind(window).all();
+       WHERE (v.state!='released'${mayChange?" OR v.cancelled_at IS NOT NULL":""}) AND (v.starts_at>=? OR v.state='pending')
+       ORDER BY v.starts_at LIMIT 100`).bind(window).all();
+      const changes=mayChange?await manualChangesForAdmin(db,window):[];
       const rows=(await Promise.all(results.map(async v=>{
-        const retry=(v.state==="pending"||v.mail_state==="pending"||v.mail_state==="unsent")?
+        const change=changes.find(x=>x.visit_id===v.id);
+        const changeRetry=change?ownerForm("quick-change-retry",await signAdminForm(req,{action:"quick-change-retry",operationId:change.id}),
+          `<button>${change.state==="pending"?"Check change":"Retry change notice"}</button>`):"";
+        const sendRetry=(!change&&!v.last_change_id&&(v.state==="pending"||v.state==="confirmed"&&(v.mail_state==="pending"||v.mail_state==="unsent")))?
           ownerForm("quick-retry",await signAdminForm(req,{action:"quick-retry",operationId:v.id}),
             `<button>${v.state==="pending"?"Check this booking":"Retry confirmation"}</button>`):"";
+        const managing=mayChange&&!change&&v.state==="confirmed"&&Date.parse(v.starts_at)>Date.now()?
+          ownerForm("quick-edit",await signAdminForm(req,{action:"quick-edit",visitId:v.id,expectedStart:v.starts_at}),
+            '<button name="kind" value="move">Reschedule</button> <button name="kind" value="cancel">Cancel</button>'):"";
         return '<tr><td>'+esc(adminWhen(v.starts_at))+'</td><td><a href="/admin/clients/'+esc(encodeURIComponent(v.client_id))+'">'+esc(v.name)+'</a></td><td>'+
-         (v.state==="confirmed"?"Confirmed":"Needs Calendar review")+'</td><td>'+(v.package_id?"Package credit":"No online charge")+'</td><td>'+
-         (v.mail_state==="accepted"?"Accepted by Resend":v.state==="confirmed"?"Needs email review":"Not sent")+retry+'</td></tr>';
+         (v.cancelled_at?"Canceled":v.state==="confirmed"?"Confirmed":"Needs Calendar review")+'</td><td>'+
+         (v.package_id?(v.cancelled_at?"Package credit restored":"Package credit"):"No online charge")+'</td><td>'+
+         (v.cancelled_at?"Open Calendar for visit history":v.mail_state==="accepted"?"Accepted by Resend":v.state==="confirmed"?"Needs email review":"Not sent")+
+         changeRetry+sendRetry+managing+'</td></tr>';
       }))).join("");
-      manual=results.length?'<h3>Staff-booked appointments</h3>'+table(["Appointment","Client","Calendar","Payment","Confirmation"],rows,""):"";
+      manual=results.length?'<h3>Staff-booked appointments</h3>'+table(["Appointment","Client","Calendar","Payment","Confirmation and actions"],rows,""):"";
     }catch{manual="<p>Staff booking records are temporarily unavailable.</p>";}
   }
   return practiceHtml(`${quickCalendar}<p>Booking records · Pacific time</p>
@@ -1150,8 +1235,9 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   let manualVisits=[];
   if(quickBookingEnabled(env)){
     try{
-      manualVisits=(await run(`SELECT v.id,v.starts_at,v.state AS calendar_status,v.package_id,v.mail_state
-       FROM practice_manual_visits v WHERE v.client_id=? AND v.state!='released' ORDER BY v.starts_at DESC LIMIT 100`,id))
+      const changed=quickChangesEnabled(env);
+      manualVisits=(await run(`SELECT v.id,v.starts_at,v.state AS calendar_status,v.package_id,v.mail_state ${changed?",v.cancelled_at":""}
+       FROM practice_manual_visits v WHERE v.client_id=? AND (v.state!='released'${changed?" OR v.cancelled_at IS NOT NULL":""}) ORDER BY v.starts_at DESC LIMIT 100`,id))
        .map(x=>({...x,manual:true,plan:"Staff-booked appointment"}));
     }catch{}
   }
