@@ -121,6 +121,37 @@ h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font
 .cta{font-size:1rem;font-weight:650;line-height:1.2}
 .col strong,.price,.gift-grid .amt,#summary{font-variant-numeric:tabular-nums}
 #pick-day{scroll-margin-top:1rem}
+#booking.mobile-scheduled .mobile-only,.mobile-only{display:none}
+@media(max-width:760px){
+  main{padding-inline:16px}
+  #booking.mobile-scheduled{scroll-margin-top:.65rem}
+  #booking.mobile-scheduled h1{margin:0 0 .2rem}
+  #booking.mobile-scheduled>.sub,#booking.mobile-scheduled>.where,#booking.mobile-scheduled #option-heading{display:none}
+  #booking.mobile-scheduled .mobile-only{display:block}
+  #booking.mobile-scheduled>section,#booking.mobile-scheduled #rest>section{margin-block:0;padding-block:.7rem;border:0}
+  #booking.mobile-scheduled #chosen{background:transparent;box-shadow:none;padding:0;gap:.7rem;align-items:baseline;animation:none}
+  #booking.mobile-scheduled #chosen b,#booking.mobile-scheduled #chosen span{display:inline;font-size:1rem;color:var(--ink)}
+  #booking.mobile-scheduled #chosen b{font-weight:650}
+  #booking.mobile-scheduled #chosen span::before{content:" · "}
+  #booking.mobile-scheduled #change{min-height:44px;padding:.15rem 0}
+  #booking.mobile-scheduled #package-first-visit{display:none}
+  #booking.mobile-scheduled #compact-location{margin:0 0 .3rem;font-size:.9rem}
+  #booking.mobile-scheduled #pick-day,#booking.mobile-scheduled #timeStep h2{margin:0 0 .4rem}
+  #booking.mobile-scheduled #day-month{margin:0 0 .35rem;color:#57534f;font-weight:600;font-size:.88rem}
+  #booking.mobile-scheduled #days{margin:0;padding:2px 1px 7px;scroll-padding-inline:1px;gap:8px}
+  #booking.mobile-scheduled .day{flex-basis:clamp(51px,16vw,68px);padding:.47rem 0;border-radius:12px;min-height:58px}
+  #booking.mobile-scheduled .day .tile-month{display:none}
+  #booking.mobile-scheduled .day[aria-pressed=true]{background:#29251f;color:#f5efe6;border-color:#29251f}
+  #booking.mobile-scheduled .day[aria-pressed=true] small{color:inherit}
+  #booking.mobile-scheduled .times{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  #booking.mobile-scheduled .time{min-height:44px;padding:.45rem .15rem;font-size:.87rem;white-space:nowrap}
+  #booking.mobile-scheduled #compact-hours{margin:.55rem 0 0;font-size:.86rem}
+  #booking.mobile-scheduled #mobile-package-note{margin:.4rem 0 0;font-size:.86rem}
+  .bar-in{gap:.65rem}
+  .bar-in div b{font-size:.88rem}
+  .bar #pay{min-height:44px;padding:.65rem .9rem}
+}
+@media(max-width:379px){#booking.mobile-scheduled .times{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -156,7 +187,7 @@ h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font
   <p class="msg" id="notice" role="status" hidden></p>
 
   <section>
-    <h2>Choose your option</h2>
+    <h2 id="option-heading">Choose your option</h2>
     <div class="seg" id="kinds">
       <button class="opt" data-kind="single" aria-pressed="false"><b>1 session</b><span>One visit</span><span class="price">$250</span></button>
       <button class="opt" data-kind="6" aria-pressed="false"><b>6 sessions</b><span>Recommended</span><span class="price">From $1,350</span></button>
@@ -171,17 +202,21 @@ h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font
   </section>
 
   <div id="rest" hidden>
+  <p class="mobile-only" id="compact-location"><a href="https://maps.apple.com/?q=1311%20SE%20Miller%20St%2C%20Portland%2C%20OR%2097202" target="_blank" rel="noopener">1311 SE Miller St, Portland <span aria-hidden="true">↗</span></a></p>
 
   <section>
-    <h2 id="pick-day" tabindex="-1">Pick a day</h2>
+    <h2 id="pick-day" tabindex="-1">Choose a day</h2>
+    <p class="mobile-only" id="day-month" aria-hidden="true"></p>
     <div class="days" id="days"><div class="skel" style="flex:1"></div></div>
   </section>
 
   <section class="step" id="timeStep" hidden>
-    <h2>Pick a time <span class="note">Pacific</span></h2>
+    <h2>Choose a time <span class="note">Pacific time</span></h2>
     <div class="times" id="times"></div>
   </section>
 
+  <p class="mobile-only note" id="compact-hours">Mon–Wed, 9 am–5 pm Pacific</p>
+  <p class="mobile-only note" id="mobile-package-note" hidden></p>
   <form class="step" id="details" hidden novalidate>
     <h2>Your details</h2>
     <div id="installment-terms" hidden>
@@ -243,6 +278,8 @@ h1,h2,h3,.booking-header .booking-brand{font-family:var(--practice-display);font
 const $ = s => document.querySelector(s), zone = "America/Los_Angeles";
 const fmt = o => new Intl.DateTimeFormat("en-US", { timeZone: zone, ...o });
 const dayKey = fmt({ year: "numeric", month: "2-digit", day: "2-digit" }), wk = fmt({ weekday: "short" }), dnum = fmt({ day: "numeric" }), mon = fmt({ month: "short" });
+const shortDate=fmt({weekday:"short",month:"short",day:"numeric"}), longMonth=fmt({month:"long"});
+const mobileBooking=matchMedia("(max-width: 760px)");
 const tfmt = fmt({ hour: "numeric", minute: "2-digit" }), long = fmt({ weekday: "long", month: "long", day: "numeric" });
 const q = new URLSearchParams(location.search);
 const referralParam=q.get("ref")||"";
@@ -262,24 +299,27 @@ function notice(text) { $("#notice").textContent = text; $("#notice").hidden = !
 const DIRECT = { single: "single" };
 
 function bringCalendarIntoView() {
-  if (!entryId || !matchMedia("(max-width: 760px)").matches) return;
+  if (!entryId || !mobileBooking.matches) return;
   requestAnimationFrame(() => {
     if ($("#rest").hidden) return;
     const heading = $("#pick-day");
     heading.focus({ preventScroll: true });
-    heading.scrollIntoView({ block: "start", behavior: "instant" });
+    $("#booking").scrollIntoView({ block: "start", behavior: "instant" });
   });
 }
 
 function view(v) {
+  $("#booking").classList.toggle("mobile-scheduled",v==="chosen");
   $("#kinds").hidden = v !== "kinds"; $("#plans").hidden = v !== "plans"; $("#chosen").hidden = v !== "chosen";
   $("#rest").hidden = v !== "chosen";
   if (v === "chosen") {
     const p = state.plans.find(x => x.id === state.plan);
     $("#chosenName").textContent = p.id === "single" ? "1 session" : `${state.kind} sessions · ${p.label}`;
-    $("#chosenPrice").textContent = p.installments !== 1 ? (p.total ? `${p.total} total · ${p.note}` : `${p.amount}/mo · ${p.note}`) : p.note ? `${p.amount} · ${p.note}` : p.amount;
+    $("#chosenPrice").textContent = p.id==="single"&&mobileBooking.matches ? "90 min · "+p.amount : p.installments !== 1 ? (p.total ? `${p.total} total · ${p.note}` : `${p.amount}/mo · ${p.note}`) : p.note ? `${p.amount} · ${p.note}` : p.amount;
     const packageNote=$("#package-first-visit");
     if(packageNote)packageNote.hidden=!(p.available&&p.id!=="single");
+    $("#mobile-package-note").textContent=packageNote.textContent;
+    $("#mobile-package-note").hidden=packageNote.hidden;
     bringCalendarIntoView();
   }
   update();
@@ -305,14 +345,23 @@ function renderPlans() {
   view("plans");
 }
 
+function updateDayMonth() {
+  const days=$("#days"), left=days.getBoundingClientRect().left;
+  const visible=[...days.querySelectorAll(".day")].find(b=>b.getBoundingClientRect().right>left+20);
+  $("#day-month").textContent=visible?.dataset.month||"";
+}
+$("#days").addEventListener("scroll",updateDayMonth,{passive:true});
+
 function renderDays() {
   const box = $("#days");
   box.replaceChildren();
+  $("#day-month").textContent=state.groups.size?longMonth.format(new Date(state.groups.values().next().value[0])):"";
   if (!state.groups.size) { box.innerHTML = '<p class="note">No open times in the next 30 days. Check back soon.</p>'; return; }
   for (const [k, list] of state.groups) {
     const d = new Date(list[0]), b = document.createElement("button");
     b.className = "day"; b.type = "button";
-    b.innerHTML = `<small>${wk.format(d)}</small><b>${dnum.format(d)}</b><small>${mon.format(d)}</small>`;
+    b.dataset.month = longMonth.format(d);
+    b.innerHTML = `<small>${wk.format(d)}</small><b>${dnum.format(d)}</b><small class="tile-month">${mon.format(d)}</small>`;
     b.setAttribute("aria-pressed", String(k === state.day));
     b.setAttribute("aria-label", long.format(d));
     b.onclick = () => { state.day = k; state.start = null; press(box, b); renderTimes(); update(); };
@@ -351,7 +400,7 @@ function update() {
   if (!state.start || !plan) return;
   const d = new Date(state.start);
   $("#summary").innerHTML = "<b></b><span></span>";
-  $("#summary b").textContent = `${long.format(d)} · ${tfmt.format(d)}`;
+  $("#summary b").textContent = `${(mobileBooking.matches ? shortDate : long).format(d)} · ${tfmt.format(d)}`;
   $("#summary span").textContent = plan.id === "single" ? plan.amount : `${state.kind} sessions · ${plan.total ? plan.total+" total" : plan.amount+(plan.installments !== 1 ? "/mo" : "")}`;
   const open = state.enabled && plan.available !== false;
   const ack=$("#installment-ack"), terms=$("#installment-terms");
@@ -366,7 +415,7 @@ function update() {
     }
   }
   $("#pay").disabled = !valid() || !open || (installments&&!ack?.checked);
-  $("#pay").textContent = open ? "Continue to payment" : "Booking opens soon";
+  $("#pay").textContent = open ? (mobileBooking.matches ? "Continue" : "Continue to payment") : "Booking opens soon";
 }
 
 async function load(keepChoice) {
