@@ -583,7 +583,7 @@ const routes = {
     return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), smsOptInEnabled: smsOptInEnabled(env, config) });
   },
 
-  "POST /api/booking/checkout": async (req, env, u) => {
+  "POST /api/booking/checkout": async (req, env, u, staffAttempt = null) => {
     const b = await req.json().catch(() => ({}));
     const plan = typeof b.plan === "string" && Object.hasOwn(PLANS, b.plan) && PLANS[b.plan];
     const start = Date.parse(b.start), now = Date.now(), name = clean(b.name, 80), email = clean(b.email, 120);
@@ -608,9 +608,20 @@ const routes = {
     const price = await stripe(env, "prices/" + priceId);
     if (!validStripePrice(price, b.plan, config)) throw new Fail("stripe_price_mismatch");
     const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: phoneNumber };
+    if(staffAttempt){
+      const prior=await gcal(env,"/"+staffAttempt);
+      if(prior){
+        const heldPayment=prior.extendedProperties?.private?.stripe;
+        if(!heldPayment)return reply({error:"That checkout is being reconciled."},409);
+        const previous=await stripe(env,"checkout/sessions/"+heldPayment);
+        return previous.status==="open"&&previous.metadata?.flow===BOOKING_FLOW&&previous.metadata?.event===staffAttempt
+          &&previous.metadata?.plan===b.plan&&previous.metadata?.email===email
+          ?reply({url:previous.url}):reply({error:"That checkout is no longer open."},409);
+      }
+    }
     if (!slotOk(start, await busyTimes(env, start - LENGTH, start + 2 * LENGTH), now)) return reply({ error: "taken" }, 409);
 
-    m.event = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join("");
+    m.event = staffAttempt || [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join("");
     const held = await gcal(env, "", "POST", { id: m.event, ...eventBody(m, "tentative") });
     if (held?.id !== m.event) throw new Fail("calendar_hold_not_created");
 
@@ -635,7 +646,7 @@ const routes = {
         Object.assign(params,installmentCheckout({plan:b.plan,price}));
         params["custom_text[submit][message]"]=installmentDisclosure(b.plan);
       }
-      const session = await stripe(env, "checkout/sessions", params);
+      const session = await stripe(env, "checkout/sessions", params,"POST",staffAttempt?"admin-checkout-"+staffAttempt:undefined);
       try {
         const updated = await gcal(env, "/" + m.event, "PATCH", { extendedProperties: { private: { booking: "hold", stripe: session.id, ...consent } } });
         if (!updated) throw new Fail("calendar_hold_missing");
@@ -808,6 +819,13 @@ async function formatQuickCalendar(req,env){
   }catch{return '<section id="quick-booking"><h2>Book a client</h2><p>Availability isn’t ready. <a href="/admin#quick-booking">Try again</a>.</p></section>';}
 }
 function quickReturn(){return '<a href="/admin#quick-booking">Back to calendar</a>';}
+const quickPayOptions=env=>env.PRACTICE_ADMIN_HOSTED_CHECKOUT==="enabled"
+  ?Object.keys(checkoutConfig(env)?.priceIds||{}).filter(plan=>!installmentPlan(plan)):[];
+const quickPurchaseSelect=env=>{
+  const options=quickPayOptions(env);
+  return options.length?'<p><label>Product <select name="plan"><option value="">Appointment only · no charge</option>'+
+    options.map(id=>'<option value="'+esc(id)+'">'+esc(PLANS[id].name+' · '+PLANS[id].amount)+'</option>').join("")+'</select></label></p>':"";
+};
 async function quickClientPanel(req,env,slot,q){
   const rows=q?await findQuickClients(env.PRACTICE_DB,q):[];
   const search=ownerForm("quick-client",await signAdminForm(req,{action:"quick-client",slot}),
@@ -815,7 +833,8 @@ async function quickClientPanel(req,env,slot,q){
   const choose=rows.length?ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot}),
    '<ul class="record-list">'+rows.map(c=>'<li><button name="clientId" value="'+esc(c.id)+'">'+esc(c.name)+'</button> <small class="muted">'+esc(c.email)+'</small></li>').join("")+'</ul>'):(q?"<p>No matching clients.</p>":"");
   const create=ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot}),
-   '<p><label>Name <input required name="name" maxlength="100" autocomplete="off"></label></p><p><label>Email <input required name="email" maxlength="254" type="email" autocomplete="off"></label></p><button>Review booking</button>');
+   '<p><label>Name <input required name="name" maxlength="100" autocomplete="off"></label></p><p><label>Email <input required name="email" maxlength="254" type="email" autocomplete="off"></label></p>'+ (quickPayOptions(env).length?'<p><label>Phone <input required type="tel" name="phone" maxlength="30" autocomplete="off"></label></p>':"")+
+   quickPurchaseSelect(env)+'<button>Review booking</button>');
   return practiceHtml('<h1>Choose a client</h1><p>'+esc(adminWhen(slot))+'</p>'+search+'<div id="quick-client-results" aria-live="polite">'+choose+'</div><details><summary>Add a client</summary>'+create+'</details><p>'+quickReturn()+'</p>',200,"today");
 }
 async function quickChangeAction(req,env,scope,f,a){
@@ -907,10 +926,40 @@ async function quickAction(req,env,scope,f,a){
     if(!slotOk(t,[],now))return ownerFailure("That appointment time is no longer available.",409);
     return quickClientPanel(req,env,slot,clean(f.get("q"),100));
   }
+  if(scope==="quick-pay"){
+    if(!quickPayOptions(env).includes(a.plan)||!bookingFormat.test(a.operationId||""))return ownerFailure("That product is not available for admin checkout.",409);
+    let result;
+    try{
+      result=await routes["POST /api/booking/checkout"](new Request(LIVE_ORIGIN+"/api/booking/checkout",{
+        method:"POST",headers:{"Content-Type":"application/json","Origin":LIVE_ORIGIN},
+        body:JSON.stringify({plan:a.plan,start:slot,name:a.name,email:a.email,phone:a.phone})
+      }),env,new URL(LIVE_ORIGIN),a.operationId);
+    }catch{
+      return practiceHtml('<h1>Check checkout status</h1><p>Don’t start a second checkout until you’ve checked Calendar and Stripe.</p>'+
+        ownerForm("quick-pay",f.get("proof"),'<button>Check again</button>'),503,"today");
+    }
+    const outcome=await result.json();
+    let checkoutUrl;
+    try{const url=new URL(outcome.url);if(url.origin==="https://checkout.stripe.com"&&url.pathname.startsWith("/c/pay/"))checkoutUrl=url.href;}catch{}
+    if(!result.ok||!checkoutUrl)return ownerFailure("Checkout could not be opened. Check calendar and Stripe before starting a new checkout.",409);
+    return practiceHtml('<h1>Ready for payment</h1><p>No payment has been taken. The time is held while the customer checks out.</p><p><a class="primary" target="_blank" rel="noopener noreferrer" href="'+esc(checkoutUrl)+'">Open secure card checkout</a></p><p>Stripe collects the card. Nothing was sent automatically.</p>',200,"today");
+  }
   if(scope==="quick-review"){
     if(!slotOk(t,await busyTimes(env,t-LENGTH-BUFFER,t+LENGTH+BUFFER),now))return ownerFailure("That time was taken. Choose another.",409);
     const client=await prepareQuickClient(db,{clientId:f.get("clientId"),name:f.get("name"),email:f.get("email")});
     if(!client)return ownerFailure("Choose a client or enter a valid name and email.",400);
+    const plan=String(f.get("plan")||""), phone=bookingPhone(f.get("phone"));
+    if(!f.get("clientId")&&quickPayOptions(env).length&&!phone)return ownerFailure("Enter a valid phone number.",400);
+    if(plan){
+      if(f.get("clientId")||!quickPayOptions(env).includes(plan)||!phone||client.name.length>80||client.email.length>120)
+        return ownerFailure("Check the product and contact information and try again.",400);
+      const proof=await signAdminForm(req,{action:"quick-pay",operationId:crypto.randomUUID().replaceAll("-",""),
+        slot,plan,name:client.name,email:client.email,phone});
+      return practiceHtml('<h1>Review appointment and purchase</h1><p><strong>'+esc(client.name)+'</strong> · '+esc(client.email)+
+        '<br>'+esc(phone)+'<br>'+esc(adminWhen(slot))+' · 90 minutes</p><p>'+esc(PLANS[plan].name+' · '+PLANS[plan].amount)+
+        '</p><p>This holds the appointment and opens Stripe for the customer to enter a card. It does not charge a saved card.</p>'+
+        ownerForm("quick-pay",proof,'<button>Prepare Stripe checkout</button>'),200,"today");
+    }
     const packages=await quickPackages(db,client.id,slot);
     const op=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");
     const proof=await signAdminForm(req,{action:"quick-confirm",operationId:op,slot,clientId:client.id||null,name:client.name,email:client.email,
@@ -956,7 +1005,7 @@ async function quickAction(req,env,scope,f,a){
 async function adminAction(req,env,u){
   if (!actionsEnabled(env)||!safeAdminPost(req,LIVE_ORIGIN)||!await adminIdentity(req,env)) return ownerFailure("Admin access required.",403);
   const scope=u.pathname.slice("/admin/actions/".length);
-  if(!["prepare","confirm","template-preview","template-save","template-reset","notice-retry","quick-client","quick-review","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry"].includes(scope)) return ownerFailure("Action not found.",404);
+  if(!["prepare","confirm","template-preview","template-save","template-reset","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry"].includes(scope)) return ownerFailure("Action not found.",404);
   if(Number(req.headers.get("Content-Length")||0)>22500) return ownerFailure("This form is too long.",413);
   const raw=await req.text();
   if(raw.length>22500) return ownerFailure("This form is too long.",413);
