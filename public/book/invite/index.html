@@ -23,10 +23,22 @@
     <p class="hero-byline">by Mason Palmer</p>
     <p class="invite-offer">Private invitation · Complimentary 30-minute massage</p>
     <p class="hero-subtitle"><em>Anatomy-informed massage</em>, tailored to how you move.</p>
-    <div class="offer-actions"><button class="btn primary" type="button" data-jump="reserve">Choose a time</button></div>
+    <div class="offer-actions"><button class="btn primary" type="button" data-jump="reserve">Book your free 30 minutes</button><button class="btn invite-secondary" type="button" data-jump="paid-options">See regular pricing</button></div>
     <p class="visit-line">Sellwood, Portland, OR<br><span>Mon–Wed, 10 am–6 pm Pacific</span></p>
   </div>
 </section>
+<section id="reserve" class="wrap invite-reserve" aria-labelledby="reserve-title"><div class="invite-panel">
+<p class="eyebrow">Exclusive invitation</p><h2 id="reserve-title" tabindex="-1">Your complimentary 30-minute massage</h2><p>This visit is reserved for the recipient of this link. Book one private session for <strong>$0</strong>. No payment needed.</p>
+<p id="notice" role="status" aria-live="polite">Checking your invitation…</p>
+<form id="booking" hidden>
+<label>Choose a day <select id="date" required></select></label>
+<label>Choose a time (Pacific) <select id="time" required></select></label>
+<label>Full name <input id="name" autocomplete="name" maxlength="80" required></label>
+<label>Email <input id="email" type="email" autocomplete="email" maxlength="120" required></label>
+<label>Phone <input id="phone" type="tel" autocomplete="tel" maxlength="32" required></label>
+<button type="submit">Confirm appointment</button>
+</form>
+</div></section>
 <div class="wrap massage-content">
 <section class="massage-section" aria-labelledby="benefits"><h2 id="benefits">Targeted massage therapy, tailored to what your body needs.</h2><p class="benefits-intro">We’ll talk through what’s bothering you, see how you move, and tailor the massage to what we find.</p><div class="massage-grid"><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3-7 5 14 3-7h5"/></svg><span>Relieve discomfort</span></h3><p>Personalized hands-on work focused on pain, muscular tension and everyday discomfort.</p></article><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span>Build body awareness</span></h3><p>Notice how you move, where you brace and what contributes to patterns of tension.</p></article><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4" r="2"/><path d="m7 21 4-6 3 2 3 4M5 12l4-4 4 1 3 4 4 1M11 15l2-6"/></svg><span>Move with confidence</span></h3><p>Explore movement and stretching tailored to your needs and everyday life.</p></article></div>
   <div class="benefits-cta"><button class="btn primary" type="button" data-jump="reserve">Choose a time</button></div>
@@ -44,22 +56,59 @@
 <div class="wrap massage-content">
 <section class="massage-section" aria-labelledby="reviews"><p class="eyebrow">Client experiences</p><h2 id="reviews">Real People. Real Results.</h2><div class="massage-grid review-grid" tabindex="0" aria-label="Client reviews"><article><p class="review-stars" aria-label="5 out of 5 stars">★★★★★</p><blockquote>If you’re looking for a massage therapist, odds are that Mason is the one!</blockquote><p><strong>Olivia Scott</strong></p><details><summary>Read full review</summary><p>If you’re looking for a massage therapist, odds are that Mason is the one! I first went to Mason for a one time gifted massage appointment, but soon discovered that ache in my neck I had learned to ignore was a much bigger fix.</p><p>I bought a package (very worth it) and started seeing Mason regularly. He does an exceptional job checking in with you pre and post appointments to understand focus areas and how you’re feeling.</p><p>At the end of each appointment I take home exercises that complement my end goals. I’ve even been referred to other specialists to support my journey toward ache free comfort. I highly recommend Mason if you’re looking to feel ache and pain free in your body!</p></details></article><article><p class="review-stars" aria-label="5 out of 5 stars">★★★★★</p><blockquote>It’s rare to find a therapist like Mason that not only has mastered his craft but truly understands individual needs.</blockquote><p><strong>Aaron Howard</strong></p><details><summary>Read full review</summary><p>It’s rare to find a therapist like Mason that not only has mastered his craft but truly understands individual needs. From the first session, I felt rejuvenated, as if years had been taken off my age. I felt genuinely heard and lighter in my body. His deep knowledge of the human body and advice on movement have been transformative. I’m profoundly grateful for their unmatched expertise and passion.</p></details></article><article><p class="review-stars" aria-label="5 out of 5 stars">★★★★★</p><blockquote>I’m incredibly grateful to have discovered Mason!</blockquote><p><strong>Ariel Colleti</strong></p><details><summary>Read full review</summary><p>I came to Mason as a last resort after years of back pain, and I have been thoroughly impressed by his professionalism and expertise. He is patient, truly listen to my concerns, and has provided me with an increasingly pain-free life with improved mobility. I’m incredibly grateful to have discovered Mason!</p></details></article><article><p class="review-stars" aria-label="5 out of 5 stars">★★★★★</p><blockquote>Mason goes beyond just releasing stress and tension, and into whole person healing experiences.</blockquote><p><strong>Phil N.</strong></p><details><summary>Read full review</summary><p>Amazing! I can only recommend Mason whole heartedly. I’ve received many massages over the years, and Mason is VERY good. Mason goes beyond just releasing stress and tension, and into whole person healing experiences. Thank you for doing this work!</p></details></article><article><p class="review-stars" aria-label="5 out of 5 stars">★★★★★</p><blockquote>I leave feeling so much better every time.</blockquote><p><strong>Caitlin Brennan</strong></p><details><summary>Read full review</summary><p>I first visited Mason after throwing my back out, and the experience was incredible from start to finish.</p><p>I signed up for a package immediately.</p><p>Each session starts with a conversation about how my body is feeling, and any specific areas to focus on.</p><p>I leave feeling so much better every time. 10/10 recommend! This has truly enhanced my quality of life!</p></details></article><article><p class="review-stars" aria-label="5 out of 5 stars">★★★★★</p><blockquote>He's so kind, attentive, and extremely knowledgeable.</blockquote><p><strong>Heather H</strong></p><details><summary>Read full review</summary><p>I started going to Mason due to an injury I had at work. I am so thrilled to have Mason as my massage home. He's so kind, attentive, and extremely knowledgeable. My sessions feel more healing and productive than massages usually do. I highly recommend going to Mason to begin healing your body!</p></details></article></div></section>
 </div>
+<div class="wrap massage-content" id="paid-options"><section class="massage-section" aria-labelledby="pricing">
+  <p class="eyebrow">Regular offerings</p>
+  <h2 id="pricing" tabindex="-1">Massage pricing</h2>
+  <p>Private, 90-minute sessions.</p>
+  <div class="massage-grid pricing-grid">
+    <article>
+      <div class="care-card-title"><h3>Single session</h3></div>
+      <div class="care-card-price"><p class="massage-price">$250</p></div>
+      <a class="btn primary" href="/book/?plan=single">Book one visit</a>
+    </article>
+    <article class="care-recommended">
+      <span class="care-badge">Recommended</span>
+      <div class="care-card-title"><h3>6 sessions</h3></div>
+      <div class="care-card-price"><p class="massage-price">$1,350 <span class="care-upfront">upfront</span></p><p class="care-discount">$150 discount</p><p class="care-monthly"><span>or $500/mo for 3 months</span><span>$1,500 total</span></p></div>
+      <a class="btn primary" href="/book/?plan=6" aria-label="Choose 6 sessions">Choose 6</a>
+    </article>
+    <article>
+      <div class="care-card-title"><h3>12 sessions</h3></div>
+      <div class="care-card-price"><p class="massage-price">$2,400 <span class="care-upfront">upfront</span></p><p class="care-discount is-circled"><svg class="care-discount-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>$600 discount</p><p class="care-monthly"><span>or $1,000/mo for 3 months</span><span>$3,000 total</span></p></div>
+      <a class="btn care-secondary" href="/book/?plan=12" aria-label="Choose 12 sessions">Choose 12</a>
+    </article>
+  </div>
+  <p class="massage-note">Use package sessions within 6 months of your first visit. <a href="/book/package/">Book with a package</a></p>
+</section>
+<section class="massage-section gift-section" aria-labelledby="gift-cards">
+  <p class="eyebrow">Digital gift cards</p>
+  <h2 id="gift-cards">Give someone time for themselves.</h2>
+  <p id="gift-buy-intro">Choose a gift card for a private, in-person massage in Portland. The digital card is emailed after payment.</p>
+  <div class="massage-grid gift-grid">
+    <article>
+      <h3>One session</h3>
+      <p class="massage-price">$250</p>
+      <a class="btn " href="/book/gift/?amount=250" aria-label="Choose $250 gift card">Choose</a>
+    </article>
+    <article class="gift-featured">
+      <p class="eyebrow gift-tag">Featured gift</p>
+      <h3>Two sessions</h3>
+      <p class="massage-price">$500</p>
+      <a class="btn primary" href="/book/gift/?amount=500" aria-label="Choose $500 gift card">Choose</a>
+    </article>
+    <article>
+      <h3>Three sessions</h3>
+      <p class="massage-price">$750</p>
+      <a class="btn " href="/book/gift/?amount=750" aria-label="Choose $750 gift card">Choose</a>
+    </article>
+  </div>
+</section>
+</div>
 <section class="massage-section final-cover" aria-labelledby="final">
   <div class="final-media" aria-hidden="true"><video class="education-video" src="/videos/testimonials-hero.mp4" loop muted playsinline preload="metadata"></video></div>
   <div class="final-copy"><h2 id="final">Your time to reset.</h2><button class="btn primary" type="button" data-jump="reserve">Choose a time</button></div>
 </section>
-<section id="reserve" class="wrap invite-reserve" aria-labelledby="reserve-title"><div class="invite-panel">
-<p class="eyebrow">By invitation</p><h2 id="reserve-title" tabindex="-1">Book your 30-minute massage</h2><p>Complimentary · No payment needed</p>
-<p id="notice" role="status" aria-live="polite">Checking your invitation…</p>
-<form id="booking" hidden>
-<label>Choose a day <select id="date" required></select></label>
-<label>Choose a time (Pacific) <select id="time" required></select></label>
-<label>Full name <input id="name" autocomplete="name" maxlength="80" required></label>
-<label>Email <input id="email" type="email" autocomplete="email" maxlength="120" required></label>
-<label>Phone <input id="phone" type="tel" autocomplete="tel" maxlength="32" required></label>
-<button type="submit">Confirm appointment</button>
-</form>
-</div></section>
+
 </main>
 <footer class="wrap footer practice-footer"><div class="practice-footer-details"><span class="wordmark">Mason Palmer</span><address>1311 SE Miller St, Portland, OR 97202</address></div><nav aria-label="Practice information"><a href="mailto:hello@masonpalmer.co">hello@masonpalmer.co</a><a href="/privacy-policy/">Privacy Policy</a></nav></footer>
 </body>

@@ -232,3 +232,10 @@ button[data-jump]{cursor:pointer;font-family:inherit}
 #booking button:disabled{opacity:.65;cursor:wait}
 :focus-visible{outline:3px solid #926845;outline-offset:2px}
 @media(max-width:480px){.header-book{padding-inline:.75rem}.invite-panel{padding-inline:1.15rem}}
+
+.invite-panel{border-top:4px solid #956344}
+.invite-panel>.eyebrow{color:#765035}
+#paid-options{scroll-margin-top:100px}
+.embody-hero .invite-secondary{min-height:46px;color:#fbf3e6;border-color:#fbf3e69c}
+.embody-hero .invite-secondary:hover{background:#221b1670}
+@media(max-width:480px){.embody-hero .offer-actions{align-items:flex-start;flex-direction:column}.embody-hero .invite-secondary{width:auto}}

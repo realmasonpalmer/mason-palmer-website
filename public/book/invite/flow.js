@@ -41,8 +41,9 @@ form.onsubmit=async e=>{
 const motion=matchMedia("(prefers-reduced-motion: reduce)");
 for(const button of document.querySelectorAll("[data-jump]")){
   button.addEventListener("click",()=>{
-    $("reserve-title").focus({preventScroll:true});
-    $("reserve").scrollIntoView({behavior:motion.matches?"instant":"smooth"});
+    const paid=button.dataset.jump==="paid-options";
+    $(paid?"pricing":"reserve-title").focus({preventScroll:true});
+    $(paid?"paid-options":"reserve").scrollIntoView({behavior:motion.matches?"instant":"smooth"});
   });
 }
 const videos=[...document.querySelectorAll("video")];
