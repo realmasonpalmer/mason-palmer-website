@@ -28,7 +28,7 @@ export function quickRange(now,start,mode){
     from:Date.parse(fromDay+"T00:00:00Z"),to:Date.parse(dateShift(last,1)+"T00:00:00Z")};
 }
 
-export function quickBookingCalendar(range,open,proof){
+export function quickBookingCalendar(range,open,proof,inSidebar=false){
   const url=(day,view)=>"/admin?quickDate="+encodeURIComponent(day)+"&quickView="+view+"#quick-booking";
   const times=new Map();
   for(const iso of open){
@@ -64,11 +64,12 @@ export function quickBookingCalendar(range,open,proof){
       if(d<range.today||d>range.max)return `<span class="mini-off">${n}</span>`;
       return `<a href="${url(d,"day")}" aria-label="${esc(labelDay.format(new Date(d+"T12:00:00Z")))}: ${count} open slots">${n}<small>${count?count+" open":"No openings"}</small></a>`;
     }).join("")}</div></div>`;
-  return `<section id="quick-booking" aria-label="Quick booking"><h2>Book a client</h2><p>Click an open 90-minute slot, then find or add a client. Pacific time. No card charge.</p>
-   <div class="quick-layout"><div class="quick-mini"><div class="mini-nav"><b>${esc(monthFmt.format(monthStamp))}</b>
+  const datePicker=`<div class="quick-mini"><div class="mini-nav"><b>${esc(monthFmt.format(monthStamp))}</b>
    ${monthStart>range.today?`<a href="${url(range.today,range.mode)}" aria-label="Previous month">‹</a>`:""}
    ${after<=range.max?`<a href="${url(after,range.mode)}" aria-label="Next month">›</a>`:""}</div>
-   <div class="mini-dates" aria-label="Choose booking date">${titles}${days}</div></div>
+   <div class="mini-dates" aria-label="Choose booking date">${titles}${days}</div></div>`;
+  const calendar=`<section id="quick-booking" aria-label="Quick booking"><h2>Book a client</h2><p>Click an open 90-minute slot, then find or add a client. Pacific time. No card charge to reserve a package visit.</p>
+   <div class="quick-layout${inSidebar?" quick-layout-sidebar":""}">${inSidebar?"":datePicker}
    <div class="quick-schedule"><div class="quick-title"><strong>${esc(corner)}</strong></div>
    <nav aria-label="Booking calendar controls" class="quick-nav">
     <a href="${url(range.today,range.mode)}">Today</a>
@@ -77,6 +78,7 @@ export function quickBookingCalendar(range,open,proof){
     <a href="${url(range.first,"month")}"${range.mode==="month"?' aria-current="true"':""}>Month</a>
     <a href="${url(range.prev,range.mode)}" aria-label="Previous dates">‹</a> <a href="${url(range.next,range.mode)}" aria-label="Next dates">›</a>
    </nav>${range.mode==="month"?monthly:`<form action="/admin/actions/quick-client" method="post"><input type="hidden" name="proof" value="${esc(proof)}"><div class="quick-scroll" tabindex="0" aria-label="Appointment times"><table class="quick-time"><thead><tr><th scope="col">Time</th>${header}</tr></thead><tbody>${rows}</tbody></table></div></form>`}</div></div></section>`;
+  return inSidebar?{calendar,datePicker}:calendar;
 }
 
 const editDistance=(a,b)=>{
