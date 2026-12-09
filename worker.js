@@ -1,4 +1,5 @@
 import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION} from "./src/fixed-installments.mjs";
+import {quickBookingEnabled,quickRange,quickBookingCalendar,findQuickClients,prepareQuickClient,quickPackages,quickPendingTimes,confirmQuickBooking} from "./src/admin-quick-booking.mjs";
 import { intakeReady, createIntakeToken, verifyIntakeToken, saveIntake } from "./src/booking-intake.mjs";
 import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
@@ -759,6 +760,7 @@ a{color:#69452e;text-underline-offset:.25em}a:focus-visible,button:focus-visible
 @media(max-width:680px){.side{position:static;width:auto;padding:8px 14px;border-right:0;border-bottom:1px solid #ded7ca}.side strong{padding:4px 12px}.side .desktop-nav{display:none}.mobile-nav{display:block}.mobile-nav summary{cursor:pointer;padding:8px 12px;font-weight:650}.mobile-nav nav{display:flex;flex-wrap:wrap}main{margin:0;padding-top:20px}.profile-nav a{padding:10px 7px}.table-scroll table{min-width:440px}}
 .booking-records td[data-label="Payment"],.booking-records td[data-label="Intake"]{white-space:nowrap}.booking-records form{display:flex;flex-wrap:wrap;gap:.3rem}.booking-records td[data-label="Actions"]{min-width:9rem}
 @media(max-width:760px){.booking-records,.booking-records tbody,.booking-records tr,.booking-records td{display:block;width:100%}.booking-records thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.booking-records tr{border-bottom:1px solid #ded7ca;padding:10px 0}.booking-records td{border:0;min-width:0;padding:5px 0;white-space:normal!important}.booking-records td::before{content:attr(data-label) " · ";font-weight:650}}
+.quick-nav{display:flex;flex-wrap:wrap;gap:.65rem;margin:0 0 1rem}.quick-nav a[aria-current]{font-weight:700}.quick-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:.45rem}.quick-day{background:#f2ece2;border-radius:7px;padding:.5rem;min-height:4.4rem}.quick-day button{display:block;margin-top:.35rem;width:100%;min-height:40px;border:1px solid #695a48;border-radius:6px;background:#fffdf8;color:#4e3828}.quick-day small{display:block;margin-top:.4rem}
 </style>
 <a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong><nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside><main id="admin-content">${body}</main></html>`, { status, headers: adminHeaders });
 }
@@ -787,15 +789,102 @@ async function actionEmailOutcome(req,status,kind,id){
     ownerForm("notice-retry",await signAdminForm(req,{action:"notice-retry",kind,id}),'<button>Retry client email</button>') : "";
   return `<p>${esc(actionEmailLabel(status))}</p>${retry}`;
 }
+async function formatQuickCalendar(req,env){
+  if(!quickBookingEnabled(env))return "";
+  const query=new URL(req.url).searchParams,now=Date.now(),range=quickRange(now,query.get("quickDate"),query.get("quickView"));
+  try{
+    const [busy,pending]=await Promise.all([busyTimes(env,range.from-LENGTH-BUFFER,range.to),quickPendingTimes(env,range.from,range.to)]);
+    const unavailable=[...busy,...pending.map(t=>[t,t+LENGTH+BUFFER])], open=[];
+    for(let t=Math.ceil(range.from/SLOT)*SLOT;t<range.to;t+=SLOT)if(slotOk(t,unavailable,now))open.push(new Date(t).toISOString());
+    return quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}));
+  }catch{return '<section id="quick-booking"><h2>Book a client</h2><p>Availability isn’t ready. <a href="/admin#quick-booking">Try again</a>.</p></section>';}
+}
+function quickReturn(){return '<a href="/admin#quick-booking">Back to calendar</a>';}
+async function quickClientPanel(req,env,slot,q){
+  const rows=q?await findQuickClients(env.PRACTICE_DB,q):[];
+  const search=ownerForm("quick-client",await signAdminForm(req,{action:"quick-client",slot}),
+   '<label for="quick-search">Search by name or email</label> <input id="quick-search" required name="q" maxlength="100" type="search" value="'+esc(q)+'"> <button>Search</button>');
+  const choose=rows.length?ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot}),
+   '<ul class="record-list">'+rows.map(c=>'<li><button name="clientId" value="'+esc(c.id)+'">'+esc(c.name)+'</button> <small class="muted">'+esc(c.email)+'</small></li>').join("")+'</ul>'):(q?"<p>No matching clients.</p>":"");
+  const create=ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot}),
+   '<p><label>Name <input required name="name" maxlength="100" autocomplete="off"></label></p><p><label>Email <input required name="email" maxlength="254" type="email" autocomplete="off"></label></p><button>Review booking</button>');
+  return practiceHtml('<h1>Choose a client</h1><p>'+esc(adminWhen(slot))+'</p>'+search+choose+'<details><summary>Add a client</summary>'+create+'</details><p>'+quickReturn()+'</p>',200,"today");
+}
+async function quickAction(req,env,scope,f,a){
+  if(!quickBookingEnabled(env)||!resendReady(env.RESEND_API_KEY))return ownerFailure("Quick booking is not available.",404);
+  const now=Date.now(),db=env.PRACTICE_DB;
+  if(scope==="quick-retry"){
+    if(!bookingFormat.test(a.operationId||""))return ownerFailure("Booking not found.",404);
+    const visit=await db.prepare(`SELECT v.id,v.starts_at,v.client_id,v.package_id,v.credits_before,c.name,c.email
+      FROM practice_manual_visits v JOIN clients c ON c.id=v.client_id WHERE v.id=? AND v.state!='released'`).bind(a.operationId).first();
+    if(!visit)return ownerFailure("Booking not found.",404);
+    a={...a,slot:visit.starts_at,clientId:visit.client_id,reviewedEmail:visit.email,reviewedName:visit.name,
+      packages:visit.package_id?[{id:visit.package_id,remaining:visit.credits_before}]:[]};
+    f.set("package",visit.package_id||"none");
+  }
+  const slot=a.slot||f.get("slot"),t=Date.parse(slot||"");
+  if(!Number.isFinite(t)||new Date(t).toISOString()!==slot)return ownerFailure("Choose an available appointment time.",400);
+  if(scope==="quick-client"){
+    if(!slotOk(t,[],now))return ownerFailure("That appointment time is no longer available.",409);
+    return quickClientPanel(req,env,slot,clean(f.get("q"),100));
+  }
+  if(scope==="quick-review"){
+    if(!slotOk(t,await busyTimes(env,t-LENGTH-BUFFER,t+LENGTH+BUFFER),now))return ownerFailure("That time was taken. Choose another.",409);
+    const client=await prepareQuickClient(db,{clientId:f.get("clientId"),name:f.get("name"),email:f.get("email")});
+    if(!client)return ownerFailure("Choose a client or enter a valid name and email.",400);
+    const packages=await quickPackages(db,client.id,slot);
+    const op=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");
+    const proof=await signAdminForm(req,{action:"quick-confirm",operationId:op,slot,clientId:client.id||null,name:client.name,email:client.email,
+      reviewedName:client.name,reviewedEmail:client.email,packages:packages.slice(0,20).map(p=>({id:p.id,remaining:p.remaining}))});
+    const choice=packages.slice(0,20).map((p,i)=>'<p><label><input type="radio" name="package" value="'+esc(p.id)+'"'+(i?"":" checked")+
+      '> Use a '+esc(p.sessions)+'-session package credit · '+esc(p.remaining)+' → '+esc(p.remaining-1)+' available <small>(expires '+esc(p.expires_on)+')</small></label></p>').join("");
+    return practiceHtml('<h1>Review appointment</h1><p><strong>'+esc(client.name)+'</strong> · '+esc(client.email)+'<br>'+esc(adminWhen(slot))+' · 90 minutes</p>'+
+      ownerForm("quick-confirm",proof,'<fieldset><legend>How to reserve it</legend>'+choice+'<p><label><input type="radio" name="package" value="none"'+
+      (packages.length?"":" checked")+'> Book without a package credit</label></p></fieldset><p>No card will be charged. A confirmation email will be sent to '+esc(client.email)+
+      ' after the Calendar appointment is verified.</p><button>Book and send confirmation</button> <a href="/admin#quick-booking">Cancel</a>'),200,"today");
+  }
+  const picked=f.get("package"),p=a.packages?.find(x=>x.id===picked);
+  if(picked!=="none"&&!p)return ownerFailure("Choose a package shown in the review or book without a package.",400);
+  const attempt=()=>confirmQuickBooking({
+    db,env,gcal,busyTimes,slotOk,length:LENGTH,buffer:BUFFER,sendMail,now,
+    eventFactory(visit){return {id:visit.id,summary:"Massage · "+visit.name,visibility:"private",status:"confirmed",location:ADDRESS,
+      description:visit.package_id?"Booked by Practice Admin · package session":"Booked by Practice Admin · no online charge",
+      start:{dateTime:visit.starts_at,timeZone:zone},end:{dateTime:new Date(Date.parse(visit.starts_at)+LENGTH).toISOString(),timeZone:zone},
+      extendedProperties:{private:{manualBooking:visit.id}}};},
+    emailFactory(visit){
+      const when=adminWhen(visit.starts_at),body="You’re booked for a 90-minute session with Mason.\nWhen: "+when+"\nWhere: "+ADDRESS+
+        "\nReply to this email if you need to change your appointment.";
+      return {to:visit.email,subject:"You’re booked: "+when,text:body,ics:icsFor({event:visit.id,start:visit.starts_at,name:visit.name,email:visit.email,createdAt:visit.created_at})};
+    }
+  },{...a,selectedPackage:p?.id||null,creditsBefore:p?.remaining||null});
+  try{
+    const visit=await attempt();
+    const credit=visit.package_id?" One package session reserved.":" No package credit used.";
+    const mail=visit.mail_state==="accepted"?"Confirmation accepted by Resend.":"Email has not been confirmed; check the booking before sending another message.";
+    return practiceHtml('<h1>Appointment confirmed</h1><p>'+esc(visit.name)+' · '+esc(adminWhen(visit.starts_at))+'</p><p>No card charged.'+
+      esc(credit)+' '+esc(mail)+'</p><p>'+quickReturn()+'</p>',200,"today");
+  }catch(e){
+    const known={slot_changed:"That slot is no longer free. No new credit was consumed.",client_changed:"The client details changed. Review again.",
+      package_changed:"The package balance changed. Review again."};
+    if(known[e?.code])return ownerFailure(known[e.code],409);
+    // Reissue the same signed proof for a retry; do not start a new operation if Calendar is uncertain.
+    return practiceHtml('<h1>Check booking status</h1><p>Calendar could not be confirmed yet. Don’t book this client again. No card was charged.</p>'+
+      ownerForm(scope==="quick-retry"?"quick-retry":"quick-confirm",f.get("proof"),'<input type="hidden" name="package" value="'+esc(picked)+'"><button>Check again</button>'),503,"today");
+  }
+}
 async function adminAction(req,env,u){
   if (!actionsEnabled(env)||!safeAdminPost(req,LIVE_ORIGIN)||!await adminIdentity(req,env)) return ownerFailure("Admin access required.",403);
   const scope=u.pathname.slice("/admin/actions/".length);
-  if(!["prepare","confirm","template-preview","template-save","template-reset","notice-retry"].includes(scope)) return ownerFailure("Action not found.",404);
+  if(!["prepare","confirm","template-preview","template-save","template-reset","notice-retry","quick-client","quick-review","quick-confirm","quick-retry"].includes(scope)) return ownerFailure("Action not found.",404);
   if(Number(req.headers.get("Content-Length")||0)>22500) return ownerFailure("This form is too long.",413);
   const raw=await req.text();
   if(raw.length>22500) return ownerFailure("This form is too long.",413);
   const f=new URLSearchParams(raw), a=await verifyAdminForm(req,f.get("proof"),scope);
   if(!a) return ownerFailure("This form expired. Reopen the dashboard and try again.",400);
+  if(scope.startsWith("quick-")){
+    try{return await quickAction(req,env,scope,f,a);}
+    catch{console.error("Quick booking unavailable");return ownerFailure("Quick booking is temporarily unavailable.",503);}
+  }
   const db=env.PRACTICE_DB, actor=SENDER;
   const refundEnabled = env.PRACTICE_ADMIN_REFUNDS === "enabled" && isLiveKey(env.STRIPE_SECRET_KEY);
   const refundStripe = (path,options={})=>stripe(env,path,options.body,options.method||"GET",options.idempotencyKey);
@@ -884,6 +973,7 @@ async function adminAction(req,env,u){
 async function ledgerAdmin(req, db, env) {
   const editing=actionsEnabled(env);
   const showIntake=intakeReady(env);
+  const quickDataReady=quickBookingEnabled(env)&&Boolean(await db.prepare("SELECT 1 AS ready FROM sqlite_schema WHERE type='table' AND name='practice_manual_visits'").bind().first().catch(()=>null));
   let query = "";
   if (req.method === "POST") {
     const form = await req.formData().catch(() => null);
@@ -899,6 +989,11 @@ async function ledgerAdmin(req, db, env) {
       FROM practice_bookings b JOIN clients c ON c.id=b.client_id
       LEFT JOIN email_attempts e ON e.id=b.id || ':clientSent'
       WHERE b.starts_at>=? OR b.calendar_status='pending' ORDER BY b.starts_at LIMIT 100`).bind(window),
+    quickDataReady?db.prepare(`SELECT c.id,c.name,c.email,
+      (SELECT count(*) FROM practice_bookings b WHERE b.client_id=c.id)+(SELECT count(*) FROM practice_manual_visits v WHERE v.client_id=c.id AND v.state!='released') AS bookings
+      FROM clients c WHERE (instr(lower(c.name),?)>0 OR instr(c.email,?)>0)
+      AND (EXISTS(SELECT 1 FROM practice_bookings b WHERE b.client_id=c.id) OR EXISTS(SELECT 1 FROM practice_manual_visits v WHERE v.client_id=c.id AND v.state!='released'))
+      ORDER BY lower(c.name),c.email LIMIT 100`).bind(query,query):
     db.prepare(`SELECT c.id,c.name,c.email,COUNT(b.id) AS bookings
       FROM clients c JOIN practice_bookings b ON b.client_id=c.id
       WHERE instr(lower(c.name),?)>0 OR instr(c.email,?)>0
@@ -947,9 +1042,27 @@ async function ledgerAdmin(req, db, env) {
     if(template&&!template.isDefault)emailEditor+=ownerForm("template-reset",await signAdminForm(req,{action:"template-reset"}),
       '<p><label><input type="checkbox" name="restore" value="yes" required> Restore the standard confirmation for future bookings</label> <button>Restore default</button></p>');
   }
-  return practiceHtml(`<p>Single-session booking records · Pacific time</p>
+  const quickCalendar=await formatQuickCalendar(req,env);
+  let manual="";
+  if(quickBookingEnabled(env)){
+    try{
+      const {results=[]}=await db.prepare(`SELECT c.id AS client_id,c.name,v.id,v.starts_at,v.state,v.mail_state,v.package_id
+       FROM practice_manual_visits v JOIN clients c ON c.id=v.client_id
+       WHERE v.state!='released' AND (v.starts_at>=? OR v.state='pending') ORDER BY v.starts_at LIMIT 100`).bind(window).all();
+      const rows=(await Promise.all(results.map(async v=>{
+        const retry=(v.state==="pending"||v.mail_state==="pending"||v.mail_state==="unsent")?
+          ownerForm("quick-retry",await signAdminForm(req,{action:"quick-retry",operationId:v.id}),
+            `<button>${v.state==="pending"?"Check this booking":"Retry confirmation"}</button>`):"";
+        return '<tr><td>'+esc(adminWhen(v.starts_at))+'</td><td><a href="/admin/clients/'+esc(encodeURIComponent(v.client_id))+'">'+esc(v.name)+'</a></td><td>'+
+         (v.state==="confirmed"?"Confirmed":"Needs Calendar review")+'</td><td>'+(v.package_id?"Package credit":"No online charge")+'</td><td>'+
+         (v.mail_state==="accepted"?"Accepted by Resend":v.state==="confirmed"?"Needs email review":"Not sent")+retry+'</td></tr>';
+      }))).join("");
+      manual=results.length?'<h3>Staff-booked appointments</h3>'+table(["Appointment","Client","Calendar","Payment","Confirmation"],rows,""):"";
+    }catch{manual="<p>Staff booking records are temporarily unavailable.</p>";}
+  }
+  return practiceHtml(`${quickCalendar}<p>Booking records · Pacific time</p>
 <section id="today"><h2>Today</h2>${table(bookingHeaders,await bookingRows(byDay),"No bookings today.")}
-<h3>Upcoming and calendar exceptions</h3>${table(bookingHeaders,await bookingRows(upcoming),"No upcoming bookings or calendar exceptions.")}<a href="https://calendar.google.com/">Open booking calendar</a></section>
+<h3>Upcoming and calendar exceptions</h3>${table(bookingHeaders,await bookingRows(upcoming),"No upcoming bookings or calendar exceptions.")}<a href="https://calendar.google.com/">Open booking calendar</a>${manual}</section>
 <section id="clients"><h2>Clients</h2><p><a href="/admin/demo-client">Open demo client</a> · Sample data, separate from your clients.</p><form action="/admin" method="post"><label for="q">Search by name or email</label> <input id="q" name="q" value="${esc(query)}" maxlength="100"> <button>Search</button></form>${table(["Name","Email","Bookings"],clientRows,"No matching clients.")}</section>
 <section id="payments"><h2>Payments</h2><p>Verified paid checkouts recorded by this portal (latest 100). Refunds, installments, and older purchases must still be checked in Stripe.</p>${table(["Checkout started","Client","USD collected","Stripe session",...(editing?["Actions"]:[])],payRows,"No recorded payments yet.")}<a href="https://dashboard.stripe.com/">Open Stripe</a></section>
 <section id="email"><h2>Email</h2><p>Accepted means Resend accepted the send, not verified inbox delivery. Sequences aren’t available yet.</p>${emailEditor}${actionEmails}</section>`);
@@ -1034,7 +1147,17 @@ async function adminClientProfile(req, db, id, bookingId, env) {
       FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id WHERE b.client_id=? AND datetime(b.starts_at)>datetime(?) AND b.calendar_status='confirmed'
       ${hasCancellation?"AND b.cancelled_at IS NULL":""} ORDER BY datetime(b.starts_at) LIMIT 1`,id,new Date().toISOString())
   ]);
-  const next=nextAppointment[0];
+  let manualVisits=[];
+  if(quickBookingEnabled(env)){
+    try{
+      manualVisits=(await run(`SELECT v.id,v.starts_at,v.state AS calendar_status,v.package_id,v.mail_state
+       FROM practice_manual_visits v WHERE v.client_id=? AND v.state!='released' ORDER BY v.starts_at DESC LIMIT 100`,id))
+       .map(x=>({...x,manual:true,plan:"Staff-booked appointment"}));
+    }catch{}
+  }
+  const next=[nextAppointment[0],...manualVisits.filter(v=>v.calendar_status==="confirmed"&&Date.parse(v.starts_at)>Date.now())]
+    .filter(Boolean).sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at))[0];
+  const allAppointments=[...bookings,...manualVisits].sort((a,b)=>Date.parse(b.starts_at)-Date.parse(a.starts_at)).slice(0,100);
   const intakeByBooking=new Map(intake.map(x=>[x.id,x]));
   const nextIntake=next&&has.has("practice_booking_intake") && (intakeByBooking.get(next.id) ||
     (await run("SELECT schema_version,visit,focus,pressure,submitted_at FROM practice_booking_intake WHERE booking_id=?",next.id))[0]);
@@ -1057,7 +1180,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
       LEFT JOIN session_ledger l ON l.purchase_id=p.id
       WHERE p.client_id=? AND p.plan IN ('3-full','6-full','12-full') GROUP BY p.id ORDER BY b.starts_at DESC LIMIT 30`,id);
   }catch{}
-  return renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
+  return renderClientProfile(req,client,{next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
     payments,refunds,scheduleHistory,rowActions,emails:[...confirmationEmails,...refundEmails,...scheduleEmails]});
 }
 const refundLabel=x=>({succeeded:"Succeeded",pending:"Pending",requires_action:"Needs Stripe review",failed:"Failed",canceled:"Canceled"})[x.stripe_status]||(x.attempted_ms?"Needs Stripe review":"Not submitted");
@@ -1111,13 +1234,13 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     : '<p class="muted">Shows up to 100 recent records per section. Card details and mailbox messages are not shown.</p>';
   const appointment=(x,from)=>{
     const submitted=intakeByBooking.has(x.id);
-    const intakeStatus=!storage?"Intake unavailable":submitted?"Intake submitted":"Intake pending";
+    const intakeStatus=x.manual?"Not collected":!storage?"Intake unavailable":submitted?"Intake submitted":"Intake pending";
     const state=x.cancelled_at?"Canceled":x.calendar_status==="confirmed"?"Confirmed":"Needs calendar review";
     const paid=payments.find(p=>p.id===x.id), change=scheduleHistory.find(h=>h.booking_id===x.id&&h.status==="completed");
     const history=change?`<br><span class="muted">${change.kind==="cancel"?"Canceled":"Moved from "+esc(profileTime(change.expected_start))}</span>`:"";
     return `<tr><td data-label="Appointment"><strong>${esc(profileTime(x.starts_at))}</strong><br>${esc(PLANS[x.plan]?.name||x.plan||"Appointment")}</td>
       <td data-label="Status"><span class="tag">${state}</span>${history}</td>
-      <td data-label="Payment">${paid?`Paid ${esc(profileMoney(paid.amount_cents,paid.currency))}`:"No payment recorded"}</td>
+      <td data-label="Payment">${paid?`Paid ${esc(profileMoney(paid.amount_cents,paid.currency))}`:x.package_id?"Package credit":"No payment recorded"}</td>
       <td data-label="Intake">${submitted?`<a href="${intakeHref(base,x.id,from)}" aria-label="View intake for ${esc(profileTime(x.starts_at))}">View intake</a>`:esc(intakeStatus)}</td>
       ${demo?"":`<td data-label="Actions">${rowActions.get(x.id)||"—"}</td>`}</tr>`;
   };
@@ -1126,9 +1249,9 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     ? `<dl class="intake-list">${intakeV1.map(([key,,labels],i)=>`<dt>${["Visit type","Stated goal","Pressure preference"][i]}</dt><dd>${esc(Object.hasOwn(labels,nextIntake[key])?labels[nextIntake[key]]:"No answer provided")}</dd>`).join("")}</dl>`:"";
   const content={
     overview:next?profileSection("Next appointment",`<p><strong>${esc(profileTime(next.starts_at))}</strong> · ${esc(PLANS[next.plan]?.name||next.plan||"Appointment")} · <span class="tag">Confirmed</span></p>
-       <p><b>Payment:</b> ${next.has_payment?"Paid checkout recorded":"No paid checkout recorded here"}.</p>
+       <p><b>Payment:</b> ${next.has_payment?"Paid checkout recorded":next.package_id?"Package credit":"No paid checkout recorded here"}.</p>
        <p><b>Intake:</b> ${!storage?"Intake storage is not connected yet":nextIntake?"Submitted":"Intake pending"}.</p>${summary}
-       ${nextIntake?`<a class="primary" href="${intakeHref(base,next.id,"overview")}">View intake</a>`:""}${demo?"":`<a href="/admin#booking-${encodeURIComponent(next.id)}">Manage appointment</a>`}`)
+       ${nextIntake?`<a class="primary" href="${intakeHref(base,next.id,"overview")}">View intake</a>`:""}${demo?"":next.manual?'<a href="/admin#quick-booking">Open scheduling</a>':`<a href="/admin#booking-${encodeURIComponent(next.id)}">Manage appointment</a>`}`)
        :profileSection("Next appointment","<p>No upcoming appointment.</p>"),
     appointments:profileSection("Appointments",bookings.length?`<table class="booking-records" role="table"><thead><tr><th scope="col">Appointment</th><th scope="col">Status</th><th scope="col">Payment</th><th scope="col">Intake</th>${demo?"":'<th scope="col">Actions</th>'}</tr></thead><tbody>${bookings.map(x=>appointment(x,"appointments")).join("")}</tbody></table>`:"<p>No appointments recorded.</p>"),
     billing:renderBilling(payments,refunds)+paidPackages,
