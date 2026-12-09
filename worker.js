@@ -1,5 +1,5 @@
 import {GIFT_FLOW,verifiedGift,issuePaidGift} from "./src/gift-card-cart.mjs";
-import {reserveGiftRedemption,finishGiftRedemption} from "./src/gift-card-ledger.mjs";
+import {reserveGiftRedemption,finishGiftRedemption,reconcileGiftRefunds} from "./src/gift-card-ledger.mjs";
 import {quickPackages,confirmQuickBooking,changeManualVisit} from "./src/admin-quick-booking.mjs";
 import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION} from "./src/fixed-installments.mjs";
 import {prepareAdminRefund, confirmAdminRefund} from "./src/admin-refunds.mjs";
@@ -648,14 +648,41 @@ async function sandboxGiftExercise(env,u,b){
   return reply({testMode:true,payment:"paid",giftCents:gift.cents,issueCount:codeCount,deliveryAccepted:true,debitCount:redemptionCount,
     remainingCents:before.remaining_cents,noAppointmentCreated:true});
 }
+async function sandboxGiftRefundExercise(env,b){
+  if(env.STRIPE_BOOKING_MODE!=="sandbox"||!isTestKey(env.STRIPE_SECRET_KEY)||!sandboxCalendarId(env)||
+    !env.PRACTICE_DB||!/^cs_test_[A-Za-z0-9]+$/.test(b.id||""))return reply({error:"Sandbox only"},403);
+  const db=env.PRACTICE_DB;
+  if((await db.prepare("SELECT isolated FROM sandbox_gift_qa_marker WHERE isolated=1").first())?.isolated!==1)
+    return reply({error:"Isolated gift ledger is not bound"},409);
+  const session=await stripe(env,"checkout/sessions/"+b.id);
+  if(session.livemode!==false||session.metadata?.flow!=="gift-checkout-preview"||
+      session.payment_status!=="paid"||!/^pi_[A-Za-z0-9]+$/.test(session.payment_intent||""))return reply({error:"Sandbox payment not found"},404);
+  const card=await db.prepare("SELECT booking_cents,value_cents,email_accepted_at FROM practice_gift_cards WHERE stripe_session_id=? AND stripe_intent_id=?").bind(b.id,session.payment_intent).first();
+  const debits=(await db.prepare("SELECT count(*) AS n FROM practice_gift_redemptions WHERE stripe_session_id=? AND state='redeemed'").bind(b.id).first())?.n;
+  if(!card?.email_accepted_at||card.value_cents!==50000||debits!==1||!([0,25000].includes(card.booking_cents)))return reply({error:"Run the sandbox gift redemption test first"},409);
+  const target=card.booking_cents?"booking":"gift";
+  const result=await stripe(env,"refunds",{payment_intent:session.payment_intent,amount:"25000","metadata[practice_line]":target},"POST","sandbox-gift-refund:"+session.id);
+  if(result.livemode!==false||result.status!=="succeeded"||result.amount!==25000)throw new Fail("sandbox_gift_refund_unconfirmed");
+  const payment=await stripe(env,"payment_intents/"+session.payment_intent);
+  if(payment.livemode!==false||!/^ch_[A-Za-z0-9]+$/.test(payment.latest_charge||""))throw new Fail("sandbox_gift_refund_unconfirmed");
+  const charge=await stripe(env,"charges/"+payment.latest_charge);
+  const refundList=await stripe(env,"refunds?"+new URLSearchParams({charge:charge.id,limit:"100"}));
+  if(refundList.has_more!==false)throw new Fail("sandbox_gift_refund_history_incomplete");
+  const assigned=await reconcileGiftRefunds(db,charge,refundList.data,{live:false});
+  const remaining=(await db.prepare("SELECT remaining_cents FROM practice_gift_cards WHERE stripe_session_id=?").bind(b.id).first())?.remaining_cents;
+  if(assigned.status!=="allocated"||assigned[target+"Cents"]!==25000||remaining!==(target==="booking"?25000:0))
+    throw new Fail("sandbox_gift_refund_allocation_failed");
+  return reply({testMode:true,refund:result.status,refundedLine:target,amountCents:25000,giftBalanceAfterRefund:remaining});
+}
 const routes = {
   "POST /api/booking/sandbox-gift-checkout": async (req,env,u) => {
     const provided=(req.headers.get("Authorization")||"").slice(0,90);
     const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(provided.replace(/^Bearer /,""))))).map(b=>b.toString(16).padStart(2,"0")).join("");
     let mismatch=0, expected="ce86947a2b5c0edfe530ef8c3728e2e22df30fe589df82a80b892a4337e3d829";
     for(let i=0;i<expected.length;i++)mismatch|=digest.charCodeAt(i)^expected.charCodeAt(i);
-    if(mismatch||!provided.startsWith("Bearer ")||Date.now()>1796800622301||u.origin!==GMAIL_SETUP_ORIGIN||!isTestKey(env.STRIPE_SECRET_KEY))return reply({error:"Not found"},404);
+    if(mismatch||!provided.startsWith("Bearer ")||Date.now()>1796800667308||u.origin!==GMAIL_SETUP_ORIGIN||!isTestKey(env.STRIPE_SECRET_KEY))return reply({error:"Not found"},404);
     const b=await req.json().catch(()=>null);
+    if(b?.case==="refund")return sandboxGiftRefundExercise(env,b);
     if(b?.case==="exercise")return sandboxGiftExercise(env,u,b);
     if(b?.case==="status"){
       if(!/^cs_test_[a-zA-Z0-9]+$/.test(b.id||""))return reply({error:"Not found"},404);
