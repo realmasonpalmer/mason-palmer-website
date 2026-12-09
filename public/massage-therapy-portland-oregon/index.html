@@ -152,6 +152,24 @@
 .practice-footer-details{display:flex;flex-direction:column;gap:.35rem}.practice-footer-details address{font-style:normal;font-size:.92rem}.practice-footer-details address a{text-decoration:underline;text-underline-offset:.2em}.practice-footer a{overflow-wrap:anywhere}
 @media(max-width:600px){#restore-title{font-size:clamp(1.95rem,7.7vw,2.8rem)}}
 .embody-hero-copy .hero-subtitle em {color:inherit;}
+/* Hero proportions from the desktop and mobile reference. */
+header.bar>.wrap,.embody-hero .embody-hero-copy{padding-inline:clamp(2rem,13vw,16.5rem)}
+.embody-hero{min-height:92svh;align-items:flex-end;padding-block:clamp(4.5rem,10svh,8rem) clamp(3rem,9svh,7rem)}
+#restore-title{font-size:clamp(2.3rem,3.9vw,4.55rem);line-height:1.12;margin-block:0}
+.embody-hero-copy .hero-subtitle{max-width:40ch;font-size:clamp(1rem,1.35vw,1.25rem);line-height:1.55;margin-block:clamp(1.45rem,3vw,3.5rem) 0}
+.embody-hero .offer-actions{margin-top:clamp(1.65rem,2.7vw,2.9rem)}
+.embody-hero .offer-actions .btn.primary{width:auto;min-width:0;min-height:46px;padding:.75rem clamp(1.45rem,2.2vw,2rem);font-size:.78rem;letter-spacing:.13em}
+.embody-hero .visit-line{margin-top:1rem}
+@media(max-width:700px){
+  header.bar>.wrap{padding-inline:clamp(1rem,4.5vw,1.75rem)}
+  .embody-hero .embody-hero-copy{padding-inline:clamp(1.25rem,7.5vw,3.5rem)}
+  .embody-hero{min-height:90svh;padding-block:4.5rem clamp(2.5rem,12svh,7.5rem)}
+  #restore-title{font-size:clamp(1.75rem,7.15vw,2.8rem);text-wrap:pretty}
+  .embody-hero-copy .hero-subtitle{margin-top:1.2rem}
+  .embody-hero .offer-actions{margin-top:1.8rem}
+  .embody-hero .offer-actions .btn.primary{min-height:46px;padding-inline:1.55rem}
+  .embody-hero .visit-line{font-size:.82rem}
+}
 </style>
 
 </head>
