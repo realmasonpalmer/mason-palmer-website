@@ -223,6 +223,7 @@ header.bar .brand-lockup{position:relative}
 @media(max-width:760px){.massage-section.final-cover{grid-template-columns:minmax(0,1fr);grid-template-areas:"video" "copy"}.final-cover .final-media{min-height:0;aspect-ratio:16/10}.final-cover .final-copy{padding:2.2rem var(--massage-gutter) 2.75rem}}
 @media(prefers-reduced-motion:reduce){.massage-section.final-cover{grid-template-columns:minmax(0,1fr);grid-template-areas:"copy"}.final-cover .final-media{display:none}}
 
+.practice-footer-ownership{display:block;font-size:.82rem;line-height:1.45;margin-top:.45rem}
 .welcome-strip[hidden]{display:none}
 .welcome-strip{position:fixed;z-index:8;inset:auto 0 0;display:flex;align-items:center;justify-content:center;gap:clamp(.45rem,2vw,.9rem);min-height:50px;padding:2px max(.5rem,env(safe-area-inset-right)) calc(2px + env(safe-area-inset-bottom)) max(.65rem,env(safe-area-inset-left));background:#f5f1e9;color:#252722;border-top:1px solid #d6cec1;box-shadow:0 -4px 22px #221d1712;font:600 clamp(.71rem,3.3vw,.88rem)/1.2 var(--sans)}
 .welcome-strip button,.welcome-dialog button{cursor:pointer;font:inherit}
@@ -336,7 +337,7 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
   <div class="final-copy"><h2 id="final">Take the first step.</h2><a class="btn primary" href="/book/?from=booking-final">BOOK NOW</a></div>
 </section>
 </main>
-<footer class="wrap footer practice-footer"><div class="practice-footer-details"><a class="wordmark brand-lockup" href="/">Mason Palmer</a><address><a href="https://maps.apple.com/?q=1311%20SE%20Miller%20St%2C%20Portland%2C%20OR%2097202">1311 SE Miller St, Portland, OR 97202</a></address></div><nav aria-label="Practice information"><a href="/refer/">Refer a friend</a><a href="#visit">Location &amp; hours</a><a href="mailto:hello@masonpalmer.co">hello@masonpalmer.co</a><a href="/privacy-policy/">Privacy Policy</a></nav></footer>
+<footer class="wrap footer practice-footer"><div class="practice-footer-details"><a class="wordmark brand-lockup" href="/">Mason Palmer</a><address><a href="https://maps.apple.com/?q=1311%20SE%20Miller%20St%2C%20Portland%2C%20OR%2097202">1311 SE Miller St, Portland, OR 97202</a></address><small class="practice-footer-ownership">Mason Palmer is a managing member of BuildTrueWealthOrg LLC.</small></div><nav aria-label="Practice information"><a href="/refer/">Refer a friend</a><a href="#visit">Location &amp; hours</a><a href="mailto:hello@masonpalmer.co">hello@masonpalmer.co</a><a href="/privacy-policy/">Privacy Policy</a></nav></footer>
 <script>
   if (location.hash === "#cancellation") document.getElementById("cancellation").open = true;
   const video = document.querySelector(".embody-hero-video");
