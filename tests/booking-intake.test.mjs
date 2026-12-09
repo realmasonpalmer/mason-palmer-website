@@ -93,7 +93,7 @@ test('paid client reschedules from email without paying again; original visit in
  const jwtChunks=[{alg:'RS256',kid:'fixture'},{iss:issuer,aud:[aud],email:'hello@masonpalmer.co',exp:Date.now()/1000+60}].map(x=>Buffer.from(JSON.stringify(x)).toString('base64url')).join('.');
  const jwt=jwtChunks+'.'+sign('RSA-SHA256',Buffer.from(jwtChunks),privateKey).toString('base64url');
  const token={'Cf-Access-Jwt-Assertion':jwt};
- const dash=await worker.fetch(new Request(origin+'/admin',{headers:token}),env);
+ const dash=await worker.fetch(new Request(origin+'/admin/appointments',{headers:token}),env);
  assert.equal(dash.status,200);
  const fromToday='/admin/clients/'+client+'/intake/'+id+'?from=today';
  const today=(await dash.text()).split('<section id="today">')[1].split('<h3>Upcoming')[0];
@@ -101,7 +101,7 @@ test('paid client reschedules from email without paying again; original visit in
  const detail=await worker.fetch(new Request(origin+fromToday,{headers:token}),env);
  assert.equal(detail.status,200);
  const shown=await detail.text();
- assert.match(shown,/href="\/admin#today"/);
+ assert.match(shown,/href="\/admin\/appointments#today"/);
  assert.match(shown,/No, this is my first visit.*Relaxation.*Light/s);
  const stale=origin+'/admin/clients/another-client/intake/'+id+'?from=today';
  assert.equal((await worker.fetch(new Request(stale,{headers:token}),env)).status,404);

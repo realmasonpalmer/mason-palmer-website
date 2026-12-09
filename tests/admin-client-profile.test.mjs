@@ -45,7 +45,7 @@ async function setup(t,extras=true){
 }
 test("authorized portal links to a profile and limits every section to the selected client",async t=>{
   const env=await setup(t);
-  assert.match(await (await worker.fetch(req("/admin"),env)).text(),/href="\/admin\/clients\/a"/);
+  assert.match(await (await worker.fetch(req("/admin/clients"),env)).text(),/href="\/admin\/clients\/a"/);
   const resp=await worker.fetch(req("/admin/clients/a"),env);
   assert.equal(resp.status,200);
   assert.match(resp.headers.get("Cache-Control"),/private, no-store/);
@@ -78,7 +78,7 @@ test("older schema without intake/scheduling/refunds still shows the core profil
 });
 test("the separate demo is owner-only, read-only and never touches customer storage",async t=>{
   const env=await setup(t);
-  const link=await (await worker.fetch(req("/admin"),env)).text();
+  const link=await (await worker.fetch(req("/admin/clients"),env)).text();
   assert.match(link,/href="\/admin\/demo-client"/);
   assert.doesNotMatch(link,/<td>Demo client/);
   env.PRACTICE_DB=new Proxy({}, {get(){throw Error("Demo accessed live data");}});
@@ -100,7 +100,7 @@ test("intake deep links open the exact visit and restore the source tab",async t
   const first=await get("/admin/clients/a/intake/b1?from=today");
   assert.equal(first.status,200);
   const a=await first.text();
-  assert.match(a,/href="\/admin#today"/);
+  assert.match(a,/href="\/admin\/appointments#today"/);
   assert.match(a,/Have you booked with Mason before\?.*No, this is my first visit.*What would you like to get out of this session\?.*Build body awareness.*What pressure do you usually prefer\?.*Light/s);
   assert.doesNotMatch(a,/Prefer not to say|Relaxation/);
   const b=await (await get("/admin/clients/a/intake/b3?from=appointments")).text();

@@ -71,11 +71,13 @@ test('authorized admin is private, searchable and escapes user fields',async t=>
  assert.match(await automations.text(),/<h1>Automations<[/]h1><section id="email">/);
  const html=await resp.text();
  assert.match(html,/<summary>Automations<[/]summary><a href="[/]admin[/]automations#email"/);
- assert.doesNotMatch(html,/<section id="email">/);
+ assert.doesNotMatch(html,/<section id="(?:email|clients|today)">/);
+ assert.match(html,/href="[/]admin[/]clients">Clients/);
+ assert.match(html,/href="[/]admin[/]appointments">Appointment records/);
  assert.match(html,/Example &lt;Name&gt;/); assert.doesNotMatch(html,/<Name>/);
  assert.match(html,/\$250\.00/); assert.doesNotMatch(html,/SECRET DO NOT STORE/);
- const r=await worker.fetch(new Request(origin+'/admin',{headers:own,method:'POST',body:new URLSearchParams({q:'nOtFoUnD'})}),env);
- assert.match(await r.text(),/No matching clients/);
+ const r=await worker.fetch(new Request(origin+'/admin/clients',{headers:own,method:'POST',body:new URLSearchParams({q:'nOtFoUnD'})}),env);
+ assert.match(await r.text(),/No clients match that search/);
 });
 test('owner-only Leads page shows the selected payment variant without exposing contact information publicly',async t=>{
  const db=dbMock();

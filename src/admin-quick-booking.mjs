@@ -142,7 +142,7 @@ export function quickBookingCalendar(range,open,proof,inSidebar=false,{appointme
    ${monthStart>range.today?`<a href="${url(range.today,range.mode)}" aria-label="Previous month">‹</a>`:""}
    ${after<=range.max?`<a href="${url(after,range.mode)}" aria-label="Next month">›</a>`:""}</div>
    <div class="mini-dates" aria-label="Choose booking date">${titles}${days}</div></div>`;
-  const calendar=`<section id="quick-booking" aria-label="Quick booking"><h2>Book a client</h2><p>Click an open 90-minute slot, then find or add a client. Pacific time. No card charge to reserve a package visit.</p>
+  const calendar=`<section id="quick-booking" aria-label="Quick booking"><div class="quick-page-header"><h2>Book a client</h2><form class="admin-client-lookup" role="search" action="/admin/clients" method="post"><input type="search" name="q" placeholder="Search by client name" aria-label="Search by client name" maxlength="100" required autocomplete="off"><button>Search</button></form></div><p>Click an open 90-minute slot, then find or add a client. Pacific time. No card charge to reserve a package visit.</p>
    <div class="quick-layout${inSidebar?" quick-layout-sidebar":""}">${inSidebar?"":datePicker}
    <div class="quick-schedule"><div class="quick-toolbar"><div class="quick-title"><strong>${esc(corner)}</strong></div>
    <nav aria-label="Booking calendar controls" class="quick-nav">
