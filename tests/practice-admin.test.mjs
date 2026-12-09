@@ -68,9 +68,15 @@ test('authorized admin is private, searchable and escapes user fields',async t=>
  const automations=await worker.fetch(new Request(origin+'/admin/automations',{headers:own}),env);
  assert.equal(automations.status,200);
  assert.match(automations.headers.get('Cache-Control'),/no-store/);
- assert.match(await automations.text(),/<h1>Automations<[/]h1><section id="email">/);
+ assert.match(await automations.text(),/<h1>Templates<[/]h1><section><h2>Booking confirmation/);
+ const confirmations=await worker.fetch(new Request(origin+'/admin/automations/confirmations',{headers:own}),env);
+ const confirmationHtml=await confirmations.text();
+ assert.match(confirmationHtml,/<h1>Confirmations<[/]h1>/);
+ assert.match(confirmationHtml,/Example &lt;Name&gt;.*Accepted by Resend/);
+ const sequences=await worker.fetch(new Request(origin+'/admin/automations/sequences',{headers:own}),env);
+ assert.match(await sequences.text(),/No sequences active/);
  const html=await resp.text();
- assert.match(html,/<summary>Automations<[/]summary><a href="[/]admin[/]automations#email"/);
+ assert.match(html,/<summary>Automations<[/]summary><a href="[/]admin[/]automations[/]templates"/);
  assert.doesNotMatch(html,/<section id="(?:email|clients|today)">/);
  assert.match(html,/href="[/]admin[/]clients">Clients/);
  assert.match(html,/href="[/]admin[/]appointments">Appointment records/);
@@ -110,7 +116,7 @@ test('owner-only Leads page shows the selected payment variant without exposing 
    assert.doesNotMatch(await response.text(),/casey@example/);
  }
  const homepage=await worker.fetch(new Request(origin+'/admin',{headers:own}),env);
- assert.match(await homepage.text(),/Today<[/]a>.*Clients<[/]a>.*Payments<[/]a><a href="[/]admin[/]leads">Leads/);
+ assert.match(await homepage.text(),/Calendar<[/]a>.*Clients<[/]a>.*Payments<[/]a><a href="[/]admin[/]leads">Leads/);
  const request=new Request(origin+'/admin/leads',{headers:own});
  const response=await worker.fetch(request,env);
  assert.equal(response.status,200);
@@ -123,6 +129,28 @@ test('owner-only Leads page shows the selected payment variant without exposing 
  assert.match(html,/Details submitted/);
  assert.doesNotMatch(html,/Casey <Example>|Historical Lead/);
  assert.match(await (await worker.fetch(request,{...env,PRACTICE_CHECKOUT_LEADS:'off'})).text(),/lead capture is off/);
+ db.sql.exec(await readFile(new URL("../migrations/0018_public_booking_lead_gate.sql",import.meta.url),"utf8"));
+ const originalWithAll=db.prepare.bind(db);
+ db.prepare=q=>{const h=originalWithAll(q);return {...h,bind:(...args)=>{
+  const bound=h.bind(...args);return {...bound,first:async()=>bound.exec().results[0]};
+ }};};
+ const manualEnv={...env,PRACTICE_BOOKING_LEAD_GATE:"enabled"};
+ const leadPage=origin+'/admin/leads/new';
+ assert.equal((await worker.fetch(new Request(leadPage),manualEnv)).status,403);
+ const leadForm=await worker.fetch(new Request(leadPage,{headers:own}),manualEnv);
+ const signedLead=(await leadForm.text()).match(/name="proof" value="([^"]+)"/)[1];
+ const submitLead=(site,proof)=>worker.fetch(new Request(leadPage,{method:"POST",headers:{...own,Origin:site},
+   body:new URLSearchParams({proof,first:"Fictional",last:"Lead",email:"fixture-manual@example.invalid",phone:"5035550112"})}),manualEnv);
+ assert.equal((await submitLead("https://other.invalid",signedLead)).status,403);
+ assert.equal((await submitLead(origin,signedLead+"x")).status,400);
+ assert.equal((await submitLead(origin,signedLead)).status,303);
+ assert.equal((await submitLead(origin,signedLead)).status,303);
+ assert.deepEqual({...db.sql.prepare("SELECT plan,entry_cta,starts_at,stripe_session_id FROM practice_checkout_leads WHERE email=?").get("fixture-manual@example.invalid")},
+   {plan:"browse",entry_cta:"admin-manual",starts_at:"",stripe_session_id:null});
+ assert.equal(db.sql.prepare("SELECT count(*) n FROM clients").get().n,0);
+ const manualList=await worker.fetch(request,manualEnv);
+ assert.match(await manualList.text(),/Fictional Lead.*Added in Admin/s);
+
 });
 test('verified duplicate sandbox-shaped mock of live Stripe webhook persists one booking and two accepted receipts',async t=>{
  const db=dbMock();

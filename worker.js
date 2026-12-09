@@ -1,3 +1,4 @@
+import {findQuickLeads,loadQuickLead} from "./src/admin-lead-picker.mjs";
 import {renderAdminClientDirectory} from "./src/admin-client-directory.mjs";
 import {leadGateEnabled,entryOption,parseBookingLead,insertBookingLead,chooseBookingLead,linkBookingLead} from "./src/booking-lead-gate.mjs";
 import {leadCaptureReady,saveCheckoutLead,attachCheckoutLead,checkoutLeads} from "./src/checkout-leads.mjs";
@@ -800,9 +801,11 @@ function practiceHtml(body, status = 200, active = "", datePicker = "") {
   const nonce=picker?crypto.randomUUID().replaceAll("-",""):"";
   const headers=picker?{...adminHeaders,"Content-Security-Policy":adminHeaders["Content-Security-Policy"]+`; script-src 'nonce-${nonce}'; connect-src 'self'`}:adminHeaders;
 
-  const navigation=[["today","Today"],["clients","Clients"],["payments","Payments"],["leads","Leads"]].map(([key,label])=>
+  const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"]].map(([key,label])=>
     `<a href="${key==="leads"||key==="clients"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
-    `<details class="nav-group"${active==="automations"?" open":""}><summary>Automations</summary><a href="/admin/automations#email"${active==="automations"?' aria-current="page"':''}>Email</a></details>`;
+    `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
+     [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"]].map(([part,label])=>
+     `<a href="/admin/automations/${part}"${active==="automations-"+part?' aria-current="page"':''}>${label}</a>`).join("")}</details>`;
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Practice admin</title>
 <style>
 *{box-sizing:border-box}body{background:#f8f5ef;color:#292723;font:16px/1.55 system-ui;margin:0}main{min-width:0;margin-left:200px;padding:clamp(12px,2vw,24px)}section{background:#fffdf8;padding:clamp(14px,2vw,24px);margin:20px 0;border:1px solid #ded7ca;border-radius:12px}
@@ -904,11 +907,15 @@ const quickPurchaseSelect=env=>{
     options.map(id=>'<option value="'+esc(id)+'">'+esc(PLANS[id].name+' · '+PLANS[id].amount)+'</option>').join("")+'</select></label></p>':"";
 };
 async function quickClientPanel(req,env,slot,q){
-  const rows=q?await findQuickClients(env.PRACTICE_DB,q):[];
+  const [clients,leads]=q?await Promise.all([
+    findQuickClients(env.PRACTICE_DB,q),findQuickLeads(env.PRACTICE_DB,q)
+  ]):[[],[]];
+  const knownEmails=new Set(clients.map(c=>c.email.toLowerCase()));
+  const rows=[...clients.map(c=>({...c,kind:"Client"})),...leads.filter(l=>!knownEmails.has(l.email.toLowerCase()))].slice(0,12);
   const search=ownerForm("quick-client",await signAdminForm(req,{action:"quick-client",slot}),
-   '<label class="quick-search-label" for="quick-search">Search clients</label> <input id="quick-search" placeholder="Search clients" required name="q" maxlength="100" type="search" value="'+esc(q)+'"> <button>Search</button>');
+   '<label class="quick-search-label" for="quick-search">Search clients and leads</label> <input id="quick-search" placeholder="Search clients and leads" required name="q" maxlength="100" type="search" value="'+esc(q)+'"> <button>Search</button>');
   const choose=rows.length?ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot}),
-   '<ul class="record-list">'+rows.map(c=>'<li><button name="clientId" value="'+esc(c.id)+'">'+esc(c.name)+'</button> <small class="muted">'+esc(c.email)+'</small></li>').join("")+'</ul>'):(q?"<p>No matching clients.</p>":"");
+   '<ul class="record-list">'+rows.map(c=>'<li><button name="'+(c.kind==="Lead"?"leadId":"clientId")+'" value="'+esc(c.id)+'">'+esc(c.name)+'</button> <small class="muted">'+esc(c.kind)+' · '+esc(c.email)+'</small></li>').join("")+'</ul>'):(q?"<p>No matching clients or leads.</p>":"");
   const create=ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot}),
    '<p><label>Name <input required name="name" maxlength="100" autocomplete="off"></label></p><p><label>Email <input required name="email" maxlength="254" type="email" autocomplete="off"></label></p>'+ (quickPayOptions(env).length?'<p><label>Phone <input required type="tel" name="phone" maxlength="30" autocomplete="off"></label></p>':"")+
    quickPurchaseSelect(env)+'<button>Review booking</button>');
@@ -1023,10 +1030,15 @@ async function quickAction(req,env,scope,f,a){
   }
   if(scope==="quick-review"){
     if(!slotOk(t,await busyTimes(env,t-LENGTH-BUFFER,t+LENGTH+BUFFER),now))return ownerFailure("That time was taken. Choose another.",409);
-    const client=await prepareQuickClient(db,{clientId:f.get("clientId"),name:f.get("name"),email:f.get("email")});
+    const leadId=f.get("leadId"),clientId=f.get("clientId");
+    if(leadId&&(clientId||f.get("name")||f.get("email")||f.get("plan")))
+      return ownerFailure("Choose one client or lead from the search results.",400);
+    const lead=leadId?await loadQuickLead(db,leadId):null;
+    if(leadId&&!lead)return ownerFailure("That lead is no longer available. Search again.",404);
+    const client=await prepareQuickClient(db,lead||{clientId,name:f.get("name"),email:f.get("email")});
     if(!client)return ownerFailure("Choose a client or enter a valid name and email.",400);
     const plan=String(f.get("plan")||""), phone=bookingPhone(f.get("phone"));
-    if(!f.get("clientId")&&quickPayOptions(env).length&&!phone)return ownerFailure("Enter a valid phone number.",400);
+    if(!leadId&&!clientId&&quickPayOptions(env).length&&!phone)return ownerFailure("Enter a valid phone number.",400);
     if(plan){
       if(f.get("clientId")||!quickPayOptions(env).includes(plan)||!phone||client.name.length>80||client.email.length>120)
         return ownerFailure("Check the product and contact information and try again.",400);
@@ -1043,7 +1055,7 @@ async function quickAction(req,env,scope,f,a){
       reviewedName:client.name,reviewedEmail:client.email,packages:packages.slice(0,20).map(p=>({id:p.id,remaining:p.remaining}))});
     const choice=packages.slice(0,20).map((p,i)=>'<p><label><input type="radio" name="package" value="'+esc(p.id)+'"'+(i?"":" checked")+
       '> Use a '+esc(p.sessions)+'-session package credit · '+esc(p.remaining)+' → '+esc(p.remaining-1)+' available <small>(expires '+esc(p.expires_on)+')</small></label></p>').join("");
-    return practiceHtml('<h1>Review appointment</h1><p><strong>'+esc(client.name)+'</strong> · '+esc(client.email)+'<br>'+esc(adminWhen(slot))+' · 90 minutes</p>'+
+    return practiceHtml('<h1>Review appointment</h1>'+(lead&&!client.id?'<p>This lead is not a client yet. Confirming will start a booking without taking a payment or using a package credit.</p>':'')+'<p><strong>'+esc(client.name)+'</strong> · '+esc(client.email)+'<br>'+esc(adminWhen(slot))+' · 90 minutes</p>'+
       ownerForm("quick-confirm",proof,'<fieldset><legend>How to reserve it</legend>'+choice+'<p><label><input type="radio" name="package" value="none"'+
       (packages.length?"":" checked")+'> Book without a package credit</label></p></fieldset><p>No card will be charged. A confirmation email will be sent to '+esc(client.email)+
       ' after the Calendar appointment is verified.</p><button>Book and send confirmation</button> <a href="/admin#quick-booking">Cancel</a>'),200,"today");
@@ -1101,7 +1113,7 @@ async function adminAction(req,env,u){
       noticeMode==="sandbox" ? "Any test email goes only to your configured test address." : "Automatic client email is off.";
     if(scope==="notice-retry"){
       const status=await actionEmail(env,a.kind,a.id,{retry:true});
-      return practiceHtml(`<h2>Client email</h2>${await actionEmailOutcome(req,status,a.kind,a.id)}<a href="/admin/automations#email">Back to Email</a>`);
+      return practiceHtml(`<h2>Client email</h2>${await actionEmailOutcome(req,status,a.kind,a.id)}<a href="/admin/automations/confirmations">Back to Confirmations</a>`);
     }
     if(scope==="template-preview"){
       const subject=String(f.get("subject")||"").trim(), body=String(f.get("body")||"").trim();
@@ -1112,11 +1124,11 @@ async function adminAction(req,env,u){
     if(scope==="template-reset"){
       if(f.get("restore")!=="yes") return ownerFailure("Confirm the reset before submitting.");
       await resetEmailTemplate(db,"booking_confirmation");
-      return practiceHtml('<p>Default template restored. No email was sent.</p><a href="/admin/automations#email">Back to Email</a>');
+      return practiceHtml('<p>Default template restored. No email was sent.</p><a href="/admin/automations/templates">Back to Templates</a>');
     }
     if(scope==="template-save"){
       await saveEmailTemplate(db,"booking_confirmation",{subject:a.subject,body:a.body});
-      return practiceHtml('<p>Template saved. No email was sent.</p><a href="/admin/automations#email">Back to Email</a>');
+      return practiceHtml('<p>Template saved. No email was sent.</p><a href="/admin/automations/templates">Back to Templates</a>');
     }
     if(scope==="confirm"){
       if(f.get("confirm")!=="yes") return ownerFailure("Confirm the action before submitting.");
@@ -1177,21 +1189,16 @@ async function adminAction(req,env,u){
     return ownerFailure("I couldn’t verify the action. Check the appointment or payment status before retrying.",e?.status>=400&&e.status<500?e.status:503);
   }
 }
-async function adminAutomations(req, db, env) {
-  if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"automations");
-  if(!db)return practiceHtml("<h1>Automations</h1><p>Practice records are unavailable.</p>",503,"automations");
+async function adminAutomations(req, db, env, view) {
+  const active="automations-"+view;
+  if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,active);
+  if(view==="sequences")return practiceHtml('<h1>Sequences</h1><section><h2>No sequences active</h2><p>Timed reminders and follow-ups aren’t configured. Existing booking confirmations still send on their own.</p></section>',200,active);
+  if(!db)return practiceHtml("<h1>Automations</h1><p>Practice records are unavailable.</p>",503,active);
   const editing=actionsEnabled(env);
-  const table=(headers,rows,empty)=>rows?`<div class="table-scroll"><table><thead><tr>${headers.map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`:`<p>${empty}</p>`;
-  let emailEditor="", actionEmails="";
-  if(editing && actionEmailSettings(env)){
-    try {
-      const notices=await db.prepare("SELECT kind,operation_id,subject,status,created_ms FROM practice_action_emails ORDER BY created_ms DESC LIMIT 50").bind().run();
-      const rows=(await Promise.all((notices.results||[]).map(async n=>`<tr><td>${esc(adminWhen(n.created_ms))}</td><td>${esc(n.subject)}</td><td>${await actionEmailOutcome(req,n.status,n.kind,n.operation_id)}</td></tr>`))).join("");
-      actionEmails=`<h3>Appointment and refund emails</h3>${table(["Created","Email","Status"],rows,"No appointment or refund emails recorded yet.")}`;
-    } catch { actionEmails="<p>Appointment and refund email history unavailable.</p>"; }
-  }
-  if(editing){
-    const template=(await listEmailTemplates(db)).find(x=>x.id==="booking_confirmation");
+  if(view==="templates"){
+    let emailEditor="";
+    if(editing){
+      const template=(await listEmailTemplates(db)).find(x=>x.id==="booking_confirmation");
     if(template)emailEditor=ownerForm("template-preview",await signAdminForm(req,{action:"template-preview"}),
       `<p>Edit the client booking confirmation. Placeholders: ${esc((template.placeholders||[]).join(", "))}.</p>
       <label>Subject <input name="subject" maxlength="160" required value="${esc(template.subject)}"></label>
@@ -1199,7 +1206,27 @@ async function adminAutomations(req, db, env) {
     if(template&&!template.isDefault)emailEditor+=ownerForm("template-reset",await signAdminForm(req,{action:"template-reset"}),
       '<p><label><input type="checkbox" name="restore" value="yes" required> Restore the standard confirmation for future bookings</label> <button>Restore default</button></p>');
   }
-  return practiceHtml(`<h1>Automations</h1><section id="email"><h2>Email</h2><p>Manage confirmation templates and review appointment and refund emails.</p><p class="muted">Accepted means Resend accepted the send, not verified inbox delivery. Sequences aren’t available yet.</p>${emailEditor}${actionEmails}</section>`,200,"automations");
+    return practiceHtml(`<h1>Templates</h1><section><h2>Booking confirmation</h2>${emailEditor||"<p>The template editor is unavailable.</p>"}</section>`,200,active);
+  }
+  const table=(headers,rows,empty)=>rows?`<div class="table-scroll"><table><thead><tr>${headers.map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`:`<p>${empty}</p>`;
+  let confirmations="",actionEmails="";
+  try{
+    const found=await db.prepare(`SELECT e.created_at,e.status,c.name,
+      CASE WHEN substr(e.id,-11)=':clientSent' THEN 'Client' ELSE 'Practice owner' END AS audience
+      FROM email_attempts e JOIN practice_bookings b ON b.id=e.booking_id JOIN clients c ON c.id=b.client_id
+      WHERE substr(e.id,-11)=':clientSent' OR substr(e.id,-10)=':ownerSent'
+      ORDER BY e.created_at DESC,e.id DESC LIMIT 50`).bind().run();
+    confirmations=table(["Recorded","Client","Recipient","Status"],(found.results||[]).map(n=>
+      `<tr><td>${esc(adminWhen(n.created_at.replace(" ","T")+"Z"))}</td><td>${esc(n.name)}</td><td>${esc(n.audience)}</td><td>${esc(({accepted:"Accepted by Resend",pending:"Pending",failed:"Failed"})[n.status]||"Not available")}</td></tr>`).join(""),"No booking confirmations recorded yet.");
+  }catch{confirmations="<p>Booking confirmation history is temporarily unavailable.</p>";}
+  if(editing && actionEmailSettings(env)){
+    try {
+      const notices=await db.prepare("SELECT kind,operation_id,subject,status,created_ms FROM practice_action_emails ORDER BY created_ms DESC LIMIT 50").bind().run();
+      const rows=(await Promise.all((notices.results||[]).map(async n=>`<tr><td>${esc(adminWhen(n.created_ms))}</td><td>${esc(n.subject)}</td><td>${await actionEmailOutcome(req,n.status,n.kind,n.operation_id)}</td></tr>`))).join("");
+      actionEmails=`<section><h2>Appointment and refund notices</h2>${table(["Created","Email","Status"],rows,"No appointment or refund notices recorded yet.")}</section>`;
+    } catch { actionEmails="<p>Appointment and refund email history unavailable.</p>"; }
+  }
+  return practiceHtml(`<h1>Confirmations</h1><section><h2>Booking confirmations</h2><p class="muted">Accepted means Resend accepted the send, not verified inbox delivery.</p>${confirmations}</section>${actionEmails}`,200,active);
 }
 async function ledgerAdmin(req, db, env) {
   const editing=actionsEnabled(env);
@@ -1494,6 +1521,30 @@ function demoClientProfile(req,bookingId){
 
 }
 
+async function adminAddLead(req,env){
+  if(!leadGateEnabled(env))return practiceHtml("<h1>Add lead</h1><p>Lead storage isn’t available.</p>",503,"leads");
+  async function form(d={},notice="",status=200){
+    const proof=await signAdminForm(req,{action:"lead-add",id:d.id||crypto.randomUUID()});
+    const field=(name,label,type,max)=>`<p><label>${label} <input name="${name}" type="${type}" value="${esc(d[name]||"")}" required maxlength="${max}"></label></p>`;
+    return practiceHtml(`<p><a href="/admin/leads">← Leads</a></p><h1>Add lead</h1><section><p>Save contact details only. No appointment, message, or payment will be created.</p>
+      ${notice?`<p role="alert">${esc(notice)}</p>`:""}<form action="/admin/leads/new" method="post"><input type="hidden" name="proof" value="${esc(proof)}">
+      ${field("first","First name","text",39)}${field("last","Last name","text",39)}${field("email","Email","email",120)}${field("phone","Phone number","tel",30)}
+      <button>Save lead</button></form></section>`,status,"leads");
+  }
+  if(req.method==="GET"||req.method==="HEAD")return form();
+  if(!safeAdminPost(req,LIVE_ORIGIN)||Number(req.headers.get("Content-Length")||0)>4096)return ownerFailure("Lead form not available.",403);
+  const raw=await req.text();
+  if(raw.length>4096)return ownerFailure("Lead form is too long.",413);
+  const f=new URLSearchParams(raw),review=await verifyAdminForm(req,f.get("proof"),"lead-add");
+  if(!review)return form({},"That form expired. Review the details and try again.",400);
+  const d={id:review.id,first:f.get("first"),last:f.get("last"),email:f.get("email"),phone:f.get("phone")};
+  const lead=parseBookingLead({...d,source:"booking-direct"},bookingPhone);
+  if(!lead)return form(d,"Enter a first and last name, valid email, and valid phone number.",400);
+  try{
+    if(!await insertBookingLead(env.PRACTICE_DB,{...lead,source:"admin-manual"}))return form({},"This form was already used. Open a new lead form to add another person.",409);
+    return new Response(null,{status:303,headers:{...adminHeaders,Location:"/admin/leads"}});
+  }catch{return form(d,"The lead couldn’t be saved. Try again.",503);}
+}
 async function checkoutLeadsPage(req,env) {
   if (!["GET","HEAD"].includes(req.method)) return practiceHtml("<h1>Method not allowed</h1>",405,"leads");
   if (!leadCaptureReady(env)) return practiceHtml("<h1>Leads</h1><p>Checkout lead capture is off.</p>",200,"leads");
@@ -1503,8 +1554,8 @@ async function checkoutLeadsPage(req,env) {
       return p?`${p.name} · ${p.label} · ${p.amount}${p.installments>1?" each":""}`:({"browse":"Undecided","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;
     };
     const leads=await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env));
-    const rows=leads.map(l=>`<tr><td>${esc(l.name)}</td><td>${esc(l.email)}</td><td class="money">${esc(l.phone)}</td><td>${esc(format(l))}</td><td>${esc(entryOption(l.entry_cta)?.[0]||"Checkout form")}</td><td>${esc(l.starts_at?adminWhen(l.starts_at):"Not selected")}</td><td>${esc(l.status)}</td></tr>`).join("");
-    return practiceHtml(`<h1>Leads</h1><p>Last 30 days of submitted booking details. The product reflects what they picked, not what they paid for.</p>
+    const rows=leads.map(l=>`<tr><td>${esc(l.name)}</td><td>${esc(l.email)}</td><td class="money">${esc(l.phone)}</td><td>${esc(format(l))}</td><td>${esc(l.entry_cta==="admin-manual"?"Added in Admin":entryOption(l.entry_cta)?.[0]||"Checkout form")}</td><td>${esc(l.starts_at?adminWhen(l.starts_at):"Not selected")}</td><td>${esc(l.status)}</td></tr>`).join("");
+    return practiceHtml(`<h1>Leads</h1>${leadGateEnabled(env)?'<p><a class="primary" href="/admin/leads/new">Add lead</a></p>':""}<p>Leads from the last 30 days. The product reflects what they picked, not what they paid for.</p>
       <div class="table-scroll" tabindex="0" aria-label="Checkout leads"><table><thead><tr><th scope="col">Client Name</th><th scope="col">Email</th><th scope="col">Phone Number</th><th scope="col">Selected product</th><th scope="col">Entry point</th><th scope="col">Selected time</th><th scope="col">Status</th></tr></thead><tbody>${rows||'<tr><td colspan="7">No checkout leads yet.</td></tr>'}</tbody></table></div>`,200,"leads");
   } catch { console.error("Checkout lead view unavailable"); return practiceHtml("<h1>Leads</h1><p>Checkout lead records are temporarily unavailable.</p>",503,"leads"); }
 }
@@ -1512,6 +1563,7 @@ async function checkoutLeadsPage(req,env) {
 async function adminPage(req,env) {
   if (new URL(req.url).origin !== LIVE_ORIGIN || !await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
   const path = new URL(req.url).pathname;
+  if(path==="/admin/leads/new")return adminAddLead(req,env);
   if (path === "/admin/leads" || path === "/admin/leads/") return checkoutLeadsPage(req,env);
   if(path==="/admin/clients"||path==="/admin/clients/"){
     if(!["GET","HEAD","POST"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"clients");
@@ -1521,8 +1573,10 @@ async function adminPage(req,env) {
     try{return practiceHtml(await renderAdminClientDirectory(req,env.PRACTICE_DB,{escape:esc,formatDate:adminWhen}),200,"clients");}
     catch{return practiceHtml("<h1>Clients</h1><p>The directory is temporarily unavailable.</p>",503,"clients");}
   }
-  if(path==="/admin/automations"||path==="/admin/automations/"){
-    try{return await adminAutomations(req,env.PRACTICE_DB,env);}catch{return practiceHtml("<h1>Automations</h1><p>Email settings are temporarily unavailable.</p>",503,"automations");}
+  const automationPath=/^[/]admin[/]automations(?:[/](templates|confirmations|sequences))?[/]?$/.exec(path);
+  if(automationPath){
+    try{return await adminAutomations(req,env.PRACTICE_DB,env,automationPath[1]||"templates");}
+    catch{return practiceHtml("<h1>Automations</h1><p>Email settings are temporarily unavailable.</p>",503,"automations");}
   }
   const demo=/^\/admin\/demo-client(?:\/intake\/([a-z-]+))?$/.exec(path);
   if (demo) return demoClientProfile(req,demo[1]);
