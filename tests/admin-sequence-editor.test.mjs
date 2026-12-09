@@ -60,3 +60,8 @@ test("add, reorder, delete, preview, and preserve the signed draft identity on s
   assert.equal(saved.revision,2);
   assert.deepEqual(saved.steps,[{type:"wait",amount:1,unit:"days"},{type:"email",subject:"",body:""}]);
 });
+
+test("the browser script also runs with Wrangler's function-name helper transform",()=>{
+  const transformed=sequenceEditorScript.replace('"use strict";','"use strict"; const fn=__name(()=>3,"fn"); if(fn()!==3) throw Error("name helper");');
+  vm.runInNewContext(transformed,{document:{getElementById:()=>null}});
+});

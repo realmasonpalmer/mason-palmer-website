@@ -231,4 +231,6 @@ function initSequenceEditor() {
   form.querySelector(".seq-controls").hidden=false;
 }
 
-export const sequenceEditorScript = "("+initSequenceEditor.toString()+")();";
+// Wrangler keeps function names when it bundles. If that transform inserts
+// __name calls, scope an identity helper inside the serialized browser script.
+export const sequenceEditorScript = "(()=>{const __name=(value)=>value;("+initSequenceEditor.toString()+")();})();";
