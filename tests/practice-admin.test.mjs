@@ -136,7 +136,7 @@ test('owner-only Leads page shows the selected payment variant without exposing 
    assert.doesNotMatch(await response.text(),/casey@example/);
  }
  const homepage=await worker.fetch(new Request(origin+'/admin',{headers:own}),env);
- assert.match(await homepage.text(),/Calendar<[/]a>.*Clients<[/]a>.*Payments<[/]a><a href="[/]admin[/]leads">Leads/);
+ assert.match(await homepage.text(),/Calendar<[/]a>.*Clients<[/]a>.*Payments<[/]a>.*<summary>Leads<[/]summary>.*segment=b2b[^"]*">B2B<[/]a>.*segment=b2c[^"]*">B2C<[/]a>/);
  const request=new Request(origin+'/admin/leads',{headers:own});
  const response=await worker.fetch(request,env);
  assert.equal(response.status,200);

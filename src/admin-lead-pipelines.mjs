@@ -1,0 +1,104 @@
+const STAGES={
+ b2b:[["new","New"],["contacted","Contacted"],["conversation","In conversation"],["won","Won"],["closed","Not moving forward"]],
+ b2c:[["new","New"],["contacted","Contacted"],["checkout","Checkout started"],["paid","Paid"],["closed","Not moving forward"]],
+};
+const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+export const segmentOf=x=>x==="b2b"?"b2b":"b2c";
+export const viewOf=x=>x==="kanban"?"kanban":"list";
+export const leadUrl=(segment,view="list")=>"/admin/leads?segment="+segmentOf(segment)+"&view="+viewOf(view);
+const allowed=(segment,stage)=>typeof stage==="string"&&stage!=="paid"&&STAGES[segment]?.some(x=>x[0]===stage);
+const leadId=x=>typeof x==="string"&&/^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(x);
+const clean=(v,max)=>typeof v==="string"&&!/[\u0000-\u001f\u007f]/u.test(v)&&v.trim().length<=max?v.trim().replace(/\s+/g," "):null;
+export function parseBusinessLead(input){
+ const name=clean(input.name,80),company=clean(input.company,120),email=clean(input.email??"",120),phone=clean(input.phone??"",30);
+ if(!name||!company||email===null||phone===null||(email&&!/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email))||(phone&&!/^[0-9+(). -]{6,30}$/.test(phone)))return null;
+ return {name,company,email:email.toLowerCase(),phone};
+}
+export async function addBusinessLead(db,id,data){
+ if(!leadId(id))return false;
+ const r=await db.prepare("INSERT INTO practice_business_leads(id,name,company,email,phone) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING").bind(id,data.name,data.company,data.email,data.phone).run();
+ return Number(r.meta?.changes)===1;
+}
+export async function businessLeads(db){
+ const r=await db.prepare("SELECT id,name,company,email,phone,created_at FROM practice_business_leads ORDER BY created_at DESC,id DESC LIMIT 150").bind().all();
+ return r.results||[];
+}
+function stageFor(segment,row,stored){
+ if(segment==="b2c"&&row.status==="Paid")return "paid";
+ if(stored&&allowed(segment,stored.stage))return stored.stage;
+ return segment==="b2c"&&row.status==="Checkout created"?"checkout":"new";
+}
+export async function pipelineRows(db,segment,rows){
+ if(rows.length===0)return [];
+ const states=new Map();
+ for(let offset=0;offset<rows.length;offset+=75){
+   const ids=rows.slice(offset,offset+75).map(r=>r.id);
+   const marks=ids.map(()=>"?").join(",");
+   const {results=[]}=await db.prepare("SELECT lead_id,stage,revision FROM practice_lead_pipeline_stages WHERE segment=? AND lead_id IN ("+marks+")").bind(segment,...ids).all();
+   for(const x of results)states.set(x.lead_id,x);
+ }
+ return rows.map(row=>({...row,stage:stageFor(segment,row,states.get(row.id)),revision:states.get(row.id)?.revision||0}));
+}
+export async function movePipelineLead(db,{segment,id,stage,revision}){
+ if(!leadId(id)||!allowed(segment,stage)||!Number.isSafeInteger(revision)||revision<0)return false;
+ const table=segment==="b2b"?"practice_business_leads":"practice_checkout_leads";
+ const paid=segment==="b2c"?` AND NOT EXISTS(SELECT 1 FROM purchases pu JOIN practice_bookings pb ON pb.purchase_id=pu.id JOIN practice_payments pay ON pay.booking_id=pb.id WHERE pu.stripe_session_id=l.stripe_session_id)`:"";
+ // The revision check and lead-existence check are in the same write.
+ const res=await db.prepare(`INSERT INTO practice_lead_pipeline_stages(segment,lead_id,stage,revision)
+   SELECT ?,l.id,?,1 FROM ${table} l WHERE l.id=? ${paid}
+     AND (?=0 OR EXISTS(SELECT 1 FROM practice_lead_pipeline_stages ex WHERE ex.segment=? AND ex.lead_id=l.id AND ex.revision=?))
+   ON CONFLICT(segment,lead_id) DO UPDATE SET stage=excluded.stage,revision=practice_lead_pipeline_stages.revision+1,updated_at=CURRENT_TIMESTAMP
+     WHERE practice_lead_pipeline_stages.revision=?`).bind(segment,stage,id,revision,segment,revision,revision).run();
+ return Number(res.meta?.changes)===1;
+}
+const hidden=(name,value)=>'<input type="hidden" name="'+e(name)+'" value="'+e(value)+'">';
+export function renderPipelines({segment,view,rows,auth,pretty,notice=""}){
+ const stages=STAGES[segment], noun=segment==="b2b"?"business":"consumer", count=rows.length;
+ const views='<nav aria-label="Lead view" class="pipe-tabs"><a '+(view==="list"?'aria-current="page" ':"")+'href="'+leadUrl(segment)+'">List</a><a '+(view==="kanban"?'aria-current="page" ':"")+'href="'+leadUrl(segment,"kanban")+'">Kanban</a></nav>';
+ // Keep B2B first visually in both lead types.
+ const choice='<nav aria-label="Lead type" class="pipe-tabs">'+["b2b","b2c"].map(x=>'<a '+(x===segment?'aria-current="page" ':"")+'href="'+leadUrl(x,view)+'">'+x.toUpperCase()+'</a>').join("")+'</nav>';
+ const controls=choice+views;
+ const move=row=>{
+   const token=auth.get(row.id);if(!token||row.stage==="paid")return '<span class="pipe-tag" aria-label="Stage">'+e(stages.find(x=>x[0]===row.stage)?.[1]||"Paid")+'</span>';
+   return '<form class="pipe-move" action="'+leadUrl(segment,view)+'" method="post">'+hidden("proof",token)+'<label><span class="pipe-sr">Stage for '+e(row.name)+'</span><select name="stage">'+stages.filter(x=>x[0]!=="paid").map(([key,label])=>'<option value="'+e(key)+'"'+(row.stage===key?" selected":"")+'>'+e(label)+'</option>').join("")+'</select></label><button type="submit">Move</button></form>';
+ };
+ const b2b=segment==="b2b", facts=row=>b2b?[row.company,row.email,row.phone]:[row.email,row.phone,pretty.product(row),pretty.source(row),pretty.time(row),row.status];
+ const tags=row=>b2b?'<p class="pipe-detail">'+e(row.company)+'</p>':'<p class="pipe-detail">'+e(pretty.product(row))+'</p><span class="pipe-tag">'+e(row.status)+'</span>';
+ const card=row=>'<article class="pipe-card" data-lead-card'+(row.stage!=="paid"?' draggable="true"':"")+'><h3>'+e(row.name)+'</h3>'+tags(row)+'<p class="pipe-contact">'+e(row.email||"No email")+'<br>'+e(row.phone||"No phone")+'</p>'+move(row)+'</article>';
+ const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
+ const list='<div class="table-scroll" tabindex="0" aria-label="'+noun+' lead list"><table><thead><tr>'+titles.map(t=>'<th scope="col">'+t+'</th>').join("")+'</tr></thead><tbody>'+(rows.length?rows.map(row=>'<tr><td><strong>'+e(row.name)+'</strong></td>'+facts(row).map(x=>'<td>'+e(x||"—")+'</td>').join("")+'<td>'+move(row)+'</td></tr>').join(""):'<tr><td colspan="'+titles.length+'">No '+noun+' leads yet.</td></tr>')+'</tbody></table></div>';
+ const board='<div class="pipe-board" tabindex="0" aria-label="'+noun+' Kanban board">'+stages.map(([key,label])=>{
+   const column=rows.filter(r=>r.stage===key);
+   return '<section class="pipe-lane" aria-label="'+e(label)+'"'+(key==="paid"?"":' data-drop-stage="'+key+'"')+'><h2>'+e(label)+' <span class="pipe-count">'+column.length+'</span></h2>'+(column.length?column.map(card).join(""):'<p class="pipe-empty">No leads</p>')+'</section>';
+ }).join("")+'</div>';
+ const add=b2b?"/admin/leads/new?segment=b2b&view="+view:"/admin/leads/new";
+ const body='<style>'+pipelineStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":" · Last 30 days")+'</p></div><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":"Add B2C lead")+'</a></header><div class="pipe-toolbar">'+controls+'</div>'+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
+ return body;
+}
+const pipelineStyles=`
+.pipe-head,.pipe-toolbar,.pipe-tabs,.pipe-move{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
+.pipe-head,.pipe-toolbar{justify-content:space-between}.pipe-head p{margin:.15rem 0 .7rem}.pipe-toolbar{margin:0 0 1.1rem;justify-content:flex-start;gap:.9rem}
+.pipe-tabs{border:1px solid #ded7ca;border-radius:9px;padding:3px;background:#fffdf8}
+.pipe-tabs a{padding:.45rem .85rem;text-decoration:none;color:#292723;border-radius:6px;font-size:.9rem;font-weight:600}
+.pipe-tabs a[aria-current="page"]{background:#292723;color:white}
+.pipe-board{display:grid;grid-template-columns:repeat(5,minmax(202px,1fr));gap:.7rem;overflow:auto;padding:0 .15rem .9rem;align-items:start}
+.pipe-board .pipe-lane{background:#eee8de;padding:.7rem;border-radius:10px;margin:0;min-height:160px}
+.pipe-lane h2{display:flex;align-items:center;justify-content:space-between;gap:.35rem;font-size:.95rem;margin:.1rem 0 .75rem}
+.pipe-count,.pipe-tag{font-size:.72rem;padding:.15rem .4rem;border-radius:9px;background:#e5dac9;color:#4a3b30}
+.pipe-board .pipe-card{margin:0 0 .6rem;padding:.72rem;border:1px solid #d6cbbc;background:#fffdf8;border-radius:8px;overflow-wrap:anywhere}
+.pipe-card[draggable="true"] h3{cursor:grab}.pipe-lane[data-over="yes"]{outline:2px solid #855a3c;outline-offset:-2px}
+.pipe-card h3{margin:0 0 .32rem;font-size:.98rem}.pipe-detail,.pipe-contact{font-size:.82rem;margin:.3rem 0}.pipe-empty,.pipe-help{font-size:.88rem;color:#625951}
+.pipe-move{gap:.25rem;margin:0}.pipe-move select,.pipe-move button{padding:.26rem .4rem;font-size:.75rem;max-width:100%;margin:0}
+.pipe-move label{min-width:0;max-width:100%}.pipe-sr{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+`;
+export const pipelineScript=`
+(() => {
+const board=document.querySelector(".pipe-board");if(!board)return;
+let card=null;
+function clear(){board.querySelectorAll("[data-over]").forEach(x=>x.removeAttribute("data-over"));}
+board.addEventListener("dragstart",ev=>{card=ev.target.closest("article[data-lead-card][draggable=true]");if(card){ev.dataTransfer.setData("text/plain","lead");ev.dataTransfer.effectAllowed="move";}});
+board.addEventListener("dragend",()=>{card=null;clear();});
+board.addEventListener("dragover",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();clear();lane.dataset.over="yes";ev.dataTransfer.dropEffect="move";});
+board.addEventListener("drop",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();const form=card.querySelector("form"), select=form?.querySelector("select");if(select&&select.value!==lane.dataset.dropStage){select.value=lane.dataset.dropStage;form.requestSubmit();}card=null;clear();});
+})();
+`;

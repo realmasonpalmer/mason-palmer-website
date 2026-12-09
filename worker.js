@@ -1,3 +1,4 @@
+import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript } from "./src/admin-lead-pipelines.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
 import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src/admin-sequence-editor.mjs";
 import {sequenceId,parseSequenceDraft,listSequenceDrafts,loadSequenceDraft,saveSequenceDraft} from "./src/admin-sequence-drafts.mjs";
@@ -825,6 +826,7 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const headers=nonce?{...adminHeaders,"Content-Security-Policy":adminHeaders["Content-Security-Policy"]+`; script-src 'nonce-${nonce}'; connect-src 'self'`}:adminHeaders;
 
   const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["referrals","Referrals"]].map(([key,label])=>
+    key==="leads"?`<details class="nav-group"${active.startsWith("leads")?" open":""}><summary>Leads</summary><a href="${leadUrl("b2b")}"${active==="leads-b2b"?' aria-current="page"':""}>B2B</a><a href="${leadUrl("b2c")}"${active==="leads-b2c"?' aria-current="page"':""}>B2C</a></details>`:
     `<a href="${key==="leads"||key==="clients"||key==="referrals"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
     `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
      [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"]].map(([part,label])=>
@@ -1598,9 +1600,59 @@ async function adminAddLead(req,env){
   if(!lead)return form(d,"Enter a first and last name, valid email, and valid phone number.",400);
   try{
     if(!await insertBookingLead(env.PRACTICE_DB,{...lead,source:"admin-manual"}))return form({},"This form was already used. Open a new lead form to add another person.",409);
-    return new Response(null,{status:303,headers:{...adminHeaders,Location:"/admin/leads"}});
+    return new Response(null,{status:303,headers:{...adminHeaders,Location:pipelinesOn(env)?leadUrl("b2c"):"/admin/leads"}});
   }catch{return form(d,"The lead couldn’t be saved. Try again.",503);}
 }
+const pipelinesOn=env=>env.PRACTICE_LEAD_PIPELINES==="enabled"&&Boolean(env.PRACTICE_DB);
+async function pipelinePage(req,env,u){
+ const segment=segmentOf(u.searchParams.get("segment")),view=viewOf(u.searchParams.get("view")), active="leads-"+segment;
+ const db=env.PRACTICE_DB;
+ const redirect=()=>new Response(null,{status:303,headers:{...adminHeaders,Location:leadUrl(segment,view)}});
+ const page=(msg,status)=>practiceHtml('<h1>Leads</h1><p>'+esc(msg)+'</p><a href="'+leadUrl(segment,view)+'">Back to '+segment.toUpperCase()+'</a>',status,active);
+ async function readForm(){
+   if(!safeAdminPost(req,LIVE_ORIGIN)||Number(req.headers.get("Content-Length")||0)>4500)return null;
+   const raw=await req.text();
+   return raw.length<=4500?new URLSearchParams(raw):null;
+ }
+ if(u.pathname==="/admin/leads/new"){
+   if(segment==="b2c")return adminAddLead(req,env);
+   const renderAdd=async(d={},notice="",status=200)=>{
+     const proof=await signAdminForm(req,{action:"lead-pipeline-add",view,id:d.id||crypto.randomUUID()});
+     const field=(n,label,max,type="text",required=false)=>'<p><label>'+label+' <input name="'+n+'" type="'+type+'" maxlength="'+max+'" value="'+esc(d[n]||"")+'"'+(required?" required":"")+'></label></p>';
+     return practiceHtml('<p><a href="'+leadUrl(segment,view)+'">Back to B2B leads</a></p><h1>Add B2B lead</h1><section>'
+       +(notice?'<p role="alert">'+esc(notice)+'</p>':'')+'<form action="/admin/leads/new?segment=b2b&amp;view='+view+'" method="post"><input type="hidden" name="proof" value="'+esc(proof)+'">'
+       +field("name","Contact name",80,"text",true)+field("company","Company",120,"text",true)+field("email","Email",120,"email")+field("phone","Phone number",30,"tel")
+       +'<button>Save B2B lead</button></form></section>',status,active);
+   };
+   if(["GET","HEAD"].includes(req.method))return renderAdd();
+   if(req.method!=="POST")return page("Method not allowed.",405);
+   const f=await readForm(), p=f&&await verifyAdminForm(req,f.get("proof"),"lead-pipeline-add");
+   if(!p||p.view!==view)return page("This form expired. Open a new form and try again.",403);
+   const data=Object.fromEntries(f), parsed=parseBusinessLead(data);
+   if(!parsed)return renderAdd({...data,id:p.id},"Enter a contact name and company, and check any email or phone number.",400);
+   try{return await addBusinessLead(db,p.id,parsed)?redirect():page("The form was already saved.",409);}
+   catch{return renderAdd({...data,id:p.id},"Could not save the B2B lead. Try again.",503);}
+ }
+ if(req.method==="POST"){
+   const f=await readForm(), p=f&&await verifyAdminForm(req,f.get("proof"),"lead-pipeline-move");
+   if(!p||p.segment!==segment||p.view!==view)return page("This form expired. Reopen the view and try again.",403);
+   try{return await movePipelineLead(db,{segment,id:p.id,stage:f.get("stage"),revision:p.revision})?redirect():page("That stage can’t be changed or the lead was updated. Reopen the view.",409);}
+   catch{return page("Could not move the lead. Try again.",503);}
+ }
+ if(!["GET","HEAD"].includes(req.method))return page("Method not allowed.",405);
+ try{
+   const raw=segment==="b2b"?await businessLeads(db):leadCaptureReady(env)?await checkoutLeads(db,leadGateEnabled(env)):[];
+   const rows=await pipelineRows(db,segment,raw);
+   const auth=new Map(await Promise.all(rows.filter(r=>r.stage!=="paid").map(async r=>[r.id,await signAdminForm(req,{action:"lead-pipeline-move",segment,view,id:r.id,revision:r.revision})])));
+   const pretty={
+     product:l=>{const p=Object.hasOwn(PLANS,l.plan)?PLANS[l.plan]:null;return p? p.name+" · "+p.label+" · "+p.amount+(p.installments>1?" each":""):({"browse":"Undecided","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;},
+     source:l=>l.entry_cta==="admin-manual"?"Added in Admin":entryOption(l.entry_cta)?.[0]||"Checkout form",
+     time:l=>l.starts_at?adminWhen(l.starts_at):"Not selected",
+   };
+   return practiceHtml(renderPipelines({segment,view,rows,auth,pretty}),200,active,"",view==="kanban"?{script:pipelineScript}:{});
+ }catch{console.error("Lead pipelines unavailable");return page("Lead records are temporarily unavailable.",503);}
+}
+
 async function checkoutLeadsPage(req,env) {
   if (!["GET","HEAD"].includes(req.method)) return practiceHtml("<h1>Method not allowed</h1>",405,"leads");
   if (!leadCaptureReady(env)) return practiceHtml("<h1>Leads</h1><p>Checkout lead capture is off.</p>",200,"leads");
@@ -1677,6 +1729,7 @@ async function adminPage(req,env) {
   if (new URL(req.url).origin !== LIVE_ORIGIN || !await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
   const path = new URL(req.url).pathname;
   if(path==="/admin/referrals"||path==="/admin/referrals/")return referralsAdmin(req,env);
+  if(pipelinesOn(env)&&["/admin/leads","/admin/leads/","/admin/leads/new"].includes(path))return pipelinePage(req,env,new URL(req.url));
   if(path==="/admin/leads/new")return adminAddLead(req,env);
   if (path === "/admin/leads" || path === "/admin/leads/") return checkoutLeadsPage(req,env);
   if(path==="/admin/clients"||path==="/admin/clients/"){

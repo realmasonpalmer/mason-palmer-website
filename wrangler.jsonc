@@ -36,6 +36,7 @@
   "vars": {
     "PRACTICE_CHECKOUT_LEADS": "enabled",
     "PRACTICE_BOOKING_LEAD_GATE": "enabled",
-    "PRACTICE_REFERRALS": "enabled"
+    "PRACTICE_REFERRALS": "enabled",
+    "PRACTICE_LEAD_PIPELINES": "enabled"
   }
 }
