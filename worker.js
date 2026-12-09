@@ -347,8 +347,8 @@ async function giftRedemption(req,env,u){
         end:{dateTime:new Date(Date.parse(v.starts_at)+LENGTH).toISOString(),timeZone:zone},extendedProperties:{private:{manualBooking:v.id}}};},
       emailFactory(v){
         const when=whenFmt.format(new Date(v.starts_at))+" Pacific";
-        return {to:v.email,subject:"You’re booked: "+when,text:"Your 90-minute massage is confirmed. Your gift card covered this booking. No card was charged.\n\nWhen: "+when+"\nWhere: "+ADDRESS,
-          ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at})};
+        return manualVisitMessage(env,v, {to:v.email,subject:"You’re booked: "+when,text:"Your 90-minute massage is confirmed. Your gift card covered this booking. No card was charged.\n\nWhen: "+when+"\nWhere: "+ADDRESS,
+          ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at})});
       }
     },{operationId,slot,clientId:client.id,reviewedEmail:client.email,reviewedName:client.name,name:client.name,email:client.email,selectedPackage:null});
     if((await finishGiftRedemption(db,{...identity,outcome:"redeemed"})).status!=="redeemed")
@@ -435,12 +435,50 @@ async function recordConfirmation(db, booking, key, status, providerId = null) {
     .bind(booking + ":" + key,booking,template,status,providerId).run();
 }
 
+function appendVisitLinks(env,message,{intake,paid}={}){
+  const policy=LIVE_ORIGIN+"/massage-therapy-portland-oregon/#cancellation";
+  const referral=referralsOn(env)?LIVE_ORIGIN+"/refer/":null;
+  const notice=paid?"Cancel or reschedule at least 24 hours ahead. Late cancellations and no-shows are charged in full.":"If you need to cancel or reschedule, please give at least 24 hours’ notice.";
+  // Keep private tokens in the email body, not the calendar invite.
+  const extra=[
+    ...(intake?[{label:"Complete your intake before your visit",url:intake}]:[]),
+    {label:"Cancellation and refund policy",url:policy,notice},
+    ...(referral?[{label:"Refer a friend",url:referral}]:[]),
+  ];
+  let text=message.text;
+  let html=message.html||"<p>"+esc(text).replace(/\n/g,"<br>")+"</p>";
+  for(const x of extra){
+    text+="\n\n"+(x.notice?x.notice+"\n":"")+x.label+": "+x.url;
+    html+="<p>"+(x.notice?esc(x.notice)+"<br>":"")+'<a href="'+esc(x.url)+'">'+esc(x.label)+"</a></p>";
+  }
+  return {...message,text,html};
+}
+async function manualVisitMessage(env,visit,message){
+  const db=env.PRACTICE_DB;
+  if(!db)return message;
+  try{
+    const get=()=>db.prepare("SELECT payload FROM practice_manual_confirmation_copy WHERE visit_id=?").bind(visit.id).first();
+    let previous=await get();
+    if(!previous){
+      // Pre-rollout retries must keep their original provider payload.
+      if(visit.mail_attempted_at)return message;
+      const table=await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='practice_manual_visit_intake'").first();
+      const stamp=Date.parse(visit.created_at);
+      const proof=table?await createIntakeToken(env,visit.id,stamp,Date.now(),"manual-intake"):null;
+      const enriched=appendVisitLinks(env,message,{intake:proof?LIVE_ORIGIN+"/book/intake/#"+proof:null,paid:false});
+      await db.prepare("INSERT INTO practice_manual_confirmation_copy(visit_id,payload) VALUES(?,?) ON CONFLICT(visit_id) DO NOTHING").bind(visit.id,JSON.stringify(enriched)).run();
+      previous=await get();
+    }
+    const saved=JSON.parse(previous?.payload||"null");
+    return saved?.to===message.to&&typeof saved.text==="string"&&typeof saved.html==="string"&&typeof saved.ics==="string"?saved:message;
+  }catch{return message;}
+}
+
 async function clientMessageForDelivery(env,m,when,fallback) {
   const link = await intakeLink(env,m).catch(()=>null);
   const reschedule = await rescheduleLink(env,m).catch(()=>null);
   const packageLink=packagePlan(m.plan)?await selfPackageLink(env,m.event,m.createdAt).catch(()=>null):null;
   const withIntake = message => {
-    if(!link&&!reschedule&&!packageLink)return message;
     let {text,html}=message;
     if(reschedule){
       text=text.replace(/Need to change your time\?[^\n]*/gi,"")+
@@ -452,11 +490,7 @@ async function clientMessageForDelivery(env,m,when,fallback) {
       text+="\n\nBook your next session using a package credit: "+packageLink;
       html+=`<p><a href="${esc(packageLink)}">Book your next session</a> using a package credit. No payment needed.</p>`;
     }
-    if(link){
-      text+="\n\nOptional: Complete your intake before your appointment: "+link;
-      html+=`<p><a href="${esc(link)}">Complete your intake</a> (optional).</p>`;
-    }
-    return {...message,text,html};
+    return appendVisitLinks(env,{...message,text,html},{intake:link,paid:true});
   };
   const db=env.PRACTICE_DB;
   if(!actionsEnabled(env)||!db)return withIntake(fallback);
@@ -557,10 +591,10 @@ async function packageRequest(req,env,u){
         end:{dateTime:new Date(Date.parse(v.starts_at)+LENGTH).toISOString(),timeZone:zone},extendedProperties:{private:{manualBooking:v.id}}};},
       emailFactory(v){
         const when=whenFmt.format(new Date(v.starts_at))+" Pacific";
-        return {to:v.email,subject:"You’re booked: "+when,
+        return manualVisitMessage(env,v, {to:v.email,subject:"You’re booked: "+when,
           text:"Your 90-minute massage is confirmed. One package session was used. No card was charged.\n\nWhen: "+when+
             "\nWhere: "+ADDRESS+"\n\nBook another session: "+(nextLink||LIVE_ORIGIN+"/book/package/"),
-          ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at})};
+          ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at})});
       }
     },{operationId,slot:a.slot,clientId:pkg.client_id,reviewedEmail:pkg.email,reviewedName:pkg.name,
       selectedPackage:pkg.id,creditsBefore:replay?.credits_before??pkg.remaining});
@@ -1440,7 +1474,7 @@ async function quickAction(req,env,scope,f,a){
     emailFactory(visit){
       const when=adminWhen(visit.starts_at),body="You’re booked for "+(comped?"a complimentary 30-minute":"a 90-minute")+" massage session with Mason.\nWhen: "+when+"\nWhere: "+ADDRESS+
         "\nReply to this email if you need to change your appointment.";
-      return {to:visit.email,subject:"You’re booked: "+when,text:body,ics:icsFor({event:visit.id,start:visit.starts_at,name:visit.name,email:visit.email,createdAt:visit.created_at,durationMinutes})};
+      return manualVisitMessage(env,visit, {to:visit.email,subject:"You’re booked: "+when,text:body,ics:icsFor({event:visit.id,start:visit.starts_at,name:visit.name,email:visit.email,createdAt:visit.created_at,durationMinutes})});
     }
   },{...a,selectedPackage:p?.id||null,creditsBefore:p?.remaining||null});
   try{
@@ -1748,7 +1782,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   const base="/admin/clients/"+id;
   const [tables, cols] = await Promise.all([
     run(`SELECT name FROM sqlite_schema WHERE type='table' AND name IN
-      ('practice_booking_intake','practice_admin_refunds','practice_schedule_actions','practice_action_emails')`),
+      ('practice_booking_intake','practice_manual_visit_intake','practice_admin_refunds','practice_schedule_actions','practice_action_emails')`),
     run("PRAGMA table_info(practice_bookings)")
   ]);
   const has = new Set(tables.map(t=>t.name));
@@ -1757,6 +1791,12 @@ async function adminClientProfile(req, db, id, bookingId, env) {
     const [visit] = await run(`SELECT b.id,b.starts_at,${has.has("practice_booking_intake")?"i.schema_version,i.visit,i.focus,i.pressure,i.submitted_at":"NULL AS schema_version"}
       FROM practice_bookings b ${has.has("practice_booking_intake")?"LEFT JOIN practice_booking_intake i ON i.booking_id=b.id":""}
       WHERE b.client_id=? AND b.id=?`,id,bookingId);
+    if (!visit && has.has("practice_manual_visit_intake")){
+      const [manual]=await run(`SELECT v.id,v.starts_at,i.schema_version,i.visit,i.focus,i.pressure,i.submitted_at
+        FROM practice_manual_visits v LEFT JOIN practice_manual_visit_intake i ON i.visit_id=v.id
+        WHERE v.client_id=? AND v.id=?`,id,bookingId);
+      if(manual)return renderIntake(req,client,manual,{base,storage:true});
+    }
     if (!visit) return clientNotFound();
     return renderIntake(req,client,visit,{base,storage:has.has("practice_booking_intake")});
   }
@@ -1802,9 +1842,15 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   const next=[nextAppointment[0],...manualVisits.filter(v=>v.calendar_status==="confirmed"&&Date.parse(v.starts_at)>Date.now())]
     .filter(Boolean).sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at))[0];
   const allAppointments=[...bookings,...manualVisits].sort((a,b)=>Date.parse(b.starts_at)-Date.parse(a.starts_at)).slice(0,100);
+  if(has.has("practice_manual_visit_intake")){
+    const manualAnswers=await run(`SELECT v.id,i.schema_version,i.visit,i.focus,i.pressure,i.submitted_at
+      FROM practice_manual_visits v JOIN practice_manual_visit_intake i ON i.visit_id=v.id WHERE v.client_id=?
+      ORDER BY v.starts_at DESC LIMIT 100`,id);
+    intake.push(...manualAnswers);
+  }
   const intakeByBooking=new Map(intake.map(x=>[x.id,x]));
-  const nextIntake=next&&has.has("practice_booking_intake") && (intakeByBooking.get(next.id) ||
-    (await run("SELECT schema_version,visit,focus,pressure,submitted_at FROM practice_booking_intake WHERE booking_id=?",next.id))[0]);
+  const nextIntake=next&&(intakeByBooking.get(next.id)||(!next.manual&&has.has("practice_booking_intake")&&
+    (await run("SELECT schema_version,visit,focus,pressure,submitted_at FROM practice_booking_intake WHERE booking_id=?",next.id))[0]));
   const rowActions=new Map();
   if(profileTab(req)==="appointments"&&actionsEnabled(env)){
     for(const b of bookings){
@@ -1825,7 +1871,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
       WHERE p.client_id=? AND p.plan IN ('3-full','6-full','12-full') GROUP BY p.id ORDER BY b.starts_at DESC LIMIT 30`,id);
   }catch{}
   return renderClientProfile(req,client,{next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
-    payments,refunds,scheduleHistory,rowActions,emails:[...confirmationEmails,...refundEmails,...scheduleEmails]});
+    payments,refunds,scheduleHistory,rowActions,manualIntakeEnabled:has.has("practice_manual_visit_intake"),emails:[...confirmationEmails,...refundEmails,...scheduleEmails]});
 }
 const refundLabel=x=>({succeeded:"Succeeded",pending:"Pending",requires_action:"Needs Stripe review",failed:"Failed",canceled:"Canceled"})[x.stripe_status]||(x.attempted_ms?"Needs Stripe review":"Not submitted");
 const scheduleLabel=x=>({completed:"Completed",pending:"Needs verification",rejected:"Rejected"})[x.status]||"Unknown";
@@ -1870,7 +1916,7 @@ function renderIntake(req,client,visit,{base,storage,demo=false}){
     ${demo?'<p class="muted">Demo record · Fictional data.</p>':""}
     <h1>Client intake</h1><p>${esc(client.name)} · ${esc(profileTime(visit.starts_at))}</p><section aria-label="Answers for ${esc(heading)}"><h2>Visit answers</h2>${answers}</section>`,200,"clients");
 }
-function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map()}){
+function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),manualIntakeEnabled=false}){
   const tab=profileTab(req);
   const tabs=Object.entries(profileTabs).map(([key,label])=>`<a href="${profileUrl(base,key)}"${tab===key?' aria-current="page"':''}>${label}</a>`).join("");
   const notice=demo
@@ -1878,7 +1924,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     : '<p class="muted">Shows up to 100 recent records per section. Card details and mailbox messages are not shown.</p>';
   const appointment=(x,from)=>{
     const submitted=intakeByBooking.has(x.id);
-    const intakeStatus=x.manual?"Not collected":!storage?"Intake unavailable":submitted?"Intake submitted":"Intake pending";
+    const intakeStatus=submitted?"Intake submitted":x.manual?(manualIntakeEnabled?"Intake pending":"Not collected"):!storage?"Intake unavailable":"Intake pending";
     const state=x.cancelled_at?"Canceled":x.calendar_status==="confirmed"?"Confirmed":"Needs calendar review";
     const paid=payments.find(p=>p.id===x.id), change=scheduleHistory.find(h=>h.booking_id===x.id&&h.status==="completed");
     const history=change?`<br><span class="muted">${change.kind==="cancel"?"Canceled":"Moved from "+esc(profileTime(change.expected_start))}</span>`:"";

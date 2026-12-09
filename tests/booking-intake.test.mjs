@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createIntakeToken, verifyIntakeToken } from '../src/booking-intake.mjs';
 globalThis.crypto ??= webcrypto;
 const source=(await readFile(new URL('../worker.js',import.meta.url),'utf8')).replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL('../src/'+f,import.meta.url).href+'"');
-const {default:worker,BookingLock,recordSingleBooking}=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {recordSingleBooking};').toString('base64'));
+const {default:worker,BookingLock,recordSingleBooking,manualVisitMessage}=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {recordSingleBooking,manualVisitMessage};').toString('base64'));
 const migrations=await Promise.all(['0001_practice.sql','0004_single_booking_admin.sql','0005_admin_refunds.sql','0006_admin_scheduling.sql','0007_confirmation_copy.sql','0008_admin_action_emails.sql','0010_booking_intake.sql'].map(x=>readFile(new URL('../migrations/'+x,import.meta.url),'utf8')));
 const origin='https://masonpalmer.co', now=Date.now(), id='a'.repeat(32);
 const session={id:'cs_live_mock', livemode:true, mode:'payment', status:'complete',payment_status:'paid',
@@ -15,9 +15,41 @@ const session={id:'cs_live_mock', livemode:true, mode:'payment', status:'complet
 function dbMock(){
  const sql=new DatabaseSync(':memory:');for(const mig of migrations)sql.exec(mig);
  const run=(st,a)=>st.columns().length?{results:st.all(...a)}:{meta:st.run(...a)};
- return {sql,prepare(q){const st=sql.prepare(q);return {exec:()=>run(st,[]),bind(...a){return {run:async()=>run(st,a),first:async()=>st.get(...a),exec:()=>run(st,a)};}};},async batch(q){return q.map(x=>x.exec());}};
+ return {sql,prepare(q){const st=sql.prepare(q);return {first:async()=>st.get(),exec:()=>run(st,[]),bind(...a){return {run:async()=>run(st,a),first:async()=>st.get(...a),exec:()=>run(st,a)};}};},async batch(q){return q.map(x=>x.exec());}};
 }
 const answers={visit:'first',focus:'relaxation',pressure:'light'};
+test('complimentary confirmation has policy, referral and private write-only intake at no charge',async()=>{
+ const db=dbMock();
+ for(const file of ['0015_admin_quick_booking.sql','0016_admin_manual_changes.sql','0028_manual_visit_intake.sql'])
+    db.sql.exec(await readFile(new URL('../migrations/'+file,import.meta.url),'utf8'));
+ const v={id:'b'.repeat(32),email:'complimentary@example.invalid',created_at:new Date(now).toISOString(),starts_at:new Date(now+86400000).toISOString()};
+ db.sql.prepare('INSERT INTO clients(id,email,name) VALUES(?,?,?)').run('client-b',v.email,'Fixture Client');
+ db.sql.prepare("INSERT INTO practice_manual_visits(id,client_id,starts_at,state,created_at) VALUES(?,?,?,'confirmed',?)").run(v.id,'client-b',v.starts_at,v.created_at);
+ const env={PRACTICE_DB:db,PRACTICE_INTAKE:'enabled',PRACTICE_INTAKE_SECRET:'cf'.repeat(32),PRACTICE_REFERRALS:'enabled'};
+ const base={subject:'Complimentary booking',text:'No card was charged.',to:v.email,ics:'fixture invite'};
+ const msg=await manualVisitMessage(env,v,base);
+ assert.match(msg.text,/24 hours’ notice/);assert.match(msg.text,/Cancellation and refund policy: https:\/\/masonpalmer.co\/massage-therapy-portland-oregon\/#cancellation/);
+ assert.match(msg.text,/Refer a friend: https:\/\/masonpalmer.co\/refer\//);
+ const proof=msg.text.match(/\/book\/intake\/#([^\s]+)/)?.[1];assert.ok(proof);
+ assert.ok(msg.html.includes(proof)); assert.equal(await verifyIntakeToken(env,proof,now,'manual-intake'),v.id);
+ assert.equal(await verifyIntakeToken(env,proof),null);
+ assert.equal(await verifyIntakeToken(env,proof,now,'reschedule'),null);
+ assert.equal(msg.ics,base.ics);
+ const submit=(token,answers)=>worker.fetch(new Request(origin+'/api/booking/intake',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({proof:token,answers})}),env);
+ const wrong=await createIntakeToken(env,v.id,now);
+ assert.equal((await submit(wrong,answers)).status,409);
+ assert.deepEqual(await (await submit(proof,answers)).json(),{ok:true});
+ assert.deepEqual(await (await submit(proof,{...answers,pressure:'firm'})).json(),{ok:true});
+ assert.equal(db.sql.prepare('SELECT pressure FROM practice_manual_visit_intake WHERE visit_id=?').get(v.id).pressure,'light');
+ assert.equal(db.sql.prepare('SELECT count(*) AS n FROM practice_payments').get().n,0);
+ const retry=await manualVisitMessage({...env,PRACTICE_REFERRALS:'off'},{...v,mail_attempted_at:now},base);
+ assert.deepEqual(retry,msg);
+ const missing={...v,id:'c'.repeat(32)};
+ db.sql.prepare("INSERT INTO practice_manual_visits(id,client_id,starts_at,state,created_at) VALUES(?,?,?,'released',?)").run(missing.id,'client-b',v.starts_at,v.created_at);
+ const stale=await createIntakeToken(env,missing.id,now,now,'manual-intake');
+ assert.equal((await submit(stale,answers)).status,409);
+ assert.deepEqual(await manualVisitMessage(env,{...missing,mail_attempted_at:now},base),base);
+});
 test('only verified paid bookings can save one intake; do not echo answers',async()=>{
  const db=dbMock(), env={PRACTICE_SELF_RESCHEDULE:"enabled",PRACTICE_DB:db,PRACTICE_INTAKE:'enabled',PRACTICE_INTAKE_SECRET:'af'.repeat(32)};
  const proof=await createIntakeToken(env,id,now);

@@ -14,7 +14,7 @@ async function key(secret){
   return crypto.subtle.importKey("raw",encode.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);
 }
 export async function createIntakeToken(env,bookingId,createdAt,now=Date.now(),purpose="intake"){
-  if(!intakeReady(env)||!["intake","reschedule"].includes(purpose)||!validId.test(bookingId||"")||!Number.isSafeInteger(createdAt)||createdAt>now+60000)return null;
+  if(!intakeReady(env)||!["intake","manual-intake","reschedule"].includes(purpose)||!validId.test(bookingId||"")||!Number.isSafeInteger(createdAt)||createdAt>now+60000)return null;
   const expires=Math.floor(createdAt/1000)+ttl;
   if(expires<=Math.floor(now/1000))return null;
   const data=`v1.${bookingId}.${expires}`;
@@ -22,7 +22,7 @@ export async function createIntakeToken(env,bookingId,createdAt,now=Date.now(),p
   return data+"."+hex(signature);
 }
 export async function verifyIntakeToken(env,token,now=Date.now(),purpose="intake"){
-  if(!intakeReady(env)||!["intake","reschedule"].includes(purpose)||typeof token!=="string")return null;
+  if(!intakeReady(env)||!["intake","manual-intake","reschedule"].includes(purpose)||typeof token!=="string")return null;
   const m=/^v1\.([0-9a-f]{32})\.(\d{10})\.([0-9a-f]{64})$/.exec(token);
   if(!m||Number(m[2])<=Math.floor(now/1000)||Number(m[2])>Math.floor(now/1000)+ttl+60)return null;
   const signature=Uint8Array.from(m[3].match(/../g),x=>parseInt(x,16));
@@ -34,12 +34,26 @@ export function parseIntakeAnswers(input){
   return [input.visit,input.focus,input.pressure];
 }
 export async function saveIntake(env, token, input){
-  const id=await verifyIntakeToken(env,token);
+  const paidId=await verifyIntakeToken(env,token);
+  const manualId=paidId?null:await verifyIntakeToken(env,token,Date.now(),"manual-intake");
+  const id=paidId||manualId;
   if(!id)return "invalid";
   const values=parseIntakeAnswers(input);
   if(!values)return "invalid_answers";
   const db=env.PRACTICE_DB;
   // The bearer only grants one write. It cannot read answers, lists, or booking details.
+  // Manual visits carry a separate appointment-scoped capability and never need a payment.
+  if(manualId){
+    const exists=await db.prepare("SELECT 1 AS present FROM sqlite_schema WHERE type='table' AND name='practice_manual_visit_intake'").first();
+    if(!exists?.present)return "unavailable";
+    const result=await db.prepare(`INSERT INTO practice_manual_visit_intake(visit_id,schema_version,visit,focus,pressure)
+      SELECT v.id,1,?,?,? FROM practice_manual_visits v
+      WHERE v.id=? AND v.state='confirmed' AND v.cancelled_at IS NULL
+        AND datetime(v.starts_at)>=datetime('now','-90 minutes') ON CONFLICT(visit_id) DO NOTHING`).bind(...values,id).run();
+    if(result.meta?.changes===1)return "saved";
+    const prior=await db.prepare("SELECT 1 AS present FROM practice_manual_visit_intake WHERE visit_id=?").bind(id).first();
+    return prior?.present ? "already_saved" : "unavailable";
+  }
   // Verify paid, matching and confirmed state in the same statement that writes.
   const result=await db.prepare(`INSERT INTO practice_booking_intake(booking_id,schema_version,visit,focus,pressure)
     SELECT b.id,1,?,?,? FROM practice_bookings b JOIN practice_payments p ON p.booking_id=b.id

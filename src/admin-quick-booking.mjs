@@ -311,7 +311,7 @@ export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,b
     }else{
       await db.prepare("UPDATE practice_manual_visits SET mail_state='pending',mail_attempted_at=COALESCE(mail_attempted_at,?) WHERE id=?")
        .bind(now,visit.id).run();
-      const receipt=await sendMail(env,"quick-booking/"+visit.id,emailFactory(visit)).catch(()=>null);
+      const receipt=await Promise.resolve().then(()=>emailFactory(visit)).then(message=>sendMail(env,"quick-booking/"+visit.id,message)).catch(()=>null);
       if(receipt)await db.prepare("UPDATE practice_manual_visits SET mail_state='accepted' WHERE id=?").bind(visit.id).run();
     }
   }
