@@ -1,3 +1,4 @@
+import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION} from "./src/fixed-installments.mjs";
 import {prepareAdminRefund, confirmAdminRefund} from "./src/admin-refunds.mjs";
 import {applySchedulingAction} from "./src/admin-scheduling.mjs";
 import {listEmailTemplates,previewEmailTemplate,saveEmailTemplate,resetEmailTemplate} from "./src/admin-templates.mjs";
@@ -25,6 +26,10 @@ const EXPECTED_CENTS = {
   "12-full": 228000, "12-2": 123000, "12-3": 86000,
 };
 const isTestKey = (key) => /^(?:sk|rk)_test_\S+$/.test(key || "");
+// Sandbox fixtures are from Mason Palmer sandbox only. Never copy them to production.
+const QA_INSTALLMENT_PRICES=Object.freeze({"6-2":"price_1UkY5O0R3Gt29W1Ccoypbtl5"});
+const qaPrice=id=>Object.hasOwn(QA_INSTALLMENT_PRICES,id||"")?QA_INSTALLMENT_PRICES[id]:null;
+
 
 function sandboxCalendarId(env) {
   const id = (env.GOOGLE_CALENDAR_ID || "").trim();
@@ -44,7 +49,7 @@ function checkoutConfig(env) {
     console.warn("Booking sandbox config check failed: " + invalid.join(", "));
     return null;
   }
-  return { live: false, priceIds: { single: env.STRIPE_SANDBOX_SINGLE_PRICE_ID } };
+  return { live:false,priceIds:{single:env.STRIPE_SANDBOX_SINGLE_PRICE_ID,...(env.PRACTICE_DB?QA_INSTALLMENT_PRICES:{})} };
 }
 
 function validStripePrice(price, planId, config) {
@@ -118,10 +123,11 @@ function slotOk(t, busy, now) {
   return !busy.some(([s, e]) => s < t + LENGTH + BUFFER && e > t);
 }
 
-async function stripe(env, path, params, method = params ? "POST" : "GET", idempotencyKey) {
+async function stripe(env, path, params, method = params ? "POST" : "GET", idempotencyKey,apiVersion) {
+  if (!isTestKey(env.STRIPE_SECRET_KEY))throw new Fail("stripe_test_only");
   if (!env.STRIPE_SECRET_KEY) throw new Fail("missing_stripe_key");
   const r = await fetch("https://api.stripe.com/v1/" + path, {
-    method, headers: { Authorization: "Bearer " + env.STRIPE_SECRET_KEY, "Content-Type": "application/x-www-form-urlencoded", ...(idempotencyKey?{"Idempotency-Key":idempotencyKey}:{}) },
+    method, headers: { Authorization: "Bearer " + env.STRIPE_SECRET_KEY, "Content-Type": "application/x-www-form-urlencoded", ...(idempotencyKey?{"Idempotency-Key":idempotencyKey}:{}),...(apiVersion?{"Stripe-Version":apiVersion}:{}) },
     body: params && new URLSearchParams(params),
   });
   const data = await r.json();
@@ -344,25 +350,29 @@ async function sendMail(env, token, { to, subject, text, html, ics }) {
 
 // Reconcile one verified paid checkout without storing intake notes or card details.
 async function recordSingleBooking(db, session, m, status) {
-  if (!db || m.plan !== "single") return;
+  if (!db || (m.plan!=="single"&&!qaPrice(m.plan))) return;
   const pi = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
   const email = String(m.email || "").trim().toLowerCase();
   if (!/^pi_[A-Za-z0-9]+$/.test(pi || "") || !email || !Number.isFinite(m.createdAt) || m.createdAt <= 0
       || !Number.isFinite(Date.parse(m.start))) throw new Fail("practice_record_missing_source");
   const paidAt = new Date(m.createdAt).toISOString(), start = new Date(m.start).toISOString();
-  const plan = "single", booking = m.event, purchaseId = "single:" + session.id;
+  const plan=m.plan, sessions=PLANS[plan].sessions, booking=m.event, purchaseId=plan+":"+session.id;
   await db.batch([
     db.prepare("INSERT INTO clients(id,email,name) VALUES(?,?,?) ON CONFLICT(email) DO NOTHING").bind(crypto.randomUUID(),email,m.name),
-    db.prepare("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) SELECT ?,id,?,?,1 FROM clients WHERE email=? ON CONFLICT(stripe_session_id) DO NOTHING").bind(purchaseId,session.id,plan,email),
+    db.prepare("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) SELECT ?,id,?,?,? FROM clients WHERE email=? ON CONFLICT(stripe_session_id) DO NOTHING").bind(purchaseId,session.id,plan,sessions,email),
     db.prepare(`INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status)
-      SELECT ?,client_id,id,?,? FROM purchases WHERE stripe_session_id=? AND plan='single'
+      SELECT ?,client_id,id,?,? FROM purchases WHERE stripe_session_id=? AND plan=?
       ON CONFLICT(id) DO UPDATE SET calendar_status=excluded.calendar_status, updated_at=CURRENT_TIMESTAMP
       WHERE practice_bookings.purchase_id=excluded.purchase_id AND practice_bookings.calendar_status='pending'
-        AND excluded.calendar_status='confirmed'`).bind(booking,start,status,session.id),
+        AND excluded.calendar_status='confirmed'`).bind(booking,start,status,session.id,plan),
     // Do not silently accept mismatched stable identifiers on replay.
     db.prepare(`INSERT INTO practice_payments(stripe_intent_id,booking_id,amount_cents,currency,paid_at) VALUES(?,?,?,?,?)
       ON CONFLICT(stripe_intent_id) DO UPDATE SET booking_id=CASE WHEN booking_id=excluded.booking_id
       AND amount_cents=excluded.amount_cents AND currency=excluded.currency THEN booking_id ELSE NULL END`).bind(pi,booking,session.amount_total,session.currency,paidAt),
+    ...(qaPrice(plan)?[db.prepare(`INSERT INTO session_ledger(id,purchase_id,event_id,delta)
+      SELECT ?,b.purchase_id,b.id,-1 FROM practice_bookings b JOIN practice_payments p ON p.booking_id=b.id
+      WHERE b.id=? AND b.purchase_id=? AND p.stripe_intent_id=?
+      ON CONFLICT(purchase_id,event_id,delta) DO NOTHING`).bind(purchaseId+":first",booking,purchaseId,pi)]:[]),
   ]);
 }
 
@@ -416,10 +426,19 @@ async function confirm(env, session) {
   if (session.status !== "complete" || session.payment_status !== "paid") return { status: "pending" };
   const m = { ...session.metadata, session: session.id, createdAt: Number(session.created) * 1000 };
   if (env.PRACTICE_DB && (env.STRIPE_BOOKING_MODE !== "sandbox" || session.livemode !== false || !/^cs_test_[A-Za-z0-9]+$/.test(session.id || "")
-      || m.plan !== "single" || session.amount_total !== 25000 || session.currency !== "usd"
+      || (m.plan!=="single"&&!qaPrice(m.plan)) || session.mode!=="payment" || session.amount_total!==EXPECTED_CENTS[m.plan] || session.currency !== "usd"
       || !/^[0-9a-f]{32}$/.test(m.event || "") || !env.SANDBOX_TEST_EMAIL
       || String(m.email || "").toLowerCase() !== env.SANDBOX_TEST_EMAIL.toLowerCase())) throw new Fail("sandbox_ledger_denied");
   const existing = m.event && await gcal(env, "/" + m.event);
+  if(qaPrice(m.plan)){
+    if(!existing||existing.status==="cancelled"||existing.extendedProperties?.private?.stripe!==session.id)throw new Fail("sandbox_hold_missing");
+    await recordSingleBooking(env.PRACTICE_DB,session,m,"pending");
+    try{
+      await ensureInstallmentSchedule({db:env.PRACTICE_DB,transport:(...a)=>stripe(env,...a),bookingId:m.event,
+        session,plan:m.plan,priceId:qaPrice(m.plan),live:false});
+    }catch(e){console.warn("Sandbox installment schedule not saved",e.message);throw new Fail("sandbox_installment_schedule_pending");}
+  }
+
   let firstConfirm = true;
   if (existing && existing.status !== "cancelled") {
     firstConfirm = existing.extendedProperties?.private?.booking !== "paid";
@@ -430,12 +449,6 @@ async function confirm(env, session) {
   await recordSingleBooking(env.PRACTICE_DB, session, m, "confirmed");
   if (firstConfirm) await notify(env, m);
   const plan = PLANS[m.plan];
-  if (session.subscription && plan?.installments > 1) {
-    const sub = await stripe(env, "subscriptions/" + session.subscription);
-    if (!sub.cancel_at) {
-      await stripe(env, "subscriptions/" + sub.id, { cancel_at: installmentStop(sub.billing_cycle_anchor, plan.installments), proration_behavior: "none" });
-    }
-  }
   return { status: "confirmed", start: m.start, name: m.name, email: m.email, plan: m.plan, address: ADDRESS };
 }
 
@@ -547,6 +560,11 @@ const routes = {
     if (email.toLowerCase() !== env.SANDBOX_TEST_EMAIL.toLowerCase()) return reply({ error: "Use the designated sandbox test inbox." }, 403);
     const priceId = config.priceIds[b.plan];
     if (!priceId) return reply({ error: "This option opens soon. Please pick another." }, 400);
+    if(qaPrice(b.plan)){
+      if(b.installmentTerms!==TERMS_VERSION)return reply({error:"Accept the fixed sandbox payment terms first."},400);
+      try{await env.PRACTICE_DB.prepare("SELECT checkout_session_id FROM practice_fixed_installments LIMIT 0").bind().run();}
+      catch{throw new Fail("sandbox_installment_migration_missing");}
+    }
     const price = await stripe(env, "prices/" + priceId);
     if (!validStripePrice(price, b.plan, config)) throw new Fail("stripe_price_mismatch");
     const m = { plan: b.plan, start: new Date(start).toISOString(), name, email, phone: clean(b.phone, 30), note: clean(b.note, 400) };
@@ -559,7 +577,7 @@ const routes = {
     try {
       const recurring = plan.installments !== 1;
       const params = {
-        mode: recurring ? "subscription" : "payment",
+        mode:"payment",
         "payment_method_types[0]": "card",
         "line_items[0][price]": priceId, "line_items[0][quantity]": "1",
         customer_email: m.email,
@@ -570,8 +588,13 @@ const routes = {
       };
       params["metadata[flow]"] = BOOKING_FLOW;
       for (const [k, v] of Object.entries(m)) params[`metadata[${k}]`] = v;
-      if (recurring) params["subscription_data[description]"] = `${plan.name} · ${plan.label}`;
-      else { params["payment_intent_data[description]"] = `${plan.name} · ${whenFmt.format(start)} Pacific`; params.customer_creation = "always"; }
+      params["payment_intent_data[description]"]=`[Sandbox] ${plan.name} · ${whenFmt.format(start)} Pacific`;
+      params.customer_creation="always";
+      if(recurring){
+        delete params["line_items[0][price]"];
+        Object.assign(params,installmentCheckout({plan:b.plan,price}));
+        params["custom_text[submit][message]"]=installmentDisclosure(b.plan);
+      }
       const session = await stripe(env, "checkout/sessions", params);
       try {
         const updated = await gcal(env, "/" + m.event, "PATCH", { extendedProperties: { private: { booking: "hold", stripe: session.id } } });

@@ -137,7 +137,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
   </section>
 
   <form class="step" id="details" hidden novalidate>
-    <h2>Your details</h2>
+    <h2>Your details</h2><label id="qa-installment-terms" hidden><input type="checkbox" id="qa-installment-ack"> I authorize the fixed monthly charges shown in the test checkout.</label>
     <label class="field"><span>Name</span><input id="name" autocomplete="name" required></label>
     <label class="field"><span>Email</span><input id="email" type="email" autocomplete="email" inputmode="email" required></label>
     <label class="field"><span>Phone (optional)</span><input id="phone" type="tel" autocomplete="tel"></label>
@@ -267,7 +267,8 @@ function update() {
   $("#summary b").textContent = `${long.format(d)} · ${tfmt.format(d)}`;
   $("#summary span").textContent = plan.id === "single" ? plan.amount : `${plan.name} · ${plan.amount}${plan.installments !== 1 ? "/mo" : ""}`;
   const open = state.enabled && plan.available !== false;
-  $("#pay").disabled = !valid() || !open;
+  $("#qa-installment-terms").hidden=!(open&&plan.installments>1);
+  $("#pay").disabled = !valid() || !open || (plan.installments>1&&!$("#qa-installment-ack").checked);
   $("#pay").textContent = open ? "Continue to payment" : "Booking opens soon";
 }
 
@@ -298,7 +299,7 @@ $("#pay").onclick = async () => {
   try {
     const r = await fetch("/api/booking/checkout", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, note: $("#note").value }),
+      body: JSON.stringify({ plan:state.plan, installmentTerms:$("#qa-installment-ack").checked?"fixed-monthly-v1":null, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, note: $("#note").value }),
     });
     const d = await r.json();
     if (r.ok && d.url) return location.assign(d.url);
