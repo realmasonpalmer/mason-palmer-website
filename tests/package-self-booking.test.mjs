@@ -107,3 +107,36 @@ test("recovery is generic and throttled without returning another person's packa
  assert.ok(await claimRecovery(db,"fixture-independent",now,60000,1));assert.equal(await claimRecovery(db,"fixture-independent",now,60000,1),false);
  assert.ok(await claimRecovery(db,"fixture-independent",now+60000,60000,1));
 });
+
+test("a private 30-minute invite exposes no slots without its proof and permits only one booking",async t=>{
+ const {createHash}=await import("node:crypto");
+ const testKey="f3".repeat(32), testHash=createHash("sha256").update(testKey).digest("hex");
+ const code=source.replace(/const compedInviteDigest="[0-9a-f]{64}";/,`const compedInviteDigest="${testHash}";`);
+ const {default:runtime,BookingLock:InviteLock}=await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"));
+ t.mock.timers.enable({apis:["Date"],now});
+ const {sql,env}=fixture();
+ env.PRACTICE_QUICK_BOOKING="enabled";
+ env.PRACTICE_QUICK_CHANGES="enabled";
+ for(const f of ["0026_comped_admin_visits.sql","0027_admin_visit_phone.sql"]){
+  sql.exec(readFileSync(new URL("../migrations/"+f,import.meta.url),"utf8"));
+ }
+ const lock=new InviteLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
+ const {events,messages}=calendarMock(t);
+ const send=(proof,body={},site=origin)=>runtime.fetch(req(proof,body,site,"/api/booking/invite"),env);
+ assert.equal((await send("0".repeat(64),{action:"view"})).status,404);
+ assert.equal((await send(testKey,{action:"view"},"https://outside.invalid")).status,404);
+ const view=await send(testKey,{action:"view"});
+ assert.equal(view.status,200);
+ const {slots}=await view.json();
+ assert.ok(slots.includes(slot));
+ const body={action:"book",start:slot,name:"Fixture",email:"fixture@example.invalid",phone:"5035550123"};
+ const res=await Promise.all([send(testKey,body),send(testKey,body)]);
+ assert.deepEqual(res.map(r=>r.status),[200,409]);
+ assert.equal(events.size,1);
+ const event=[...events.values()][0];
+ assert.equal(Date.parse(event.end.dateTime)-Date.parse(event.start.dateTime),1800000);
+ assert.equal(messages.length,1);
+ assert.match(messages[0].text,/complimentary 30-minute massage/);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM practice_payments").get().n,1);
+ assert.equal((await send(testKey,{action:"view"})).status,409);
+});

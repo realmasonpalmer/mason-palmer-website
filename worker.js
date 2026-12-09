@@ -534,6 +534,63 @@ async function selfPayload(req,u){
   }
   try{const a=JSON.parse(b+decoder.decode());return a&&typeof a==="object"&&!Array.isArray(a)?a:null;}catch{return null;}
 }
+
+// One complimentary appointment. Only the invitation digest is deployed.
+const compedInviteDigest="fa40db8b51414cd9ed6a356d62a90cad94005bae93bb0e36f2e4f0f32efa24bc";
+const compedInviteExpires=Date.parse("2027-01-09T08:00:00Z");
+async function compedInviteId(proof,now) {
+  if (typeof proof!=="string" || !/^[0-9a-f]{64}$/.test(proof) || now>=compedInviteExpires) return null;
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(proof))),b=>b.toString(16).padStart(2,"0")).join("");
+  return digest===compedInviteDigest ? digest.slice(0,32) : null;
+}
+
+async function compedInviteRequest(req,env,u) {
+  const unavailable=()=>reply({error:"This invitation isn’t available."},404);
+  if (!quickBookingEnabled(env)||!resendReady(env.RESEND_API_KEY)||!env.GOOGLE_SERVICE_ACCOUNT_JSON) return unavailable();
+  const a=await selfPayload(req,u),now=Date.now(),length=30*60000,db=env.PRACTICE_DB;
+  const operationId=a&&["view","book"].includes(a.action)&&await compedInviteId(a.proof,now);
+  if (!operationId) return unavailable();
+  const visit=await loadManualVisit(db,operationId);
+  if (visit&&(visit.cancelled_at||visit.state==="released"||visit.state==="confirmed"))
+    return reply({error:"This invitation has already been used."},409);
+  const slot=(t,busy,when)=>adminFlexibleSlot(t,busy,when,length);
+  const occupied=(e,from,to)=>adminOccupied(e,from,to,operationId);
+  if (a.action==="view") {
+    const stop=now+DAYS*86400000;
+    const busy=await occupied(env,now,stop+BUFFER),slots=[];
+    if(visit) slots.push(visit.starts_at);
+    else for(let t=Math.ceil(now/SLOT)*SLOT;t+length<=stop;t+=SLOT)
+      if(slot(t,busy,now))slots.push(new Date(t).toISOString());
+    return reply({slots,timeZone:zone});
+  }
+  const time=Date.parse(a.start),name=clean(a.name,80),email=clean(a.email,120).toLowerCase(),phone=bookingPhone(a.phone);
+  if(!name||!email||!phone||!Number.isFinite(time)||new Date(time).toISOString()!==a.start)
+    return reply({error:"Choose a time and enter your name, email, and phone."},400);
+  const client=await prepareQuickClient(db,{name,email});
+  if(!client)return reply({error:"Check your contact details and try again."},400);
+  try {
+    const booked=await confirmQuickBooking({db,env,gcal,busyTimes:occupied,slotOk:slot,length,buffer:BUFFER,now,sendMail,
+      eventFactory(v){return {id:v.id,summary:"Complimentary 30-minute massage · "+v.name,visibility:"private",status:"confirmed",
+        location:ADDRESS,description:"Private invitation · complimentary 30-minute session",
+        start:{dateTime:v.starts_at,timeZone:zone},end:{dateTime:new Date(Date.parse(v.starts_at)+length).toISOString(),timeZone:zone},
+        extendedProperties:{private:{manualBooking:v.id}}};},
+      emailFactory(v){
+        const when=whenFmt.format(new Date(v.starts_at))+" Pacific";
+        return manualVisitMessage(env,v,{to:v.email,subject:"You’re booked: "+when,
+          text:"Your complimentary 30-minute massage with Mason is confirmed.\n\nWhen: "+when+"\nWhere: "+ADDRESS+
+            "\n\nReply to this email if you need to change your appointment.",
+          ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at,durationMinutes:30})});
+      }
+    },{operationId,slot:a.start,clientId:client.id||null,name,email,reviewedName:client.name,reviewedEmail:client.email,
+       durationMinutes:30,phone,selectedPackage:null,creditsBefore:null});
+    return reply({ok:true,start:booked.starts_at,address:ADDRESS,emailAccepted:booked.mail_state==="accepted"});
+  }catch(e){
+    if(e?.code==="slot_changed")return reply({error:"That time is no longer free. Reload and choose another time."},409);
+    if(e?.code==="invalid"||e?.code==="client_changed")return reply({error:"Check your details. If you already submitted, check your inbox."},409);
+    return reply({error:"We couldn’t confirm the appointment yet. Retry with the same details."},503);
+  }
+}
+
 async function selfPackageLink(env,event,issued){
   if(!selfLive(env))return null;
   const proof=await selfPackageProof(env,event,issued);
@@ -878,6 +935,7 @@ async function launchCheck(req, env, u) {
 
 const referralsOn=env=>env.PRACTICE_REFERRALS==="enabled"&&Boolean(env.PRACTICE_DB);
 const routes = {
+  "POST /api/booking/invite":compedInviteRequest,
   "POST /api/booking/package":packageRequest,
   "GET /api/booking/package": async (_req,env,u)=>reply({enabled:u.origin===LIVE_ORIGIN&&selfLive(env)}),
   "GET /api/referrals/status": async(_req,env,u)=>reply({enabled:u.origin===LIVE_ORIGIN&&referralsOn(env)}),
@@ -2313,6 +2371,10 @@ async function adminPage(req,env) {
 export default {
   async fetch(req, env, ctx) {
     const u = new URL(req.url);
+    if(u.pathname==="/api/booking/invite"&&req.method==="POST"){
+      if(!env.BOOKING_LOCK||u.origin!==LIVE_ORIGIN)return reply({error:"This invitation isn’t available."},404);
+      return env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(req);
+    }
     if(u.pathname==="/api/booking/package/recovery"&&req.method==="POST")return packageRecovery(req,env,u,ctx);
     if(u.pathname==="/api/booking/package"&&req.method==="POST"){
       if(!selfLive(env)||!env.BOOKING_LOCK||u.origin!==LIVE_ORIGIN)return reply({error:"Package booking is unavailable."},404);

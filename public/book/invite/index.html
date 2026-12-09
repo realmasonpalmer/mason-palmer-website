@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Private appointment | Mason Palmer</title>
+<link rel="stylesheet" href="./style.css">
+<script src="./flow.js" defer></script>
+</head>
+<body>
+<main>
+<p class="brand">Mason Palmer · Sellwood, Portland</p>
+<h1>Book your 30-minute massage</h1>
+<p>Complimentary · No payment needed</p>
+<p id="notice" role="status" aria-live="polite">Checking your invitation…</p>
+<form id="booking" hidden>
+<label>Choose a day <select id="date" required></select></label>
+<label>Choose a time (Pacific) <select id="time" required></select></label>
+<label>Full name <input id="name" autocomplete="name" maxlength="80" required></label>
+<label>Email <input id="email" type="email" autocomplete="email" maxlength="120" required></label>
+<label>Phone <input id="phone" type="tel" autocomplete="tel" maxlength="32" required></label>
+<button type="submit">Confirm appointment</button>
+</form>
+</main>
+</body>
+</html>
