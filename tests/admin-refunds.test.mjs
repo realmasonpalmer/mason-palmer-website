@@ -104,3 +104,22 @@ test("Stripe transport rejects live keys against sandbox without network", () =>
   assert.throws(() => createAdminRefundStripe("sk_live_fake",false),/refund_stripe_mode_not_configured/);
   assert.throws(() => createAdminRefundStripe("sk_test_fake",true),/refund_stripe_mode_not_configured/);
 });
+test("a mixed purchase refund is capped at the appointment line and is tagged",async()=>{
+ const h=harness();
+ h.raw.exec(readFileSync(new URL("../migrations/0025_gift_card_ledger.sql",import.meta.url),"utf8"));
+ h.raw.exec(`UPDATE practice_payments SET amount_cents=75000 WHERE stripe_intent_id='pi_x';
+   INSERT INTO practice_gift_cards(stripe_session_id,stripe_intent_id,gift_sku,value_cents,remaining_cents,booking_cents,code,purchaser_email)
+   VALUES('cs_test_a','pi_x','500',50000,50000,25000,'synthetic-code','example@example.invalid');`);
+ h.pi.amount_received=75000;h.pi.metadata={practice_mixed_gift:"yes"};h.charge.amount_captured=75000;
+ const stripe=async(path,options)=>{
+    const result=await h.stripe(path,options);
+    if(path==="refunds")result.metadata.practice_line=options.body.get("metadata[practice_line]");
+    return result;
+ };
+ const req={...h.inputs,stripe};
+ await assert.rejects(prepareAdminRefund({...req,amountCents:25001}),/refund_amount_exceeds_remaining/);
+ const op=await prepareAdminRefund(req);assert.equal(op.amountCents,25000);
+ await confirmAdminRefund({...req,...op});
+ assert.equal(h.posts.length,1);
+ assert.equal(h.posts[0].body.get("metadata[practice_line]"),"booking");
+});

@@ -493,7 +493,14 @@ async function packageRequest(req,env,u){
   const operationId=req.method==="POST"&&a.action==="book"?await selfOperationId(pkg.id,a.operation):null;
   const replay=operationId?await db.prepare(`SELECT v.* FROM practice_manual_visits v JOIN practice_self_package_ops o ON o.id=v.id
     WHERE v.id=? AND v.client_id=? AND v.package_id=? AND v.starts_at=?`).bind(operationId,pkg.client_id,pkg.id,a.slot).first():null;
-  if(!replay&&!await goodPackagePayment((path)=>stripe(env,path,null,"GET",undefined,STRIPE_SCHEDULE_API_VERSION),pkg,now))return reply({error:"Online booking is paused until your package payments are current."},409);
+  if(!replay&&!await goodPackagePayment((path)=>stripe(env,path,null,"GET",undefined,STRIPE_SCHEDULE_API_VERSION),pkg,now,{
+    async mixedBookingAmount(p){
+      const card=await db.prepare("SELECT value_cents,booking_cents FROM practice_gift_cards WHERE stripe_intent_id=?").bind(pkg.stripe_intent_id).first();
+      if(!card||card.value_cents+card.booking_cents!==p.amount_received)return null;
+      const a=await freshGiftRefundState(env,pkg.stripe_intent_id);
+      return a.status==="allocated"&&a.bookingCents===0?card.booking_cents:null;
+    }
+  }))return reply({error:"Online booking is paused until your package payments are current."},409);
   const busyGuard=async(e,from,to)=>[...await busyTimes(e,from,to),...(await manualMoveTargets(db,from,to)).map(t=>[t,t+LENGTH+BUFFER])];
   if(a.action==="view"){
     const end=now+DAYS*86400000;

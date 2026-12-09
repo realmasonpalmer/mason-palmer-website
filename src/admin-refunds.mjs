@@ -1,3 +1,4 @@
+import {allocateGiftRefunds} from "./gift-card-ledger.mjs";
 // Input actor must be the authenticated owner, never a body field. Routes must enforce same-origin POST.
 const intentId = /^pi_[A-Za-z0-9]+$/;
 const chargeId = /^ch_[A-Za-z0-9]+$/;
@@ -68,9 +69,11 @@ function validateRefund(r, row, live) {
   return r;
 }
 
-async function stripeState(stripe, row, live) {
+async function stripeState(stripe, row, live, db) {
   const pi = await stripe("payment_intents/" + row.stripe_intent_id);
-  if(pi?.metadata?.practice_mixed_gift==="yes")fail("mixed_gift_refund_needs_allocation");
+  const mixed=pi?.metadata?.practice_mixed_gift==="yes";
+  const gift=mixed?await query(db,"SELECT * FROM practice_gift_cards WHERE stripe_intent_id=?",row.stripe_intent_id).first():null;
+  if(mixed&&(!gift||gift.booking_cents<=0||gift.value_cents+gift.booking_cents!==row.amount_cents))fail("mixed_gift_refund_needs_allocation");
   const charge = refId(pi?.latest_charge);
   if (pi?.id !== row.stripe_intent_id || pi.livemode !== live || pi.status !== "succeeded" ||
       pi.currency !== row.currency || pi.amount_received !== row.amount_cents || !chargeId.test(charge) ||
@@ -93,7 +96,13 @@ async function stripeState(stripe, row, live) {
       refunds.push(r);
       if (!releasesFunds.has(r.status)) total += r.amount;
     }
-    if (!page.has_more) return {charge, refunds, remaining: Math.max(0, row.amount_cents - (c.refunded ? row.amount_cents : Math.max(total, c.amount_refunded)))};
+    if (!page.has_more) {
+      const fullRemaining=Math.max(0,row.amount_cents-(c.refunded?row.amount_cents:Math.max(total,c.amount_refunded)));
+      if(!gift)return {charge,refunds,remaining:fullRemaining};
+      const allocation=allocateGiftRefunds(gift,c,refunds,{live});
+      if(allocation.status==="review")fail("mixed_gift_refund_needs_allocation");
+      return {charge,refunds,mixed:true,remaining:allocation.status==="pending"?0:Math.max(0,Math.min(fullRemaining,gift.booking_cents-allocation.bookingCents))};
+    }
     cursor = page.data.at(-1)?.id;
     if (!cursor) fail("refund_stripe_response_invalid", 502);
   }
@@ -106,7 +115,7 @@ export async function prepareAdminRefund({db, stripe, live, bookingId, amountCen
   const unresolved = await query(db, `SELECT id FROM practice_admin_refunds
     WHERE stripe_intent_id=? AND attempted_ms IS NOT NULL AND stripe_refund_id IS NULL`, row.stripe_intent_id).first();
   if (unresolved) fail("refund_previous_attempt_unresolved");
-  const {charge, remaining} = await stripeState(stripe, row, live);
+  const {charge, remaining} = await stripeState(stripe, row, live, db);
   // null or omitted means full remaining. The resulting exact cents are frozen for confirmation.
   const amount = amountCents ?? remaining;
   if (!remaining) fail("refund_no_balance_remaining");
@@ -128,7 +137,7 @@ export async function confirmAdminRefund({db, stripe, live, operationId, actor, 
   const p = await payment(db, op.booking_id);
   if (p.stripe_intent_id !== op.stripe_intent_id || p.currency !== op.currency) fail("refund_payment_mismatch");
   // Never POST again for a known Stripe refund, even if failed or canceled.
-  const state = await stripeState(stripe, {...p,stripe_charge_id:op.stripe_charge_id}, live);
+  const state = await stripeState(stripe, {...p,stripe_charge_id:op.stripe_charge_id}, live, db);
   let result = state.refunds.find(r => r.id === op.stripe_refund_id || r.metadata?.practice_admin_refund === op.id);
   if (!result && op.stripe_refund_id) fail("refund_stripe_history_mismatch", 502);
   if (!result) {
@@ -143,11 +152,11 @@ export async function confirmAdminRefund({db, stripe, live, operationId, actor, 
       if (claim.meta?.changes !== 1) fail("refund_attempt_in_progress");
     }
     const body = new URLSearchParams({charge: op.stripe_charge_id, amount: String(op.amount_cents),
-      "metadata[practice_admin_refund]": op.id});
+      "metadata[practice_admin_refund]": op.id,...(state.mixed?{"metadata[practice_line]":"booking"}:{})});
     result = await stripe("refunds", {method:"POST", body, idempotencyKey:"practice-admin-refund:" + op.id});
   }
   validateRefund(result, op, live);
-  if (result.amount !== op.amount_cents || result.metadata?.practice_admin_refund !== op.id ||
+  if (result.amount !== op.amount_cents || result.metadata?.practice_admin_refund !== op.id || (state.mixed&&result.metadata?.practice_line!=="booking") ||
       (op.stripe_refund_id && op.stripe_refund_id !== result.id)) fail("refund_stripe_response_mismatch", 502);
   // A stale Pending response must not overwrite a final state written by a concurrent confirmation.
   await query(db, `UPDATE practice_admin_refunds SET stripe_refund_id=?,stripe_status=?,updated_ms=?

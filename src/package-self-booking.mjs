@@ -37,9 +37,14 @@ const linked=x=>typeof x==="string"?x:x?.id;
 const settled=p=>p?.status==="succeeded"&&p.livemode===true&&p.currency==="usd"&&p.amount_received>0&&
   p.latest_charge?.paid===true&&p.latest_charge.disputed===false&&p.latest_charge.refunded===false&&p.latest_charge.amount_refunded===0;
 const intentPath=id=>"payment_intents/"+encodeURIComponent(id)+"?expand%5B%5D=latest_charge";
-export async function goodPackagePayment(transport,pkg,now=Date.now()){
+export async function goodPackagePayment(transport,pkg,now=Date.now(),{mixedBookingAmount}={}){
  const p=await transport(intentPath(pkg.stripe_intent_id));
- if(!settled(p))return false;
+ let firstBookingAmount=p?.amount_received;
+ if(p?.metadata?.practice_mixed_gift==="yes"){
+  if(typeof mixedBookingAmount!=="function"||p?.status!=="succeeded"||p?.livemode!==true||p?.currency!=="usd")return false;
+  firstBookingAmount=await mixedBookingAmount(p);
+  if(!Number.isSafeInteger(firstBookingAmount)||firstBookingAmount<=0||firstBookingAmount>=p.amount_received)return false;
+ }else if(!settled(p))return false;
  if(!pkg.schedule_id)return pkg.plan.endsWith("-full");
  const schedule=await transport("subscription_schedules/"+encodeURIComponent(pkg.schedule_id)+"?expand%5B%5D=subscription");
  if(schedule.livemode!==true||linked(schedule.customer)!==linked(p.customer)||schedule.end_behavior!=="cancel"||
@@ -54,7 +59,7 @@ export async function goodPackagePayment(transport,pkg,now=Date.now()){
  const subInvoices=await transport("invoices?customer="+encodeURIComponent(linked(p.customer))+
    (sub?"&subscription="+encodeURIComponent(sub):"")+"&limit=100");
  if(subInvoices.has_more||!Array.isArray(subInvoices.data))return false;
- const matching=due.map(t=>subInvoices.data.find(i=>i.livemode===true&&i.status==="paid"&&i.amount_paid===p.amount_received&&
+ const matching=due.map(t=>subInvoices.data.find(i=>i.livemode===true&&i.status==="paid"&&i.amount_paid===firstBookingAmount&&
   (sub?linked(i.subscription||i.parent?.subscription_details?.subscription)===sub:
     (i.parent?.subscription_details?.metadata||i.subscription_details?.metadata)?.booking_checkout_session===schedule.metadata.booking_checkout_session)&&
   (i.lines?.data||[]).some(l=>l.period?.start===t)));
