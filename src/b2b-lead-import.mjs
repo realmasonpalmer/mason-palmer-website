@@ -44,7 +44,8 @@ async function boundedJSON(req){
 }
 export async function importB2BLeads(req,env){
  if(req.method!=='POST')return json(405,{error:'POST required'},{Allow:'POST'});
- const key=env.PRACTICE_B2B_IMPORT_TOKEN;
+ const rawKey=env.PRACTICE_B2B_IMPORT_TOKEN;
+ const key=typeof rawKey==='string'?rawKey.trim():'';
  if(!/^[a-f0-9]{64}$/.test(key??'')||!env.PRACTICE_DB)return json(503,{error:'Import not configured'});
  const auth=req.headers.get('Authorization')||'';
  if(!/^Bearer [a-f0-9]{64}$/.test(auth)||!await sameSecret(auth.slice(7),key))return json(401,{error:'Unauthorized'});
