@@ -210,6 +210,16 @@ header.bar .brand-lockup{position:relative}
   .embody-hero{min-height:84svh}
 }
 .embody-hero .return-actions{display:flex;flex-wrap:wrap;gap:0 clamp(.85rem,2vw,1.4rem);margin:.18rem 0 0}.embody-hero .return-actions a{display:inline-flex;align-items:center;min-height:44px;font-size:.84rem;color:inherit;text-decoration:underline;text-underline-offset:.2em}
+.massage-section.final-cover{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"copy video";align-items:stretch;gap:0;padding:0;min-height:0;text-align:left;background:#29251f;color:#f5efe6}
+.final-cover .final-copy{grid-area:copy;align-self:center;min-width:0;margin:0;padding:clamp(3rem,7vw,7rem) clamp(1.4rem,4vw,5rem) clamp(3rem,7vw,7rem) max(var(--massage-gutter),calc((100vw - var(--massage-frame))/2 + var(--massage-gutter)))}
+.final-cover .final-copy>*{margin-inline:0}
+.final-cover h2{color:inherit;font-size:clamp(2.6rem,4.4vw,5.4rem)}
+.final-cover .btn.primary{background:#f5efe6;color:#29251f;border-color:#f5efe6}
+.final-cover .btn.primary:hover{background:#e5d7c4;border-color:#e5d7c4}
+.final-cover .final-media{grid-area:video;position:relative;min-height:clamp(20rem,33vw,34rem);overflow:hidden}
+.final-cover .final-media video{z-index:0;object-position:50% 40%}
+@media(max-width:760px){.massage-section.final-cover{grid-template-columns:minmax(0,1fr);grid-template-areas:"video" "copy"}.final-cover .final-media{min-height:0;aspect-ratio:16/10}.final-cover .final-copy{padding:2.2rem var(--massage-gutter) 2.75rem}}
+@media(prefers-reduced-motion:reduce){.massage-section.final-cover{grid-template-columns:minmax(0,1fr);grid-template-areas:"copy"}.final-cover .final-media{display:none}}
 </style>
 
 </head>
@@ -293,7 +303,10 @@ header.bar .brand-lockup{position:relative}
 </section>
 <section class="massage-section massage-faq" aria-labelledby="faq"><p class="eyebrow">Frequently asked questions</p><h2 id="faq">Before your visit.</h2><p id="visit"><strong>Sellwood, Portland, Oregon <span aria-hidden="true">·</span> Mon–Wed, 9 am–5 pm Pacific</strong></p><details><summary>How long is a session?</summary><p>Every session is 90 minutes and one-on-one.</p></details><details><summary>Where and when are sessions held?</summary><p>Sellwood, Portland, Oregon <span aria-hidden="true">·</span> Mon–Wed, 9 am–5 pm Pacific. You’ll see the street address when choosing an appointment.</p></details><details><summary>Do I need to buy a package?</summary><p>No. You can start with a single session for $250.</p></details><details><summary>Is this physical therapy?</summary><p>No. This offering is therapeutic massage and functional movement education, not physical therapy.</p></details><details><summary>How long do packages last?</summary><p>Use all sessions within six months of your first visit, regardless of payment plan. The suggested weekly or every-other-week schedule is designed for three months.</p></details><details id="cancellation"><summary>Can I cancel or reschedule?</summary><p>Give at least 24 hours’ notice to cancel or reschedule. Late cancellations and no-shows are charged in full. Late cancellations aren’t eligible for a refund or credit.</p><p>If you arrive late, your session may be shorter. If you’re more than 20 minutes late, you’ll need to reschedule and a cancellation fee applies.</p></details></section>
 </div>
-<section class="massage-section education-section final-cover" aria-labelledby="final"><video class="education-video" src="/videos/testimonials-hero.mp4" aria-hidden="true" loop muted playsinline preload="metadata" autoplay></video><div class="wrap education-copy final-copy"><h2 id="final">Take the first step.</h2><p>Start with a personalized 90-minute session.</p><a class="btn primary" href="/book/?from=booking-final">BOOK NOW</a></div></section>
+<section class="massage-section final-cover" aria-labelledby="final">
+  <div class="final-media" aria-hidden="true"><video class="education-video" src="/videos/testimonials-hero.mp4" loop muted playsinline preload="metadata" autoplay></video></div>
+  <div class="final-copy"><h2 id="final">Take the first step.</h2><p>Start with a personalized 90-minute session.</p><a class="btn primary" href="/book/?from=booking-final">BOOK NOW</a></div>
+</section>
 </main>
 <footer class="wrap footer practice-footer"><div class="practice-footer-details"><a class="wordmark brand-lockup" href="/">Mason Palmer</a><address><a href="https://maps.apple.com/?q=1311%20SE%20Miller%20St%2C%20Portland%2C%20OR%2097202">1311 SE Miller St, Portland, OR 97202</a></address></div><nav aria-label="Practice information"><a href="/refer/">Refer a friend</a><a href="#visit">Location &amp; hours</a><a href="mailto:hello@masonpalmer.co">hello@masonpalmer.co</a><a href="/privacy-policy/">Privacy Policy</a></nav></footer>
 <script>
