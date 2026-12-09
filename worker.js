@@ -794,7 +794,7 @@ async function formatQuickCalendar(req,env){
   if(!quickBookingEnabled(env))return "";
   const query=new URL(req.url).searchParams,now=Date.now(),range=quickRange(now,query.get("quickDate"),query.get("quickView"));
   try{
-    const [busy,pending,moving]=await Promise.all([busyTimes(env,range.from-LENGTH-BUFFER,range.to),quickPendingTimes(env,range.from,range.to),quickChangesEnabled(env)?manualMoveTargets(env.PRACTICE_DB,range.from,range.to):[]]);
+    const [busy,pending,moving]=await Promise.all([busyTimes(env,range.from-LENGTH-BUFFER,range.to),quickPendingTimes(env.PRACTICE_DB,range.from,range.to),quickChangesEnabled(env)?manualMoveTargets(env.PRACTICE_DB,range.from,range.to):[]]);
     const unavailable=[...busy,...[...pending,...moving].map(t=>[t,t+LENGTH+BUFFER])], open=[];
     for(let t=Math.ceil(range.from/SLOT)*SLOT;t<range.to;t+=SLOT)if(slotOk(t,unavailable,now))open.push(new Date(t).toISOString());
     return quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}));
