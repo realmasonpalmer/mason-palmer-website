@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getEmailTemplate, listEmailTemplates, previewEmailTemplate, saveEmailTemplate, resetEmailTemplate, renderEmailTemplate } from "../src/admin-templates.mjs";
+import { getEmailTemplate, listEmailTemplates, previewEmailTemplate, saveEmailTemplate, resetEmailTemplate, renderEmailTemplate, renderGiftCardConfirmationPreview } from "../src/admin-templates.mjs";
 
 const ID = "booking_confirmation";
 const copy = { subject:"Your session with Mason", body:"Hi {{first_name}}\n\n{{appointment_date}}\n{{location}}\n{{support_email}}" };
@@ -92,4 +92,16 @@ test("gift card is previewable and saveable but will never render for delivery",
   assert.equal(saved.draftOnly,true);
   assert.match(previewEmailTemplate(id,saved).text,/\$250\.00/);
   assert.equal(await renderEmailTemplate(db,id,{gift_card_value:"$50.00"}),null);
+});
+
+test("gift confirmation art previews a fixed, nonredeemable code and escapes custom copy", () => {
+  const draft=previewEmailTemplate("gift_card_confirmation",{subject:"Gift card <sample>",body:"Value: {{gift_card_value}}. <img src=x>"});
+  const html=renderGiftCardConfirmationPreview(draft);
+  assert.match(html,/Sample digital massage gift card/);
+  assert.match(html,/\$250\.00/);
+  assert.match(html,/MP-DEMO-7K4Q/);
+  assert.match(html,/code is not redeemable/);
+  assert.match(html,/Gift card &lt;sample&gt;/);
+  assert.match(html,/&lt;img src=x&gt;/);
+  assert.doesNotMatch(html,/<img src=x>/);
 });

@@ -12,7 +12,7 @@ import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
 import { applySchedulingAction } from "./src/admin-scheduling.mjs";
 import { prepareAdminRefund, confirmAdminRefund } from "./src/admin-refunds.mjs";
-import { listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmailTemplate, renderEmailTemplate } from "./src/admin-templates.mjs";
+import { listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmailTemplate, renderEmailTemplate, renderGiftCardConfirmationPreview } from "./src/admin-templates.mjs";
 const zone = "America/Los_Angeles";
 const calendar = "c_a46c051f3318a9c412dc4146b015d7b554b7957708f9e76133aa2635244e87a1@group.calendar.google.com";
 const ADDRESS = "1311 SE Miller St, Portland, OR 97202";
@@ -1124,7 +1124,8 @@ async function adminAction(req,env,u){
       const templateId=a.templateId||"booking_confirmation";
       const draft=await previewEmailTemplate(templateId,{subject,body});
       const proof=await signAdminForm(req,{action:"template-save",templateId,subject,body});
-      return practiceHtml(`<h2>Confirmation email preview</h2><p><b>${esc(draft.subject)}</b></p><pre>${esc(draft.text)}</pre><p>${templateId==="gift_card_confirmation"?"Gift card checkout is not live. This copy is a draft.":"Saving updates future notices of this type."} Nothing will be sent now.</p>${ownerForm("template-save",proof,'<button>Save confirmation template</button>')} <a href="/admin/automations/confirmations">Back to Confirmations</a>`);
+      const messagePreview=templateId==="gift_card_confirmation"?renderGiftCardConfirmationPreview(draft):`<p><b>${esc(draft.subject)}</b></p><pre>${esc(draft.text)}</pre>`;
+      return practiceHtml(`<h2>Confirmation email preview</h2>${messagePreview}<p>${templateId==="gift_card_confirmation"?"Gift card checkout is not live. This copy is a draft.":"Saving updates future notices of this type."} Nothing will be sent now.</p>${ownerForm("template-save",proof,'<button>Save confirmation template</button>')} <a href="/admin/automations/confirmations">Back to Confirmations</a>`);
     }
     if(scope==="template-reset"){
       if(f.get("restore")!=="yes") return ownerFailure("Confirm the reset before submitting.");

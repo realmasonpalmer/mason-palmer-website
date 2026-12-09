@@ -143,3 +143,24 @@ export async function renderEmailTemplate(db, id, context, { onError } = {}) {
     return null;
   }
 }
+
+// Presentation for the owner preview only. The sample can never be redeemed.
+export function renderGiftCardConfirmationPreview(draft) {
+  return '<section aria-label="Gift card confirmation sample" style="max-width:700px;background:#fbf7ef;color:#28241f;border:1px solid #d4c5b4;border-radius:14px;padding:clamp(16px,4vw,28px)">'
+    + '<p style="margin:0 0 8px;color:#6b5949;font-size:12px;font-weight:700;letter-spacing:.12em">CONFIRMATION PREVIEW</p>'
+    + '<h2 style="margin:0 0 8px;font:500 clamp(1.7rem,4vw,2.45rem)/1.15 Georgia,serif">Your gift card is ready.</h2>'
+    + '<p style="margin:0 0 16px;color:#5b5148">A little time to reset, wrapped and ready to share.</p>'
+    + '<div role="group" aria-label="Sample digital massage gift card" style="background:#29221e;background-image:radial-gradient(circle at 100% 0,transparent 22%,#937052 22.2%,transparent 22.5%,transparent 35%,#937052 35.2%,transparent 35.5%,transparent 48%,#937052 48.2%,transparent 48.5%);color:#fff5eb;border:1px solid #a78466;border-radius:14px;padding:clamp(16px,4vw,24px)">'
+    + '<p style="margin:0 0 16px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700"><img src="/images/mp-monogram.webp" width="24" height="24" alt="" style="border-radius:50%;object-fit:cover">MASON PALMER</p>'
+    + '<p style="margin:0;color:#edc29b;font-size:12px;font-weight:700;letter-spacing:.08em">MASSAGE GIFT CARD</p>'
+    + '<p style="margin:2px 0 8px;font:500 clamp(2.8rem,8vw,4.6rem)/1.12 Georgia,serif">' + escapeHtml(SAMPLE.gift_card_value) + '</p>'
+    + '<p style="margin:0 0 16px">One private, 90-minute massage</p>'
+    + '<p style="border-top:1px solid #957a67;padding-top:12px;margin:0;color:#edc29b;font-size:12px;font-weight:700;letter-spacing:.08em">SAMPLE GIFT CARD CODE</p>'
+    + '<p style="margin:4px 0 0"><code style="font-size:1.05rem">MP-DEMO-7K4Q</code></p></div>'
+    + '<h3 style="margin:18px 0 6px;font:500 1.4rem/1.2 Georgia,serif">How to use it</h3>'
+    + '<p style="margin:0 0 14px;color:#5b5148">Share the confirmation with your recipient so they have the code when they book.</p>'
+    + '<p style="margin:0 0 6px"><strong>Subject:</strong> ' + escapeHtml(draft.subject) + '</p>'
+    + '<div aria-label="Draft email copy" style="white-space:pre-wrap;overflow-wrap:anywhere;color:#5b5148">' + escapeHtml(draft.text) + '</div>'
+    + '<p style="margin:16px 0 0;color:#6b5949;font-size:13px">Preview only. This code is not redeemable.</p></section>';
+}
+
