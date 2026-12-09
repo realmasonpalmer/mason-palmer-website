@@ -36,7 +36,7 @@
   .embody-hero::before {
     content: "";
     z-index: -1;
-    background: linear-gradient(165deg, #211b16a6, #211b166b 42%, #211b16e8 100%);
+    background: linear-gradient(90deg, #211b1650, transparent 80%), linear-gradient(165deg, #211b16a6, #211b166b 42%, #211b16e8 100%);
   }
   .embody-hero-copy { width: 100%; }
   .embody-hero .back { margin-bottom: 1.75rem; }
@@ -103,17 +103,17 @@
 .embody-hero .offer-actions .btn.primary {display:inline-flex;align-items:center;justify-content:center;min-height:64px;min-width:240px;padding:1.15rem 2.5rem;font-size:1rem;font-weight:700;letter-spacing:.08em;box-sizing:border-box;}
 @media(max-width:700px){.embody-hero .offer-actions .btn.primary{min-height:60px;min-width:0;width:min(100%,320px);}}
 .embody-hero {align-items:center;padding-block:9rem 7rem;}
-.embody-hero-copy {text-align:center;}
-.embody-hero-copy h1 {margin-inline:auto;}
-.embody-hero .offer-actions {justify-content:center;}
+.embody-hero-copy {text-align:left;}
+.embody-hero-copy h1 {margin-inline:0;}
+.embody-hero .offer-actions {justify-content:flex-start;}
 @media(max-width:700px){.embody-hero{padding-block:11rem 7rem;}}
 .method-grid {grid-template-columns:repeat(4,minmax(0,1fr));}
 @media(max-width:900px){.method-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:520px){.method-grid{grid-template-columns:1fr;}}
 .embody-hero-copy {min-width:0;max-width:none;}
-#restore-title {display:block;width:100%;max-width:none;letter-spacing:normal;white-space:normal;text-wrap:balance;overflow-wrap:normal;word-break:normal;font-size:clamp(2.75rem,6.2vw,6rem);line-height:1.08;}
+#restore-title {display:block;width:100%;max-width:none;letter-spacing:normal;white-space:normal;text-wrap:balance;overflow-wrap:normal;word-break:normal;font-size:clamp(2.35rem,4.8vw,4.25rem);line-height:1.1;}
 .embody-hero-copy .hero-byline {font-size:clamp(0.9rem,1.5vw,1.25rem);margin:0.5rem auto 0;color:var(--paper);font-weight:600;letter-spacing:0.03em;}
-.embody-hero-copy .hero-subtitle {font-size:clamp(1rem,2vw,1.75rem);margin:1rem auto 0;color:var(--paper);}
+.embody-hero-copy .hero-subtitle {font-size:clamp(1rem,1.65vw,1.3rem);margin:1rem 0 0;color:var(--paper);}
 .embody-hero .offer-actions .btn.primary {min-height:72px;min-width:280px;font-size:1.15rem;}
 .massage-section[aria-labelledby="benefits"] > h2,.massage-section[aria-labelledby="benefits"] > .eyebrow {max-width:none;text-align:center;margin-inline:auto;}
 .massage-portrait {object-position:50% 25%;}
@@ -143,14 +143,15 @@
 .massage-section[aria-labelledby="faq"] { --section-tone: #f3ede4; }
 
 
-.visit-line{margin:1rem auto 0;color:var(--paper);font-size:.95rem}
+.visit-line{margin:1rem 0 0;color:var(--paper);font-size:.95rem}
 .visit-line a{color:inherit;text-decoration:underline;text-underline-offset:.2em}
 .practice-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem 1.5rem}
 .practice-footer nav{display:flex;flex-wrap:wrap;gap:.65rem 1.25rem}
 .practice-footer nav a{text-decoration:underline;text-underline-offset:.2em}
 .massage-section .benefits-intro {max-width:57ch;margin:0 auto;text-align:center;font-size:clamp(1rem,2vw,1.18rem);text-wrap:pretty;}
 .practice-footer-details{display:flex;flex-direction:column;gap:.35rem}.practice-footer-details address{font-style:normal;font-size:.92rem}.practice-footer-details address a{text-decoration:underline;text-underline-offset:.2em}.practice-footer a{overflow-wrap:anywhere}
-@media(max-width:600px){#restore-title{font-size:clamp(2.15rem,9.1vw,3.65rem)}}
+@media(max-width:600px){#restore-title{font-size:clamp(1.95rem,7.7vw,2.8rem)}}
+.embody-hero-copy .hero-subtitle em {color:inherit;}
 </style>
 
 </head>
