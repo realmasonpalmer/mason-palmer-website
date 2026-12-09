@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
-import {INSTALLMENT_PLANS,installmentCheckout,installmentDisclosure,monthAfter,ensureInstallmentSchedule,fixedScheduleParams,validFixedSchedule,TERMS_VERSION,NEW_TERMS,installmentSpec} from "../src/fixed-installments.mjs";
+import {INSTALLMENT_PLANS,installmentCheckout,installmentDisclosure,monthAfter,ensureInstallmentSchedule,fixedScheduleParams,validFixedSchedule,TERMS_VERSION,NEW_TERMS,TWELVE_TERMS,installmentSpec} from "../src/fixed-installments.mjs";
 const ts=s=>Date.parse(s)/1000;
 const paidAt=ts("2028-01-31T19:00:00Z");
 const customer="cus_sample", paymentMethod="pm_sample", priceId="price_sample", sessionId="cs_test_sample";
@@ -92,4 +92,18 @@ test("approved monthly prices use equal payments for exactly three months",()=>{
   assert.notEqual(installmentSpec(plan,TERMS_VERSION).cents,cents);
  }
  assert.equal(installmentSpec("6-2",NEW_TERMS),undefined);
+});
+
+test("$1,000 plan uses a fixed three payments, without changing the older $850 terms",()=>{
+ const plan="12-3";
+ const fields=installmentCheckout({plan,price:{id:priceId,product:"prod_sample"},terms:TWELVE_TERMS});
+ assert.equal(fields["line_items[0][price_data][unit_amount]"],"100000");
+ assert.equal(fields["metadata[installment_terms]"],TWELVE_TERMS);
+ assert.match(installmentDisclosure(plan,TWELVE_TERMS),/\$3,000/);
+ const x={...spec(plan),terms:TWELVE_TERMS};
+ assert.equal(fixedScheduleParams(x)["phases[0][duration][interval_count]"],"2");
+ assert.equal(fixedScheduleParams(x).end_behavior,"cancel");
+ assert.equal(installmentSpec(plan,NEW_TERMS).cents,85000);
+ assert.equal(installmentSpec(plan,TERMS_VERSION).cents,86000);
+ assert.equal(installmentSpec("6-3",NEW_TERMS).cents,50000);
 });

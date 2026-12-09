@@ -154,7 +154,7 @@ for(const legacy of [false,true])test(`prepaid checkout finalizes a signed ${leg
  })});
  const r=await worker.fetch(req,env);assert.equal(r.status,200,await r.clone().text());
  assert.equal(checkout.metadata.plan,'6-full');
- assert.equal(checkout.metadata.care_pricing,'care-plan-v2');
+ assert.equal(checkout.metadata.care_pricing,'care-plan-v3');
  if(legacy){delete checkout.metadata.care_pricing;checkout.amount_total=120000;}
  env.PRACTICE_PREPAID_MODE='off';
  const body=JSON.stringify({type:'checkout.session.completed',livemode:true,data:{object:checkout}});

@@ -1,5 +1,5 @@
 # Current three-payment plans
-New offers: 6 sessions $1,350 prepaid or 3 × $500 ($1,500); 12 sessions $2,400 prepaid or 3 × $850 ($2,550). The 3-session plan is $750 prepaid. Two-payment checkout is no longer offered; keep historical prices active for outstanding checkout and existing schedules. V2 records the new terms independently, uses the same verified fixed-schedule mechanism, and rejects stale checkout forms. Payment stops automatically after the third payment.
+New offers: 6 sessions $1,350 prepaid or 3 × $500 ($1,500); 12 sessions $2,400 prepaid or 3 × $1,000 ($3,000). The 3-session plan is $750 prepaid. Two-payment checkout is no longer offered; keep historical prices active for outstanding checkout and existing schedules. V3 preserves the older $850 and original $860 checkout terms independently, uses the same verified fixed-schedule mechanism, and rejects stale checkout forms. Payment stops automatically after the third payment.
 
 ## Historical rollout (v1)
 - 6 sessions: 2 × $645 ($1,290) or 3 × $450 ($1,350).

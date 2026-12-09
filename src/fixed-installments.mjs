@@ -9,11 +9,13 @@ export const installmentPlan=id=>Object.hasOwn(INSTALLMENT_PLANS,id||"");
 export const STRIPE_SCHEDULE_API_VERSION="2026-11-18.endive";
 export const TERMS_VERSION="fixed-monthly-v1";
 export const NEW_TERMS="fixed-monthly-v2";
+export const TWELVE_TERMS="fixed-monthly-v3";
+const TWELVE_CURRENT=Object.freeze({count:3,cents:100000,sessions:12});
 const NEW_PLANS=Object.freeze({
  "6-3":Object.freeze({count:3,cents:50000,sessions:6}),
  "12-3":Object.freeze({count:3,cents:85000,sessions:12}),
 });
-export const installmentSpec=(plan,terms=TERMS_VERSION)=>terms===NEW_TERMS?NEW_PLANS[plan]:terms===TERMS_VERSION?INSTALLMENT_PLANS[plan]:undefined;
+export const installmentSpec=(plan,terms=TERMS_VERSION)=>terms===TWELVE_TERMS?(plan==="12-3"?TWELVE_CURRENT:undefined):terms===NEW_TERMS?NEW_PLANS[plan]:terms===TERMS_VERSION?INSTALLMENT_PLANS[plan]:undefined;
 const id=(x,prefix)=>typeof x==="string"&&x.startsWith(prefix)&&/^[A-Za-z0-9_]{5,150}$/.test(x);
 const linkedId=x=>typeof x==="string"?x:x?.id;
 const check=(ok,code)=>{if(!ok)throw new Error(code);};

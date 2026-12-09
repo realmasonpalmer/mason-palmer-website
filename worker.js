@@ -8,7 +8,7 @@ import {renderAdminClientDirectory} from "./src/admin-client-directory.mjs";
 import {leadGateEnabled,entryOption,parseBookingLead,insertBookingLead,chooseBookingLead,linkBookingLead} from "./src/booking-lead-gate.mjs";
 import {leadCaptureReady,saveCheckoutLead,attachCheckoutLead,checkoutLeads} from "./src/checkout-leads.mjs";
 import { quickDialogMarkup, quickDialogScript } from "./src/admin-quick-dialog.mjs";
-import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION,NEW_TERMS} from "./src/fixed-installments.mjs";
+import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION,NEW_TERMS,TWELVE_TERMS} from "./src/fixed-installments.mjs";
 import {quickBookingEnabled,quickRange,quickBookingCalendar,quickBookingCalendarCss,findQuickClients,prepareQuickClient,quickPackages,quickPendingTimes,confirmQuickBooking,quickChangesEnabled,loadManualVisit,manualMoveTargets,manualChangesForAdmin,canMoveManualVisit,changeManualVisit} from "./src/admin-quick-booking.mjs";
 import { intakeReady, createIntakeToken, verifyIntakeToken, saveIntake } from "./src/booking-intake.mjs";
 import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
@@ -40,23 +40,32 @@ const EXPECTED_CENTS = {
   "12-full": 228000, "12-2": 123000, "12-3": 86000,
 };
 const PLAN_PRICING_V2="care-plan-v2";
-const NEW_CENTS={"3-full":75000,"6-full":135000,"6-3":50000,"12-full":240000,"12-3":85000};
+const PLAN_PRICING_CURRENT="care-plan-v3";
+const TWELVE_V2_PRICE="price_1UkctI1iTSsvutijY01Ds5Gc";
+const paymentTerms=(id,version)=>version===PLAN_PRICING_CURRENT&&id==="12-3"?TWELVE_TERMS:
+  version===PLAN_PRICING_CURRENT||version===PLAN_PRICING_V2?NEW_TERMS:TERMS_VERSION;
+const NEW_CENTS={"3-full":75000,"6-full":135000,"6-3":50000,"12-full":240000,"12-3":100000};
 const NEW_OFFERS={
  "3-full":{amount:"$750",note:"$250 per session"},
  "6-full":{amount:"$1,350",note:"$225 per session · Save $150",label:"Pay in full and save"},
  "6-3":{amount:"$500",total:"$1,500",note:"3 payments of $500",label:"Pay in 3 monthly payments"},
- "12-full":{amount:"$2,400",note:"$200 per session · Save $150 vs. installments",label:"Pay in full and save"},
- "12-3":{amount:"$850",total:"$2,550",note:"3 payments of $850",label:"Pay in 3 monthly payments"},
+ "12-full":{amount:"$2,400",note:"$200 per session · Save $600 vs. installments",label:"Pay in full and save"},
+ "12-3":{amount:"$1,000",total:"$3,000",note:"3 payments of $1,000",label:"Pay in 3 monthly payments"},
 };
 const NEW_PRICES={
  "3-full":"price_1UkclV1iTSsvutijanmrYhJq",
  "6-full":"price_1Ukckd1iTSsvutijwExhdEdz",
  "6-3":"price_1Ukcss1iTSsvutijPA2vxEHN",
  "12-full":"price_1Ukckw1iTSsvutijtukOFwjm",
- "12-3":"price_1UkctI1iTSsvutijY01Ds5Gc",
+ "12-3":"price_1Ukcxe1iTSsvutijSXRNfvpI",
 };
-const offer=(id,version)=>version===PLAN_PRICING_V2&&NEW_OFFERS[id]?{...PLANS[id],...NEW_OFFERS[id]}:PLANS[id];
-const expectedCents=(id,version)=>version===PLAN_PRICING_V2&&id!=="single"?NEW_CENTS[id]:EXPECTED_CENTS[id];
+const offer=(id,version)=>version===PLAN_PRICING_CURRENT&&NEW_OFFERS[id]?{...PLANS[id],...NEW_OFFERS[id]}:PLANS[id];
+const expectedCents=(id,version)=>{
+  if(id==="single")return EXPECTED_CENTS.single;
+  if(version===PLAN_PRICING_CURRENT)return NEW_CENTS[id];
+  if(version===PLAN_PRICING_V2)return id==="12-3"?85000:NEW_CENTS[id];
+  return EXPECTED_CENTS[id];
+};
 const LIVE_ORIGIN = "https://masonpalmer.co";
 const LIVE_SINGLE = "price_1UkEOK1iTSsvutijxtyYEIht";
 const PREPAID_PACKAGE_PRICES=Object.freeze({
@@ -111,7 +120,7 @@ function checkoutConfig(env) {
         priceIds[id]=NEW_PRICES[id];
       }
     }
-    return {live:true,priceIds,version:PLAN_PRICING_V2};
+    return {live:true,priceIds,version:PLAN_PRICING_CURRENT};
   }
   return {live:true,priceIds};
 }
@@ -465,7 +474,7 @@ async function confirm(env, session, { notifyClient = true } = {}) {
       || !/^cs_live_[A-Za-z0-9]+$/.test(session.id || "")) return { status: "not_found" };
   if (session.status !== "complete" || session.payment_status !== "paid") return { status: "pending" };
   const m = { ...session.metadata, session: session.id, createdAt: Number(session.created) * 1000 };
-  if ((m.plan !== "single"&&!packagePlan(m.plan)) || session.mode !== "payment" || session.amount_total !== expectedCents(m.plan,m.care_pricing) || (m.care_pricing && m.care_pricing!==PLAN_PRICING_V2) || session.currency !== "usd"
+  if ((m.plan !== "single"&&!packagePlan(m.plan)) || session.mode !== "payment" || session.amount_total !== expectedCents(m.plan,m.care_pricing) || (m.care_pricing && m.care_pricing!==PLAN_PRICING_V2 && m.care_pricing!==PLAN_PRICING_CURRENT) || session.currency !== "usd"
       || !/^[0-9a-f]{32}$/.test(m.event || "")) throw new Fail("paid_session_mismatch");
   if(actionsEnabled(env)){
     const state=await env.PRACTICE_DB.prepare(`SELECT b.cancelled_at,b.starts_at, p.stripe_session_id
@@ -474,8 +483,8 @@ async function confirm(env, session, { notifyClient = true } = {}) {
   }
   if(packagePlan(m.plan)&&!await prepaidLedgerReady(env))throw new Fail("prepaid_package_ledger_unavailable");
   if(installmentPlan(m.plan)){
-    const v2=m.care_pricing===PLAN_PRICING_V2;
-    const priceId=v2?NEW_PRICES[m.plan]:installmentPrice(env,m.plan);
+    const priceId=m.care_pricing===PLAN_PRICING_CURRENT?NEW_PRICES[m.plan]:
+      m.care_pricing===PLAN_PRICING_V2?(m.plan==="12-3"?TWELVE_V2_PRICE:NEW_PRICES[m.plan]):installmentPrice(env,m.plan);
     if(!await installmentsReady(env)||!priceId)throw new Fail("installment_ledger_unavailable");
     const held=await gcal(env,"/"+m.event);
     if(!held||held.status==="cancelled"||held.extendedProperties?.private?.stripe!==session.id)throw new Fail("paid_calendar_hold_missing");
@@ -484,7 +493,7 @@ async function confirm(env, session, { notifyClient = true } = {}) {
     try{
       await recordSingleBooking(env.PRACTICE_DB,session,m,"pending");
       await ensureInstallmentSchedule({db:env.PRACTICE_DB,transport:(...args)=>stripe(env,...args),
-        session,bookingId:m.event,plan:m.plan,priceId,terms:v2?NEW_TERMS:TERMS_VERSION,live:true});
+        session,bookingId:m.event,plan:m.plan,priceId,terms:paymentTerms(m.plan,m.care_pricing),live:true});
     }catch{throw new Fail("installment_schedule_pending");}
   }
   let event, consent;
@@ -643,10 +652,10 @@ const routes = {
       }));
     }
     const version=config?.version;
-    const plans=Object.keys(PLANS).filter(id=>version!==PLAN_PRICING_V2||id==="single"||Object.hasOwn(NEW_OFFERS,id)).map(id=>{
+    const plans=Object.keys(PLANS).filter(id=>version!==PLAN_PRICING_CURRENT||id==="single"||Object.hasOwn(NEW_OFFERS,id)).map(id=>{
       const p=offer(id,version);
       return {id,name:p.name,label:p.label,amount:p.amount,note:p.note,total:p.total,installments:p.installments,
-       ...(p.total?{terms:NEW_TERMS,disclosure:installmentDisclosure(id,NEW_TERMS)}:{}),
+       ...(p.total?{terms:paymentTerms(id,version),disclosure:installmentDisclosure(id,paymentTerms(id,version))}:{}),
        available:id==="single"?Boolean(config?.priceIds[id]):validPackages.has(id)};
     });
     return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), pricingVersion: version, smsOptInEnabled: smsOptInEnabled(env, config) });
@@ -654,7 +663,7 @@ const routes = {
 
   "POST /api/booking/checkout": async (req, env, u, staffAttempt = null) => {
     const b = await req.json().catch(() => ({}));
-    const plan = typeof b.plan === "string" && Object.hasOwn(PLANS, b.plan) && offer(b.plan,PLAN_PRICING_V2);
+    const plan = typeof b.plan === "string" && Object.hasOwn(PLANS, b.plan) && offer(b.plan,PLAN_PRICING_CURRENT);
     const start = Date.parse(b.start), now = Date.now(), name = clean(b.name, 80), email = clean(b.email, 120);
     if (!plan || !name || !/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email) || !Number.isFinite(start)) return reply({ error: "Please check your details." }, 400);
     const phoneNumber=bookingPhone(b.phone);
@@ -664,7 +673,7 @@ const routes = {
     const version=config.version;
     if(!staffAttempt&&b.plan!=="single"&&version!==b.pricingVersion)
       return reply({error:"The plan prices changed. Refresh to review the current prices."},409);
-    const terms=version===PLAN_PRICING_V2?NEW_TERMS:TERMS_VERSION;
+    const terms=paymentTerms(b.plan,version);
     const priceId = config.priceIds[b.plan];
     if (!priceId) return reply({ error: "This option opens soon. Please pick another." }, 400);
     let consent;
