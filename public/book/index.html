@@ -70,6 +70,13 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .field input,.field textarea{width:100%;font:inherit;padding:15px 16px;border:0;border-radius:var(--r);background:var(--card);box-shadow:0 0 0 1px var(--line);outline:none;transition:.15s}
 .field input:focus,.field textarea:focus{box-shadow:0 0 0 2px var(--accent)}
 .field span{display:block;font-size:14px;color:var(--soft);margin:0 0 6px 4px}
+.offer-entry{margin:18px 0;font-size:.9rem}
+.offer-entry summary{width:max-content;max-width:100%;cursor:pointer;padding:10px 0}
+.offer-row{display:flex;gap:8px;align-items:end;max-width:340px}
+.offer-row label{flex:1;min-width:0}
+.offer-row input{width:100%;box-sizing:border-box}
+.offer-row button{min-height:44px;margin-bottom:1px}
+#offer-message{margin:.5em 0 0}
 .link{background:none;border:0;padding:0;font:inherit;color:var(--soft);text-decoration:underline;cursor:pointer}
 .booking-policies{font-size:.875rem;color:var(--soft);margin:6px 0 14px}
 .booking-policies a{color:inherit;text-decoration:underline;text-underline-offset:.18em}
@@ -274,6 +281,14 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
         <span><span id="smsLabel">Text me appointment reminders and updates from Mason Palmer.</span> <span id="smsDisclosure" class="sms-disclosure">Msg &amp; data rates may apply. Reply STOP to opt out or HELP for help.</span></span>
       </label>
     </div>
+    <details id="offer-entry" class="offer-entry" hidden>
+      <summary>Have a discount code?</summary>
+      <div class="offer-row">
+        <label class="field"><span>Discount code</span><input id="offer-code" type="text" maxlength="64" autocomplete="off" spellcheck="false"></label>
+        <button id="apply-offer" type="button" class="link">Apply</button>
+      </div>
+      <p id="offer-message" role="status"></p>
+    </details>
     <section class="cancel-card" aria-labelledby="cancel-title">
       <h3 id="cancel-title">Cancellation &amp; rescheduling</h3>
       <p>Cancel or reschedule at least 24 hours ahead. Late cancellations and no-shows are charged in full.</p>
@@ -599,6 +614,7 @@ function update() {
   bar.hidden = !hasSlot;
   bar.classList.toggle("show", hasSlot);
   $("#details").hidden = !hasSlot || (mobile && !state.review);
+  $("#offer-entry").hidden=!state.offerEnabled||plan?.id!=="single";
   if (!hasSlot) { $("#pay").disabled = true; return; }
   const d = new Date(state.start);
   $("#summary").innerHTML = "<b></b><span></span>";
@@ -607,8 +623,9 @@ function update() {
   const open = state.enabled && plan.available !== false;
   const cart=$("#gift-cart-row");
   cart.hidden=!state.giftSku;
-  const bookingCharge=Number(plan.amount.replace(/[^0-9.]/g,""));
+  const bookingCharge=Number(plan.amount.replace(/[^0-9.]/g,""))-(plan.id==="single"&&state.appliedOffer?state.appliedOffer.discount/100:0);
   const money = n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:Number.isInteger(n)?0:2}).format(n);
+  if(plan.id==="single")$("#summary span").textContent=money(bookingCharge);
   const dueToday=bookingCharge+Number(state.giftSku||0);
   if(state.giftSku){
     const amount=Number(state.giftSku);
@@ -643,6 +660,7 @@ async function load(keepChoice) {
   if (!r.ok) throw Error();
   const d = await r.json();
   state.giftPurchase=d.giftPurchaseEnabled===true;
+  state.offerEnabled=d.firstVisitOffer===true;
   const smsAvailable = d.smsOptInEnabled === true;
   $("#smsConsent").hidden = !smsAvailable;
   $("#smsOptIn").disabled = !smsAvailable;
@@ -671,6 +689,29 @@ $("#installment-ack").onchange=update;
 $("#plansBack").onclick = () => view("kinds");
 $("#change").onclick = () => view(DIRECT[state.kind] ? "kinds" : "plans");
 
+$("#offer-code").oninput=()=>{
+  state.appliedOffer=null;
+  $("#offer-message").textContent="";
+  update();
+};
+$("#offer-code").onkeydown=e=>{
+  if(e.key==="Enter"){e.preventDefault();$("#apply-offer").click();}
+};
+$("#apply-offer").onclick=async()=>{
+  const input=$("#offer-code"), btn=$("#apply-offer"), message=$("#offer-message"), code=input.value.trim();
+  if(!code){message.textContent="Enter a discount code.";input.focus();return;}
+  btn.disabled=true;
+  try{
+    const r=await fetch("/api/booking/offer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})});
+    const d=await r.json();
+    if(input.value.trim()!==code)return;
+    if(!r.ok || d.discount!==5100){message.textContent=d.error||"Couldn’t check the code.";return;}
+    state.appliedOffer={code,discount:d.discount};
+    message.textContent="$51 off your first visit. We’ll confirm eligibility when you continue.";
+    update();
+  }catch{message.textContent="Couldn’t check the code. Please try again.";}
+  finally{btn.disabled=false;}
+};
 $("#pay").onclick = async () => {
   const btn = $("#pay");
   const plan = state.plans.find(p => p.id === state.plan);
@@ -688,7 +729,7 @@ $("#pay").onclick = async () => {
   try {
     const r = await fetch("/api/booking/checkout", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leadId:entryId, referral:bookingReferral, giftSku:state.giftSku, plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, pricingVersion:state.pricingVersion, installmentTerms:$("#installment-ack")?.checked?(state.plans.find(x=>x.id===state.plan)?.terms||"fixed-monthly-v1"):null }),
+      body: JSON.stringify({ leadId:entryId, referral:bookingReferral, offerCode:plan.id==="single"?state.appliedOffer?.code:null, giftSku:state.giftSku, plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, pricingVersion:state.pricingVersion, installmentTerms:$("#installment-ack")?.checked?(state.plans.find(x=>x.id===state.plan)?.terms||"fixed-monthly-v1"):null }),
     });
     const d = await r.json();
     if (r.ok && d.url) return location.assign(d.url);
