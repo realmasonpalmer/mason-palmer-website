@@ -95,6 +95,13 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .skel{height:84px;border-radius:var(--r);background:linear-gradient(90deg,#ece6dc,#f3eee6,#ece6dc);background-size:200% 100%;animation:sh 1.2s infinite}
 @keyframes sh{to{background-position:-200% 0}}
 @media(max-width:520px){.seg{grid-template-columns:1fr}.cta{padding:16px 20px}.cols{grid-template-columns:1fr}.col+.col{border-left:0;border-top:1px solid var(--line)}.col{flex-direction:row;flex-wrap:wrap;justify-content:space-between;text-align:left;padding:18px}.col .pick{display:none}.col.best{order:-1}.col .tag{position:static;width:100%}}
+.booking-dialog{border:1px solid var(--line);border-radius:var(--r);background:var(--bg);color:var(--ink);width:min(29rem,calc(100% - 2rem));max-height:calc(100% - 2rem);padding:1.15rem 1.3rem;box-shadow:0 12px 48px #29251f33}
+.booking-dialog::backdrop{background:#29251f73}
+.booking-dialog h2{margin:.35rem 0 .5rem}
+.booking-dialog .link{min-height:44px}
+.booking-dialog .cta{min-height:44px;padding:.7rem 1rem}
+.booking-dialog select{display:block;width:100%;min-height:44px;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.4rem .6rem;margin:.25rem 0 .65rem}
+.booking-dialog [role=status]{margin:.5rem 0;font-size:.9rem}
 .gift{margin:1.75rem 0 0;padding-top:1rem;border-top:1px solid var(--line)}
 .gift a,.package-entry a{display:inline-flex;align-items:center;min-height:44px;color:var(--soft);text-underline-offset:.2em}
 .package-entry{margin:.65rem 0 0}
@@ -193,7 +200,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
     <p class="note" id="entry-phone">Include the country code for numbers outside the U.S. <a href="/privacy-policy/">Privacy Policy</a></p>
     <button class="cta" id="entry-submit">Next</button>
   </form>
-  <p class="note package-entry" id="package-entry"><a href="/book/package/">Already have a package?</a></p>
+  <p class="note package-entry" id="package-entry"><a data-package-dialog href="/book/package/">Already have a package?</a></p>
   <p id="entry-gift-fallback" hidden><a id="entry-gift-email">Email Mason to request this gift card</a></p>
   <a class="back" id="entry-done-back" href="/massage-therapy-portland-oregon/" hidden>‹ Massage</a>
 </section>
@@ -215,7 +222,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
       <p class="plans-title" id="plansTitle"></p>
       <div class="cols" id="cols"></div>
     </div>
-    <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span><p class="note" id="package-first-visit" hidden>Choose your first appointment below. Use the private link in your confirmation email to book your remaining sessions. Use all sessions within six months of your first visit. Installments don’t extend the deadline.</p></div><div class="chosen-actions"><button type="button" class="link" id="change">Change</button><a class="link" href="/book/package/">Already have a package?</a></div></div>
+    <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span><p class="note" id="package-first-visit" hidden>Choose your first appointment below. Use the private link in your confirmation email to book your remaining sessions. Use all sessions within six months of your first visit. Installments don’t extend the deadline.</p></div><div class="chosen-actions"><button type="button" class="link" id="change">Change</button><a class="link" data-package-dialog href="/book/package/">Already have a package?</a></div></div>
   </section>
 
   <div id="rest" hidden>
@@ -262,7 +269,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
   <div id="mobile-review-payment"></div>
   </div>
 
-  <p class="gift"><a href="/book/gift/">Give a massage as a gift <span aria-hidden="true"> →</span></a></p>
+  <p class="gift"><a id="open-gift-request" href="/book/gift/">Give a massage as a gift <span aria-hidden="true"> →</span></a></p>
 </div>
 
 <div id="confirmed" class="done" hidden>
@@ -278,6 +285,27 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
   <iframe id="intake-frame" title="Optional massage intake" hidden></iframe>
   <p class="note">Check your booking confirmation email for your appointment details.</p>
 </div>
+<dialog class="booking-dialog" id="package-dialog" aria-labelledby="package-dialog-title">
+  <h2 id="package-dialog-title">Already have a package?</h2>
+  <p class="note">We’ll email you a private link to book with your credits.</p>
+  <form id="inline-package-form">
+    <label class="field"><span>Email used to buy your package</span><input name="email" type="email" autocomplete="email" required maxlength="120"></label>
+    <button class="cta">Send my booking link</button>
+    <p id="inline-package-note" role="status"></p>
+  </form>
+  <button class="link" type="button" data-close-dialog>Back to booking</button>
+</dialog>
+<dialog class="booking-dialog" id="gift-dialog" aria-labelledby="gift-dialog-title">
+  <h2 id="gift-dialog-title">Give a massage as a gift</h2>
+  <p class="note">Request a gift card using the contact details you already entered. No payment is taken here.</p>
+  <form id="inline-gift-form">
+    <label for="inline-gift-amount">Gift amount</label>
+    <select id="inline-gift-amount" name="amount"><option value="250">$250 · One session</option><option value="500">$500 · Two sessions</option><option value="750">$750 · Three sessions</option></select>
+    <button class="cta">Request gift card</button>
+  </form>
+  <p id="inline-gift-note" role="status"></p>
+  <button class="link" type="button" data-close-dialog>Back to booking</button>
+</dialog>
 </main>
 
 <div id="desktop-payment"></div>
@@ -605,6 +633,55 @@ $("#entry-form").onsubmit=async e=>{
     const heading=$("#booking h1");heading.tabIndex=-1;heading.focus();
   }catch{entryMessage("Could not save your details. Try again.");}
   finally{inputs.forEach(i=>i.readOnly=false);button.disabled=false;button.textContent=before;}
+};
+function canOpenDialog(e) {
+  return e.button===0&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey&&typeof HTMLDialogElement!=="undefined"&&typeof HTMLDialogElement.prototype.showModal==="function";
+}
+document.querySelectorAll("[data-close-dialog]").forEach(button=>{
+  button.onclick=()=>button.closest("dialog").close();
+});
+document.querySelectorAll("[data-package-dialog]").forEach(link=>{
+  link.onclick=e=>{
+    if(!canOpenDialog(e))return;
+    e.preventDefault();
+    const dialog=$("#package-dialog"), field=$("#inline-package-form").elements.email;
+    if(!field.value)field.value=$("#entry-form").elements.email.value.trim();
+    dialog.showModal();field.focus();
+  };
+});
+$("#inline-package-form").onsubmit=async e=>{
+  e.preventDefault();
+  const form=e.currentTarget, button=form.querySelector("button"), msg=$("#inline-package-note");
+  if(button.disabled)return;
+  button.disabled=true;msg.textContent="";
+  try{
+    const r=await fetch("/api/booking/package/recovery",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:form.elements.email.value.trim()})});
+    msg.textContent=r.ok?"If a package matches that email, a private link is on its way.":"We couldn’t send a link right now. Please try again.";
+  }catch{msg.textContent="We couldn’t send a link right now. Please try again.";}
+  finally{button.disabled=false;}
+};
+let giftAttempt=null;
+$("#open-gift-request").onclick=e=>{
+  if(!entryId||!canOpenDialog(e))return;
+  e.preventDefault();$("#gift-dialog").showModal();
+};
+$("#inline-gift-form").onsubmit=async e=>{
+  e.preventDefault();
+  const form=e.currentTarget, button=form.querySelector("button"), msg=$("#inline-gift-note");
+  if(!entryId||button.disabled)return;
+  const amount=form.elements.amount.value;
+  if(!["250","500","750"].includes(amount))return;
+  if(giftAttempt?.amount!==amount)giftAttempt={amount,id:crypto.randomUUID()};
+  const {first,last,email,phone}=Object.fromEntries(new FormData($("#entry-form")));
+  button.disabled=true;form.elements.amount.disabled=true;msg.textContent="Sending request…";
+  try{
+    const r=await fetch("/api/booking/lead-entry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({first,last,email,phone,id:giftAttempt.id,source:"gift-"+amount})});
+    const data=await r.json();
+    if(!r.ok||!data.saved)throw Error();
+    msg.textContent="Gift card request received. No payment was taken. Mason will follow up.";
+    $("#gift-dialog [data-close-dialog]").focus();form.hidden=true;
+  }catch{msg.textContent="We couldn’t save the request. Please try again.";}
+  finally{button.disabled=false;form.elements.amount.disabled=false;}
 };
 async function startFlow(){
   $("#entry-loading").hidden=true;
