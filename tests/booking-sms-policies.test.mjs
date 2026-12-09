@@ -27,7 +27,7 @@ test("checkbox starts off, stays disabled until explicitly enabled, and resets w
   const misc={};
   const entrySlot={append(node){assert.equal(node,consentRow);moved=true;}};
   const nodes={"#smsConsent":consentRow,"#smsOptIn":opt,"#phone":phone,"#details":details,"#entry-form":entryForm,"#entry-sms-slot":entrySlot};
-  const sandbox={gift:null,requested:null,entryMessage(){},update(){},$:id=>nodes[id]||misc};
+  const sandbox={gift:null,requested:null,state:{},entryMessage(){},update(){},$:id=>nodes[id]||misc};
   const visibility=booking.match(/function setSmsAvailable\(visible\) \{[\s\S]*?\n\}|function setSmsAvailable\(visible\)\{[\s\S]*?\n\}/)?.[0];
   const entry=booking.match(/function showEntry\(enabled,smsOptIn=false\)\{[\s\S]*?\n\}/)?.[0];
   const initialInput=booking.split("\n").find(line=>line.startsWith('$("#entry-form").oninput='));

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {INSTALLMENT_PLANS,installmentCheckout,installmentDisclosure,monthAfter,ensureInstallmentSchedule,fixedScheduleParams,validFixedSchedule,TERMS_VERSION,NEW_TERMS,TWELVE_TERMS,installmentSpec} from "../src/fixed-installments.mjs";
+import {SHORT_TERMS} from "../src/short-booking.mjs";
 const ts=s=>Date.parse(s)/1000;
 const paidAt=ts("2028-01-31T19:00:00Z");
 const customer="cus_sample", paymentMethod="pm_sample", priceId="price_sample", sessionId="cs_test_sample";
@@ -39,9 +40,10 @@ function makeDb(){
  return {sql,prepare(q){return {bind(...a){return {first:()=>sql.prepare(q).get(...a),run:()=>sql.prepare(q).run(...a)}}}}};
 }
 function fixture(plan,mode){
- const x=spec(plan),db=makeDb(), calls=[];
+ const terms=plan==="short-6-3"?SHORT_TERMS:TERMS_VERSION;
+ const x={...spec(plan),terms},db=makeDb(), calls=[];
  const session={id:sessionId,customer,payment_intent:"pi_sample",status:"complete",payment_status:"paid",livemode:false,mode:"payment",currency:"usd",amount_total:INSTALLMENT_PLANS[plan].cents,
-   metadata:{installment_terms:TERMS_VERSION,installment_price:priceId}};
+   metadata:{installment_terms:terms,installment_price:priceId}};
  const transport=async(path,params,method,key,version)=>{
    if(path.startsWith("payment_intents/"))return {id:"pi_sample",customer,payment_method:paymentMethod,created:paidAt,
      status:"succeeded",currency:"usd",livemode:false,amount_received:session.amount_total,setup_future_usage:"off_session"};
@@ -50,7 +52,7 @@ function fixture(plan,mode){
    const res=providerSchedule(x);
    return mode==="invalid"?{...res,end_behavior:"release"}:res;
  };
- return {db,calls,session,transport,bookingId:"fictional_book",plan,priceId,live:false,now:paidAt+2};
+ return {db,calls,session,transport,bookingId:"fictional_book",plan,priceId,terms,live:false,now:paidAt+2};
 }
 test("a lost response retries with the same key and a recorded schedule is never recreated",async()=>{
  const f=fixture("6-3","retry");
@@ -106,4 +108,17 @@ test("$1,000 plan uses a fixed three payments, without changing the older $850 t
  assert.equal(installmentSpec(plan,NEW_TERMS).cents,85000);
  assert.equal(installmentSpec(plan,TERMS_VERSION).cents,86000);
  assert.equal(installmentSpec("6-3",NEW_TERMS).cents,50000);
+});
+
+test("the $350 monthly short package schedules just two future payments and replays once",async()=>{
+ const f=fixture("short-6-3");
+ assert.equal(f.session.amount_total,35000);
+ assert.equal(await ensureInstallmentSchedule(f),"sub_sched_sample");
+ assert.equal(await ensureInstallmentSchedule(f),"sub_sched_sample");
+ assert.equal(f.calls.length,1);
+ const p=f.calls[0].params;
+ assert.equal(p["phases[0][duration][interval_count]"],"2");
+ assert.equal(p["metadata[booking_installment_plan]"],"short-6-3");
+ assert.equal(p.end_behavior,"cancel");
+ assert.equal(f.db.sql.prepare("SELECT plan FROM practice_fixed_installments").get().plan,"6-3");
 });

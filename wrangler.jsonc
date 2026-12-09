@@ -39,6 +39,7 @@
     "PRACTICE_REFERRALS": "enabled",
     "PRACTICE_LEAD_PIPELINES": "enabled",
     "PRACTICE_SELF_PACKAGE_BOOKING": "enabled",
+    "PRACTICE_SHORT_BOOKING": "enabled",
     "PRACTICE_COMMUNICATIONS": "enabled"
   }
 }

@@ -1,5 +1,7 @@
+import {SHORT_TERMS} from "./short-booking.mjs";
 // Stripe's cancellation is configured on the schedule itself, never as a delayed app job.
 export const INSTALLMENT_PLANS=Object.freeze({
+ "short-6-3":Object.freeze({count:3,cents:35000,sessions:6}),
  "6-2":Object.freeze({count:2,cents:64500,sessions:6}),
  "6-3":Object.freeze({count:3,cents:45000,sessions:6}),
  "12-2":Object.freeze({count:2,cents:123000,sessions:12}),
@@ -15,7 +17,7 @@ const NEW_PLANS=Object.freeze({
  "6-3":Object.freeze({count:3,cents:50000,sessions:6}),
  "12-3":Object.freeze({count:3,cents:85000,sessions:12}),
 });
-export const installmentSpec=(plan,terms=TERMS_VERSION)=>terms===TWELVE_TERMS?(plan==="12-3"?TWELVE_CURRENT:undefined):terms===NEW_TERMS?NEW_PLANS[plan]:terms===TERMS_VERSION?INSTALLMENT_PLANS[plan]:undefined;
+export const installmentSpec=(plan,terms=TERMS_VERSION)=>plan==="short-6-3"?(terms===SHORT_TERMS?INSTALLMENT_PLANS[plan]:undefined):terms===TWELVE_TERMS?(plan==="12-3"?TWELVE_CURRENT:undefined):terms===NEW_TERMS?NEW_PLANS[plan]:terms===TERMS_VERSION?INSTALLMENT_PLANS[plan]:undefined;
 const id=(x,prefix)=>typeof x==="string"&&x.startsWith(prefix)&&/^[A-Za-z0-9_]{5,150}$/.test(x);
 const linkedId=x=>typeof x==="string"?x:x?.id;
 const check=(ok,code)=>{if(!ok)throw new Error(code);};
@@ -91,12 +93,14 @@ export async function ensureInstallmentSchedule({db,transport,session,bookingId,
  const payment=await transport("payment_intents/"+piId);
  const {customer,paymentMethod,firstPaidAt}=assertPaidInstallment(session,payment,{plan,priceId,live,terms,extraCents});
  const start=monthAfter(firstPaidAt);
+ // The existing ledger schema accepts 6-3. Checkout ID, Stripe price and the separately verified purchase identify the short plan.
+ const storedPlan=plan==="short-6-3"?"6-3":plan;
  await db.prepare(`INSERT INTO practice_fixed_installments
  (checkout_session_id,stripe_payment_intent_id,booking_id,plan,stripe_price_id,stripe_customer_id,first_due_at,creating_since)
- VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(checkout_session_id) DO NOTHING`).bind(session.id,piId,bookingId,plan,priceId,customer,start,now).run();
+ VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(checkout_session_id) DO NOTHING`).bind(session.id,piId,bookingId,storedPlan,priceId,customer,start,now).run();
  const read=()=>db.prepare("SELECT * FROM practice_fixed_installments WHERE checkout_session_id=?").bind(session.id).first();
  const record=await read();
- check(record?.stripe_payment_intent_id===piId&&record.booking_id===bookingId&&record.plan===plan&&record.stripe_price_id===priceId
+ check(record?.stripe_payment_intent_id===piId&&record.booking_id===bookingId&&record.plan===storedPlan&&record.stripe_price_id===priceId
    &&record.stripe_customer_id===customer&&record.first_due_at===start,"installment_claim_mismatch");
  if(record.state==="scheduled"&&record.schedule_id)return record.schedule_id;
  check(record.state==="pending","installment_needs_review");

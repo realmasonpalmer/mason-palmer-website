@@ -1,3 +1,4 @@
+import {serviceMinutes} from "./short-booking.mjs";
 // Call only after exact owner authentication + CSRF, serialized by the same
 // BookingLock Durable Object as checkout and Stripe. This service never emails
 // anyone or modifies a Stripe payment.
@@ -32,10 +33,11 @@ export async function applySchedulingAction({db, env, gcal, busyTimes, slotOk, n
       || !['cancel','reschedule'].includes(kind) || (kind === 'reschedule' && (!target || expected === target))
       || (kind === 'cancel' && input.nextStart)) throw new SchedulingError('invalid_scheduling_request',400);
 
-  const b = await row(db,`SELECT b.id,b.starts_at,b.calendar_status,b.cancelled_at,p.stripe_session_id
+  const b = await row(db,`SELECT b.id,b.starts_at,b.calendar_status,b.cancelled_at,p.stripe_session_id,p.plan
     FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id
-    JOIN practice_payments a ON a.booking_id=b.id WHERE b.id=? AND p.plan='single'`,booking);
+    JOIN practice_payments a ON a.booking_id=b.id WHERE b.id=? AND p.plan IN ('single','short-single')`,booking);
   if (!b) throw new SchedulingError('booking_not_found',404);
+  if(serviceMinutes(b.plan)===60){const checkSlot=slotOk; length=3600000; slotOk=(t,busy,now)=>checkSlot(t,busy,now,undefined,length);}
   let op = await row(db,'SELECT * FROM practice_schedule_actions WHERE id=?',id);
   if (op) {
     if (op.booking_id!==booking || op.kind!==kind || op.expected_start!==expected || op.target_start!==target)

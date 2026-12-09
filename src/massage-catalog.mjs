@@ -4,7 +4,7 @@ export const MASSAGE_CATALOG = Object.freeze({
   currency: "USD",
   services: {
     massage_60: {
-      name: "60-minute massage", durationMinutes: 60, publicBooking: false,
+      name: "60-minute massage", durationMinutes: 60, publicBooking: true,
       offers: [
         { sessions: 1, upfrontCents: 17500 },
         { sessions: 6, upfrontCents: 95000, installments: { count: 3, interval: "month", amountCents: 35000, totalCents: 105000 } },

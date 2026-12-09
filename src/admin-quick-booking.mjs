@@ -1,3 +1,4 @@
+import {shortPackageId} from "./short-booking.mjs";
 import {encodeInviteCash,manualVisitMinutes} from "./invite-cash.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE} from "./practice-hours.mjs";
 const ID = /^[A-Za-z0-9-]{1,128}$/;
@@ -242,7 +243,7 @@ export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,b
   assert(phone===null||/^\+[1-9][0-9]{7,14}$/.test(phone),"invalid");
   const minutes=input.durationMinutes??90, cash=input.inviteCashTerms??null;
   const validCash=cash!==null&&cash===encodeInviteCash(minutes)&&!selectedPackage;
-  assert(OP.test(operationId||"")&&Number.isFinite(t)&&(cash===null?(minutes===90||minutes===30)&&(minutes===90||!selectedPackage):validCash),"invalid");
+  assert(OP.test(operationId||"")&&Number.isFinite(t)&&(cash===null?(shortPackageId(selectedPackage)?minutes===60:(minutes===90||minutes===30&&!selectedPackage)):validCash),"invalid");
   if(minutes!==90)length=minutes*60000;
   const existing=await loadVisit(db,operationId);
   const client=await prepareQuickClient(db,input);

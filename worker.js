@@ -1,8 +1,9 @@
+import {SHORT_PRICES,SHORT_CENTS,SHORT_TERMS,shortPlan,singlePlan,serviceMinutes,shortPackageId,enableShortPackageLedger} from "./src/short-booking.mjs";
 import {inviteCashCents,encodeInviteCash,readInviteCash,manualVisitMinutes,inviteCashDue,inviteCashLabel,prepareInviteCashLedger} from "./src/invite-cash.mjs";
 import {ensureCommunicationSchema,contactLink,loadContact,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback} from "./src/admin-communications.mjs";
 import {contactScript,contactCss,voiceSdkUrl,voiceSdkIntegrity} from "./src/admin-contact-ui.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.mjs";
-import {OFFER_ID,DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer,WELCOME_ID,WELCOME_CENTS,welcomeReady,welcomeEmail,welcomeMatch,knownOffer,requestWelcome} from "./src/first-visit-offer.mjs";
+import {OFFER_ID,DISCOUNT_CENTS,SHORT_OFFER_ID,SHORT_DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer,WELCOME_ID,WELCOME_CENTS,welcomeReady,welcomeEmail,welcomeMatch,knownOffer,requestWelcome} from "./src/first-visit-offer.mjs";
 import {reconcileGiftRefunds,reserveGiftRedemption,finishGiftRedemption} from "./src/gift-card-ledger.mjs";
 import {GIFT_FLOW,giftSku,giftLineItem,verifiedGift,issuePaidGift} from "./src/gift-card-cart.mjs";
 import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,selfOperationId,pacificDate,availableForPackage,goodPackagePayment,claimRecovery,packageRecoveryKey} from "./src/package-self-booking.mjs";
@@ -32,6 +33,9 @@ const SLOT = 1800000, LENGTH = 5400000, BUFFER = 1800000, DAYS = 30, BOOKING_HOR
 // One entry per Stripe price. installments > 1 means a monthly plan that stops after that many payments.
 // price null means the sandbox price is not created yet.
 const PLANS = {
+  "short-single": {name:"60-minute massage",sessions:1,label:"Pay once",amount:"$175",note:"",installments:1},
+  "short-6-full": {name:"Six 60-minute massages",sessions:6,label:"Pay in full and save",amount:"$950",note:"Save $100",installments:1},
+  "short-6-3": {name:"Six 60-minute massages",sessions:6,label:"Pay in 3 monthly payments",amount:"$350",total:"$1,050",note:"3 monthly payments of $350",installments:3},
   "single": { price: "price_1Uk9Du1iTSsvutijll9W4woO", name: "Single session", sessions: 1, label: "Pay once", amount: "$250", note: "", installments: 1 },
   "3-full": { price: null, name: "3 sessions", sessions: 3, label: "Pay in full", amount: "$720", note: "$240 a session", installments: 1 },
   "6-full": { price: "price_1Uk9EC1iTSsvutijDOQpHPXI", name: "6 sessions", sessions: 6, label: "Pay in full", amount: "$1,200", note: "$200 a session", installments: 1 },
@@ -50,7 +54,7 @@ const EXPECTED_CENTS = {
 const PLAN_PRICING_V2="care-plan-v2";
 const PLAN_PRICING_CURRENT="care-plan-v3";
 const TWELVE_V2_PRICE="price_1UkctI1iTSsvutijY01Ds5Gc";
-const paymentTerms=(id,version)=>version===PLAN_PRICING_CURRENT&&id==="12-3"?TWELVE_TERMS:
+const paymentTerms=(id,version)=>id==="short-6-3"?SHORT_TERMS:version===PLAN_PRICING_CURRENT&&id==="12-3"?TWELVE_TERMS:
   version===PLAN_PRICING_CURRENT||version===PLAN_PRICING_V2?NEW_TERMS:TERMS_VERSION;
 const NEW_CENTS={"3-full":75000,"6-full":135000,"6-3":50000,"12-full":240000,"12-3":100000};
 const NEW_OFFERS={
@@ -69,6 +73,7 @@ const NEW_PRICES={
 };
 const offer=(id,version)=>version===PLAN_PRICING_CURRENT&&NEW_OFFERS[id]?{...PLANS[id],...NEW_OFFERS[id]}:PLANS[id];
 const expectedCents=(id,version)=>{
+  if(shortPlan(id))return SHORT_CENTS[id];
   if(id==="single")return EXPECTED_CENTS.single;
   if(version===PLAN_PRICING_CURRENT)return NEW_CENTS[id];
   if(version===PLAN_PRICING_V2)return id==="12-3"?85000:NEW_CENTS[id];
@@ -81,7 +86,7 @@ const PREPAID_PACKAGE_PRICES=Object.freeze({
   "6-full":"price_1UkEOz1iTSsvutij3Lg40g22",
   "12-full":"price_1UkEPd1iTSsvutijXVfry8aM",
 });
-const prepaidPlan=id=>Object.hasOwn(PREPAID_PACKAGE_PRICES,id||"");
+const prepaidPlan=id=>id==="short-6-full"||Object.hasOwn(PREPAID_PACKAGE_PRICES,id||"");
 const packagePlan=id=>prepaidPlan(id)||installmentPlan(id);
 const installmentsReady=async env=>{
   if(!env.PRACTICE_DB)return false;
@@ -128,6 +133,7 @@ function checkoutConfig(env) {
         priceIds[id]=NEW_PRICES[id];
       }
     }
+    if(env.PRACTICE_SHORT_BOOKING==="enabled")Object.assign(priceIds,SHORT_PRICES);
     return {live:true,priceIds,version:PLAN_PRICING_CURRENT};
   }
   return {live:true,priceIds};
@@ -139,6 +145,15 @@ function validStripePrice(price, planId, config) {
     && price.unit_amount === expectedCents(planId,config.version)
     && (recurring ? price.type === "recurring" && price.recurring?.interval === "month" && price.recurring.interval_count === 1
       : price.type === "one_time" && !price.recurring);
+}
+
+async function shortReady(env,config=checkoutConfig(env)){
+  if(!config?.priceIds["short-single"]||!selfLive(env))return false;
+  try{
+    if(!await prepaidLedgerReady(env)||!await installmentsReady(env))return false;
+    const prices=await Promise.all(Object.entries(SHORT_PRICES).map(async ([id,price])=>validStripePrice(await stripe(env,"prices/"+price),id,config)));
+    return prices.every(Boolean)&&await enableShortPackageLedger(env.PRACTICE_DB);
+  }catch{return false;}
 }
 
 function installmentStop(anchor, count) {
@@ -242,7 +257,7 @@ function eventBody(m, status) {
     status, visibility: "private", location: ADDRESS,
     description: [`${plan.name} · ${plan.label}`, `Email: ${m.email}`, m.phone && `Phone: ${m.phone}`].filter(Boolean).join("\n"),
     start: { dateTime: new Date(start).toISOString(), timeZone: zone },
-    end: { dateTime: new Date(start + LENGTH).toISOString(), timeZone: zone },
+    end: { dateTime: new Date(start + serviceMinutes(m.plan)*60000).toISOString(), timeZone: zone },
     extendedProperties: { private: { booking: status === "confirmed" ? "paid" : "hold", stripe: m.session || "" } },
   };
 }
@@ -254,7 +269,7 @@ const esc = x => String(x ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const firstName = n => String(n || "").trim().split(/\s+/)[0] || "there";
 
 function icsFor(m) {
-  const s = new Date(m.start), e = new Date(s.getTime() + ([30,60,90].includes(m.durationMinutes)?m.durationMinutes*60000:LENGTH)), z = d => d.toISOString().replace(/[-:]|\.\d{3}/g, "");
+  const s = new Date(m.start), e = new Date(s.getTime() + ([30,60,90].includes(m.durationMinutes)?m.durationMinutes*60000:serviceMinutes(m.plan)*60000)), z = d => d.toISOString().replace(/[-:]|\.\d{3}/g, "");
   return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Mason Palmer//Booking//EN", "METHOD:REQUEST", "BEGIN:VEVENT",
     `UID:${m.event}@masonpalmer.co`, `DTSTAMP:${z(new Date(m.createdAt || m.start))}`, `DTSTART:${z(s)}`, `DTEND:${z(e)}`,
     "SUMMARY:Massage with Mason Palmer", `LOCATION:${ADDRESS}`, `ORGANIZER;CN=Mason Palmer:mailto:${SENDER}`,
@@ -400,7 +415,7 @@ function heldSmsConsent(state, createdAt) {
 
 // Reconcile one verified paid checkout without storing intake notes or card details.
 async function recordSingleBooking(db, session, m, status, consent = null) {
-  if (!db || (m.plan !== "single"&&!packagePlan(m.plan))) return;
+  if (!db || (!singlePlan(m.plan)&&!packagePlan(m.plan))) return;
   const pi = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id;
   const email = String(m.email || "").trim().toLowerCase();
   if (!/^pi_[A-Za-z0-9]+$/.test(pi || "") || !email || !Number.isFinite(m.createdAt) || m.createdAt <= 0
@@ -503,7 +518,7 @@ async function clientMessageForDelivery(env,m,when,fallback) {
     const read=()=>db.prepare("SELECT payload FROM practice_confirmation_copy WHERE booking_id=?").bind(m.event).first();
     let row=await read();
     if(!row){
-      const override=packagePlan(m.plan)?null:await renderEmailTemplate(db,"booking_confirmation",{first_name:firstName(m.name),appointment_date:when,location:ADDRESS,support_email:SENDER});
+      const override=(packagePlan(m.plan)||shortPlan(m.plan))?null:await renderEmailTemplate(db,"booking_confirmation",{first_name:firstName(m.name),appointment_date:when,location:ADDRESS,support_email:SENDER});
       // Preserve the body, subject, and calendar invite under the same provider idempotency key on retries.
       const message=withIntake(override?{...fallback,...override}:fallback);
       await db.prepare("INSERT INTO practice_confirmation_copy(booking_id,payload) VALUES(?,?) ON CONFLICT(booking_id) DO NOTHING").bind(m.event,JSON.stringify(message)).run();
@@ -619,6 +634,8 @@ async function packageRequest(req,env,u){
   if(!bookingId)return reply({error:"This link is unavailable. Request a fresh link below."},404);
   const pkg=await eligiblePackage(db,bookingId);
   if(!pkg)return reply({error:"No eligible package was found for this link."},404);
+  const minutes=serviceMinutes(pkg.plan), length=minutes*60000;
+  const fits=(t,busy,when)=>slotOk(t,busy,when,DAYS,length);
   const operationId=req.method==="POST"&&a.action==="book"?await selfOperationId(pkg.id,a.operation):null;
   const replay=operationId?await db.prepare(`SELECT v.* FROM practice_manual_visits v JOIN practice_self_package_ops o ON o.id=v.id
     WHERE v.id=? AND v.client_id=? AND v.package_id=? AND v.starts_at=?`).bind(operationId,pkg.client_id,pkg.id,a.slot).first():null;
@@ -638,15 +655,15 @@ async function packageRequest(req,env,u){
   if(a.action==="view"){
     const end=now+DAYS*86400000;
     const busy=await busyGuard(env,now,end),slots=[];
-    for(let t=Math.ceil(now/SLOT)*SLOT;t+LENGTH<=end;t+=SLOT){
+    for(let t=Math.ceil(now/SLOT)*SLOT;t+length<=end;t+=SLOT){
       const iso=new Date(t).toISOString();
-      if(slotOk(t,busy,now)&&availableForPackage(pkg,iso))slots.push(iso);
+      if(fits(t,busy,now)&&availableForPackage(pkg,iso))slots.push(iso);
     }
-    return reply({remaining:Math.max(0,pkg.remaining),expires:pkg.expires_on,slots});
+    return reply({remaining:Math.max(0,pkg.remaining),expires:pkg.expires_on,slots,...(minutes===60?{durationMinutes:minutes}:{})});
   }
   const time=Date.parse(a?.slot||"");
   if(!operationId||!Number.isFinite(time)||new Date(time).toISOString()!==a.slot)return reply({error:"Choose an available time first."},400);
-  if(!replay&&(!availableForPackage(pkg,a.slot)||!slotOk(time,[],now)))return reply({error:"That time can’t be booked with this package. Refresh the available times."},409);
+  if(!replay&&(!availableForPackage(pkg,a.slot)||!fits(time,[],now)))return reply({error:"That time can’t be booked with this package. Refresh the available times."},409);
   const writtenAt=new Date(now).toISOString();
   const nextLink=await selfPackageLink(env,bookingId,Date.parse(replay?.created_at||writtenAt));
   try{
@@ -658,23 +675,23 @@ async function packageRequest(req,env,u){
         WHERE package_id=excluded.package_id AND starts_at=excluded.starts_at
         AND NOT EXISTS (SELECT 1 FROM practice_manual_visits WHERE id=excluded.id)`).bind(operationId,pkg.id,a.slot,writtenAt).run();
     }
-    const visit=await confirmQuickBooking({db,env,gcal,busyTimes:busyGuard,slotOk,length:LENGTH,buffer:BUFFER,now,sendMail,
+    const visit=await confirmQuickBooking({db,env,gcal,busyTimes:busyGuard,slotOk:fits,length,buffer:BUFFER,now,sendMail,
       packagesForSlot:async(_db,client,slot)=>{
         const current=await eligiblePackage(db,bookingId);
         return current?.client_id===client&&availableForPackage(current,slot)?[current]:[];
       },
       eventFactory(v){return {id:v.id,summary:"Massage · "+v.name,visibility:"private",status:"confirmed",location:ADDRESS,
         description:"Self-booked · package session",start:{dateTime:v.starts_at,timeZone:zone},
-        end:{dateTime:new Date(Date.parse(v.starts_at)+LENGTH).toISOString(),timeZone:zone},extendedProperties:{private:{manualBooking:v.id}}};},
+        end:{dateTime:new Date(Date.parse(v.starts_at)+length).toISOString(),timeZone:zone},extendedProperties:{private:{manualBooking:v.id}}};},
       emailFactory(v){
         const when=whenFmt.format(new Date(v.starts_at))+" Pacific";
         return manualVisitMessage(env,v, {to:v.email,subject:"You’re booked: "+when,
-          text:"Your 90-minute massage is confirmed. One package session was used. No card was charged.\n\nWhen: "+when+
+          text:"Your "+minutes+"-minute massage is confirmed. One package session was used. No card was charged.\n\nWhen: "+when+
             "\nWhere: "+ADDRESS+"\n\nBook another session: "+(nextLink||LIVE_ORIGIN+"/book/package/"),
-          ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at})});
+          ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at,durationMinutes:minutes})});
       }
     },{operationId,slot:a.slot,clientId:pkg.client_id,reviewedEmail:pkg.email,reviewedName:pkg.name,
-      selectedPackage:pkg.id,creditsBefore:replay?.credits_before??pkg.remaining});
+      durationMinutes:minutes,selectedPackage:pkg.id,creditsBefore:replay?.credits_before??pkg.remaining});
     const fresh=await eligiblePackage(db,bookingId);
     return reply({ok:true,start:visit.starts_at,remaining:Math.max(0,fresh?.remaining??pkg.remaining-1),emailAccepted:visit.mail_state==="accepted"});
   }catch(e){
@@ -704,7 +721,7 @@ async function packageRecovery(req,env,u,ctx){
 
 const rescheduleReady=env=>env.PRACTICE_SELF_RESCHEDULE!=="disabled"&&intakeReady(env)&&actionsEnabled(env)&&actionEmailSettings(env)?.mode==="live";
 async function rescheduleLink(env,m){
-  if(!rescheduleReady(env))return null;
+  if((shortPlan(m.plan)&&!singlePlan(m.plan))||!rescheduleReady(env))return null;
   const proof=await createIntakeToken(env,m.event,m.createdAt,Date.now(),"reschedule");
   return proof ? LIVE_ORIGIN+"/book/reschedule/#"+proof:null;
 }
@@ -713,8 +730,8 @@ async function rescheduleRequest(req,env,u){
     ["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")||"")||
     !/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||""))
     return reply({error:"Reschedule link unavailable."},404);
-  const length=Number(req.headers.get("Content-Length")||0);
-  if(length>2048||!req.body)return reply({error:"Invalid request."},400);
+  const requestSize=Number(req.headers.get("Content-Length")||0);
+  if(requestSize>2048||!req.body)return reply({error:"Invalid request."},400);
   const reader=req.body.getReader(), decoder=new TextDecoder();let size=0,text="";
   for(;;){
     const {value,done}=await reader.read();if(done)break;
@@ -725,15 +742,16 @@ async function rescheduleRequest(req,env,u){
   const id=await verifyIntakeToken(env,a?.proof,Date.now(),"reschedule");
   if(!id)return reply({error:"Reschedule link unavailable."},404);
   const db=env.PRACTICE_DB,now=Date.now();
-  const b=await db.prepare(`SELECT b.starts_at,b.calendar_status,b.cancelled_at
+  const b=await db.prepare(`SELECT b.starts_at,b.calendar_status,b.cancelled_at,p.plan
     FROM practice_bookings b JOIN practice_payments pay ON pay.booking_id=b.id JOIN purchases p ON p.id=b.purchase_id
-    WHERE b.id=? AND p.plan='single'`).bind(id).first();
+    WHERE b.id=? AND p.plan IN ('single','short-single')`).bind(id).first();
   if(!b||b.cancelled_at||b.calendar_status!=="confirmed")return reply({error:"This booking can’t be changed online."},409);
+  const length=serviceMinutes(b.plan)*60000;
   if(a.action==="view"){
     if(Date.parse(b.starts_at)<now+LENGTH/2)return reply({error:"This appointment is too close to change online."},409);
     const end=now+DAYS*86400000;
     const busy=[...await busyTimes(env,now,end+BUFFER),...await publicManualProtection(env,now,end+BUFFER,{moves:true})],slots=[];
-    for(let t=Math.ceil(now/SLOT)*SLOT;t+LENGTH<=end;t+=SLOT)if(slotOk(t,busy,now))slots.push(new Date(t).toISOString());
+    for(let t=Math.ceil(now/SLOT)*SLOT;t+length<=end;t+=SLOT)if(slotOk(t,busy,now,DAYS,length))slots.push(new Date(t).toISOString());
     return reply({current:b.starts_at,slots});
   }
   if(a.action!=="change"||!a.expected||!a.target||!a.operation||typeof a.operation!=="string"||
@@ -745,7 +763,7 @@ async function rescheduleRequest(req,env,u){
     return reply({error:"This appointment changed or is too close to reschedule online. Refresh your link."},409);
   try{
     const protectedBusy=async(e,from,to)=>[...await busyTimes(e,from,to),...await publicManualProtection(e,from,to,{moves:true})];
-    const result=await applySchedulingAction({db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes:protectedBusy,slotOk,now,length:LENGTH},
+    const result=await applySchedulingAction({db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes:protectedBusy,slotOk,now,length},
         {actionId:a.operation,action:"reschedule",bookingId:id,expectedStart:a.expected,nextStart:a.target});
     if(result.status!=="completed")return reply({error:"The change isn’t confirmed yet. Try again shortly."},409);
     const mail=await actionEmail(env,"reschedule",a.operation);
@@ -763,12 +781,12 @@ async function notify(env, m, event) {
   const map = "https://maps.apple.com/?q=" + encodeURIComponent(ADDRESS);
   const text = [
     `Hi ${firstName(m.name)},`, "",
-    "You're booked for a 90-minute session with Mason.", "",
+    `You're booked for a ${serviceMinutes(m.plan)}-minute session with Mason.`, "",
     `When: ${when}`, `Where: ${ADDRESS}`, `Map: ${map}`, `Plan: ${plan.name}, ${plan.label.toLowerCase()}`, "",
     "Need to change your time? Just reply to this email.", "", "See you soon,", "Mason",
   ].join("\n");
   const html = `<div style="font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;color:#1d1d1f">
-<p>Hi ${esc(firstName(m.name))},</p><p>You're booked for a 90-minute session with Mason.</p>
+<p>Hi ${esc(firstName(m.name))},</p><p>You're booked for a ${serviceMinutes(m.plan)}-minute session with Mason.</p>
 <p><b>When:</b> ${esc(when)}<br><b>Where:</b> ${esc(ADDRESS)}<br><b>Plan:</b> ${esc(plan.name + ", " + plan.label.toLowerCase())}</p>
 <p><a href="${map}">Open directions</a> · Need to change your time? Just reply to this email.</p><p>See you soon,<br>Mason</p></div>`;
   const ics = icsFor(m);
@@ -813,7 +831,7 @@ async function confirm(env, session, { notifyClient = true } = {}) {
   const m = { ...session.metadata, session: session.id, createdAt: Number(session.created) * 1000 };
   const serviceCents=pricedBooking(session,expectedCents(m.plan,m.care_pricing));
   const mixedGift=m.gift_sku?verifiedGift(session,{live:true,serviceCents}):null;
-  if ((m.plan !== "single"&&!packagePlan(m.plan)) || (m.gift_sku&&!mixedGift) || session.mode !== "payment" || session.amount_total !== serviceCents+(mixedGift?.cents||0) || (m.care_pricing && m.care_pricing!==PLAN_PRICING_V2 && m.care_pricing!==PLAN_PRICING_CURRENT) || session.currency !== "usd"
+  if ((!singlePlan(m.plan)&&!packagePlan(m.plan)) || (m.gift_sku&&!mixedGift) || session.mode !== "payment" || session.amount_total !== serviceCents+(mixedGift?.cents||0) || (m.care_pricing && m.care_pricing!==PLAN_PRICING_V2 && m.care_pricing!==PLAN_PRICING_CURRENT) || session.currency !== "usd"
       || !/^[0-9a-f]{32}$/.test(m.event || "")) throw new Fail("paid_session_mismatch");
   if(m.booking_offer&&!await validPaidOffer(env.PRACTICE_DB,session))throw new Fail("paid_offer_mismatch");
   if(actionsEnabled(env)){
@@ -823,7 +841,7 @@ async function confirm(env, session, { notifyClient = true } = {}) {
   }
   if(packagePlan(m.plan)&&!await prepaidLedgerReady(env))throw new Fail("prepaid_package_ledger_unavailable");
   if(installmentPlan(m.plan)){
-    const priceId=m.care_pricing===PLAN_PRICING_CURRENT?NEW_PRICES[m.plan]:
+    const priceId=m.plan==="short-6-3"?SHORT_PRICES[m.plan]:m.care_pricing===PLAN_PRICING_CURRENT?NEW_PRICES[m.plan]:
       m.care_pricing===PLAN_PRICING_V2?(m.plan==="12-3"?TWELVE_V2_PRICE:NEW_PRICES[m.plan]):installmentPrice(env,m.plan);
     if(!await installmentsReady(env)||!priceId)throw new Fail("installment_ledger_unavailable");
     const held=await gcal(env,"/"+m.event);
@@ -840,7 +858,8 @@ async function confirm(env, session, { notifyClient = true } = {}) {
   try {
     event = await gcal(env, "/" + m.event);
     const state = event?.extendedProperties?.private;
-    if (!event || event.status === "cancelled" || state?.stripe !== session.id) throw new Fail("paid_calendar_hold_missing");
+    if (!event || event.status === "cancelled" || state?.stripe !== session.id ||
+      (shortPlan(m.plan)&&Date.parse(event.end?.dateTime)-Date.parse(event.start?.dateTime)!==3600000)) throw new Fail("paid_calendar_hold_missing");
     consent = heldSmsConsent(state, m.createdAt);
     if (state.booking !== "paid") {
       // Keep the existing Calendar description when confirming the hold.
@@ -967,7 +986,8 @@ const routes = {
   },
   "GET /api/booking/lead-entry": async (_req,env,u) => {
     if(u.origin!==LIVE_ORIGIN)return reply({enabled:false},404);
-    return reply({enabled:leadGateEnabled(env),smsOptInEnabled:smsOptInEnabled(env,checkoutConfig(env))});
+    const config=checkoutConfig(env);
+    return reply({enabled:leadGateEnabled(env),smsOptInEnabled:smsOptInEnabled(env,config),...(await shortReady(env,config)?{shortAvailable:true}:{})});
   },
   "POST /api/booking/lead-entry": async (req,env,u) => {
     if(u.origin!==LIVE_ORIGIN||!leadGateEnabled(env))return reply({error:"Contact capture is unavailable."},503);
@@ -984,14 +1004,17 @@ const routes = {
   "POST /api/booking/launch-check": launchCheck,
   "GET /api/booking/availability": async (req, env, u) => {
     const extended = u.searchParams.get("days")==="90", horizonDays=extended?BOOKING_HORIZON:DAYS;
+    const config=checkoutConfig(env);
+    const shortAvailable=!extended||u.searchParams.get("minutes")==="60"?await shortReady(env,config):false;
+    const duration=shortAvailable&&u.searchParams.get("minutes")==="60"?60:90;
+    const length=duration*60000;
     const now = Date.now(), end = now + horizonDays * 86400000;
     const [busy,protectedTimes]=await Promise.all([busyTimes(env,now,end+BUFFER),publicManualProtection(env,now,end+BUFFER,{moves:true})]);
     busy.push(...protectedTimes);
     const slots=[];
-    for (let t = Math.ceil(now / SLOT) * SLOT; t + LENGTH <= end; t += SLOT) if (slotOk(t, busy, now,horizonDays)) slots.push(new Date(t).toISOString());
-    if(extended)return reply({slots,timeZone:zone,horizonDays,windowStart:new Date(now).toISOString(),windowEnd:new Date(end).toISOString()});
-    const config = checkoutConfig(env);
-    const packages=Object.keys(config?.priceIds||{}).filter(packagePlan);
+    for (let t = Math.ceil(now / SLOT) * SLOT; t + length <= end; t += SLOT) if (slotOk(t, busy, now,horizonDays,length)) slots.push(new Date(t).toISOString());
+    if(extended)return reply({slots,timeZone:zone,horizonDays,durationMinutes:duration,windowStart:new Date(now).toISOString(),windowEnd:new Date(end).toISOString()});
+    const packages=Object.keys(config?.priceIds||{}).filter(id=>packagePlan(id)&&!shortPlan(id));
     const validPackages=new Set();
     if(packages.length&&await prepaidLedgerReady(env)){
       const allowInstallments=packages.some(installmentPlan)&&await installmentsReady(env);
@@ -1001,13 +1024,13 @@ const routes = {
       }));
     }
     const version=config?.version;
-    const plans=Object.keys(PLANS).filter(id=>id!=="3-full"&&(version!==PLAN_PRICING_CURRENT||id==="single"||Object.hasOwn(NEW_OFFERS,id))).map(id=>{
+    const plans=Object.keys(PLANS).filter(id=>id!=="3-full"&&(shortPlan(id)?shortAvailable:(version!==PLAN_PRICING_CURRENT||id==="single"||Object.hasOwn(NEW_OFFERS,id)))).map(id=>{
       const p=offer(id,version);
       return {id,name:p.name,label:p.label,amount:p.amount,note:p.note,total:p.total,installments:p.installments,
        ...(p.total?{terms:paymentTerms(id,version),disclosure:installmentDisclosure(id,paymentTerms(id,version))}:{}),
-       available:id==="single"?Boolean(config?.priceIds[id]):validPackages.has(id)};
+       available:shortPlan(id)?shortAvailable:id==="single"?Boolean(config?.priceIds[id]):validPackages.has(id)};
     });
-    return reply({ slots, timeZone: zone, durationMinutes: 90, address: ADDRESS, plans, bookingEnabled: Boolean(config), pricingVersion: version, smsOptInEnabled: smsOptInEnabled(env, config), firstVisitOffer:Boolean(config)&&(offerEnabled(env)||welcomeReady(env)), giftPurchaseEnabled: Boolean(config)&&await giftCheckoutReady(env) });
+    return reply({ slots, timeZone: zone, durationMinutes: duration, shortAvailable, address: ADDRESS, plans, bookingEnabled: Boolean(config), pricingVersion: version, smsOptInEnabled: smsOptInEnabled(env, config), firstVisitOffer:Boolean(config)&&(offerEnabled(env)||welcomeReady(env)), giftPurchaseEnabled: Boolean(config)&&await giftCheckoutReady(env) });
   },
 
   "GET /api/booking/welcome": async (_req,env,u)=>reply({enabled:u.origin===LIVE_ORIGIN&&Boolean(checkoutConfig(env))&&welcomeReady(env)}),
@@ -1033,7 +1056,9 @@ const routes = {
       return reply({error:"Discount codes are unavailable."},400);
     if(Number(req.headers.get("Content-Length")||0)>512)return reply({error:"Invalid code."},400);
     const b=await req.json().catch(()=>null);
-    const discount=codeMatches(env,b?.code)?DISCOUNT_CENTS:await welcomeMatch(env,b?.code)?WELCOME_CENTS:0;
+    const short=b?.plan==="short-single";
+    if(short&&!await shortReady(env))return reply({error:"This option is unavailable."},400);
+    const discount=codeMatches(env,b?.code)?(short?SHORT_DISCOUNT_CENTS:DISCOUNT_CENTS):(!short&&await welcomeMatch(env,b?.code)?WELCOME_CENTS:0);
     return discount?reply({discount}):reply({error:"That discount code isn’t valid."},400);
   },
   "POST /api/booking/checkout": async (req, env, u, staffAttempt = null) => {
@@ -1045,11 +1070,12 @@ const routes = {
     if(!phoneNumber)return reply({error:"Enter a valid phone number. For international numbers, include the country code."},400);
     const config = checkoutConfig(env);
     if (!config || u.origin !== LIVE_ORIGIN) throw new Fail("checkout_not_configured");
+    if(shortPlan(b.plan)&&(staffAttempt||!await shortReady(env,config)))return reply({error:"This option is unavailable. Please pick another."},400);
     const version=config.version;
     const discounted=b.offerCode!=null&&b.offerCode!=="";
-    const allowedOffer=discounted&&b.plan==="single"&&!staffAttempt&&req.headers.get("Origin")===LIVE_ORIGIN;
-    const discountId=allowedOffer?(offerEnabled(env)&&codeMatches(env,b.offerCode)?OFFER_ID:await welcomeMatch(env,b.offerCode,email)?WELCOME_ID:null):null;
-    const discountCents=discountId===WELCOME_ID?WELCOME_CENTS:DISCOUNT_CENTS;
+    const allowedOffer=discounted&&singlePlan(b.plan)&&!staffAttempt&&req.headers.get("Origin")===LIVE_ORIGIN;
+    const discountId=allowedOffer?(offerEnabled(env)&&codeMatches(env,b.offerCode)?(b.plan==="short-single"?SHORT_OFFER_ID:OFFER_ID):b.plan==="single"&&await welcomeMatch(env,b.offerCode,email)?WELCOME_ID:null):null;
+    const discountCents=discountId===WELCOME_ID?WELCOME_CENTS:discountId===SHORT_OFFER_ID?SHORT_DISCOUNT_CENTS:DISCOUNT_CENTS;
     if(discounted&&!discountId)
       return reply({error:"This discount code can’t be used for that booking."},400);
     const gift=giftSku(b.giftSku);
@@ -1061,7 +1087,7 @@ const routes = {
     const priceId = config.priceIds[b.plan];
     if (!priceId) return reply({ error: "This option opens soon. Please pick another." }, 400);
     let consent;
-    if (b.plan === "single" && b.smsOptIn === true && smsOptInEnabled(env, config)) {
+    if (singlePlan(b.plan) && b.smsOptIn === true && smsOptInEnabled(env, config)) {
       const phone = smsPhone(b.phone);
       if (!phone) return reply({ error: "Enter a valid US phone number for booking texts, or uncheck text updates." }, 400);
       consent = { smsPhone: phone, smsVersion: SMS_DISCLOSURE_VERSION, smsAt: new Date(now).toISOString() };
@@ -1099,7 +1125,7 @@ const routes = {
       ?await adminOccupied(env,start-LENGTH-BUFFER,start+2*LENGTH,staffAttempt)
       :await busyTimes(env,start-LENGTH,start+2*LENGTH);
     if(!staffAttempt)checkoutBusy.push(...await publicManualProtection(env,start-LENGTH,start+2*LENGTH,{moves:true}));
-    if (!(staffAttempt?adminFlexibleSlot(start,checkoutBusy,now):slotOk(start,checkoutBusy,now,BOOKING_HORIZON))) return reply({ error: "taken" }, 409);
+    if (!(staffAttempt?adminFlexibleSlot(start,checkoutBusy,now):slotOk(start,checkoutBusy,now,BOOKING_HORIZON,serviceMinutes(b.plan)*60000))) return reply({ error: "taken" }, 409);
 
     if(discounted&&!await reserveOffer(env.PRACTICE_DB,email.toLowerCase(),m.event,now,id=>stripe(env,"checkout/sessions/"+id)))
       return reply({error:"This code is for a first visit only. If you have another checkout open, close it before trying again."},400);
@@ -1115,7 +1141,7 @@ const routes = {
         customer_email: m.email,
         expires_at: String(Math.floor(Date.now() / 1000) + HOLD_SECONDS),
         success_url: `${u.origin}/book/?session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url: `${u.origin}/book/?release=${m.event}&plan=${b.plan}`,
+        cancel_url: `${u.origin}/book/?release=${m.event}&plan=${shortPlan(b.plan)?(singlePlan(b.plan)?"single":"6")+"&minutes=60":b.plan}`,
         "custom_text[submit][message]": `${whenFmt.format(start)} Pacific · ${ADDRESS}. Your time is held for about 30 minutes.`,
       };
       params["metadata[flow]"] = BOOKING_FLOW;
@@ -1136,8 +1162,8 @@ const routes = {
         delete params["line_items[0][price]"];
         Object.assign(params,{
           "line_items[0][price_data][currency]":"usd",
-          "line_items[0][price_data][product_data][name]":"Single 90-minute massage",
-          "line_items[0][price_data][product_data][description]":discountId===WELCOME_ID?"Includes 10% off your first massage":`Includes a ${DISCOUNT_CENTS/100} dollar friends and family discount`,
+          "line_items[0][price_data][product_data][name]":`Single ${serviceMinutes(b.plan)}-minute massage`,
+          "line_items[0][price_data][product_data][description]":discountId===WELCOME_ID?"Includes 10% off your first massage":`Includes a ${discountCents/100} dollar friends and family discount`,
           "line_items[0][price_data][unit_amount]":String(price.unit_amount-discountCents),
           "metadata[booking_offer]":discountId,
         });
@@ -1450,8 +1476,8 @@ async function visibleCalendarAppointments(db,range){
   // The owner-only admin view gets display names from practice records. Free/busy
   // intervals for everything else never include a personal calendar title.
   const [paid,manual]=await Promise.all([
-    db.prepare(`SELECT b.id,b.starts_at,b.calendar_status AS state,c.id AS client_id,c.name
-      FROM practice_bookings b JOIN clients c ON c.id=b.client_id
+    db.prepare(`SELECT b.id,b.starts_at,b.calendar_status AS state,c.id AS client_id,c.name,p.plan
+      FROM practice_bookings b JOIN clients c ON c.id=b.client_id JOIN purchases p ON p.id=b.purchase_id
       WHERE b.starts_at>=? AND b.starts_at<? AND b.cancelled_at IS NULL
       ORDER BY b.starts_at LIMIT 180`).bind(start,end).run(),
     db.prepare(`SELECT v.*,c.id AS client_id,c.name
@@ -1462,7 +1488,7 @@ async function visibleCalendarAppointments(db,range){
   return [...(paid.results||[]),...(manual.results||[])].flatMap(r=>{
     const t=Date.parse(r.starts_at);
     if(!Number.isFinite(t)||!clientProfileId.test(r.client_id||""))return [];
-    return [{start:new Date(t).toISOString(),end:new Date(t+manualVisitMinutes(r)*60000).toISOString(),
+    return [{start:new Date(t).toISOString(),end:new Date(t+(r.plan?serviceMinutes(r.plan):manualVisitMinutes(r))*60000).toISOString(),
       href:"/admin/clients/"+encodeURIComponent(r.client_id)+"?tab=appointments",
       name:String(r.name||"").slice(0,100)+(inviteCashLabel(r)?" · "+inviteCashLabel(r):r.duration_minutes===30?" · Complimentary":""),status:r.state==="confirmed"?"confirmed":"pending"}];
   });
@@ -1489,7 +1515,7 @@ async function formatQuickCalendar(req,env){
 }
 function quickReturn(){return '<a href="/admin#quick-booking">Back to calendar</a>';}
 const quickPayOptions=env=>env.PRACTICE_ADMIN_HOSTED_CHECKOUT==="enabled"
-  ?Object.keys(checkoutConfig(env)?.priceIds||{}).filter(plan=>!installmentPlan(plan)):[];
+  ?Object.keys(checkoutConfig(env)?.priceIds||{}).filter(plan=>!installmentPlan(plan)&&!shortPlan(plan)):[];
 const quickPurchaseSelect=env=>{
   const options=quickPayOptions(env);
   return options.length?'<p><label>Product <select name="plan"><option value="">Appointment only · no charge</option>'+
@@ -1603,7 +1629,7 @@ async function quickAction(req,env,scope,f,a){
         return practiceHtml("<h1>Appointment confirmed</h1><p>"+esc(inviteCashLabel(visit))+". "+(result.mail_state==="accepted"?"Confirmation accepted.":"Email needs review.")+"</p>",200,"today");
       }catch{return ownerFailure("Appointment or confirmation still needs review. No payment was taken.",503);}
     }
-    a={...a,slot:visit.starts_at,clientId:visit.client_id,reviewedEmail:visit.email,reviewedName:visit.name,durationMinutes:visit.duration_minutes??90,phone:visit.phone_e164??null,
+    a={...a,slot:visit.starts_at,clientId:visit.client_id,reviewedEmail:visit.email,reviewedName:visit.name,durationMinutes:manualVisitMinutes(visit),phone:visit.phone_e164??null,
       packages:visit.package_id?[{id:visit.package_id,remaining:visit.credits_before}]:[]};
     f.set("package",visit.package_id||"none");
   }
@@ -1672,7 +1698,7 @@ async function quickAction(req,env,scope,f,a){
   }
   const durationMinutes=a.durationMinutes??90,comped=durationMinutes===30;
   const picked=f.get("package"),p=a.packages?.find(x=>x.id===picked);
-  if(![30,90].includes(durationMinutes)||(comped&&picked!=="none"))return ownerFailure("Complimentary 30-minute visits cannot use a package or payment.",400);
+  if(!(durationMinutes===60?scope==="quick-retry"&&shortPackageId(picked):[30,90].includes(durationMinutes))||(comped&&picked!=="none"))return ownerFailure("Complimentary 30-minute visits cannot use a package or payment.",400);
   if(picked!=="none"&&!p)return ownerFailure("Choose a package shown in the review or book without a package.",400);
   const guardedBusy=(e,from,to)=>adminOccupied(e,from,to,a.operationId);
   const attempt=()=>confirmQuickBooking({
@@ -1682,7 +1708,7 @@ async function quickAction(req,env,scope,f,a){
       start:{dateTime:visit.starts_at,timeZone:zone},end:{dateTime:new Date(Date.parse(visit.starts_at)+durationMinutes*60000).toISOString(),timeZone:zone},
       extendedProperties:{private:{manualBooking:visit.id}}};},
     emailFactory(visit){
-      const when=adminWhen(visit.starts_at),body="You’re booked for "+(comped?"a complimentary 30-minute":"a 90-minute")+" massage session with Mason.\nWhen: "+when+"\nWhere: "+ADDRESS+
+      const when=adminWhen(visit.starts_at),body="You’re booked for "+(comped?"a complimentary 30-minute":"a "+durationMinutes+"-minute")+" massage session with Mason.\nWhen: "+when+"\nWhere: "+ADDRESS+
         "\nReply to this email if you need to change your appointment.";
       return manualVisitMessage(env,visit, {to:visit.email,subject:"You’re booked: "+when,text:body,ics:icsFor({event:visit.id,start:visit.starts_at,name:visit.name,email:visit.email,createdAt:visit.created_at,durationMinutes})});
     }
@@ -2063,7 +2089,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   const rowActions=new Map();
   if(profileTab(req)==="appointments"&&actionsEnabled(env)){
     for(const b of bookings){
-      if(!bookingFormat.test(b.id)||b.plan!=="single")continue;
+      if(!bookingFormat.test(b.id)||!singlePlan(b.plan))continue;
       const canMove=!b.cancelled_at&&b.calendar_status==="confirmed"&&Date.parse(b.starts_at)>Date.now();
       const payment=payments.find(x=>x.id===b.id);
       const refunded=payment?refunds.filter(r=>r.payment_key===payment.payment_key&&r.stripe_status==="succeeded").reduce((n,r)=>n+r.amount_cents,0):0;
@@ -2077,7 +2103,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
     prepaid=await run(`SELECT p.plan,p.sessions,b.starts_at,b.cancelled_at,p.id,p.sessions+COALESCE(SUM(l.delta),0) AS remaining
       FROM purchases p JOIN practice_bookings b ON b.purchase_id=p.id JOIN practice_payments pay ON pay.booking_id=b.id
       LEFT JOIN session_ledger l ON l.purchase_id=p.id
-      WHERE p.client_id=? AND p.plan IN ('3-full','6-full','12-full') GROUP BY p.id ORDER BY b.starts_at DESC LIMIT 30`,id);
+      WHERE p.client_id=? AND p.plan IN ('3-full','6-full','12-full','short-6-full') GROUP BY p.id ORDER BY b.starts_at DESC LIMIT 30`,id);
   }catch{}
   let comm=null,commRows=[];
   if(communicationsOn(env)){

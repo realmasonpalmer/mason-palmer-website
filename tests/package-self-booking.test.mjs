@@ -6,6 +6,7 @@ import {generateKeyPairSync} from "node:crypto";
 import {selfPackageProof,readSelfPackageProof,claimRecovery,goodPackagePayment} from "../src/package-self-booking.mjs";
 import {createIntakeToken} from "../src/booking-intake.mjs";
 import {monthAfter} from "../src/fixed-installments.mjs";
+import {SHORT_CENTS,SHORT_PRICES,SHORT_TERMS,enableShortPackageLedger} from "../src/short-booking.mjs";
 const source=readFileSync(new URL("../worker.js",import.meta.url),"utf8").replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL("../src/"+f,import.meta.url).href+'"');
 const {default:worker,BookingLock}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
 const origin="https://masonpalmer.co";
@@ -21,7 +22,8 @@ function fixture(monthly=false){
  sql.prepare("INSERT INTO practice_payments(stripe_intent_id,booking_id,amount_cents,currency,paid_at) VALUES('pi_fixture',?,?,'usd','2026-12-07T16:00:00.000Z')").run(first,monthly?50000:135000);
  sql.prepare("INSERT INTO session_ledger(id,purchase_id,event_id,delta) VALUES('first','pkg-a',?,-1)").run(first);
  if(monthly)sql.prepare("INSERT INTO practice_fixed_installments (checkout_session_id,stripe_payment_intent_id,booking_id,plan,stripe_price_id,stripe_customer_id,first_due_at,creating_since,schedule_id,state) VALUES('cs_fixture','pi_fixture',?,'6-3','price_fixture','cus_fixture',?,?, 'sub_sched_fixture','scheduled')").run(first,now/1000+800000,now/1000);
- const db={prepare(q){return {bind(...v){return {first:()=>sql.prepare(q).get(...v)??null,all:()=>({results:sql.prepare(q).all(...v)}),run:()=>({meta:{changes:sql.prepare(q).run(...v).changes}})}}}}};
+ const db={prepare(q){const bind=(...v)=>({first:()=>sql.prepare(q).get(...v)??null,all:()=>({results:sql.prepare(q).all(...v)}),run:()=>({meta:{changes:sql.prepare(q).run(...v).changes}})});return {bind,run:()=>bind().run()};},
+  async batch(ops){sql.exec("BEGIN");try{const res=ops.map(q=>q.run());sql.exec("COMMIT");return res;}catch(e){sql.exec("ROLLBACK");throw e;}}};
  const {privateKey}=generateKeyPairSync("rsa",{modulusLength:2048,privateKeyEncoding:{type:"pkcs8",format:"pem"}});
  const env={PRACTICE_DB:db,PRACTICE_INTAKE:"enabled",PRACTICE_INTAKE_SECRET:"a".repeat(64),PRACTICE_SELF_PACKAGE_BOOKING:"enabled",
  STRIPE_SECRET_KEY:"sk_live_fixture",RESEND_API_KEY:"re_fixture",
@@ -31,7 +33,7 @@ function fixture(monthly=false){
 }
 const payment=amount=>({status:"succeeded",livemode:true,currency:"usd",amount_received:amount,customer:"cus_fixture",
  latest_charge:{paid:true,amount_refunded:0,refunded:false,disputed:false}});
-function calendarMock(t,monthly=false){
+function calendarMock(t,monthly=false,short=false){
  const events=new Map(),postPaths=[],messages=[];
  const func=async(url,opts={})=>{
   if(url.includes("oauth2.googleapis.com"))return Response.json({access_token:"mock"});
@@ -40,7 +42,7 @@ function calendarMock(t,monthly=false){
   if(url.includes("/events/")){const id=url.split("/events/")[1].split("?")[0];return events.has(id)?Response.json(events.get(id)):Response.json({}, {status:404});}
   if(url.includes("api.stripe.com")){
    assert.ok(!opts.method||opts.method==="GET","No Stripe writes allowed");
-   if(url.includes("/payment_intents/pi_fixture"))return Response.json(payment(monthly?50000:135000));
+   if(url.includes("/payment_intents/pi_fixture"))return Response.json(payment(short?(monthly?35000:95000):(monthly?50000:135000)));
    if(url.includes("/subscription_schedules/sub_sched_fixture")){
     const start=Math.floor(now/1000)+800000;
     return Response.json({livemode:true,customer:"cus_fixture",status:"not_started",end_behavior:"cancel",metadata:{booking_checkout_session:"cs_fixture"},phases:[{start_date:start,end_date:monthAfter(start,2)}]});
@@ -156,4 +158,63 @@ for(const duration of [30,60,90])test(`a private ${duration}-minute appointment 
 
  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM practice_payments").get().n,1);
  assert.equal((await send(testKey,{action:"view"})).status,409);
+});
+
+for(const monthly of [false,true])test("60-minute package keeps its duration after redeeming a credit ("+(monthly?"installments":"prepaid")+")",async t=>{
+ t.mock.timers.enable({apis:["Date"],now});
+ const {sql,env}=fixture(monthly);
+ // Make the paid fixture a real short-package ID without touching any real client.
+ sql.exec("PRAGMA defer_foreign_keys=ON; BEGIN");
+ const plan=monthly?"short-6-3":"short-6-full", id=plan+":cs_fixture";
+ sql.prepare("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES(?,'client-a','cs_short',?,6)").run(id,plan);
+ sql.prepare("UPDATE practice_bookings SET purchase_id=?").run(id);
+ sql.prepare("UPDATE session_ledger SET purchase_id=?").run(id);
+ sql.exec("COMMIT");
+ assert.equal(await enableShortPackageLedger(env.PRACTICE_DB),true);
+ assert.equal(await enableShortPackageLedger(env.PRACTICE_DB),true);
+ const {events,messages}=calendarMock(t,monthly,true), proof=await selfPackageProof(env,first);
+ const available=await worker.fetch(req(proof,{action:"view"}),env);
+ assert.equal(available.status,200,await available.clone().text());
+ assert.equal((await available.json()).durationMinutes,60);
+ const booked=await worker.fetch(req(proof,{action:"book",slot,operation:nonce}),env);
+ assert.equal(booked.status,200,await booked.clone().text());
+ assert.equal((await booked.json()).remaining,4);
+ const event=[...events.values()][0];
+ assert.equal(Date.parse(event.end.dateTime)-Date.parse(event.start.dateTime),3600000);
+ assert.match(messages[0].text,/Your 60-minute massage/);
+});
+test("all three public 60-minute Stripe prices are verified and each checkout holds one hour",async t=>{
+ t.mock.timers.enable({apis:["Date"],now});
+ const {env}=fixture();
+ Object.assign(env,{PRACTICE_SHORT_BOOKING:"enabled",STRIPE_BOOKING_MODE:"live",STRIPE_WEBHOOK_SECRET:"whsec_fixture"});
+ const events=new Map(), checkouts=[];
+ const stripeFixture=(id,price)=>({id:price,product:"prod_fixture",livemode:true,currency:"usd",unit_amount:SHORT_CENTS[id],active:true,
+   type:id==="short-6-3"?"recurring":"one_time",recurring:id==="short-6-3"?{interval:"month",interval_count:1}:null});
+ t.mock.method(globalThis,"fetch",async (url,opts={})=>{
+   if(url.includes("oauth2.googleapis.com"))return Response.json({access_token:"mock"});
+   if(url.includes("/freeBusy")){const cal=JSON.parse(opts.body).items[0].id;return Response.json({calendars:{[cal]:{busy:[]}}});}
+   if(url.endsWith("/events")&&opts.method==="POST"){const e=JSON.parse(opts.body);events.set(e.id,e);return Response.json(e);}
+   if(url.includes("/events/")&&opts.method==="PATCH"){const eid=url.split("/events/")[1];return Response.json({...events.get(eid),...JSON.parse(opts.body)});}
+   if(url.includes("/v1/prices/")){const entry=Object.entries(SHORT_PRICES).find(([,p])=>url.endsWith(p));return entry?Response.json(stripeFixture(...entry)):Response.json({}, {status:404});}
+   if(url.endsWith("/v1/checkout/sessions")&&opts.method==="POST"){checkouts.push(Object.fromEntries(opts.body));return Response.json({id:"cs_live_mock"+checkouts.length,url:"https://checkout.stripe.com/c/pay/cs_live_mock"+checkouts.length});}
+   throw Error("Unexpected mock route "+url);
+ });
+ const av=await worker.fetch(new Request(origin+"/api/booking/availability?minutes=60"),env);
+ assert.equal(av.status,200,await av.clone().text());
+ const data=await av.json();assert.equal(data.durationMinutes,60);assert.equal(data.shortAvailable,true);
+ assert.deepEqual(data.plans.filter(p=>p.id.startsWith("short-")).map(p=>p.available),[true,true,true]);
+ const ids=Object.keys(SHORT_PRICES);
+ for(let i=0;i<ids.length;i++){
+   const plan=ids[i],start=data.slots[i];
+   const request=new Request(origin+"/api/booking/checkout",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body:JSON.stringify({plan,start,name:"Fixture Name",email:"fixture@example.invalid",phone:"5035550123",pricingVersion:data.pricingVersion,installmentTerms:SHORT_TERMS})});
+   const result=await worker.fetch(request,env);
+   assert.equal(result.status,200,await result.clone().text());
+   const params=checkouts[i], event=events.get(params["metadata[event]"]);
+   assert.equal(Date.parse(event.end.dateTime)-Date.parse(event.start.dateTime),3600000);
+   if(plan==="short-6-3"){
+     assert.equal(params["line_items[0][price_data][unit_amount]"],"35000");
+     assert.equal(params["metadata[installment_price]"],SHORT_PRICES[plan]);
+     assert.match(params["custom_text[submit][message]"],/3 monthly payments of \$350\.00/);
+   }else assert.equal(params["line_items[0][price]"],SHORT_PRICES[plan]);
+ }
 });

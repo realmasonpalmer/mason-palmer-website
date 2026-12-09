@@ -233,11 +233,19 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 
 <div id="booking" hidden>
   <h1>Book a massage.</h1>
-  <p class="sub">90 minutes, one-on-one.</p>
+  <p class="sub">Private, one-on-one massage.</p>
   <p class="msg" id="notice" role="status" hidden></p>
 
   <section>
+    <div id="service-lengths" hidden>
+      <h2>Choose a session length</h2>
+      <div class="cols">
+        <button type="button" class="col" data-length="60"><strong>60 minutes · $175</strong><small>Focus on one area.</small></button>
+        <button type="button" class="col" data-length="90"><strong>90 minutes · $250</strong><small>More time for massage and guided movement.</small></button>
+      </div>
+    </div>
     <h2 id="option-heading">Choose your option</h2>
+    <button type="button" class="link back-link" id="return-lengths" hidden>‹ Change session length</button>
     <div class="seg" id="kinds">
       <button class="opt" data-kind="single" aria-pressed="false"><b>1 session</b><span>One visit</span><span class="price">$250</span></button>
       <button class="opt" data-kind="6" aria-pressed="false"><b>6 sessions</b><span>Recommended</span><span class="price">From $1,350</span></button>
@@ -313,7 +321,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
   <div class="card">
     <p><small>When</small><b id="cWhen"></b></p>
     <p><small>Where</small><a id="cMap" target="_blank" rel="noopener"></a></p>
-    <p><small>Session</small>90 minutes</p>
+    <p><small>Session</small><span id="review-length">90 minutes</span></p>
   </div>
   <a class="cta" id="ics" download="massage-session.ics">Add to calendar</a>
   <iframe id="intake-frame" title="Optional massage intake" hidden></iframe>
@@ -394,6 +402,19 @@ function press(group, btn) { for (const b of group.children) b.setAttribute("ari
 function notice(text) { $("#notice").textContent = text; $("#notice").hidden = !text; }
 
 const DIRECT = { single: "single" };
+const isSingle=id=>id==="single"||id==="short-single";
+const planMinutes=id=>id?.startsWith("short-")?60:90;
+const chosenKey=id=>state.minutes===60?"short-"+id:id;
+const durationQuery=()=>state.minutes===60?"&minutes=60":"";
+state.minutes=90;
+function showCounts(){
+  const short=state.minutes===60;
+  $("#kinds [data-kind=single] .price").textContent=short?"$175":"$250";
+  $("#kinds [data-kind='6'] .price").textContent=short?"From $950":"From $1,350";
+  $("#kinds [data-kind='12']").hidden=short;
+  view("kinds");
+}
+
 const monthFmt=fmt({year:"numeric",month:"long"}), calendarDateFmt=fmt({year:"numeric",month:"long",day:"numeric",weekday:"long"});
 const monthParts=fmt({year:"numeric",month:"numeric"});
 let dateWindow=null, visibleMonth=0, quickDayKeys=[];
@@ -423,10 +444,10 @@ function selectAvailableDay(k){
   renderTimes();update();
 }
 async function fetchWiderDates(){
-  const r=await fetch("/api/booking/availability?days=90",{cache:"no-store"});
+  const r=await fetch("/api/booking/availability?days=90"+durationQuery(),{cache:"no-store"});
   if(!r.ok)throw Error();
   const d=await r.json();
-  if(d.horizonDays!==90||!Array.isArray(d.slots)||!Number.isFinite(Date.parse(d.windowStart))||!Number.isFinite(Date.parse(d.windowEnd)))throw Error();
+  if((state.minutes===60&&d.durationMinutes!==60)||d.horizonDays!==90||!Array.isArray(d.slots)||!Number.isFinite(Date.parse(d.windowStart))||!Number.isFinite(Date.parse(d.windowEnd)))throw Error();
   return d;
 }
 function drawMonth(){
@@ -498,14 +519,18 @@ function bringCalendarIntoView() {
 function view(v) {
   if (v !== "chosen") state.review = false;
   $("#booking").classList.toggle("mobile-scheduled",v==="chosen");
+  $("#service-lengths").hidden=v!=="lengths";
+  $("#option-heading").hidden=v!=="kinds";
+  $("#return-lengths").hidden=v!=="kinds"||!state.shortAvailable;
   $("#kinds").hidden = v !== "kinds"; $("#plans").hidden = v !== "plans"; $("#chosen").hidden = v !== "chosen";
   $("#rest").hidden = v !== "chosen";
   if (v === "chosen") {
     const p = state.plans.find(x => x.id === state.plan);
-    $("#chosenName").textContent = p.id === "single" ? "1 session" : `${state.kind} sessions · ${p.label}`;
-    $("#chosenPrice").textContent = p.id==="single" ? "90 min · "+p.amount : p.installments !== 1 ? (p.total ? `${p.total} total · ${p.note}` : `${p.amount}/mo · ${p.note}`) : p.note ? `${p.amount} · ${p.note}` : p.amount;
+    if(!p){showCounts();return;}
+    $("#chosenName").textContent = isSingle(p.id) ? "1 session" : `${state.kind} sessions · ${planMinutes(p.id)} min · ${p.label}`;
+    $("#chosenPrice").textContent = isSingle(p.id) ? planMinutes(p.id)+" min · "+p.amount : p.installments !== 1 ? (p.total ? `${p.total} total · ${p.note}` : `${p.amount}/mo · ${p.note}`) : p.note ? `${p.amount} · ${p.note}` : p.amount;
     const packageNote=$("#package-first-visit");
-    if(packageNote)packageNote.hidden=!(p.available&&p.id!=="single");
+    if(packageNote)packageNote.hidden=!(p.available&&!isSingle(p.id));
     $("#mobile-package-note").textContent=packageNote.textContent;
     $("#mobile-package-note").hidden=packageNote.hidden;
     requestAnimationFrame(updateDayMonth);
@@ -515,8 +540,8 @@ function view(v) {
 }
 
 function renderPlans() {
-  if (DIRECT[state.kind]) { state.plan = DIRECT[state.kind]; return view("chosen"); }
-  const list = state.plans.filter(p => p.id.startsWith(state.kind + "-") && p.installments !== 2).sort((a, b) => a.installments - b.installments);
+  if (DIRECT[state.kind]) { state.plan = chosenKey(DIRECT[state.kind]); return view("chosen"); }
+  const list = state.plans.filter(p => p.id.startsWith(chosenKey(state.kind) + "-") && p.installments !== 2).sort((a, b) => a.installments - b.installments);
   $("#plansTitle").textContent = `${state.kind} sessions`;
   const box = $("#cols"); box.replaceChildren();
   for (const p of list) {
@@ -623,20 +648,21 @@ function update() {
   bar.classList.toggle("show", hasSlot);
   $("#details").hidden = !hasSlot || (mobile && !state.review);
   if($("#review-sms-slot").contains($("#smsConsent"))){
-    setSmsAvailable(state.smsAvailable&&plan?.id==="single");
+    setSmsAvailable(state.smsAvailable&&isSingle(plan?.id));
   }
-  $("#offer-entry").hidden=!state.offerEnabled||plan?.id!=="single";
+  $("#offer-entry").hidden=!state.offerEnabled||!isSingle(plan?.id);
+  $("#review-length").textContent=planMinutes(plan?.id)+" minutes";
   if (!hasSlot) { $("#pay").disabled = true; return; }
   const d = new Date(state.start);
   $("#summary").innerHTML = "<b></b><span></span>";
   $("#summary b").textContent = `${(mobileBooking.matches ? shortDate : long).format(d)} · ${tfmt.format(d)}`;
-  $("#summary span").textContent = plan.id === "single" ? plan.amount : `${state.kind} sessions · ${plan.total ? plan.total+" total" : plan.amount+(plan.installments !== 1 ? "/mo" : "")}`;
+  $("#summary span").textContent = isSingle(plan.id) ? plan.amount : `${state.kind} sessions · ${plan.total ? plan.total+" total" : plan.amount+(plan.installments !== 1 ? "/mo" : "")}`;
   const open = state.enabled && plan.available !== false;
   const cart=$("#gift-cart-row");
   cart.hidden=!state.giftSku;
-  const bookingCharge=Number(plan.amount.replace(/[^0-9.]/g,""))-(plan.id==="single"&&state.appliedOffer?state.appliedOffer.discount/100:0);
+  const bookingCharge=Number(plan.amount.replace(/[^0-9.]/g,""))-(isSingle(plan.id)&&state.appliedOffer?state.appliedOffer.discount/100:0);
   const money = n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:Number.isInteger(n)?0:2}).format(n);
-  if(plan.id==="single")$("#summary span").textContent=money(bookingCharge);
+  if(isSingle(plan.id))$("#summary span").textContent=money(bookingCharge);
   const dueToday=bookingCharge+Number(state.giftSku||0);
   if(state.giftSku){
     const amount=Number(state.giftSku);
@@ -667,9 +693,11 @@ function update() {
 }
 
 async function load(keepChoice) {
-  const r = await fetch("/api/booking/availability");
+  const r = await fetch("/api/booking/availability?view=booking"+durationQuery());
   if (!r.ok) throw Error();
   const d = await r.json();
+  state.shortAvailable=d.shortAvailable===true;
+  if(state.minutes===60&&d.durationMinutes!==60)throw Error("60-minute booking is unavailable.");
   state.giftPurchase=d.giftPurchaseEnabled===true;
   state.offerEnabled=d.firstVisitOffer===true;
   state.smsAvailable = d.smsOptInEnabled === true;
@@ -681,9 +709,21 @@ async function load(keepChoice) {
   }
   if (!keepChoice || !state.groups.has(state.day)) state.day = state.groups.keys().next().value || null;
   if (!state.groups.get(state.day)?.includes(state.start)) { state.start = null; state.review = false; }
-  renderDays(); renderTimes(); if (state.preset) { state.preset = false; renderPlans(); } else update();
+  renderDays(); renderTimes(); if (state.preset) { state.preset = false; renderPlans(); } else if(!keepChoice) {if(state.shortAvailable)view("lengths");else showCounts();} else update();
 }
 
+$("#service-lengths").onclick=async e=>{
+  const button=e.target.closest("[data-length]");
+  if(!button||state.loadingDuration)return;
+  const previous=state.minutes;
+  state.loadingDuration=true;state.minutes=Number(button.dataset.length);
+  state.start=null;state.day=null;dateWindow=null;state.appliedOffer=null;
+  $("#offer-code").value="";$("#offer-message").textContent="";
+  try{await load(true);showCounts();notice("");}
+  catch{state.minutes=previous;notice("That session length is unavailable right now. Try again.");}
+  finally{state.loadingDuration=false;}
+};
+$("#return-lengths").onclick=()=>view("lengths");
 $("#kinds").onclick = e => {
   const b = e.target.closest(".opt"); if (!b) return;
   if (!state.plans.length) { notice("Availability is loading. Please try again shortly."); return; }
@@ -694,8 +734,8 @@ $("#details").oninput = e => {
   update();
 };
 $("#installment-ack").onchange=update;
-$("#plansBack").onclick = () => view("kinds");
-$("#change").onclick = () => view(DIRECT[state.kind] ? "kinds" : "plans");
+$("#plansBack").onclick = showCounts;
+$("#change").onclick = () => state.shortAvailable?view("lengths"):DIRECT[state.kind]?showCounts():view("plans");
 
 $("#offer-code").oninput=()=>{
   state.appliedOffer=null;
@@ -710,10 +750,10 @@ $("#apply-offer").onclick=async()=>{
   if(!code){message.textContent="Enter a discount code.";input.focus();return;}
   btn.disabled=true;
   try{
-    const r=await fetch("/api/booking/offer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})});
+    const r=await fetch("/api/booking/offer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code,plan:state.plan})});
     const d=await r.json();
     if(input.value.trim()!==code)return;
-    if(!r.ok || d.discount!==5000&&d.discount!==5100){message.textContent=d.error||"Couldn’t check the code.";return;}
+    if(!r.ok || ![2500,5000,5100].includes(d.discount)){message.textContent=d.error||"Couldn’t check the code.";return;}
     state.appliedOffer={code,discount:d.discount};
     message.textContent=`$${d.discount/100} off your first visit. We’ll confirm eligibility when you continue.`;
     update();
@@ -737,7 +777,7 @@ $("#pay").onclick = async () => {
   try {
     const r = await fetch("/api/booking/checkout", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leadId:entryId, referral:bookingReferral, offerCode:plan.id==="single"?state.appliedOffer?.code:null, giftSku:state.giftSku, plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, pricingVersion:state.pricingVersion, installmentTerms:$("#installment-ack")?.checked?(state.plans.find(x=>x.id===state.plan)?.terms||"fixed-monthly-v1"):null }),
+      body: JSON.stringify({ leadId:entryId, referral:bookingReferral, offerCode:isSingle(plan.id)?state.appliedOffer?.code:null, giftSku:state.giftSku, plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, pricingVersion:state.pricingVersion, installmentTerms:$("#installment-ack")?.checked?(state.plans.find(x=>x.id===state.plan)?.terms||"fixed-monthly-v1"):null }),
     });
     const d = await r.json();
     if (r.ok && d.url) return location.assign(d.url);
@@ -748,8 +788,8 @@ $("#pay").onclick = async () => {
   update();
 };
 
-function ics(start, address) {
-  const s = new Date(start), e = new Date(s.getTime() + 90 * 60000), z = d => d.toISOString().replace(/[-:]|\.\d{3}/g, "");
+function ics(start, address, minutes=90) {
+  const s = new Date(start), e = new Date(s.getTime() + minutes * 60000), z = d => d.toISOString().replace(/[-:]|\.\d{3}/g, "");
   return "data:text/calendar;charset=utf-8," + encodeURIComponent(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Mason Palmer//Booking//EN", "BEGIN:VEVENT",
     `UID:${z(s)}-massage@masonpalmer`, `DTSTAMP:${z(new Date())}`, `DTSTART:${z(s)}`, `DTEND:${z(e)}`,
     "SUMMARY:Massage with Mason Palmer", `LOCATION:${address.replace(/,/g, "\\,")}`, "END:VEVENT", "END:VCALENDAR"].join("\r\n"));
@@ -766,7 +806,7 @@ async function showConfirmation(id) {
       $("#cWhen").textContent = `${long.format(s)} at ${tfmt.format(s)} Pacific`;
       $("#cMap").textContent = d.address;
       $("#cMap").href = "https://maps.apple.com/?q=" + encodeURIComponent(d.address);
-      $("#ics").href = ics(d.start, d.address);
+      $("#ics").href = ics(d.start, d.address, planMinutes(d.plan));
       if (typeof d.intake === "string") {
         const url = new URL(d.intake, location.origin);
         if (url.origin === location.origin && url.pathname === "/book/intake/" && url.hash) {
@@ -786,13 +826,15 @@ async function showConfirmation(id) {
 let entryId=null, entryAttempt=null;
 const gift=["250","500","750"].includes(q.get("gift"))?q.get("gift"):null;
 const requested=["single","6","12"].includes(q.get("plan"))?q.get("plan"):null;
+const requestedShort=q.get("minutes")==="60"&&["single","6"].includes(requested);
 const placement=["booking-header","booking-hero","booking-final"].includes(q.get("from"))?q.get("from"):"booking-direct";
 const source=gift?"gift-"+gift:requested?"pricing-"+requested:placement;
 const entryMessage=text=>{$("#entry-status").textContent=text;$("#entry-status").hidden=!text;};
 function beginBooking(defaultToSingle=false){
   $("#booking").hidden=false;
-  if(requested||defaultToSingle){ state.kind=requested||"single"; state.preset=true; }
-  load().catch(()=>{$("#days").innerHTML='<p class="note">Availability is unavailable right now. Please try again shortly.</p>';});
+  if(requested||(defaultToSingle&&!state.shortAvailable)){ state.kind=requested||"single"; state.preset=true; }
+  state.minutes=requestedShort?60:90;
+  load().catch(()=>{notice(requestedShort?"60-minute booking is unavailable right now.":"Availability is unavailable right now. Please try again shortly.");$("#days").innerHTML='<p class="note">Availability is unavailable right now. Please try again shortly.</p>';});
 }
 function showEntry(enabled,smsOptIn=false){
   if(smsOptIn&&!gift&&(!requested||requested==="single")){
@@ -803,6 +845,7 @@ function showEntry(enabled,smsOptIn=false){
   $(".entry-visit").hidden=!(gift||requested);
   $("#entry-use").hidden=!(gift||requested);
   $("#entry-contact").hidden=false;$("#booking").hidden=true;
+  if(!requested&&!gift&&state.shortAvailable)$("#entry-submit").textContent="Choose your session";
   if(gift){
     $("#entry-title").textContent="Request a $"+gift+" gift card.";
     $("#entry-intro").textContent="Share your details so Mason can follow up. No payment is taken here.";
@@ -815,11 +858,11 @@ function showEntry(enabled,smsOptIn=false){
     }
   }else if(requested==="6"||requested==="12"){
     const six=requested==="6";
-    $("#entry-intro").textContent=six?"6 sessions · $1,350 upfront or 3 monthly payments of $500 ($1,500 total)":
+    $("#entry-intro").textContent=requestedShort?"6 × 60-minute massages · $950 upfront or 3 monthly payments of $350 ($1,050 total)":six?"6 sessions · $1,350 upfront or 3 monthly payments of $500 ($1,500 total)":
       "12 sessions · $2,400 upfront or 3 monthly payments of $1,000 ($3,000 total)";
     $("#entry-submit").textContent="Next: Choose payment option";
   }else if(requested==="single"){
-    $("#entry-intro").textContent="90-minute massage · $250";
+    $("#entry-intro").textContent=requestedShort?"60-minute massage · $175":"90-minute massage · $250";
   }
 }
 $("#entry-form").oninput=event=>{if(event.target.name==="phone")$("#smsOptIn").checked=false;entryAttempt=null;entryMessage("");};
@@ -927,14 +970,14 @@ async function startFlow(){
   if(q.get("release")){
     fetch("/api/booking/release",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({event:q.get("release")})}).catch(()=>{});
     notice("Payment canceled. Pick a new time when you’re ready.");
-    history.replaceState(null,"",requested?"/book/?plan="+requested:"/book/");
+    history.replaceState(null,"",requested?"/book/?plan="+requested+(requestedShort?"&minutes=60":""):"/book/");
   }
   $("#entry-loading").hidden=false;
   let enabled=false,smsOptIn=false;
   try {
     const response=await fetch("/api/booking/lead-entry");
     if(!response.ok)throw Error();
-    const options=await response.json();enabled=options.enabled===true;smsOptIn=options.smsOptInEnabled===true;
+    const options=await response.json();enabled=options.enabled===true;smsOptIn=options.smsOptInEnabled===true;state.shortAvailable=options.shortAvailable===true;
   }catch{
     if(gift){$("#entry-loading").hidden=true;showEntry(false);return;}
     $("#entry-loading").hidden=true;
