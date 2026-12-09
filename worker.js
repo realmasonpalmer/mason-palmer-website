@@ -605,8 +605,16 @@ async function compedInviteId(proof,now) {
   return digest===compedInviteDigest ? digest.slice(0,32) : null;
 }
 
+const promoEnabled=env=>env.PRACTICE_MASSAGE_PROMO==="enabled";
+const promoRoot="/book/promo/";
+async function preparePromoAccess(db){
+  await db.prepare(`CREATE TABLE IF NOT EXISTS practice_massage_promo_access (
+    event_id TEXT PRIMARY KEY, access_digest TEXT NOT NULL UNIQUE
+  )`).run();
+}
+
 async function confirmInviteVisit(env,options){
-  const {operationId,start,client,phone,minutes,cashTerms,now,customer=false}=options;
+  const {operationId,start,client,phone,minutes,cashTerms,now,customer=false,promo=false}=options;
   const length=minutes*60000, cash=readInviteCash({invite_cash_terms:cashTerms});
   const desc=cash?inviteCashDue(cash.cents):"Complimentary · no payment due";
   const service=cash?`${minutes}-minute massage`:"complimentary 30-minute massage";
@@ -614,7 +622,7 @@ async function confirmInviteVisit(env,options){
     busyTimes:(e,from,to)=>adminOccupied(e,from,to,operationId),
     slotOk:(t,busy,when)=>(customer?onlineFlexibleSlot:adminFlexibleSlot)(t,busy,when,length),length,buffer:BUFFER,now,sendMail,
     eventFactory(v){return {id:v.id,summary:service+" · "+v.name,visibility:"private",status:"confirmed",
-      location:ADDRESS,description:"Private invitation · "+desc,
+      location:ADDRESS,description:(promo?"Massage promotion · ":"Private invitation · ")+desc,
       start:{dateTime:v.starts_at,timeZone:zone},end:{dateTime:new Date(Date.parse(v.starts_at)+length).toISOString(),timeZone:zone},
       extendedProperties:{private:{manualBooking:v.id}}};},
     emailFactory(v){
@@ -631,15 +639,22 @@ async function confirmInviteVisit(env,options){
 const inviteStripeOn=env=>env.PRACTICE_INVITE_STRIPE==="enabled"&&Boolean(checkoutConfig(env)&&env.PRACTICE_DB);
 async function clearInviteCheckout(env,claim){
   await gcal(env,"/"+claim.event_id,"DELETE");
-  await env.PRACTICE_DB.prepare("DELETE FROM practice_invite_checkout WHERE invite_id=? AND event_id=?").bind(claim.invite_id,claim.event_id).run();
+  const db=env.PRACTICE_DB;
+  const del=db.prepare("DELETE FROM practice_invite_checkout WHERE invite_id=? AND event_id=?").bind(claim.invite_id,claim.event_id);
+  // Before the promo table exists, expiration of older private checkouts must still work.
+  const access=await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='practice_massage_promo_access'").bind().first();
+  if(access)await db.batch([db.prepare("DELETE FROM practice_massage_promo_access WHERE event_id=?").bind(claim.event_id),del]);
+  else await del.run();
 }
-async function newInviteCheckout(env,invite,plan,m,now){
+async function newInviteCheckout(env,invite,plan,m,now,accessDigest=null){
   const offer=INVITE_PLANS[plan], db=env.PRACTICE_DB, start=Date.parse(m.start);
   const price=await stripe(env,"prices/"+offer.price);
   if(price?.id!==offer.price||!validStripePrice(price,plan,{live:true}))throw new Fail("private_upgrade_price_unavailable");
   const busy=await adminOccupied(env,start-LENGTH-BUFFER,start+2*LENGTH);
   if(!onlineFlexibleSlot(start,busy,now,offer.minutes*60000))return reply({error:"That time is no longer free. Choose another."},409);
-  await db.prepare("INSERT INTO practice_invite_checkout(invite_id,event_id,plan,starts_at) VALUES(?,?,?,?)").bind(invite,m.event,plan,m.start).run();
+  const holdRow=db.prepare("INSERT INTO practice_invite_checkout(invite_id,event_id,plan,starts_at) VALUES(?,?,?,?)").bind(invite,m.event,plan,m.start);
+  if(accessDigest)await db.batch([holdRow,db.prepare("INSERT INTO practice_massage_promo_access(event_id,access_digest) VALUES(?,?)").bind(m.event,accessDigest)]);
+  else await holdRow.run();
   const claim={invite_id:invite,event_id:m.event};
   let session, creating=false;
   try{
@@ -655,7 +670,7 @@ async function newInviteCheckout(env,invite,plan,m,now){
       "custom_text[submit][message]":whenFmt.format(start)+" Pacific · "+ADDRESS,
       expires_at:String(Math.floor(Date.now()/1000)+HOLD_SECONDS),
       success_url:LIVE_ORIGIN+"/book/?session_id={CHECKOUT_SESSION_ID}",
-      cancel_url:LIVE_ORIGIN+"/book/invite/?returned=1",
+      cancel_url:LIVE_ORIGIN+(accessDigest?promoRoot:"/book/invite/")+"?returned=1",
     };
     for(const k of ["plan","start","name","email","event"])params["metadata["+k+"]"]=m[k];
     creating=true;
@@ -677,36 +692,56 @@ async function newInviteCheckout(env,invite,plan,m,now){
   }
 }
 async function compedInviteRequest(req,env,u) {
-  const unavailable=()=>reply({error:"This invitation isn’t available."},404);
-  if (!quickBookingEnabled(env)||!resendReady(env.RESEND_API_KEY)||!env.GOOGLE_SERVICE_ACCOUNT_JSON) return unavailable();
+  const promo=u.pathname==="/api/booking/promo";
+  const unavailable=()=>reply({error:promo?"This promotion isn’t available.":"This invitation isn’t available."},404);
+  if ((promo&&!promoEnabled(env))||!quickBookingEnabled(env)||!resendReady(env.RESEND_API_KEY)||!env.GOOGLE_SERVICE_ACCOUNT_JSON) return unavailable();
   const a=await selfPayload(req,u),now=Date.now(),db=env.PRACTICE_DB;
-  const operationId=a&&["view","book","cancel"].includes(a.action)&&await compedInviteId(a.proof,now);
-  if (!operationId) return unavailable();
-  const visit=await loadManualVisit(db,operationId);
-  if (visit&&(visit.cancelled_at||visit.state==="released"||visit.state==="confirmed"))
-    return reply({error:"This invitation has already been used."},409);
-  // Preserve any legacy cash booking in the admin, but never create a new one.
-  if(visit&&readInviteCash(visit))return reply({error:"Contact Mason about your existing appointment."},409);
-  let upgrades=[];
-  await prepareInviteStripe(db);
-  {
-    const claim=await db.prepare("SELECT * FROM practice_invite_checkout WHERE invite_id=?").bind(operationId).first();
-    if(claim){
-      if(!claim.session_id)return reply({error:"Checkout is being reconciled. Please contact Mason if this persists."},503);
-      let session=await stripe(env,"checkout/sessions/"+claim.session_id);
-      if(!validInviteSession(claim,session))throw new Fail("private_checkout_mismatch");
-      if(a.action==="cancel"&&session.status==="open"&&session.payment_status==="unpaid")
-        session=await stripe(env,"checkout/sessions/"+claim.session_id+"/expire",{});
-      if(session.status==="expired"&&session.payment_status==="unpaid")await clearInviteCheckout(env,claim);
-      else if(session.status==="open"&&session.payment_status==="unpaid"&&/^https:\/\/checkout\.stripe\.com\//.test(session.url||""))
-        return reply({pending:true,url:session.url});
-      else return reply({error:session.payment_status==="paid"?"This invitation has already been used. Check your email for confirmation.":"Checkout is being verified. Please check again shortly."},409);
-    }
-    if(inviteStripeOn(env))upgrades=await Promise.all(Object.entries(INVITE_PLANS).map(async ([plan,o])=>{
-      try{const p=await stripe(env,"prices/"+o.price);return p.id===o.price&&validStripePrice(p,plan,{live:true})?o:null;}
-      catch{return null;}
-    }));
+  if(!a||!["view","book","cancel"].includes(a.action))return unavailable();
+  const time=Date.parse(a.start),name=clean(a.name,80),email=clean(a.email,120).toLowerCase(),phone=bookingPhone(a.phone);
+  if(a.action==="book"&&(!name||!/^[-a-z0-9.!#$%&'*+/=?^_`{|}~]+@[-a-z0-9]+(?:\.[-a-z0-9]+)+$/i.test(email)||!phone||!Number.isFinite(time)||new Date(time).toISOString()!==a.start))
+    return reply({error:"Choose a time and enter your name, email, and phone."},400);
+  let accessDigest=null, operationId=null;
+  if(promo){
+    if(typeof a.access==="string"&&/^[0-9a-f]{64}$/.test(a.access))accessDigest=await hexSha("promo-browser-v1:"+a.access);
+    if(a.action==="book"&&!accessDigest)return reply({error:"Reload this page and try again."},400);
+    if(a.action==="book")operationId=(await hexSha("promo-visit-v1:"+email)).slice(0,32);
+  }else{
+    operationId=await compedInviteId(a.proof,now);
+    if(!operationId)return unavailable();
   }
+  await prepareInviteStripe(db);
+  if(promo)await preparePromoAccess(db);
+  const used=()=>reply({error:promo?"This email has already been used for this promotion. Check your inbox for your booking.":"This invitation has already been used."},409);
+  const visit=operationId?await loadManualVisit(db,operationId):null;
+  if (visit&&(visit.cancelled_at||visit.state==="released"||visit.state==="confirmed"))return used();
+  if(visit&&readInviteCash(visit))return reply({error:"Contact Mason about your existing appointment."},409);
+  let resetAccess=false;
+  const authorizedClaim=promo&&accessDigest?await db.prepare(`SELECT c.* FROM practice_invite_checkout c JOIN practice_massage_promo_access a
+    ON a.event_id=c.event_id WHERE a.access_digest=?`).bind(accessDigest).first():null;
+  const emailClaim=operationId?await db.prepare("SELECT * FROM practice_invite_checkout WHERE invite_id=?").bind(operationId).first():null;
+  if(promo&&a.action==="book"&&authorizedClaim&&authorizedClaim.invite_id!==operationId)
+    return reply({error:"Finish or cancel your open checkout before choosing another appointment."},409);
+  const claim=authorizedClaim||emailClaim;
+  if(claim){
+    if(!claim.session_id)return reply({error:"Checkout is being reconciled. Please contact Mason if this persists."},503);
+    let session=await stripe(env,"checkout/sessions/"+claim.session_id);
+    if(!validInviteSession(claim,session))throw new Fail("private_checkout_mismatch");
+    const canManage=!promo||authorizedClaim?.event_id===claim.event_id;
+    if(a.action==="cancel"&&canManage&&session.status==="open"&&session.payment_status==="unpaid")
+      session=await stripe(env,"checkout/sessions/"+claim.session_id+"/expire",{});
+    if(session.status==="expired"&&session.payment_status==="unpaid")await clearInviteCheckout(env,claim);
+    else if(session.status==="open"&&session.payment_status==="unpaid"&&/^https:\/\/checkout\.stripe\.com\//.test(session.url||""))
+      return canManage?reply({pending:true,url:session.url}):reply({error:"A checkout is already open for those details. Use the original browser tab or try again when it expires."},409);
+    else if(session.payment_status==="paid"){
+      if(promo&&a.action!=="book")resetAccess=true;
+      else return used();
+    }else return reply({error:"Checkout is being verified. Please check again shortly."},409);
+  }
+  // The older one-person link and any payment made on it are deliberately left untouched.
+  const upgrades=inviteStripeOn(env)?await Promise.all(Object.entries(INVITE_PLANS).map(async ([plan,o])=>{
+    try{const p=await stripe(env,"prices/"+o.price);return p.id===o.price&&validStripePrice(p,plan,{live:true})?o:null;}
+    catch{return null;}
+  })):[];
   const offers=[{minutes:30,cents:0},...(!visit?upgrades.filter(Boolean).map(({minutes,cents})=>({minutes,cents})):[])];
   const minutes=a.minutes??30,chosen=offers.find(x=>x.minutes===minutes);
   if(!chosen)return reply({error:"Choose one of the session lengths shown."},400);
@@ -717,19 +752,16 @@ async function compedInviteRequest(req,env,u) {
     if(visit)slots.push(visit.starts_at);
     else for(let t=Math.ceil(now/SLOT)*SLOT;t+length<=stop;t+=SLOT)
       if(onlineFlexibleSlot(t,busy,now,length))slots.push(new Date(t).toISOString());
-    return reply({slots,timeZone:zone,offers,minutes});
+    return reply({slots,timeZone:zone,offers,minutes,...(resetAccess?{resetAccess:true}:{})});
   }
-  const time=Date.parse(a.start),name=clean(a.name,80),email=clean(a.email,120).toLowerCase(),phone=bookingPhone(a.phone);
-  if(!name||!email||!phone||!Number.isFinite(time)||new Date(time).toISOString()!==a.start)
-    return reply({error:"Choose a time and enter your name, email, and phone."},400);
   if(!visit&&!onlineNoticeOk(time,now))return reply({error:onlineNoticeError},409);
   const client=await prepareQuickClient(db,{name,email});
   if(!client)return reply({error:"Check your contact details and try again."},400);
   if(chosen.cents)return newInviteCheckout(env,operationId,"invite-"+minutes,{
     plan:"invite-"+minutes,start:a.start,name,email:client.email,phone,event:crypto.randomUUID().replaceAll("-","")
-  },now);
+  },now,accessDigest);
   try {
-    const booked=await confirmInviteVisit(env,{operationId,start:a.start,client,phone,minutes:30,cashTerms:null,now,customer:true});
+    const booked=await confirmInviteVisit(env,{operationId,start:a.start,client,phone,minutes:30,cashTerms:null,now,customer:true,promo});
     return reply({ok:true,start:booked.starts_at,address:ADDRESS,minutes:30,emailAccepted:booked.mail_state==="accepted"});
   }catch(e){
     if(e?.code==="slot_changed")return reply({error:"That time is no longer free. Reload and choose another time."},409);
@@ -1092,6 +1124,7 @@ async function launchCheck(req, env, u) {
 const referralsOn=env=>env.PRACTICE_REFERRALS==="enabled"&&Boolean(env.PRACTICE_DB);
 const routes = {
   "POST /api/booking/invite":compedInviteRequest,
+  "POST /api/booking/promo":compedInviteRequest,
   "POST /api/booking/package":packageRequest,
   "GET /api/booking/package": async (_req,env,u)=>reply({enabled:u.origin===LIVE_ORIGIN&&selfLive(env)}),
   "GET /api/referrals/status": async(_req,env,u)=>reply({enabled:u.origin===LIVE_ORIGIN&&referralsOn(env)}),
@@ -2553,10 +2586,12 @@ async function adminPage(req,env) {
 export default {
   async fetch(req, env, ctx) {
     const u = new URL(req.url);
-    if(u.pathname==="/api/booking/invite"&&req.method==="POST"){
+    if(["/api/booking/invite","/api/booking/promo"].includes(u.pathname)&&req.method==="POST"){
       if(!env.BOOKING_LOCK||u.origin!==LIVE_ORIGIN)return reply({error:"This invitation isn’t available."},404);
       return env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(req);
     }
+    if((u.pathname===promoRoot||u.pathname==="/book/promo"||u.pathname==="/book/promo/index.html")&&!promoEnabled(env))
+      return new Response("This promotion isn’t available.",{status:404});
     if(u.pathname==="/api/booking/package/recovery"&&req.method==="POST")return packageRecovery(req,env,u,ctx);
     if(u.pathname==="/api/booking/package"&&req.method==="POST"){
       if(!selfLive(env)||!env.BOOKING_LOCK||u.origin!==LIVE_ORIGIN)return reply({error:"Package booking is unavailable."},404);

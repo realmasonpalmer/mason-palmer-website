@@ -1,12 +1,20 @@
 "use strict";
 const $=id=>document.getElementById(id), form=$("booking"), notice=$("notice");
-const key=location.hash.slice(1)||new URLSearchParams(location.search).has("returned")&&sessionStorage.getItem("practice-invite-return"), dates=new Map();
+const promo=location.pathname.startsWith("/book/promo");
+const promoStore="practice-massage-promo-access";
+const accessNonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,"0")).join("");
+let access;
+if(promo){
+  try{access=sessionStorage.getItem(promoStore);}catch{}
+  if(!/^[0-9a-f]{64}$/.test(access||""))access=accessNonce();
+}
+const key=!promo&&(location.hash.slice(1)||new URLSearchParams(location.search).has("returned")&&sessionStorage.getItem("practice-invite-return")), dates=new Map();
 if(key&&!location.hash&&/^[0-9a-f]{64}$/.test(key))history.replaceState(null,"","/book/invite/#"+key);
 const dayFmt=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",dateStyle:"full"});
 const timeFmt=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",timeStyle:"short"});
 const option=(value,label)=>new Option(label,value);
 async function run(action,details={}){
-  const r=await fetch("/api/booking/invite",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,proof:key,...details})});
+  const r=await fetch(promo?"/api/booking/promo":"/api/booking/invite",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...(promo?{access}:{proof:key}),...details})});
   const data=await r.json();
   if(!r.ok)throw Error(data.error||"Please try again.");
   return data;
@@ -15,7 +23,8 @@ let selected=30, viewSequence=0;
 const submit=form.querySelector("button[type=submit]");
 const dollars=cents=>"$"+(cents/100);
 function openPayment(url){
-  sessionStorage.setItem("practice-invite-return",key);
+  if(promo){try{sessionStorage.setItem(promoStore,access);}catch{}}
+  else sessionStorage.setItem("practice-invite-return",key);
   location.assign(url);
 }
 function showPending(url){
@@ -40,6 +49,7 @@ function choices(offers){
 }
 function renderView(data){
   $("resume").hidden=true;
+  if(promo&&data.resetAccess){access=accessNonce();try{sessionStorage.removeItem(promoStore);}catch{}}
   const {slots,offers,minutes}=data;
   selected=minutes;
   choices(offers);
@@ -90,7 +100,7 @@ form.onsubmit=async e=>{
       (d.emailAccepted?"Check your inbox for your confirmation.":"Your appointment is confirmed, but the confirmation email may be delayed.");
   }catch(e){notice.textContent=e.message;submit.disabled=false;$("invite-length").disabled=false;}
 };
-if(/^[0-9a-f]{64}$/.test(key))loadView();
+if(promo||/^[0-9a-f]{64}$/.test(key))loadView();
 else notice.textContent="Open the private link Mason shared with you.";
 
 // Scroll without replacing the private invitation fragment.

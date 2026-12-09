@@ -281,3 +281,72 @@ test("Stripe installment events notify the owner once for a matching paid websit
  assert.equal(messages.length,1);assert.deepEqual(messages[0].to,["hello@masonpalmer.co"]);
  assert.match(messages[0].subject,/\$500\.00/);
 });
+
+test("shareable promo serves multiple guests, deduplicates emails, and isolates paid checkouts",async t=>{
+ t.mock.timers.enable({apis:["Date"],now});
+ const {env,sql}=fixture();
+ Object.assign(env,{PRACTICE_QUICK_BOOKING:"enabled",PRACTICE_QUICK_CHANGES:"enabled",STRIPE_BOOKING_MODE:"live",
+   STRIPE_WEBHOOK_SECRET:"whsec_fixture",PRACTICE_INVITE_STRIPE:"enabled",PRACTICE_MASSAGE_PROMO:"enabled"});
+ for(const f of ["0026_comped_admin_visits.sql","0027_admin_visit_phone.sql"])
+  sql.exec(readFileSync(new URL("../migrations/"+f,import.meta.url),"utf8"));
+ const {events,messages}=calendarMock(t), original=globalThis.fetch;
+ const sessions=new Map();
+ t.mock.method(globalThis,"fetch",async(url,opts={})=>{
+   if(url.includes("/v1/prices/")){
+     const id=url.split("/").at(-1), o=Object.values(INVITE_PLANS).find(p=>p.price===id);
+     return Response.json({id,livemode:true,currency:"usd",type:"one_time",active:true,unit_amount:o.cents});
+   }
+   if(url.endsWith("/v1/checkout/sessions")&&opts.method==="POST"){
+     const raw=opts.body, config=Object.values(INVITE_PLANS).find(p=>p.price===raw.get("line_items[0][price]"));
+     assert.equal(raw.get("cancel_url"),origin+"/book/promo/?returned=1");
+     const id="cs_live_Promo"+(sessions.size+1);
+     const session={id,mode:"payment",livemode:true,currency:"usd",amount_total:config.cents,status:"open",payment_status:"unpaid",
+       url:"https://checkout.stripe.com/c/pay/"+id,created:now/1000,payment_intent:"pi_Promo"+(sessions.size+1),metadata:{}};
+     for(const [k,v] of raw)if(k.startsWith("metadata["))session.metadata[k.slice(9,-1)]=v;
+     sessions.set(id,session);return Response.json(session);
+   }
+   const sid=url.match(/checkout\/sessions\/(cs_live_Promo\d+)(\/expire)?$/);
+   if(sid){const s=sessions.get(sid[1]);if(sid[2])s.status="expired";return Response.json(s);}
+   if(url.includes("/events/")&&["PATCH","DELETE"].includes(opts.method)){
+     const id=url.split("/events/")[1],event=events.get(id);
+     if(!event)return Response.json({}, {status:404});
+     if(opts.method==="DELETE"){events.delete(id);return new Response(null,{status:204});}
+     const next={...event,...JSON.parse(opts.body)};events.set(id,next);return Response.json(next);
+   }
+   return original(url,opts);
+ });
+ const guest=(i)=>String(i).repeat(64);
+ const send=(action,access,body={},site=origin)=>worker.fetch(req(null,{action,access,...body},site,"/api/booking/promo"),env);
+ const payload=(email,minutes,start)=>({email,minutes,start,name:"Promo Guest",phone:"5035550123"});
+ const parsed=async r=>{const d=await r.json();assert.equal(r.status,200,JSON.stringify(d));return d;};
+ assert.equal((await send("view",guest(1),{},"https://other.invalid")).status,404);
+ const available=await parsed(await send("view",guest(1)));
+ assert.ok(available.slots.includes(slot));assert.equal(available.offers.length,3);
+ const [free1,free2]=await Promise.all([
+   send("book",guest(1),payload("first@example.invalid",30,slot)),
+   send("book",guest(2),payload("second@example.invalid",30,"2026-12-14T19:00:00.000Z"))
+ ]);
+ assert.equal((await parsed(free1)).minutes,30);
+ assert.equal((await parsed(free2)).minutes,30);
+ assert.equal((await send("book",guest(3),payload("FIRST@example.invalid",60,"2026-12-15T18:00:00.000Z"))).status,409);
+ assert.equal(messages.length,2);
+ const pay1=await parsed(await send("book",guest(4),payload("paid1@example.invalid",60,"2026-12-15T18:00:00.000Z")));
+ const pay2=await parsed(await send("book",guest(5),payload("paid2@example.invalid",90,"2026-12-15T20:00:00.000Z")));
+ assert.notEqual(pay1.url,pay2.url);
+ assert.equal((await parsed(await send("view",guest(4)))).url,pay1.url);
+ assert.equal((await parsed(await send("cancel",guest(6)))).url,undefined);
+ assert.equal((await send("book",guest(6),payload("paid2@example.invalid",90,"2026-12-16T20:00:00.000Z"))).status,409);
+ assert.equal(messages.length,2,"Unpaid stays a calendar hold only");
+ await parsed(await send("cancel",guest(4)));
+ assert.equal((await parsed(await send("view",guest(5)))).url,pay2.url);
+ const s=sessions.get("cs_live_Promo2");
+ s.status="complete";s.payment_status="paid";
+ const ts=Date.now()/1000,body=JSON.stringify({livemode:true,type:"checkout.session.completed",data:{object:s}});
+ const sig=createHmac("sha256",env.STRIPE_WEBHOOK_SECRET).update(ts+"."+body).digest("hex");
+ const webhook=()=>worker.fetch(new Request(origin+"/api/stripe/webhook",{method:"POST",body,headers:{"stripe-signature":"t="+ts+",v1="+sig}}),env);
+ await parsed(await webhook());await parsed(await webhook());
+ assert.equal(sql.prepare("SELECT amount_cents FROM practice_payments WHERE stripe_intent_id=?").get(s.payment_intent).amount_cents,15000);
+ assert.equal(events.get(s.metadata.event).status,"confirmed");
+ assert.equal((await parsed(await send("view",guest(5)))).resetAccess,true);
+ assert.equal((await send("book",guest(6),payload("paid2@example.invalid",30,"2026-12-16T20:00:00.000Z"))).status,409);
+});
