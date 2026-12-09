@@ -115,6 +115,8 @@ test('owner-only Leads page shows the selected payment variant without exposing 
  assert.match(response.headers.get('Cache-Control'),/no-store/);
  const html=await response.text();
  assert.match(html,/Casey &lt;Example&gt;/);
+ assert.match(html,/<th scope="col">Client Name<[/]th><th scope="col">Email<[/]th><th scope="col">Phone Number<[/]th>/);
+ assert.match(html,/<td>casey@example\.invalid<[/]td><td class="money">[+]15035550109<[/]td>/);
  assert.match(html,/6 sessions · 2 monthly payments · [$]645 each/);
  assert.match(html,/Details submitted/);
  assert.doesNotMatch(html,/Casey <Example>|Historical Lead/);

@@ -1512,10 +1512,9 @@ async function checkoutLeadsPage(req,env) {
       return p?`${p.name} · ${p.label} · ${p.amount}${p.installments>1?" each":""}`:({"browse":"Undecided","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;
     };
     const leads=await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env));
-    const rows=leads.map(l=>`<tr><td>${esc(l.name)}</td><td>${esc(l.email)}<br>${esc(l.phone)}</td><td>${esc(format(l))}</td><td>${esc(entryOption(l.entry_cta)?.[0]||"Checkout form")}</td><td>${esc(l.starts_at?adminWhen(l.starts_at):"Not selected")}</td><td>${esc(l.status)}</td></tr>`).join("");
-    return practiceHtml(`<h1>Leads</h1><p>Last 30 days of submitted booking details. The product reflects what they picked, not what they paid for.</p>${rows?
-      `<div class="table-scroll" tabindex="0" aria-label="Checkout leads"><table><thead><tr><th scope="col">Client</th><th scope="col">Contact</th><th scope="col">Selected product</th><th scope="col">Entry point</th><th scope="col">Selected time</th><th scope="col">Status</th></tr></thead><tbody>${rows}</tbody></table></div>`:
-      "<p>No checkout leads yet.</p>"}`,200,"leads");
+    const rows=leads.map(l=>`<tr><td>${esc(l.name)}</td><td>${esc(l.email)}</td><td class="money">${esc(l.phone)}</td><td>${esc(format(l))}</td><td>${esc(entryOption(l.entry_cta)?.[0]||"Checkout form")}</td><td>${esc(l.starts_at?adminWhen(l.starts_at):"Not selected")}</td><td>${esc(l.status)}</td></tr>`).join("");
+    return practiceHtml(`<h1>Leads</h1><p>Last 30 days of submitted booking details. The product reflects what they picked, not what they paid for.</p>
+      <div class="table-scroll" tabindex="0" aria-label="Checkout leads"><table><thead><tr><th scope="col">Client Name</th><th scope="col">Email</th><th scope="col">Phone Number</th><th scope="col">Selected product</th><th scope="col">Entry point</th><th scope="col">Selected time</th><th scope="col">Status</th></tr></thead><tbody>${rows||'<tr><td colspan="7">No checkout leads yet.</td></tr>'}</tbody></table></div>`,200,"leads");
   } catch { console.error("Checkout lead view unavailable"); return practiceHtml("<h1>Leads</h1><p>Checkout lead records are temporarily unavailable.</p>",503,"leads"); }
 }
 
