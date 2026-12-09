@@ -32,5 +32,9 @@
       "database_name": "mason-palmer-practice",
       "database_id": "eb6e9f17-2f93-4ad2-9cc9-ccdca215a560"
     }
-  ]
+  ],
+  "vars": {
+    "PRACTICE_CHECKOUT_LEADS": "enabled",
+    "PRACTICE_BOOKING_LEAD_GATE": "enabled"
+  }
 }

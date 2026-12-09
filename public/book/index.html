@@ -476,7 +476,8 @@ async function startFlow(){
     enabled=(await response.json()).enabled===true;
   }catch{
     if(gift){$("#entry-loading").hidden=true;showEntry(false);return;}
-    $("#entry-loading").textContent="Booking didn’t load. Please refresh to try again.";
+    $("#entry-loading").hidden=true;
+    beginBooking();
     return;
   }
   $("#entry-loading").hidden=true;
