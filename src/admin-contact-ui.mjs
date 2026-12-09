@@ -4,6 +4,29 @@ export const contactCss=`
 #contact-confirm{width:min(35rem,95vw);background:#fffdf8;border:1px solid #d4c6b8;border-radius:10px}
 #contact-confirm::backdrop{background:#29241f66}#contact-confirm p{overflow-wrap:anywhere}
 #contact-status{min-height:1.5em;color:#654c36}
+
+/* A phone surface, not a second admin form. */
+.phone-surface{display:flex;flex-direction:column;align-items:center;gap:.45rem;position:relative;isolation:isolate;overflow:hidden;margin:0 0 14px;padding:clamp(1.4rem,7vw,2.35rem) .85rem 1.4rem;border:1px solid #47423d;border-radius:24px;background:radial-gradient(ellipse at 50% 8%,#4e463e 0%,#302c28 42%,#211f1d 100%);color:#fff7ee;text-align:center}
+.phone-surface h1{font:600 clamp(1.25rem,6vw,1.8rem)/1.2 system-ui;margin:.6rem 0 0;max-width:100%;overflow-wrap:anywhere}
+.phone-surface .phone-number{margin:0;color:#ded1c3;font-size:.92rem;letter-spacing:.045em;font-variant-numeric:tabular-nums}
+.phone-avatar{display:grid;place-items:center;width:68px;height:68px;border-radius:50%;background:#f6eadd22;border:1px solid #f6eadd37;font-size:1.4rem;font-weight:550;letter-spacing:.045em}
+.phone-surface #contact-status{color:#ead9c9;margin:.2rem 0 0;min-height:1.55em;font-size:.83rem}
+.phone-controls{display:flex;justify-content:center;align-items:flex-start;gap:clamp(.85rem,5vw,1.65rem);margin:.8rem 0 0}
+.phone-controls button{display:grid;justify-items:center;gap:.35rem;width:76px;border:0;background:none;color:#fff7ee;padding:0 0 .18rem;cursor:pointer;font:550 .8rem/1.3 system-ui}
+.phone-controls button:focus-visible{outline-color:#fff7ee;border-radius:12px}
+.phone-controls button[hidden]{display:none}
+.phone-action-icon{display:grid;place-items:center;width:55px;height:55px;border-radius:50%;background:#625b54;color:#fff7ee;border:1px solid transparent}
+.phone-action-icon svg{width:22px;height:22px}
+#dial-call .phone-action-icon{background:#158046;color:white}
+#dial-end .phone-action-icon{background:#c4333d;color:white}
+#dial-mute[aria-pressed="true"] .phone-action-icon{background:#fff7ee;color:#24211e}
+.phone-controls button:enabled:hover .phone-action-icon{border-color:#fff7ee}
+.phone-controls button:disabled{opacity:.62;cursor:not-allowed}
+#admin-content:has(.phone-surface)>section{margin:0 0 14px}
+#admin-content:has(.phone-surface)>section:nth-last-child(2):not(:has(form)){padding:10px 12px;background:none;border:0;color:#655a50;font-size:.84rem}
+#admin-content:has(.phone-surface)>section:nth-last-child(2):not(:has(form))>p{margin:0}
+#admin-content:has(.phone-surface)>section:last-child h2{font:650 .95rem/1.35 system-ui;margin:0 0 .65rem}
+@media(max-width:280px){.phone-controls{gap:.35rem}.phone-controls button{width:66px}.phone-avatar{width:56px;height:56px}}
 `;
 export const contactScript=`
 (() => {
@@ -22,8 +45,8 @@ for(const action of ["email","sms"]){
  form.addEventListener("submit",event=>{
    event.preventDefault();const fields=new FormData(form);
    draft={form,data:{id:crypto.randomUUID(),action,subject:fields.get("subject"),body:fields.get("body"),confirmed:true}};
-   el("send-to").textContent="To: "+(form.querySelector("p")?.textContent.replace(/^To: /,"")||document.querySelector("#dial-call")?.closest("p")?.previousElementSibling?.textContent||"Current contact");
-   if(action==="sms")el("send-to").textContent="To: "+(el("dial-call")?.closest("p")?.previousElementSibling?.textContent||"Current contact");
+   el("send-to").textContent="To: "+(form.querySelector("p")?.textContent.replace(/^To: /,"")||document.querySelector(".phone-number")?.textContent||document.querySelector("#dial-call")?.closest("p")?.previousElementSibling?.textContent||"Current contact");
+   if(action==="sms")el("send-to").textContent="To: "+(document.querySelector(".phone-number")?.textContent||el("dial-call")?.closest("p")?.previousElementSibling?.textContent||"Current contact");
    el("send-subject").textContent=draft.data.subject||"";el("send-body").textContent=draft.data.body||"";
    el("contact-send").textContent=action==="sms"?"Send text":"Send email";
    dialog.showModal();el("contact-cancel").focus();
@@ -48,16 +71,43 @@ const start=el("dial-call"), mute=el("dial-mute"), end=el("dial-end");
 if(!start)return;
 const enabled=!start.disabled;
 let device=null,active=null,starting=false,ended=false;
+const phone=start.closest("section"), person=document.querySelector("#admin-content>h1"), controlRow=start.closest("p"), number=controlRow.previousElementSibling;
+const onPhone=window.parent!==window && query.get("panel")==="dialer" && phone && person && number;
+const actionLabels=new Map();
+if(onPhone){
+ const surface=document.createElement("div");surface.className="phone-surface";
+ const avatar=document.createElement("div");avatar.className="phone-avatar";avatar.setAttribute("aria-hidden","true");
+ const words=person.textContent.trim().split(/\\s+/).filter(Boolean);
+ avatar.textContent=(words.length>1?[words[0],words.at(-1)]:words).map(w=>Array.from(w)[0]).join("").toLocaleUpperCase()||"•";
+ phone.before(surface);
+ number.classList.add("phone-number");controlRow.classList.add("phone-controls");
+ const destination=(number.textContent||"").trim().match(/^\\+1(\\d{3})(\\d{3})(\\d{4})$/);
+ if(destination)number.textContent="+1 ("+destination[1]+") "+destination[2]+"-"+destination[3];
+ surface.append(avatar,person,number,status,controlRow);
+ const handset='<path d="M7 3h3l1.5 4-2 2a13 13 0 0 0 5.5 5.5l2-2 4 1.5v3c0 1.1-.9 2-2 2C11.3 19 5 12.7 5 5a2 2 0 0 1 2-2Z"/>';
+ const paths=[handset,'<rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 10.5a7 7 0 0 0 14 0M12 17.5v4M9 21.5h6"/>','<path d="M3 15v-3c0-4 18-4 18 0v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-2a13 13 0 0 0-8 0v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/>'];
+ [start,mute,end].forEach((button,i)=>{
+   const icon=document.createElement("span");icon.className="phone-action-icon";icon.setAttribute("aria-hidden","true");
+   icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false">'+paths[i]+'</svg>';
+   const label=document.createElement("span");label.textContent=button.textContent;
+   actionLabels.set(button,label);button.replaceChildren(icon,label);
+ });
+ status.textContent=enabled?"Ready to call":"Calling isn’t available";
+}
+const muteLabel=text=>{(actionLabels.get(mute)||mute).textContent=text;};
+const showControls=inCall=>{if(onPhone){start.hidden=inCall;mute.hidden=!inCall;end.hidden=!inCall;}};
+showControls(false);
+
 const clear=text=>{
  if(!active&&!starting)return;
  ended=true;active=null;starting=false;start.disabled=!enabled;end.disabled=true;mute.disabled=true;
- mute.textContent="Mute";mute.setAttribute("aria-pressed","false");
- if(device){device.destroy();device=null;}note(text);
+ showControls(false);muteLabel("Mute");mute.setAttribute("aria-pressed","false");
+ if(device){device.destroy();device=null;}note(text);if(onPhone&&enabled)start.focus();
 };
 start.onclick=async()=>{
  if(start.disabled||starting||active)return;
  if(!window.Twilio?.Device){note("The calling library didn’t load. Refresh and try again.");return;}
- starting=true;ended=false;start.disabled=true;end.disabled=false;note("Starting call…");
+ starting=true;ended=false;start.disabled=true;end.disabled=false;showControls(true);if(onPhone)end.focus();note("Starting call…");
  try{
    const {id,token}=await request({action:"call",id:crypto.randomUUID()});if(ended)return;
    device=new Twilio.Device(token,{closeProtection:true,logLevel:4});
@@ -73,7 +123,7 @@ start.onclick=async()=>{
  }catch(error){clear("Couldn’t start the call. Check microphone access and Activity.");}
 };
 end.onclick=()=>{if(active)active.disconnect();clear("Call ended. Refresh to see Activity.");};
-mute.onclick=()=>{if(!active)return;const muted=!active.isMuted();active.mute(muted);mute.setAttribute("aria-pressed",String(muted));mute.textContent=muted?"Unmute":"Mute";};
+mute.onclick=()=>{if(!active)return;const muted=!active.isMuted();active.mute(muted);mute.setAttribute("aria-pressed",String(muted));muteLabel(muted?"Unmute":"Mute");};
 })();
 `;
 
