@@ -1,3 +1,4 @@
+import {taskAttr,taskScript,taskStyles} from "./next-task.mjs";
 import {contactLink} from "./admin-communications.mjs";
 import {coffeeLink} from "./coffee-invite.mjs";
 import {socialUrl} from "./social-url.mjs";
@@ -114,7 +115,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const coffee=row=>b2b&&communication?coffeeLink(row,e):"";
  const countLabel=row=>row.activity.length+" "+(row.activity.length===1?"activity":"activities");
  const history=row=>'<ol class="pipe-activity">'+row.activity.map(item=>'<li><strong>'+e(pretty.product(item)||"Undecided")+'</strong><span class="pipe-tag">'+e(item.status)+'</span><p>'+e(pretty.source(item))+' · '+e(pretty.activity?.(item)||item.created_at||"")+'</p><p>Appointment: '+e(pretty.time(item))+'</p></li>').join("")+'</ol>'+comm(row);
- const card=row=>'<article class="pipe-card" data-lead-card'+(row.stage!=="paid"?' draggable="true"':"")+'>'+(b2b?'<h3>'+e(row.name)+'</h3>':'<details class="pipe-card-history"><summary>'+e(row.name)+' <small>'+e(countLabel(row))+'</small></summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+contact(row,"email",row.email||"No email")+'<br>'+contact(row,"phone",row.phone||"No phone")+'</p>'+(b2b?comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+move(row)+'</article>';
+ const card=row=>'<article class="pipe-card" data-lead-card'+taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,facebook,coffeeSent:Boolean(row.coffee)})+(row.stage!=="paid"?' draggable="true"':"")+'>'+(b2b?'<h3>'+e(row.name)+'</h3>':'<details class="pipe-card-history"><summary>'+e(row.name)+' <small>'+e(countLabel(row))+'</small></summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+contact(row,"email",row.email||"No email")+'<br>'+contact(row,"phone",row.phone||"No phone")+'</p>'+(b2b?comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+move(row)+'</article>';
  const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:facebook?["Client name","Email","Phone number","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
  const listRow=row=>{
    if(b2b)return '<tr><td><strong>'+e(row.name)+'</strong>'+(communication?'<br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+'</td></tr>';
@@ -131,7 +132,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const body='<style>'+pipelineStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":facebook?" · People from Facebook":" · Last 30 days, plus Instagram")+'</p></div><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":facebook?"Add Facebook lead":"Add B2C lead")+'</a></header><div class="pipe-toolbar">'+controls+'</div>'+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
  return body;
 }
-export const pipelineStyles=`
+export const pipelineStyles=taskStyles+`
 /* Wide lead lists scroll sideways rather than breaking words apart. */
 .table-scroll th,.table-scroll td{overflow-wrap:normal;word-break:normal}.table-scroll th{white-space:nowrap}.table-scroll td:first-child{min-width:9rem}
 .pipe-lead-row{cursor:pointer}.pipe-lead-row:has(.pipe-expand[aria-expanded=true]){background:#f2ece2}
@@ -162,7 +163,7 @@ export const pipelineStyles=`
 .pipe-move{gap:.25rem;margin:0}.pipe-move select,.pipe-move button{padding:.26rem .4rem;font-size:.75rem;max-width:100%;margin:0}
 .pipe-move label{min-width:0;max-width:100%}.pipe-sr{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
 `;
-export const pipelineScript=`
+export const pipelineScript=taskScript+`
 (() => {
 const leadList=document.querySelector(".table-scroll");
 if(leadList)leadList.addEventListener("click",ev=>{

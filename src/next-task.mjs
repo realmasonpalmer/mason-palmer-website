@@ -1,0 +1,84 @@
+// The next step for a lead, shown in a popup when the owner clicks a kanban card.
+// Order for everyone: message first (DM, email or text), then call, then follow up.
+const first=name=>{const n=String(name||"").trim().replace(/^@/,"").split(/\s+/)[0];return n&&!/^general$/i.test(n)?n:"there";};
+const PROMO="https://masonpalmer.co/promo";
+const opener=name=>`Hey ${first(name)}! I'm starting my massage therapy practice back up and would love to fill my calendar with free sessions while I get it up and running again. Would you want to book a free 30 minute massage?`;
+const followup=name=>`Hey ${first(name)}, just checking back on the free 30 minute massage. Want me to hold a time for you? ${PROMO}`;
+const bookIt=name=>`Awesome ${first(name)}! Here's where to book your free 30 minute massage: ${PROMO}`;
+const contactUrl=(kind,id,email)=>"/admin/contact?kind="+kind+"&id="+encodeURIComponent(id)+(email?"&tab=email":"");
+const NEW=["new","engaged","liked","commented"],SENT=["contacted","dmed"],DONE=["paid","won","client","booked"];
+
+// lead: {kind:"b2b"|"b2c"|"instagram", id, name, stage, email, phone, handle,
+//        facebook (bool), dm_draft, followup_draft, reply_draft, their_reply, coffeeSent}
+export function nextTask(lead){
+ const {kind,id,name,stage,email,phone}=lead;
+ const links=[];
+ const ig=kind==="instagram";
+ if(ig&&lead.handle)links.push({label:"Open Instagram",href:"https://www.instagram.com/"+encodeURIComponent(lead.handle)+"/",out:true});
+ if(!ig&&email)links.push({label:"Email",href:contactUrl(kind,id,true)});
+ if(!ig&&phone)links.push({label:"Text or call",href:contactUrl(kind,id,false)});
+ const task=(title,why,draft="",done="")=>({title,why,draft,done,links});
+
+ if(stage==="closed"||stage==="not_now")return task("No task","They said no or went quiet. Leave them for 30 days.");
+ if(DONE.includes(stage))return task("Thank them and ask for a referral","They booked. Ask who else needs a massage.",
+  `Thanks again ${first(name)}! If you know anyone who'd love a massage, I give $25 for every 60 minute and $50 for every 90 minute session referred.`);
+ if(stage==="checkout")return task(phone?"Text them to finish booking":"Email them to finish booking","They started checkout but didn't pay.",
+  `Hey ${first(name)}, saw you started booking. Want me to hold a time for you? ${PROMO}`,"contacted");
+ if(stage==="replied"||stage==="conversation")return task("Answer their reply and book them",lead.their_reply?"They said: "+lead.their_reply:"They replied. Get them on the calendar.",
+  lead.reply_draft||bookIt(name),ig?"":"conversation");
+
+ if(NEW.includes(stage)){
+  if(kind==="b2b"){
+   if(email&&!lead.coffeeSent){links.unshift({label:"Review coffee invite",href:"/admin/contact?kind=b2b&id="+encodeURIComponent(id)+"&tab=email&draft=coffee"});
+    return task("Send the coffee invite","Step 1: email. Then call in 2 days.","","contacted");}
+   if(phone)return task("Text, then call","Step 1: text. No email on file.",`Hi ${first(name)}, I'm Mason, a massage therapist in Sellwood. I host Body Pros Coffee, Tuesdays 8am at Slow Pour. Free 30 minute massage for anyone who comes. Want in?`,"contacted");
+   return task("Find a contact","No email or phone yet. Check their website.");
+  }
+  if(ig)return task("Send the DM","Step 1: DM. Tweak a word so it sounds like you.",lead.dm_draft||opener(name),"dmed");
+  return task(phone?"Text them":lead.facebook?"Message them on Facebook":email?"Email them":"Send a DM","Step 1: message. Then call.",opener(name),"contacted");
+ }
+ if(SENT.includes(stage)||stage==="followed_up"){
+  if(phone&&stage!=="followed_up")return task("Call them","Step 2: call. You already messaged them.","","conversation");
+  if(stage==="followed_up")return task(phone?"Call one last time":"Last nudge, then close","Step 3: one more try, then move to Not moving forward.","",ig?"not_now":"closed");
+  return task("Send a follow-up","Step 2: no phone, so nudge once.",lead.followup_draft||followup(name),ig?"followed_up":"");
+ }
+ return task("Check in","Open their activity and pick the next step.");
+}
+const attr=x=>String(x).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+export const taskAttr=lead=>' data-task="'+attr(JSON.stringify(nextTask(lead)))+'"';
+
+// Opens only when a card is clicked (not its links, menus or drag).
+export const taskScript=`
+(() => {
+if(typeof document.addEventListener!=="function")return;
+let d=null;
+const dialog=()=>{if(d)return d;d=document.createElement("dialog");d.className="task-dialog";d.setAttribute("aria-label","Next task");document.body.append(d);d.addEventListener("click",ev=>{if(ev.target===d)d.close();});return d;};
+const el=(tag,txt,cls)=>{const x=document.createElement(tag);if(txt)x.textContent=txt;if(cls)x.className=cls;return x;};
+document.addEventListener("click",ev=>{
+ const card=ev.target.closest("[data-task]");
+ if(!card||ev.target.closest("a,button,select,input,textarea,label,form,summary,details[open]"))return;
+ let t;try{t=JSON.parse(card.dataset.task);}catch{return;}
+ dialog().replaceChildren();
+ const bar=el("div","","task-bar");bar.append(el("strong",(card.querySelector("h3,summary")||{}).textContent||"Lead"));
+ const x=el("button","×");x.type="button";x.setAttribute("aria-label","Close");x.onclick=()=>d.close();bar.append(x);d.append(bar);
+ d.append(el("h2",t.title),el("p",t.why,"task-why"));
+ if(t.draft){const ta=el("textarea");ta.value=t.draft;ta.rows=5;const c=el("button","Copy draft","primary");c.type="button";
+  c.onclick=()=>navigator.clipboard.writeText(ta.value).then(()=>{c.textContent="Copied";setTimeout(()=>c.textContent="Copy draft",1500);},()=>{ta.select();});d.append(ta,c);}
+ if(t.links.length){const row=el("p","","task-links");for(const l of t.links){const a=el("a",l.label);a.href=l.href;if(l.out){a.target="_blank";a.rel="noopener";}row.append(a);}d.append(row);}
+ const sel=card.querySelector("form select");
+ if(t.done&&sel&&[...sel.options].some(o=>o.value===t.done)&&sel.value!==t.done){
+  const b=el("button","Done, move to "+[...sel.options].find(o=>o.value===t.done).textContent);b.type="button";
+  b.onclick=()=>{sel.value=t.done;sel.form.requestSubmit();};d.append(b);}
+ d.showModal();
+});
+})();
+`;
+export const taskStyles=`
+.pipe-card[data-task]{cursor:pointer}.pipe-card[data-task]:hover{border-color:#855a3c}
+.task-dialog{width:min(30rem,calc(100% - 1.4rem));border:1px solid #d9cebf;border-radius:14px;padding:14px 20px 18px;background:#fffdf8;color:#292723;box-shadow:0 15px 45px #29241f35}
+.task-dialog::backdrop{background:#2f261d50}.task-bar{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #ded7ca;padding-bottom:6px}
+.task-bar button{border:0;background:none;font-size:1.4rem;min-width:42px;min-height:42px;cursor:pointer}.task-dialog h2{margin:.8rem 0 .2rem;font-size:1.3rem}
+.task-why{color:#625951;margin:0 0 .7rem}.task-dialog textarea{width:100%;font:inherit;font-size:.9rem;padding:.5rem;border:1px solid #d6cbbc;border-radius:8px}
+.task-dialog button{margin:.5rem .4rem 0 0;padding:.5rem .8rem;border-radius:7px;border:1px solid #695a48;background:#fffdf8;cursor:pointer}.task-dialog button.primary{background:#292723;color:#fff}
+.task-links{display:flex;flex-wrap:wrap;gap:.5rem}.task-links a{padding:.45rem .8rem;border:1px solid #d6cbbc;border-radius:7px;text-decoration:none;font-weight:600}
+`;

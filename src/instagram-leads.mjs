@@ -3,6 +3,7 @@
 // Owner-only: every route sits behind adminIdentity (Cloudflare Access).
 import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
 import {pipelineStyles,pipelineScript,typeTabs} from "./admin-lead-pipelines.mjs";
+import {taskAttr} from "./next-task.mjs";
 
 export const IG_STAGES=[
  ["new","New"],["liked","Liked + followed"],["commented","Commented"],["dmed","DMed"],
@@ -224,7 +225,7 @@ async function allLeads(req,db,view){
  }
  const lanes=await Promise.all(IG_STAGES.map(async([key,label])=>{
   const column=rows.filter(r=>r.stage===key);
-  const cards=await Promise.all(column.map(async r=>`<article class="pipe-card" data-lead-card draggable="true"><h3>${profile(r)}</h3><p class="pipe-detail">${e([r.display_name,r.niche,"score "+r.score,r.warm?"warm":""].filter(Boolean).join(" · "))}</p>${r.dm_draft?`<details><summary>DM draft</summary>${draft("DM",r.dm_draft)}</details>`:""}${await stageForm(req,r,view)}</article>`));
+  const cards=await Promise.all(column.map(async r=>`<article class="pipe-card" data-lead-card${taskAttr({...r,kind:"instagram",id:r.handle,name:r.display_name||"@"+r.handle})} draggable="true"><h3>${profile(r)}</h3><p class="pipe-detail">${e([r.display_name,r.niche,"score "+r.score,r.warm?"warm":""].filter(Boolean).join(" · "))}</p>${r.dm_draft?`<details><summary>DM draft</summary>${draft("DM",r.dm_draft)}</details>`:""}${await stageForm(req,r,view)}</article>`));
   return `<section class="pipe-lane" aria-label="${e(label)}" data-drop-stage="${key}"><h2>${e(label)} <span class="pipe-count">${column.length}</span></h2>${cards.join("")||'<p class="pipe-empty">No leads</p>'}</section>`;
  }));
  return head+`<p class="pipe-help">Drag a card, or choose a stage and select Move.</p><div class="pipe-board ig-board" tabindex="0" aria-label="Instagram Kanban board">${lanes.join("")}</div>`;
