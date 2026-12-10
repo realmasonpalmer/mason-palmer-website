@@ -195,7 +195,9 @@ header.bar>.wrap,.embody-hero .embody-hero-copy,.massage-content,.education-sect
 .education-section .education-cta .btn.primary{background:var(--paper);color:var(--ink);border-color:var(--paper)}
 .education-section .education-cta .btn.primary:hover{background:#e5d7c4;border-color:#e5d7c4}
 .final-copy>*{margin-inline:auto}
-header.bar .brand-lockup{display:inline-flex;flex-direction:row;align-items:center;gap:.4rem}
+.brand-lockup{white-space:normal;line-height:1.3;letter-spacing:.06em;text-transform:none}
+header.bar .brand-lockup{min-width:0}
+header.bar .header-right{flex-shrink:0}
 .embody-hero{align-items:center;padding-block:clamp(3rem,7svh,6rem)}
 @media(max-width:700px){
   :root{--massage-gutter:clamp(1.25rem,7.5vw,3.5rem)}
@@ -247,7 +249,7 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="bar"><div class="wrap"><a class="wordmark brand-lockup" href="/">Mason Palmer</a><div class="header-right"><nav aria-label="Page navigation"><a href="#about">About</a><!-- <a href="/music-production-portland-oregon/">Music</a><a href="/business-consulting-portland-oregon/">Consulting</a> --></nav><a class="btn primary header-book" href="/book/?from=booking-header">BOOK NOW</a></div></div></header>
+<header class="bar"><div class="wrap"><a class="wordmark brand-lockup" href="/">Mason Palmer - Massage &amp; Movement.</a><div class="header-right"><nav aria-label="Page navigation"><a href="#about">About</a><!-- <a href="/music-production-portland-oregon/">Music</a><a href="/business-consulting-portland-oregon/">Consulting</a> --></nav><a class="btn primary header-book" href="/book/?from=booking-header">BOOK NOW</a></div></div></header>
 <main id="main">
 <section class="embody-hero" id="bodywork" aria-labelledby="restore-title">
   <video class="embody-hero-video" width="1280" height="674" poster="/images/embody-hero.webp"
@@ -329,7 +331,7 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
   <div class="final-copy"><h2 id="final">Take the first step.</h2><a class="btn primary" href="/book/?from=booking-final">BOOK NOW</a></div>
 </section>
 </main>
-<footer class="wrap footer practice-footer"><div class="practice-footer-details"><a class="wordmark brand-lockup" href="/">Mason Palmer</a><address><a href="https://maps.apple.com/?q=1311%20SE%20Miller%20St%2C%20Portland%2C%20OR%2097202">1311 SE Miller St, Portland, OR 97202</a></address><small class="practice-footer-ownership"><a href="https://masonpalmer.co/">MasonPalmer.co</a> is operated by BuildTrueWealthOrg LLC. Mason Palmer is its managing member.</small></div><nav aria-label="Practice information"><a href="/refer/">Refer a friend</a><a href="#visit">Location &amp; hours</a><a href="mailto:hello@masonpalmer.co">hello@masonpalmer.co</a><a href="/privacy-policy/">Privacy Policy</a></nav></footer>
+<footer class="wrap footer practice-footer"><div class="practice-footer-details"><a class="wordmark brand-lockup" href="/">Mason Palmer - Massage &amp; Movement.</a><address><a href="https://maps.apple.com/?q=1311%20SE%20Miller%20St%2C%20Portland%2C%20OR%2097202">1311 SE Miller St, Portland, OR 97202</a></address><small class="practice-footer-ownership"><a href="https://masonpalmer.co/">MasonPalmer.co</a> is operated by BuildTrueWealthOrg LLC. Mason Palmer is its managing member.</small></div><nav aria-label="Practice information"><a href="/refer/">Refer a friend</a><a href="#visit">Location &amp; hours</a><a href="mailto:hello@masonpalmer.co">hello@masonpalmer.co</a><a href="/privacy-policy/">Privacy Policy</a></nav></footer>
 <script>
   if (location.hash === "#cancellation") document.getElementById("cancellation").open = true;
   const video = document.querySelector(".embody-hero-video");
