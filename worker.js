@@ -10,6 +10,7 @@ import {GIFT_FLOW,giftSku,giftLineItem,verifiedGift,issuePaidGift} from "./src/g
 import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,selfOperationId,pacificDate,availableForPackage,goodPackagePayment,claimRecovery,packageRecoveryKey} from "./src/package-self-booking.mjs";
 import { importB2BLeads } from "./src/b2b-lead-import.mjs";
 import { exportB2BLeads,markB2BContacted } from "./src/b2b-lead-export.mjs";
+import { coffeeDraft,coffeeLeads,renderCoffeeInvites } from "./src/coffee-invite.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript } from "./src/admin-lead-pipelines.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
 import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src/admin-sequence-editor.mjs";
@@ -1579,9 +1580,9 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const policy=extra.embedded?adminHeaders["Content-Security-Policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'"):adminHeaders["Content-Security-Policy"];
   const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":""}`}:adminHeaders;
 
-  const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["referrals","Referrals"]].map(([key,label])=>
+  const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["coffee","Coffee invites"],["referrals","Referrals"]].map(([key,label])=>
     key==="leads"?`<details class="nav-group"${active.startsWith("leads")?" open":""}><summary>Leads</summary><a href="${leadUrl("b2b")}"${active==="leads-b2b"?' aria-current="page"':""}>B2B</a><a href="${leadUrl("b2c")}"${active==="leads-b2c"?' aria-current="page"':""}>B2C</a></details>`:
-    `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
+    `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"||key==="coffee"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
     `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
      [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"]].map(([part,label])=>
      `<a href="/admin/automations/${part}"${active==="automations-"+part?' aria-current="page"':''}>${label}</a>`).join("")}</details>`;
@@ -2533,17 +2534,26 @@ async function adminContact(req,env,u){
     const c=await loadContact(env.PRACTICE_DB,u.searchParams.get("kind"),u.searchParams.get("id"));
     if(!c)return req.method==="POST"?reply({error:"Contact not found."},404):practiceHtml("<h1>Contact not found</h1>",404);
     if(req.method==="POST")return await communicationAction(req,env,c,sendMail,LIVE_ORIGIN);
-    const {body,voice}=await contactView(env.PRACTICE_DB,env,c,u.searchParams.get("tab"),adminWhen,RESEND_SENDER);
+    const {body,voice}=await contactView(env.PRACTICE_DB,env,c,u.searchParams.get("tab"),adminWhen,RESEND_SENDER,c.kind==="b2b"&&u.searchParams.get("draft")==="coffee"?coffeeDraft(c.name):null);
     const embedded=u.searchParams.get("panel")==="dialer"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
     const css=contactCss+(embedded?'main#admin-content{margin:0;padding:16px}main>p:first-child{display:none}main .profile-nav{margin:0 0 12px}main h1{font-size:1.7rem}main section{margin:12px 0}#dial-call,#dial-end,#dial-mute{min-height:44px}':"");
     return practiceHtml(body,200,c.kind==="client"?"clients":"leads-"+c.kind,"",{script:contactScript,css,voice,embedded});
   }catch{return req.method==="POST"?reply({error:"Communication could not be verified. Check Activity before retrying."},503):practiceHtml("<h1>Communication is temporarily unavailable</h1>",503);}
+}
+async function coffeeAdmin(req,env){
+  if(!communicationsOn(env))return reply({error:"Communication tools are not enabled."},404);
+  if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"coffee");
+  try{
+    await ensureCommunicationSchema(env.PRACTICE_DB);
+    return practiceHtml(renderCoffeeInvites(await coffeeLeads(env.PRACTICE_DB),esc),200,"coffee");
+  }catch{return practiceHtml("<h1>Coffee invites are temporarily unavailable</h1>",503,"coffee");}
 }
 async function adminPage(req,env) {
   if (new URL(req.url).origin !== LIVE_ORIGIN || !await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
   const path = new URL(req.url).pathname;
   if(path==="/admin/contact")return adminContact(req,env,new URL(req.url));
   if(path==="/admin/referrals"||path==="/admin/referrals/")return referralsAdmin(req,env);
+  if(path==="/admin/coffee"||path==="/admin/coffee/")return coffeeAdmin(req,env);
   if(pipelinesOn(env)&&["/admin/leads","/admin/leads/","/admin/leads/new"].includes(path))return pipelinePage(req,env,new URL(req.url));
   if(path==="/admin/leads/new")return adminAddLead(req,env);
   if (path === "/admin/leads" || path === "/admin/leads/") return checkoutLeadsPage(req,env);

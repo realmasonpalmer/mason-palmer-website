@@ -181,7 +181,7 @@ export async function twilioCallback(req,e,origin){
  }
  return j({error:"Not found."},404);
 }
-export async function contactView(db,e,c,mode,when,sender=""){
+export async function contactView(db,e,c,mode,when,sender="",draft=null){
  const q=new URLSearchParams({kind:c.kind,id:c.id}),url=ROOT+"?"+q;
  const consent=c.phone?await first(db,"SELECT evidence,revoked_at FROM practice_contact_sms_consent WHERE phone=?",c.phone):null;
  const voice=c.phone&&voiceReady(e), sms=c.phone&&smsReady(e), email=c.email&&Boolean(e.RESEND_API_KEY);
@@ -190,8 +190,8 @@ export async function contactView(db,e,c,mode,when,sender=""){
  const compose=email?'<form id="contact-email" data-recipient="'+escape(c.email)+'">'+
    (sender?'<div class="compose-row"><span>From</span><div>'+escape(sender)+'</div></div>':"")+
    '<div class="compose-row"><span>To</span><div class="compose-recipient">'+escape(c.email)+'</div></div>'+
-   '<label class="compose-row"><span>Subject</span><input name="subject" type="text" required maxlength="160" placeholder="Add a subject"></label>'+
-   '<label class="compose-message"><span>Message</span><textarea name="body" required maxlength="5000" rows="9" placeholder="Write your email"></textarea></label>'+
+   '<label class="compose-row"><span>Subject</span><input name="subject" type="text" required maxlength="160" placeholder="Add a subject"'+(draft?' value="'+escape(draft.subject)+'"':"")+'></label>'+
+   '<label class="compose-message"><span>Message</span><textarea name="body" required maxlength="5000" rows="9" placeholder="Write your email">'+escape(draft?.body||"")+'</textarea></label>'+
    '<div class="compose-actions"><button type="submit">Review email</button></div></form>':"<p>Email sending is unavailable for this contact.</p>";
  const call='<p>'+escape(c.phone||"No callable number")+'</p><p><button id="dial-call" type="button"'+(voice?'':' disabled')+'>Call</button> <button id="dial-mute" type="button" aria-pressed="false" disabled>Mute</button> <button id="dial-end" type="button" disabled>Hang up</button></p>'+
    (!voice?'<p>Browser calling isn’t connected yet.</p>':"");
