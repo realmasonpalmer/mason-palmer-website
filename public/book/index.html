@@ -826,12 +826,20 @@ async function showConfirmation(id) {
 
 let entryId=null, entryAttempt=null;
 const gift=["250","500","750"].includes(q.get("gift"))?q.get("gift"):null;
-const requested=["single","6","12"].includes(q.get("plan"))?q.get("plan"):null;
-const requestedShort=q.get("minutes")==="60"&&["single","6"].includes(requested);
+let requested=["single","6","12"].includes(q.get("plan"))?q.get("plan"):null;
+let requestedShort=q.get("minutes")==="60"&&["single","6"].includes(requested);
 const placement=["booking-header","booking-hero","booking-final"].includes(q.get("from"))?q.get("from"):"booking-direct";
 const source=gift?"gift-"+gift:requested?"pricing-"+requested:placement;
 const entryMessage=text=>{$("#entry-status").textContent=text;$("#entry-status").hidden=!text;};
+function clearUnavailableShort(){
+  if(!requestedShort||state.shortAvailable)return;
+  requestedShort=false;requested=null;
+  const current=new URL(location.href);
+  current.searchParams.delete("minutes");current.searchParams.delete("plan");
+  history.replaceState(null,"",current.pathname+current.search+current.hash);
+}
 function beginBooking(defaultToSingle=false){
+  clearUnavailableShort();
   $("#booking").hidden=false;
   if(requested||(defaultToSingle&&!state.shortAvailable)){ state.kind=requested||"single"; state.preset=true; }
   state.minutes=requestedShort?60:90;
@@ -986,6 +994,7 @@ async function startFlow(){
     return;
   }
   $("#entry-loading").hidden=true;
+  clearUnavailableShort();
   if(gift||enabled)showEntry(enabled,smsOptIn);else beginBooking();
 }
 mobileBooking.addEventListener("change",update);

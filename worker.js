@@ -738,7 +738,7 @@ async function compedInviteRequest(req,env,u) {
     }else return reply({error:"Checkout is being verified. Please check again shortly."},409);
   }
   // The older one-person link and any payment made on it are deliberately left untouched.
-  const upgrades=inviteStripeOn(env)?await Promise.all(Object.entries(INVITE_PLANS).map(async ([plan,o])=>{
+  const upgrades=inviteStripeOn(env)?await Promise.all(Object.entries(INVITE_PLANS).filter(([plan])=>promo||plan!=="invite-60").map(async ([plan,o])=>{
     try{const p=await stripe(env,"prices/"+o.price);return p.id===o.price&&validStripePrice(p,plan,{live:true})?o:null;}
     catch{return null;}
   })):[];

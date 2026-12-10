@@ -111,7 +111,7 @@ test("recovery is generic and throttled without returning another person's packa
  assert.ok(await claimRecovery(db,"fixture-independent",now+60000,60000,1));
 });
 
-for(const duration of [30,60,90])test(`private ${duration} minute booking: one invite, card online for upgrades, correct confirmation`,async t=>{
+for(const duration of [30,90])test(`private ${duration} minute booking: one invite, card online for upgrades, correct confirmation`,async t=>{
  const {createHash}=await import("node:crypto");
  const testKey="f3".repeat(32), testHash=createHash("sha256").update(testKey).digest("hex");
  const code=source.replace(/const compedInviteDigest="[0-9a-f]{64}";/,`const compedInviteDigest="${testHash}";`);
@@ -166,7 +166,8 @@ for(const duration of [30,60,90])test(`private ${duration} minute booking: one i
  assert.equal(view.status,200,await view.clone().text());
  const {slots,offers}=await view.json();
  assert.ok(slots.includes(slot));
- assert.deepEqual(offers,[{minutes:30,cents:0},{minutes:60,cents:7500},{minutes:90,cents:15000}]);
+ assert.deepEqual(offers,[{minutes:30,cents:0},{minutes:90,cents:15000}]);
+ assert.equal((await send(testKey,{action:"view",minutes:60})).status,400);
  const alt=await send(testKey,{action:"view",minutes:duration});
  assert.equal((await alt.json()).slots.includes("2026-12-15T01:00:00.000Z"),duration===30);
  const book={action:"book",minutes:duration,start:slot,name:"Fixture",email:"fixture@example.invalid",phone:"5035550123",cents:1};
@@ -259,6 +260,16 @@ test("all three public 60-minute Stripe prices are verified and each checkout ho
      assert.match(params["custom_text[submit][message]"],/3 monthly payments of \$350\.00/);
    }else assert.equal(params["line_items[0][price]"],SHORT_PRICES[plan]);
  }
+ env.PRACTICE_SHORT_BOOKING="disabled";
+ const disabled=await (await worker.fetch(new Request(origin+"/api/booking/availability?minutes=60"),env)).json();
+ assert.equal(disabled.shortAvailable,false);
+ assert.equal(disabled.durationMinutes,90);
+ assert.equal(disabled.plans.some(p=>p.id.startsWith("short-")),false);
+ const rejected=await worker.fetch(new Request(origin+"/api/booking/checkout",{method:"POST",
+   headers:{Origin:origin,"Content-Type":"application/json"},body:JSON.stringify({plan:"short-single",start:data.slots[0],
+    name:"Fixture Name",email:"fixture@example.invalid",phone:"5035550123"})}),env);
+ assert.equal(rejected.status,400);
+ assert.equal(checkouts.length,3);
 });
 
 test("Stripe installment events notify the owner once for a matching paid website invoice",async t=>{
