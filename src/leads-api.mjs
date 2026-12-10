@@ -1,0 +1,98 @@
+// One machine API for every lead type, for scheduled jobs. One bearer key
+// (PRACTICE_LEADS_TOKEN) reads and writes; no admin browser sign-in needed.
+//   GET  /api/leads?segment=b2b|b2c[&stage=&name=&limit=&offset=]
+//   GET  /api/leads?segment=instagram&view=leads|handles|stats|queue
+//   POST /api/leads {segment, action:"import"|"move"|"update", leads|updates}
+import {importB2BLeads} from './b2b-lead-import.mjs';
+import {instagramApi} from './instagram-leads.mjs';
+import {pipelineRows,movePipelineLead} from './admin-lead-pipelines.mjs';
+import {parseAdminLead} from './admin-social-leads.mjs';
+import {insertBookingLead} from './booking-lead-gate.mjs';
+
+const json=(status,body,headers={})=>Response.json(body,{status,headers:{'Cache-Control':'no-store',...headers}});
+const enc=new TextEncoder();
+async function sameSecret(a,b){
+ const digest=async x=>new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(x)));
+ const [l,r]=await Promise.all([digest(a),digest(b)]);
+ let diff=0;
+ for(let i=0;i<l.length;i++)diff|=l[i]^r[i];
+ return diff===0;
+}
+const SQL={
+ b2b:`SELECT l.id,l.name,l.company,l.email,l.phone,l.created_at FROM practice_business_leads l`,
+ b2c:`SELECT l.id,l.name,l.email,l.phone,l.entry_cta,l.facebook_url,l.instagram_url,l.created_at,
+  CASE WHEN EXISTS(SELECT 1 FROM purchases p JOIN practice_bookings b ON b.purchase_id=p.id JOIN practice_payments y ON y.booking_id=b.id WHERE p.stripe_session_id=l.stripe_session_id) THEN 'Paid'
+  WHEN l.stripe_session_id IS NOT NULL THEN 'Checkout created' ELSE 'Details submitted' END status
+  FROM practice_checkout_leads l`,
+};
+async function list(db,segment,params){
+ const name=(params.get('name')||'').trim().toLowerCase(),stage=params.get('stage');
+ const limit=Math.min(500,Math.max(1,Number(params.get('limit'))||100)),offset=Math.max(0,Math.floor(Number(params.get('offset'))||0));
+ const {results=[]}=await db.prepare(`${SQL[segment]} ${name?'WHERE lower(l.name)=?':''} ORDER BY l.created_at DESC,l.id DESC`).bind(...(name?[name]:[])).all();
+ let rows=await pipelineRows(db,segment,results);
+ if(stage)rows=rows.filter(r=>r.stage===stage);
+ return {leads:rows.slice(offset,offset+limit).map(({stageUpdated,...r})=>r),total:rows.length};
+}
+// {id, stage, from?}: "from" only moves a lead still in that stage.
+async function move(db,segment,updates){
+ const moved=[],skipped=[];
+ for(const x of updates){
+  const found=await db.prepare(`${SQL[segment]} WHERE l.id=?`).bind(String(x?.id||'')).all();
+  const [row]=await pipelineRows(db,segment,found.results||[]);
+  const ok=row&&row.stage!=='paid'&&(!x.from||row.stage===x.from)&&await movePipelineLead(db,{segment,id:row.id,stage:x.stage,revision:row.revision});
+  (ok?moved:skipped).push(x?.id??null);
+ }
+ return {ok:true,moved,skipped};
+}
+// Skips anyone whose full name is already a B2C lead.
+async function importB2C(db,leads,phoneParser){
+ const parsed=leads.map(x=>parseAdminLead({...x,id:crypto.randomUUID()},phoneParser));
+ const bad=parsed.flatMap((x,i)=>x?[]:[i+1]);
+ if(bad.length)return json(400,{error:'Invalid lead fields',rows:bad});
+ const inserted=[],skipped=[];
+ for(const l of parsed){
+  const name=l.first+' '+l.last;
+  const {results=[]}=await db.prepare('SELECT id FROM practice_checkout_leads WHERE lower(name)=lower(?) LIMIT 1').bind(name).all();
+  if(results.length){skipped.push({name,id:results[0].id});continue;}
+  await insertBookingLead(db,l);
+  inserted.push({name,id:l.id});
+ }
+ return json(200,{ok:true,inserted,skipped});
+}
+export async function leadsApi(req,env,origin,phoneParser){
+ if(!['GET','POST'].includes(req.method))return json(405,{error:'GET or POST required'},{Allow:'GET, POST'});
+ const key=typeof env.PRACTICE_LEADS_TOKEN==='string'?env.PRACTICE_LEADS_TOKEN.trim():'';
+ const db=env.PRACTICE_DB;
+ if(!/^[a-f0-9]{64}$/.test(key)||!db)return json(503,{error:'Not configured'});
+ const auth=req.headers.get('Authorization')||'';
+ if(!auth.startsWith('Bearer ')||!await sameSecret(auth.slice(7),key))return json(401,{error:'Unauthorized'});
+ try{
+  const u=new URL(req.url);
+  if(req.method==='GET'){
+   const segment=u.searchParams.get('segment');
+   if(segment==='instagram'){
+    const view=u.searchParams.get('view')||'leads';
+    if(!['leads','handles','stats','queue'].includes(view))return json(400,{error:'Unknown view'});
+    return await instagramApi(new Request(origin+'/admin/api/instagram/'+view+u.search),env,origin);
+   }
+   if(segment!=='b2b'&&segment!=='b2c')return json(400,{error:'segment must be b2b, b2c or instagram'});
+   return json(200,await list(db,segment,u.searchParams));
+  }
+  if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get('Content-Type')||''))return json(415,{error:'JSON required'});
+  const raw=await req.text();
+  if(raw.length>120_000)return json(413,{error:'Too large'});
+  let data;
+  try{data=JSON.parse(raw);}catch{return json(400,{error:'Invalid JSON'});}
+  const {segment,action,...rest}=data||{};
+  if(segment==='instagram'){
+   return await instagramApi(new Request(origin+'/admin/api/instagram/leads',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({action,...rest})}),env,origin);
+  }
+  if(segment!=='b2b'&&segment!=='b2c')return json(400,{error:'segment must be b2b, b2c or instagram'});
+  const items=action==='import'?rest.leads:action==='move'?rest.updates:null;
+  if(!Array.isArray(items)||!items.length||items.length>25)return json(400,{error:'Send action import (leads) or move (updates) with 1-25 items'});
+  if(action==='move')return json(200,await move(db,segment,items));
+  if(segment==='b2c')return await importB2C(db,items,phoneParser);
+  // Same validation and dedupe as the original B2B import (max 10).
+  return await importB2BLeads(new Request(origin+'/api/b2b/leads/import',{method:'POST',headers:{'Content-Type':'application/json',Authorization:auth},body:JSON.stringify({leads:items})}),{PRACTICE_DB:db,PRACTICE_B2B_IMPORT_TOKEN:key});
+ }catch{return json(503,{error:'Temporarily unavailable'});}
+}

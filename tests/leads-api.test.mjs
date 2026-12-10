@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {leadsApi} from '../src/leads-api.mjs';
+const O='https://masonpalmer.co',key='a'.repeat(64);
+function d1(){
+ const sql=new DatabaseSync(':memory:');
+ for(const f of ['0013_checkout_leads','0018_public_booking_lead_gate','0021_lead_pipelines','0022_b2b_lead_import','0033_checkout_lead_social_urls','0034_business_lead_social_urls'])
+  sql.exec(readFileSync(new URL('../migrations/'+f+'.sql',import.meta.url),'utf8'));
+ sql.exec('CREATE TABLE purchases(id,stripe_session_id);CREATE TABLE practice_bookings(id,purchase_id);CREATE TABLE practice_payments(booking_id)');
+ const stmt=(q,args=[])=>({bind:(...a)=>stmt(q,a),all:async()=>({results:sql.prepare(q).all(...args)}),first:async()=>sql.prepare(q).get(...args),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...args).changes)}})});
+ return {prepare:q=>stmt(q),batch:async items=>{const out=[];for(const x of items)out.push(await x.run());return out;}};
+}
+const env={PRACTICE_DB:d1(),PRACTICE_LEADS_TOKEN:key};
+const call=async(path,body,token=key)=>{
+ const r=await leadsApi(new Request(O+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body&&JSON.stringify(body)}),env,O,x=>x);
+ return {status:r.status,...await r.json()};
+};
+test('one key reads and writes every lead type',async()=>{
+ assert.equal((await call('/api/leads?segment=b2c',null,'b'.repeat(64))).status,401);
+ const person={first:'Ana',last:'Lee',source:'admin-facebook'};
+ const added=await call('/api/leads',{segment:'b2c',action:'import',leads:[person]});
+ assert.equal(added.inserted.length,1);
+ assert.equal((await call('/api/leads',{segment:'b2c',action:'import',leads:[person]})).skipped.length,1);
+ const id=added.inserted[0].id;
+ assert.deepEqual((await call('/api/leads',{segment:'b2c',action:'move',updates:[{id,stage:'contacted',from:'new'}]})).moved,[id]);
+ assert.equal((await call('/api/leads?segment=b2c&name=ana%20lee')).leads[0].stage,'contacted');
+ const biz={name:'Bo',company:'Co',email:'bo@x.invalid',source_url:'https://x.example',fit_reason:'Nearby'};
+ assert.equal((await call('/api/leads',{segment:'b2b',action:'import',leads:[biz]})).status,200);
+ assert.equal((await call('/api/leads?segment=b2b&stage=new')).total,1);
+ assert.equal((await call('/api/leads',{segment:'instagram',action:'import',leads:[{handle:'runner1'}]})).inserted,1);
+ assert.deepEqual((await call('/api/leads?segment=instagram&view=handles')).handles,['runner1']);
+});
