@@ -1,0 +1,1 @@
+ALTER TABLE practice_instagram_leads ADD COLUMN warm INTEGER NOT NULL DEFAULT 0;

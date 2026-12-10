@@ -56,3 +56,15 @@ test('owner page renders and rejects forged posts',async()=>{
  const forged=new Request(O+'/admin/leads/instagram',{method:'POST',headers:{Origin:O,'Content-Type':'application/x-www-form-urlencoded'},body:'proof=x'});
  assert.equal((await instagramPage(forged,env,O,render)).status,403);
 });
+test('warm leads skip like and comment and lead the DM list',async()=>{
+ const db=d1(),env={PRACTICE_DB:db};
+ await instagramApi(post({action:'import',leads:[{handle:'fan1',warm:true,source:'liked your post'},{handle:'cold1'}]}),env,O);
+ await instagramApi(post({action:'update',updates:[{handle:'fan1',score:2,dm_draft:'Thanks for the like!'},{handle:'cold1',score:5,dm_draft:'Hi',comment_1:'c'}]}),env,O);
+ db.sql.exec("UPDATE practice_instagram_leads SET stage='commented', last_touch_at='2020-01-01T00:00:00Z' WHERE handle='cold1'");
+ const rows=db.sql.prepare('SELECT * FROM practice_instagram_leads').all();
+ const q=buildQueue(rows,[]);
+ assert.deepEqual(q.dm.map(r=>r.handle),['fan1','cold1']);
+ assert.equal(q.dm[0].score,2);
+ assert.equal(q.like.length,0);
+ assert.equal(parseLead({handle:'a',warm:'yes'},true),null);
+});

@@ -19,8 +19,14 @@ const SCHEMA=[
  `CREATE TABLE IF NOT EXISTS practice_instagram_lead_events (id INTEGER PRIMARY KEY AUTOINCREMENT, handle TEXT NOT NULL, stage TEXT NOT NULL, at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
  `CREATE INDEX IF NOT EXISTS practice_instagram_lead_events_at ON practice_instagram_lead_events(at)`];
 const ready=new WeakMap();
+// warm = they already engaged with Mason (liked his post), so they skip straight to the DM list.
+async function init(db){
+ await db.batch(SCHEMA.map(s=>db.prepare(s)));
+ try{await db.prepare("ALTER TABLE practice_instagram_leads ADD COLUMN warm INTEGER NOT NULL DEFAULT 0").bind().run();}
+ catch(err){if(!/duplicate column/i.test(String(err?.message||err)))throw err;}
+}
 export async function ensureInstagramTables(db){
- if(!ready.has(db))ready.set(db,db.batch(SCHEMA.map(s=>db.prepare(s))).catch(err=>{ready.delete(db);throw err;}));
+ if(!ready.has(db))ready.set(db,init(db).catch(err=>{ready.delete(db);throw err;}));
  return ready.get(db);
 }
 
@@ -43,13 +49,14 @@ function postUrl(v){
 // Returns {handle, fields} or null. `isImport` requires a handle only; every other key must be known.
 export function parseLead(x,isImport){
  if(!x||typeof x!=="object"||Array.isArray(x))return null;
- const known=new Set(["handle",...Object.keys(TEXT_FIELDS),...URL_FIELDS,"score","stage"]);
+ const known=new Set(["handle",...Object.keys(TEXT_FIELDS),...URL_FIELDS,"score","stage","warm"]);
  if(Object.keys(x).some(k=>!known.has(k)))return null;
  const handle=cleanHandle(x.handle);
  if(!handle)return null;
  const fields={};
  for(const [k,max] of Object.entries(TEXT_FIELDS)){const v=text(x[k],max);if(v===null)return null;if(v!==undefined)fields[k]=v;}
  for(const k of URL_FIELDS){const v=postUrl(x[k]);if(v===null)return null;if(v!==undefined)fields[k]=v;}
+ if(x.warm!==undefined){if(typeof x.warm!=="boolean")return null;fields.warm=x.warm?1:0;}
  if(x.score!==undefined){if(!Number.isInteger(x.score)||x.score<0||x.score>5)return null;fields.score=x.score;}
  if(x.stage!==undefined){if(!STAGE_SET.has(x.stage)||(isImport&&x.stage!=="new"))return null;fields.stage=x.stage;}
  return {handle,fields};
@@ -73,9 +80,9 @@ export function buildQueue(rows,events,now=new Date()){
  const pick=(key,list)=>list.sort(byScore).slice(0,Math.max(0,IG_CAPS[key]-doneToday[key]));
  return {
   today,doneToday,
-  like:pick("like",rows.filter(r=>r.stage==="new"&&r.score>=3&&r.dm_draft&&r.comment_1)),
+  like:pick("like",rows.filter(r=>r.stage==="new"&&!r.warm&&r.score>=3&&r.dm_draft&&r.comment_1)),
   comment:pick("comment",rows.filter(r=>r.stage==="liked"&&age(r)>=1)),
-  dm:pick("dm",rows.filter(r=>r.stage==="commented"&&age(r)>=1)),
+  dm:pick("dm",rows.filter(r=>(r.stage==="commented"&&age(r)>=1)||(r.stage==="new"&&r.warm&&r.dm_draft)).map(r=>({...r,score:r.warm?r.score+10:r.score}))).map(r=>r.warm?{...r,score:r.score-10}:r),
   followup:pick("followup",rows.filter(r=>r.stage==="dmed"&&age(r)>=3&&r.followup_draft)),
   replies:rows.filter(r=>r.stage==="replied").sort(byScore),
  };
@@ -83,7 +90,7 @@ export function buildQueue(rows,events,now=new Date()){
 
 // ---------- JSON API for scheduled jobs (called same-origin from an admin tab) ----------
 const json=(status,body)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
-const COLS="handle,display_name,source,niche,pain_signal,score,angle,comment_1,comment_1_post,comment_2,comment_2_post,dm_draft,followup_draft,their_reply,reply_draft,notes,stage,last_touch_at,created_at,updated_at";
+const COLS="warm,handle,display_name,source,niche,pain_signal,score,angle,comment_1,comment_1_post,comment_2,comment_2_post,dm_draft,followup_draft,their_reply,reply_draft,notes,stage,last_touch_at,created_at,updated_at";
 async function readJSON(req){
  const raw=await req.text();
  if(raw.length>120_000)return {error:413};
@@ -168,6 +175,7 @@ async function moveForm(req,handle,stage,label,extra=""){
 const draft=(label,val)=>val?`<div class="ig-draft"><small>${e(label)}</small><textarea readonly rows="3">${e(val)}</textarea><button type="button" data-copy>Copy</button></div>`:"";
 async function card(req,r,kind){
  const parts=[`<article class="ig-card"><h3><a href="${e(igLink(r.handle))}" target="_blank" rel="noopener">@${e(r.handle)}</a>${r.display_name?` <small>${e(r.display_name)}</small>`:""} <small>· ${e(r.niche||"")} · score ${e(r.score)}</small></h3>`];
+ if(r.warm)parts.push(`<p><strong>Warm: ${e(r.source||"engaged with your posts")}</strong></p>`);
  if(r.angle)parts.push(`<p>${e(r.angle)}</p>`);
  if(kind==="like"){
   for(const p of [r.comment_1_post,r.comment_2_post].filter(Boolean))parts.push(`<p><a href="${e(p)}" target="_blank" rel="noopener">Open post to like</a></p>`);
@@ -228,7 +236,7 @@ export async function instagramPage(req,env,origin,render){
  body+=await section("Replies to answer","reply",q.replies,"Send the reply, then mark Booked or Not now.");
  body+=await section("1. Like and follow","like",q.like,"Like 2 recent posts and follow. Day 1.");
  body+=await section("2. Comment","comment",q.comment,"One real comment. Day 2.");
- body+=await section("3. DM","dm",q.dm,"Tweak a word so it sounds like you, then send. Day 3.");
+ body+=await section("3. DM","dm",q.dm,"Warm leads (liked your posts) first. Tweak a word so it sounds like you, then send.");
  body+=await section("4. Follow up","followup",q.followup,"One nudge, 3+ days after the DM.");
  return render(body,200,{script:instagramScript});
 }
