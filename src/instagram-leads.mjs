@@ -2,6 +2,7 @@
 // does every like, comment and DM by hand and taps Done here.
 // Owner-only: every route sits behind adminIdentity (Cloudflare Access).
 import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
+import {pipelineStyles,pipelineScript} from "./admin-lead-pipelines.mjs";
 
 export const IG_STAGES=[
  ["new","New"],["liked","Liked + followed"],["commented","Commented"],["dmed","DMed"],
@@ -204,14 +205,41 @@ async function card(req,r,kind){
 export const instagramScript=`document.addEventListener("click",ev=>{const b=ev.target.closest("[data-copy]");if(!b)return;const t=b.parentElement.querySelector("textarea");navigator.clipboard.writeText(t.value).then(()=>{b.textContent="Copied";setTimeout(()=>b.textContent="Copy",1500);},()=>{t.select();});});`;
 export const instagramCss=`<style>.ig-card{border:1px solid #ded7ca;border-radius:10px;padding:12px 14px;margin:10px 0;background:#fff}.ig-card h3{margin:0 0 6px;font-size:1.05rem}.ig-draft textarea{width:100%;font:inherit;padding:8px;border:1px solid #ded7ca;border-radius:6px}.ig-draft button{margin-top:4px}.ig-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.ig-act{display:flex;gap:6px}.ig-act input[name=their_reply]{min-width:12rem}.ig-stats{display:flex;flex-wrap:wrap;gap:12px}.ig-stats span{background:#f2ece2;border-radius:6px;padding:4px 10px}</style>`;
 
+const IG_VIEWS=[["today","Today"],["list","List"],["kanban","Kanban"]];
+const igView=v=>v==="list"||v==="kanban"?v:"today";
+const igUrl=view=>"/admin/leads/instagram"+(view==="today"?"":"?view="+view);
+const tabs=view=>`<style>${pipelineStyles}.ig-board{grid-template-columns:repeat(${IG_STAGES.length},minmax(202px,1fr))}</style><div class="pipe-toolbar"><nav class="pipe-tabs" aria-label="Instagram view">${IG_VIEWS.map(([k,l])=>`<a ${k===view?'aria-current="page" ':""}href="${igUrl(k)}">${l}</a>`).join("")}</nav></div>`;
+// Stage picker used by the list and the board. Dragging a card submits the same form.
+async function stageForm(req,r,view){
+ const proof=await signAdminForm(req,{action:"ig-stage",handle:r.handle});
+ return `<form method="post" action="${igUrl(view)}" class="pipe-move"><input type="hidden" name="proof" value="${e(proof)}"><label><span class="pipe-sr">Stage for @${e(r.handle)}</span><select name="stage">${IG_STAGES.map(([k,l])=>`<option value="${k}"${k===r.stage?" selected":""}>${e(l)}</option>`).join("")}</select></label><button>Move</button></form>`;
+}
+const profile=r=>`<a href="${e(igLink(r.handle))}" target="_blank" rel="noopener">@${e(r.handle)}</a>`;
+async function allLeads(req,db,view){
+ const {results:rows=[]}=await db.prepare(`SELECT ${COLS} FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 500`).bind().all();
+ const head=`${instagramCss}<h1>Instagram leads</h1>${tabs(view)}`;
+ if(view==="list"){
+  const lines=await Promise.all(rows.map(async r=>`<tr><td>${profile(r)}</td><td>${e(r.display_name)}</td><td>${e(r.niche)}</td><td>${e(r.score)}</td><td>${r.warm?"Warm":""}</td><td>${await stageForm(req,r,view)}</td><td>${r.dm_draft?`<details><summary>DM draft</summary>${draft("DM",r.dm_draft)}</details>`:""}</td></tr>`));
+  return head+`<div class="table-scroll" tabindex="0" aria-label="Instagram lead list"><table><thead><tr>${["Profile","Name","Niche","Score","Warm","Stage","Draft"].map(t=>`<th scope="col">${t}</th>`).join("")}</tr></thead><tbody>${lines.join("")||'<tr><td colspan="7">No Instagram leads yet.</td></tr>'}</tbody></table></div>`;
+ }
+ const lanes=await Promise.all(IG_STAGES.map(async([key,label])=>{
+  const column=rows.filter(r=>r.stage===key);
+  const cards=await Promise.all(column.map(async r=>`<article class="pipe-card" data-lead-card draggable="true"><h3>${profile(r)}</h3><p class="pipe-detail">${e([r.display_name,r.niche,"score "+r.score,r.warm?"warm":""].filter(Boolean).join(" · "))}</p>${r.dm_draft?`<details><summary>DM draft</summary>${draft("DM",r.dm_draft)}</details>`:""}${await stageForm(req,r,view)}</article>`));
+  return `<section class="pipe-lane" aria-label="${e(label)}" data-drop-stage="${key}"><h2>${e(label)} <span class="pipe-count">${column.length}</span></h2>${cards.join("")||'<p class="pipe-empty">No leads</p>'}</section>`;
+ }));
+ return head+`<p class="pipe-help">Drag a card, or choose a stage and select Move.</p><div class="pipe-board ig-board" tabindex="0" aria-label="Instagram Kanban board">${lanes.join("")}</div>`;
+}
+
 export async function instagramPage(req,env,origin,render){
  const db=env.PRACTICE_DB;
  if(!db)return render("<h1>Instagram leads</h1><p>Practice records are unavailable.</p>",503);
  await ensureInstagramTables(db);
+ const view=igView(new URL(req.url).searchParams.get("view"));
  if(req.method==="POST"){
   if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>8000)return render("<h1>Instagram leads</h1><p>Form not available.</p>",403);
   const f=new URLSearchParams(await req.text());
-  const p=await verifyAdminForm(req,f.get("proof"),"ig-move");
+  let p=await verifyAdminForm(req,f.get("proof"),"ig-move");
+  if(!p){const board=await verifyAdminForm(req,f.get("proof"),"ig-stage");if(board)p={handle:board.handle,stage:f.get("stage")};}
   if(!p||!cleanHandle(p.handle)||!STAGE_SET.has(p.stage))return render('<h1>Instagram leads</h1><p>This form expired. <a href="/admin/leads/instagram">Reload the list</a>.</p>',403);
   const reply=text(f.get("their_reply")||"",1000);
   const touch=["liked","commented","dmed","followed_up"].includes(p.stage);
@@ -221,17 +249,17 @@ export async function instagramPage(req,env,origin,render){
   await db.batch([
    db.prepare(`UPDATE practice_instagram_leads SET ${sets.join(",")} WHERE handle=?`).bind(...args,p.handle),
    db.prepare("INSERT INTO practice_instagram_lead_events(handle,stage) SELECT ?,? WHERE EXISTS(SELECT 1 FROM practice_instagram_leads WHERE handle=?)").bind(p.handle,p.stage,p.handle)]);
-  return new Response(null,{status:303,headers:{Location:"/admin/leads/instagram","Cache-Control":"no-store"}});
+  return new Response(null,{status:303,headers:{Location:igUrl(view),"Cache-Control":"no-store"}});
  }
  if(!["GET","HEAD"].includes(req.method))return render("<h1>Method not allowed</h1>",405);
- const u=new URL(req.url);
+ if(view!=="today")return render(await allLeads(req,db,view),200,{script:instagramScript+"\n"+pipelineScript});
  const {results:rows=[]}=await db.prepare(`SELECT ${COLS} FROM practice_instagram_leads WHERE stage IN ('new','liked','commented','dmed','replied')`).bind().all();
  const {results:ev=[]}=await db.prepare("SELECT stage,at FROM practice_instagram_lead_events WHERE at>=datetime('now','-2 days')").bind().all();
  const {results:totals=[]}=await db.prepare("SELECT stage,COUNT(*) AS n FROM practice_instagram_leads GROUP BY stage").bind().all();
  const q=buildQueue(rows,ev);
  const count=Object.fromEntries(totals.map(t=>[t.stage,t.n]));
  const section=async(title,kind,list,hint)=>`<section><h2>${e(title)} <small>(${list.length})</small></h2><p><small>${e(hint)}</small></p>${list.length?(await Promise.all(list.map(r=>card(req,r,kind)))).join(""):"<p>Nothing here today.</p>"}</section>`;
- let body=`${instagramCss}<h1>Instagram leads</h1><p>Today (${e(q.today)}): like ${q.doneToday.like}/${IG_CAPS.like} · comment ${q.doneToday.comment}/${IG_CAPS.comment} · DM ${q.doneToday.dm}/${IG_CAPS.dm} · follow-up ${q.doneToday.followup}/${IG_CAPS.followup}. Open each profile on your phone, do the action yourself, then tap Done.</p>
+ let body=`${instagramCss}<h1>Instagram leads</h1>${tabs("today")}<p>Today (${e(q.today)}): like ${q.doneToday.like}/${IG_CAPS.like} · comment ${q.doneToday.comment}/${IG_CAPS.comment} · DM ${q.doneToday.dm}/${IG_CAPS.dm} · follow-up ${q.doneToday.followup}/${IG_CAPS.followup}. Open each profile on your phone, do the action yourself, then tap Done.</p>
 <div class="ig-stats">${IG_STAGES.map(([k,l])=>`<span>${e(l)}: ${count[k]||0}</span>`).join("")}</div>`;
  body+=await section("Replies to answer","reply",q.replies,"Send the reply, then mark Booked or Not now.");
  body+=await section("1. Like and follow","like",q.like,"Like 2 recent posts and follow. Day 1.");

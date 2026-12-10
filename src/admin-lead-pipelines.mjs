@@ -125,7 +125,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const body='<style>'+pipelineStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":facebook?" · People from Facebook":" · Last 30 days, plus Instagram")+'</p></div><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":facebook?"Add Facebook lead":"Add B2C lead")+'</a></header><div class="pipe-toolbar">'+controls+'</div>'+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
  return body;
 }
-const pipelineStyles=`
+export const pipelineStyles=`
 .pipe-lead-row{cursor:pointer}.pipe-lead-row:has(.pipe-expand[aria-expanded=true]){background:#f2ece2}
 .pipe-expand{display:flex;gap:.4rem;align-items:flex-start;text-align:left;border:0;background:none;color:inherit;font:inherit;padding:0;cursor:pointer}
 .pipe-expand small,.pipe-card-history small{display:block;color:#645a50;font-size:.75rem;font-weight:400}
