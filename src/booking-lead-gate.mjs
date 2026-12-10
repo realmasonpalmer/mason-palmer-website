@@ -22,8 +22,8 @@ export function parseBookingLead(input,phoneParser){
  return {id:input.id.toLowerCase(),source:input.source,first,last,email,phone,plan:entryOption(input.source)[1]};
 }
 export async function insertBookingLead(db,l){
- await db.prepare(`INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone,entry_cta,entry_plan,first_name,last_name)
- VALUES(?,?,'',?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(l.id,l.plan,l.first+" "+l.last,l.email,l.phone,l.source,l.plan,l.first,l.last).run();
+ await db.prepare(`INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone,entry_cta,entry_plan,first_name,last_name,facebook_url,instagram_url)
+ VALUES(?,?,'',?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(l.id,l.plan,l.first+" "+l.last,l.email,l.phone,l.source,l.plan,l.first,l.last,l.facebook_url||"",l.instagram_url||"").run();
  const match=await db.prepare(`SELECT 1 ok FROM practice_checkout_leads
  WHERE id=? AND entry_cta=? AND first_name=? AND last_name=? AND email=? AND phone=? AND created_at>=datetime('now','-1 day')`)
  .bind(l.id,l.source,l.first,l.last,l.email,l.phone).first();

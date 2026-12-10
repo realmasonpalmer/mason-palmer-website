@@ -7,12 +7,12 @@ import vm from "node:vm";
 const id="a".repeat(32), b2c="b".repeat(32);
 function fixture(){
  const sql=new DatabaseSync(":memory:");
- for(const path of ["0001_practice","0004_single_booking_admin","0013_checkout_leads","0021_lead_pipelines","0022_b2b_lead_import"])sql.exec(readFileSync(new URL("../migrations/"+path+".sql",import.meta.url),"utf8"));
+ for(const path of ["0001_practice","0004_single_booking_admin","0013_checkout_leads","0021_lead_pipelines","0022_b2b_lead_import","0034_business_lead_social_urls"])sql.exec(readFileSync(new URL("../migrations/"+path+".sql",import.meta.url),"utf8"));
  return {sql,db:{prepare(q){return{bind(...args){return{all:async()=>({results:sql.prepare(q).all(...args)}),run:async()=>({meta:{changes:sql.prepare(q).run(...args).changes}})};}};}}};
 }
 test("pipeline rejects missing records, invalid stages, stale revisions, and replay",async()=>{
  const {db}=fixture();const lead=parseBusinessLead({name:"  Pat  Chen ",company:"Example Inc.",email:"PAT@example.com",phone:"503-555-0125"});
- assert.deepEqual(lead,{name:"Pat Chen",company:"Example Inc.",email:"pat@example.com",phone:"503-555-0125"});
+ assert.deepEqual(lead,{name:"Pat Chen",company:"Example Inc.",email:"pat@example.com",phone:"503-555-0125",facebook_url:"",instagram_url:""});
  assert.equal(parseBusinessLead({name:"Pat",company:""}),null);
  assert.equal(await addBusinessLead(db,id,lead),true);
  assert.equal(await addBusinessLead(db,id,lead),false);
@@ -82,4 +82,15 @@ test("B2C groups matching contact data and retains each activity; Paid still win
  const board=renderPipelines({segment:"b2c",view:"kanban",rows,auth:new Map(),pretty});
  assert.equal((board.match(/data-lead-card/g)||[]).length,2);
  assert.match(board,/<details class="pipe-card-history">/);
+});
+
+test("optional Facebook and Instagram links are cleaned and validated", async()=>{
+ const {socialUrl}=await import("../src/social-url.mjs");
+ assert.equal(socialUrl("","facebook"),"");
+ assert.equal(socialUrl("facebook.com/pat.chen","facebook"),"https://facebook.com/pat.chen");
+ assert.equal(socialUrl("https://www.instagram.com/pat/","instagram"),"https://www.instagram.com/pat/");
+ assert.equal(socialUrl("https://instagram.com/pat","facebook"),null);
+ assert.equal(socialUrl("javascript:alert(1)","instagram"),null);
+ assert.equal(parseBusinessLead({name:"Pat",company:"Co",facebook_url:"https://evil.example/x"}),null);
+ assert.equal(parseBusinessLead({name:"Pat",company:"Co",instagram_url:"instagram.com/pat"}).instagram_url,"https://instagram.com/pat");
 });

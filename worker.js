@@ -2385,18 +2385,18 @@ async function adminAddLead(req,env){
     const sources=`<p><label>Source <select name="source">${ADMIN_LEAD_SOURCES.map(([k,l])=>`<option value="${k}"${k===source?" selected":""}>${esc(l)}</option>`).join("")}</select></label></p>`;
     return practiceHtml(`<p><a href="/admin/leads">← Leads</a></p><h1>Add lead</h1><section><p>Save contact details only. No appointment, message, or payment will be created. Facebook and Instagram leads only need a name.</p>
       ${notice?`<p role="alert">${esc(notice)}</p>`:""}<form action="/admin/leads/new" method="post"><input type="hidden" name="proof" value="${esc(proof)}">
-      ${sources}${field("first","First name","text",39)}${field("last","Last name","text",39)}${field("email","Email","email",120,false)}${field("phone","Phone number","tel",30,false)}
+      ${sources}${field("first","First name","text",39)}${field("last","Last name","text",39)}${field("email","Email","email",120,false)}${field("phone","Phone number","tel",30,false)}${field("facebook_url","Facebook URL (optional)","url",200,false)}${field("instagram_url","Instagram URL (optional)","url",200,false)}
       <button>Save lead</button></form></section>`,status,"leads");
   }
   if(req.method==="GET"||req.method==="HEAD")return form();
-  if(!safeAdminPost(req,LIVE_ORIGIN)||Number(req.headers.get("Content-Length")||0)>4096)return ownerFailure("Lead form not available.",403);
+  if(!safeAdminPost(req,LIVE_ORIGIN)||Number(req.headers.get("Content-Length")||0)>8192)return ownerFailure("Lead form not available.",403);
   const raw=await req.text();
-  if(raw.length>4096)return ownerFailure("Lead form is too long.",413);
+  if(raw.length>8192)return ownerFailure("Lead form is too long.",413);
   const f=new URLSearchParams(raw),review=await verifyAdminForm(req,f.get("proof"),"lead-add");
   if(!review)return form({},"That form expired. Review the details and try again.",400);
-  const d={id:review.id,source:f.get("source")||"admin-manual",first:f.get("first"),last:f.get("last"),email:f.get("email")||"",phone:f.get("phone")||""};
+  const d={id:review.id,source:f.get("source")||"admin-manual",first:f.get("first"),last:f.get("last"),email:f.get("email")||"",phone:f.get("phone")||"",facebook_url:f.get("facebook_url")||"",instagram_url:f.get("instagram_url")||""};
   const lead=parseAdminLead(d,bookingPhone);
-  if(!lead)return form(d,d.source==="admin-manual"?"Enter a first and last name, valid email, and valid phone number.":"Enter a first and last name. Email and phone are optional but must be valid if added.",400);
+  if(!lead)return form(d,d.source==="admin-manual"?"Enter a first and last name, valid email, and valid phone number. Facebook and Instagram links are optional.":"Enter a first and last name. Email, phone, Facebook and Instagram links are optional but must be valid if added.",400);
   try{
     if(!await insertBookingLead(env.PRACTICE_DB,lead))return form({},"This form was already used. Open a new lead form to add another person.",409);
     return new Response(null,{status:303,headers:{...adminHeaders,Location:pipelinesOn(env)?leadUrl("b2c"):"/admin/leads"}});
@@ -2409,9 +2409,9 @@ async function pipelinePage(req,env,u){
  const redirect=()=>new Response(null,{status:303,headers:{...adminHeaders,Location:leadUrl(segment,view)}});
  const page=(msg,status)=>practiceHtml('<h1>Leads</h1><p>'+esc(msg)+'</p><a href="'+leadUrl(segment,view)+'">Back to '+segment.toUpperCase()+'</a>',status,active);
  async function readForm(){
-   if(!safeAdminPost(req,LIVE_ORIGIN)||Number(req.headers.get("Content-Length")||0)>4500)return null;
+   if(!safeAdminPost(req,LIVE_ORIGIN)||Number(req.headers.get("Content-Length")||0)>8192)return null;
    const raw=await req.text();
-   return raw.length<=4500?new URLSearchParams(raw):null;
+   return raw.length<=8192?new URLSearchParams(raw):null;
  }
  if(u.pathname==="/admin/leads/new"){
    if(segment==="b2c")return adminAddLead(req,env);
@@ -2420,7 +2420,7 @@ async function pipelinePage(req,env,u){
      const field=(n,label,max,type="text",required=false)=>'<p><label>'+label+' <input name="'+n+'" type="'+type+'" maxlength="'+max+'" value="'+esc(d[n]||"")+'"'+(required?" required":"")+'></label></p>';
      return practiceHtml('<p><a href="'+leadUrl(segment,view)+'">Back to B2B leads</a></p><h1>Add B2B lead</h1><section>'
        +(notice?'<p role="alert">'+esc(notice)+'</p>':'')+'<form action="/admin/leads/new?segment=b2b&amp;view='+view+'" method="post"><input type="hidden" name="proof" value="'+esc(proof)+'">'
-       +field("name","Contact name",80,"text",true)+field("company","Company",120,"text",true)+field("email","Email",120,"email")+field("phone","Phone number",30,"tel")
+       +field("name","Contact name",80,"text",true)+field("company","Company",120,"text",true)+field("email","Email",120,"email")+field("phone","Phone number",30,"tel")+field("facebook_url","Facebook URL (optional)",200,"url")+field("instagram_url","Instagram URL (optional)",200,"url")
        +'<button>Save B2B lead</button></form></section>',status,active);
    };
    if(["GET","HEAD"].includes(req.method))return renderAdd();
@@ -2428,7 +2428,7 @@ async function pipelinePage(req,env,u){
    const f=await readForm(), p=f&&await verifyAdminForm(req,f.get("proof"),"lead-pipeline-add");
    if(!p||p.view!==view)return page("This form expired. Open a new form and try again.",403);
    const data=Object.fromEntries(f), parsed=parseBusinessLead(data);
-   if(!parsed)return renderAdd({...data,id:p.id},"Enter a contact name and company, and check any email or phone number.",400);
+   if(!parsed)return renderAdd({...data,id:p.id},"Enter a contact name and company, and check any email, phone, Facebook or Instagram link.",400);
    try{return await addBusinessLead(db,p.id,parsed)?redirect():page("The form was already saved.",409);}
    catch{return renderAdd({...data,id:p.id},"Could not save the B2B lead. Try again.",503);}
  }

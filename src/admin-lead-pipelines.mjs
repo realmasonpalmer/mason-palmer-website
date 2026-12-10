@@ -1,5 +1,6 @@
 import {contactLink} from "./admin-communications.mjs";
 import {coffeeLink} from "./coffee-invite.mjs";
+import {socialUrl} from "./social-url.mjs";
 const STAGES={
  b2b:[["new","New"],["contacted","Contacted"],["conversation","In conversation"],["won","Won"],["closed","Not moving forward"]],
  b2c:[["new","New"],["engaged","Engaged"],["contacted","Contacted"],["checkout","Checkout started"],["paid","Paid"],["closed","Not moving forward"]],
@@ -16,12 +17,13 @@ const leadId=x=>typeof x==="string"&&/^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4
 const clean=(v,max)=>typeof v==="string"&&!/[\u0000-\u001f\u007f]/u.test(v)&&v.trim().length<=max?v.trim().replace(/\s+/g," "):null;
 export function parseBusinessLead(input){
  const name=clean(input.name,80),company=clean(input.company,120),email=clean(input.email??"",120),phone=clean(input.phone??"",30);
- if(!name||!company||email===null||phone===null||(email&&!/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email))||(phone&&!/^[0-9+(). -]{6,30}$/.test(phone)))return null;
- return {name,company,email:email.toLowerCase(),phone};
+ const facebook_url=socialUrl(input.facebook_url,"facebook"),instagram_url=socialUrl(input.instagram_url,"instagram");
+ if(!name||!company||email===null||phone===null||facebook_url===null||instagram_url===null||(email&&!/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email))||(phone&&!/^[0-9+(). -]{6,30}$/.test(phone)))return null;
+ return {name,company,email:email.toLowerCase(),phone,facebook_url,instagram_url};
 }
 export async function addBusinessLead(db,id,data){
  if(!leadId(id))return false;
- const r=await db.prepare("INSERT INTO practice_business_leads(id,name,company,email,phone) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING").bind(id,data.name,data.company,data.email,data.phone).run();
+ const r=await db.prepare("INSERT INTO practice_business_leads(id,name,company,email,phone,facebook_url,instagram_url) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").bind(id,data.name,data.company,data.email,data.phone,data.facebook_url||"",data.instagram_url||"").run();
  return Number(r.meta?.changes)===1;
 }
 export async function businessLeads(db){

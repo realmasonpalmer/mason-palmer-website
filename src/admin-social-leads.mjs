@@ -10,6 +10,7 @@ export const ADMIN_LEAD_SOURCES=Object.freeze([
 ]);
 export const SOCIAL_LEAD_SOURCES=Object.freeze(["admin-facebook","admin-instagram","admin-facebook-engaged","admin-instagram-engaged"]);
 export const adminSourceLabel=key=>ADMIN_LEAD_SOURCES.find(x=>x[0]===key)?.[1]||null;
+import {socialUrl} from "./social-url.mjs";
 const trim=(v,max)=>typeof v==="string"&&v.length<=max?v.trim().replace(/\s+/g," "):"";
 const EMAIL=/^([^\s@<>,;]+)@([^\s@<>,;]+)\.([^\s@<>,;]+)$/;
 export function parseAdminLead(input,phoneParser){
@@ -21,5 +22,7 @@ export function parseAdminLead(input,phoneParser){
  const phone=rawPhone?phoneParser(rawPhone):"";
  if(phone===null)return null;
  if(!social&&(!email||!phone))return null;
- return {id:input.id.toLowerCase(),source:input.source,first,last,email,phone,plan:"browse"};
+ const facebook_url=socialUrl(input.facebook_url,"facebook"),instagram_url=socialUrl(input.instagram_url,"instagram");
+ if(facebook_url===null||instagram_url===null)return null;
+ return {id:input.id.toLowerCase(),source:input.source,first,last,email,phone,plan:"browse",facebook_url,instagram_url};
 }

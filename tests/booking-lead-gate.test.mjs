@@ -11,7 +11,7 @@ const booking={id:"205decdf-8da6-4881-9e3d-4e1030235789",source:"booking-hero",f
 const gift={...booking,id:"ee45b746-a9bf-472c-90a2-ef50decbe4f6",source:"gift-250"};
 function setup(){
  const sql=new DatabaseSync(":memory:");
- for(const n of ["0013_checkout_leads.sql","0018_public_booking_lead_gate.sql"])sql.exec(readFileSync(new URL("../migrations/"+n,import.meta.url),"utf8"));
+ for(const n of ["0013_checkout_leads.sql","0018_public_booking_lead_gate.sql","0033_checkout_lead_social_urls.sql"])sql.exec(readFileSync(new URL("../migrations/"+n,import.meta.url),"utf8"));
  sql.exec("CREATE TABLE purchases(id TEXT,stripe_session_id TEXT); CREATE TABLE practice_bookings(id TEXT,purchase_id TEXT); CREATE TABLE practice_payments(booking_id TEXT)");
  const db={prepare(q){return {bind(...args){return {run:()=>{const r=sql.prepare(q).run(...args);return {meta:{changes:r.changes}};},first:()=>sql.prepare(q).get(...args)}},all:()=>({results:sql.prepare(q).all()})}}};
  const env={PRACTICE_DB:db,PRACTICE_CHECKOUT_LEADS:"enabled",PRACTICE_BOOKING_LEAD_GATE:"enabled"};

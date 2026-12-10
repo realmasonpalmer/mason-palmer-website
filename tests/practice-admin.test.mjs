@@ -154,6 +154,7 @@ test('owner-only Leads page shows the selected payment variant without exposing 
  assert.doesNotMatch(html,/Casey <Example>|Historical Lead/);
  assert.match(await (await worker.fetch(request,{...env,PRACTICE_CHECKOUT_LEADS:'off'})).text(),/lead capture is off/);
  db.sql.exec(await readFile(new URL("../migrations/0018_public_booking_lead_gate.sql",import.meta.url),"utf8"));
+ db.sql.exec(await readFile(new URL("../migrations/0033_checkout_lead_social_urls.sql",import.meta.url),"utf8"));
  const originalWithAll=db.prepare.bind(db);
  db.prepare=q=>{const h=originalWithAll(q);return {...h,bind:(...args)=>{
   const bound=h.bind(...args);return {...bound,first:async()=>bound.exec().results[0]};
