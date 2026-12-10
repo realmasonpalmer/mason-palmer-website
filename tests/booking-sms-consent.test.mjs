@@ -9,6 +9,7 @@ const source=(await read("worker.js")).replace(/from "\.\/src\/([^"]+)"/g,(_,f)=
 const {default:worker,BookingLock,recordSingleBooking,heldSmsConsent}=await import("data:text/javascript;base64,"+Buffer.from(source+"\nexport {recordSingleBooking,heldSmsConsent};").toString("base64"));
 
 test("the checkout entry point holds only explicit opt-in with a normalized number", async t=>{
+  t.mock.timers.enable({apis:["Date"],now:Date.parse("2026-12-24T20:00:00Z")});
   const {privateKey}=generateKeyPairSync("rsa",{modulusLength:2048,privateKeyEncoding:{type:"pkcs8",format:"pem"},publicKeyEncoding:{type:"spki",format:"pem"}});
   const env={PRACTICE_SMS_OPT_IN:"enabled",PRACTICE_DB:{},STRIPE_BOOKING_MODE:"live",STRIPE_SECRET_KEY:"rk_live_fake",STRIPE_WEBHOOK_SECRET:"whsec_fake",RESEND_API_KEY:"re_fake",GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:"sample@example.invalid"})};
   env.BOOKING_LOCK={idFromName:()=>1,get:()=>new BookingLock(null,env)};
