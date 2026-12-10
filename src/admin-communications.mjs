@@ -134,6 +134,10 @@ export async function communicationAction(req,e,c,sendMail,origin){
   if(typeof provider!=="string"||!provider)throw Error();
   await run(db,"UPDATE practice_communications SET provider_id=? WHERE id=?",provider,a.id);
   await run(db,"UPDATE practice_communications SET status='accepted' WHERE id=? AND status='dispatching'",a.id);
+  if(channel==="email"&&c.kind==="b2b")await run(db,`INSERT INTO practice_lead_pipeline_stages(segment,lead_id,stage,revision)
+   SELECT 'b2b',l.id,'contacted',1 FROM practice_business_leads l WHERE l.id=?
+   ON CONFLICT(segment,lead_id) DO UPDATE SET stage='contacted',revision=practice_lead_pipeline_stages.revision+1,updated_at=CURRENT_TIMESTAMP
+   WHERE practice_lead_pipeline_stages.stage='new'`,c.id).catch(()=>{});
   return j({id:a.id,ok:true});
  }catch{await run(db,"UPDATE practice_communications SET status='review' WHERE id=? AND status='dispatching'",a.id);return j({error:"Delivery could not be confirmed. Check Activity before trying again."},503);}
 }
