@@ -1688,8 +1688,31 @@ async function formatQuickCalendar(req,env){
       if(to<=start||from>=end)return [[from,to]];
       return [[from,Math.min(to,start)],[Math.max(from,end),to]].filter(([a,b])=>a<b);
     }),busy);
-    return quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}),true,{appointments,busy:external});
+    const view=quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}),true,{appointments,busy:external});
+    view.calendar+=await dayBlockControls(req,env,range).catch(()=>"");
+    return view;
   }catch{return '<section id="quick-booking"><h2>Book a client</h2><p>Availability isn’t ready. <a href="/admin#quick-booking">Try again</a>.</p></section>';}
+}
+// Day off: an all-day, busy Google Calendar event. Every booking path reads
+// Google free/busy, so the whole day stops offering times everywhere.
+const nextDay=d=>new Date(Date.parse(d+"T12:00:00Z")+86400000).toISOString().slice(0,10);
+async function dayBlocks(env,day){
+  const q=new URLSearchParams({privateExtendedProperty:"dayBlock=1",singleEvents:"true",timeMin:new Date(Date.parse(day+"T00:00:00Z")-86400000).toISOString(),timeMax:new Date(Date.parse(day+"T00:00:00Z")+2*86400000).toISOString()});
+  return ((await gcal(env,"?"+q))?.items||[]).filter(e=>e.status!=="cancelled"&&e.start?.date===day);
+}
+async function dayBlockControls(req,env,range){
+  if(range.mode!=="day"||range.first<range.today||range.first>range.max)return "";
+  const day=range.first,blocks=await dayBlocks(env,day);
+  return blocks.length
+    ?'<p class="muted">This day is blocked off — clients can’t book it.</p>'+ownerForm("day-unblock",await signAdminForm(req,{action:"day-unblock",day}),'<button>Unblock this day</button>')
+    :ownerForm("day-block",await signAdminForm(req,{action:"day-block",day}),'<button>Block this day off</button>');
+}
+async function dayBlockAction(env,scope,a){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(a.day||""))return ownerFailure("Choose a day first.",400);
+  const blocks=await dayBlocks(env,a.day);
+  if(scope==="day-block"&&!blocks.length)await gcal(env,"","POST",{summary:"Day off – no bookings",start:{date:a.day},end:{date:nextDay(a.day)},transparency:"opaque",extendedProperties:{private:{dayBlock:"1"}}});
+  if(scope==="day-unblock")for(const e of blocks)await gcal(env,"/"+encodeURIComponent(e.id),"DELETE");
+  return new Response(null,{status:303,headers:{Location:"/admin?quickDate="+a.day+"&quickView=day#quick-booking"}});
 }
 function quickReturn(){return '<a href="/admin#quick-booking">Back to calendar</a>';}
 const quickPayOptions=env=>env.PRACTICE_ADMIN_HOSTED_CHECKOUT==="enabled"
@@ -1909,12 +1932,16 @@ async function quickAction(req,env,scope,f,a){
 async function adminAction(req,env,u){
   if (!actionsEnabled(env)||!safeAdminPost(req,LIVE_ORIGIN)||!await adminIdentity(req,env)) return ownerFailure("Admin access required.",403);
   const scope=u.pathname.slice("/admin/actions/".length);
-  if(!["prepare","confirm","template-preview","template-save","template-reset","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry"].includes(scope)) return ownerFailure("Action not found.",404);
+  if(!["prepare","confirm","template-preview","template-save","template-reset","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry","day-block","day-unblock"].includes(scope)) return ownerFailure("Action not found.",404);
   if(Number(req.headers.get("Content-Length")||0)>22500) return ownerFailure("This form is too long.",413);
   const raw=await req.text();
   if(raw.length>22500) return ownerFailure("This form is too long.",413);
   const f=new URLSearchParams(raw), a=await verifyAdminForm(req,f.get("proof"),scope);
   if(!a) return ownerFailure("This form expired. Reopen the dashboard and try again.",400);
+  if(scope==="day-block"||scope==="day-unblock"){
+    try{return await dayBlockAction(env,scope,a);}
+    catch{console.error("Day block unavailable");return ownerFailure("Calendar couldn’t be updated. Try again.",503);}
+  }
   if(scope.startsWith("quick-")){
     try{return (scope==="quick-edit"||scope.startsWith("quick-change-"))?await quickChangeAction(req,env,scope,f,a):await quickAction(req,env,scope,f,a);}
     catch{console.error("Quick booking unavailable");return ownerFailure("Quick booking is temporarily unavailable.",503);}
