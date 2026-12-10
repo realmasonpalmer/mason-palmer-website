@@ -157,7 +157,7 @@ test('owner-only Leads page shows the selected payment variant without exposing 
  db.sql.exec(await readFile(new URL("../migrations/0033_checkout_lead_social_urls.sql",import.meta.url),"utf8"));
  const originalWithAll=db.prepare.bind(db);
  db.prepare=q=>{const h=originalWithAll(q);return {...h,bind:(...args)=>{
-  const bound=h.bind(...args);return {...bound,first:async()=>bound.exec().results[0]};
+  const bound=h.bind(...args);return {...bound,all:async()=>bound.exec(),first:async()=>bound.exec().results[0],run:async()=>{const r=bound.exec();return {...r,meta:r.meta||{changes:0}};}};
  }};};
  const manualEnv={...env,PRACTICE_BOOKING_LEAD_GATE:"enabled"};
  const leadPage=origin+'/admin/leads/new';
@@ -175,6 +175,19 @@ test('owner-only Leads page shows the selected payment variant without exposing 
  assert.equal(db.sql.prepare("SELECT count(*) n FROM clients").get().n,0);
  const manualList=await worker.fetch(request,manualEnv);
  assert.match(await manualList.text(),/Fictional Lead.*Added in Admin/s);
+ db.sql.exec(await readFile(new URL("../migrations/0021_lead_pipelines.sql",import.meta.url),"utf8"));
+ db.sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone,entry_cta) VALUES(?,?,'',?,'','',?)").run('e'.repeat(32),'browse','Fay Book','admin-facebook');
+ const boardEnv={...manualEnv,PRACTICE_LEAD_PIPELINES:"enabled"};
+ const fbPage=await worker.fetch(new Request(origin+'/admin/leads/facebook',{headers:own}),boardEnv);
+ assert.equal(fbPage.status,200);
+ const fbHtml=await fbPage.text();
+ assert.match(fbHtml,/Fay Book/);assert.match(fbHtml,/pipe-board/);assert.doesNotMatch(fbHtml,/Fictional Lead/);
+ const moveProof=fbHtml.match(/name="proof" value="([^"]+)"/)[1];
+ const moved=await worker.fetch(new Request(origin+'/admin/leads/facebook?view=kanban',{method:"POST",headers:{...own,Origin:origin},body:new URLSearchParams({proof:moveProof,stage:"contacted"})}),boardEnv);
+ assert.equal(moved.status,303);assert.equal(moved.headers.get("Location"),"/admin/leads/facebook?view=kanban");
+ assert.equal(db.sql.prepare("SELECT stage FROM practice_lead_pipeline_stages WHERE segment='b2c'").get().stage,"contacted");
+ const b2cHtml=await (await worker.fetch(new Request(origin+'/admin/leads?segment=b2c&view=kanban',{headers:own}),boardEnv)).text();
+ assert.doesNotMatch(b2cHtml,/Fay Book/);assert.match(b2cHtml,/Fictional Lead/);
 
 });
 test('verified duplicate sandbox-shaped mock of live Stripe webhook persists one booking and two accepted receipts',async t=>{

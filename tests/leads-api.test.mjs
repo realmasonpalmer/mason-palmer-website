@@ -32,3 +32,14 @@ test('one key reads and writes every lead type',async()=>{
  assert.equal((await call('/api/leads',{segment:'instagram',action:'import',leads:[{handle:'runner1'}]})).inserted,1);
  assert.deepEqual((await call('/api/leads?segment=instagram&view=handles')).handles,['runner1']);
 });
+
+test('segment=facebook reads, adds and moves only Facebook leads',async()=>{
+ const web=await call('/api/leads',{segment:'b2c',action:'import',leads:[{first:'Ina',last:'Gram',source:'admin-instagram'}]});
+ const added=await call('/api/leads',{segment:'facebook',action:'import',leads:[{first:'Fay',last:'Book'}]});
+ const id=added.inserted[0].id,other=web.inserted[0].id;
+ const names=(await call('/api/leads?segment=facebook&limit=500')).leads.map(x=>x.name);
+ assert.ok(names.includes('Fay Book'));assert.ok(!names.includes('Ina Gram'));
+ const moved=await call('/api/leads',{segment:'facebook',action:'move',updates:[{id,stage:'contacted'},{id:other,stage:'contacted'}]});
+ assert.deepEqual(moved.moved,[id]);assert.deepEqual(moved.skipped,[other]);
+ assert.equal((await call('/api/leads',{segment:'facebook',action:'import',leads:[{first:'No',last:'Pe',source:'admin-instagram'}]})).status,400);
+});

@@ -1,11 +1,12 @@
 // One machine API for every lead type, for scheduled jobs. One bearer key
 // (PRACTICE_LEADS_TOKEN) reads and writes; no admin browser sign-in needed.
-//   GET  /api/leads?segment=b2b|b2c[&stage=&name=&limit=&offset=]
+//   GET  /api/leads?segment=b2b|b2c|facebook[&stage=&name=&limit=&offset=]
+// segment=facebook is the B2C records that came from Facebook.
 //   GET  /api/leads?segment=instagram&view=leads|handles|stats|queue
 //   POST /api/leads {segment, action:"import"|"move"|"update", leads|updates}
 import {importB2BLeads} from './b2b-lead-import.mjs';
 import {instagramApi} from './instagram-leads.mjs';
-import {pipelineRows,movePipelineLead} from './admin-lead-pipelines.mjs';
+import {pipelineRows,movePipelineLead,isFacebookLead,FACEBOOK_SOURCES} from './admin-lead-pipelines.mjs';
 import {parseAdminLead} from './admin-social-leads.mjs';
 import {insertBookingLead} from './booking-lead-gate.mjs';
 
@@ -25,20 +26,20 @@ const SQL={
   WHEN l.stripe_session_id IS NOT NULL THEN 'Checkout created' ELSE 'Details submitted' END status
   FROM practice_checkout_leads l`,
 };
-async function list(db,segment,params){
+async function list(db,segment,params,only){
  const name=(params.get('name')||'').trim().toLowerCase(),stage=params.get('stage');
  const limit=Math.min(500,Math.max(1,Number(params.get('limit'))||100)),offset=Math.max(0,Math.floor(Number(params.get('offset'))||0));
  const {results=[]}=await db.prepare(`${SQL[segment]} ${name?'WHERE lower(l.name)=?':''} ORDER BY l.created_at DESC,l.id DESC`).bind(...(name?[name]:[])).all();
- let rows=await pipelineRows(db,segment,results);
+ let rows=await pipelineRows(db,segment,only?results.filter(only):results);
  if(stage)rows=rows.filter(r=>r.stage===stage);
  return {leads:rows.slice(offset,offset+limit).map(({stageUpdated,...r})=>r),total:rows.length};
 }
 // {id, stage, from?}: "from" only moves a lead still in that stage.
-async function move(db,segment,updates){
+async function move(db,segment,updates,only){
  const moved=[],skipped=[];
  for(const x of updates){
   const found=await db.prepare(`${SQL[segment]} WHERE l.id=?`).bind(String(x?.id||'')).all();
-  const [row]=await pipelineRows(db,segment,found.results||[]);
+  const [row]=await pipelineRows(db,segment,only?(found.results||[]).filter(only):found.results||[]);
   const ok=row&&row.stage!=='paid'&&(!x.from||row.stage===x.from)&&await movePipelineLead(db,{segment,id:row.id,stage:x.stage,revision:row.revision});
   (ok?moved:skipped).push(x?.id??null);
  }
@@ -75,7 +76,8 @@ export async function leadsApi(req,env,origin,phoneParser){
     if(!['leads','handles','stats','queue'].includes(view))return json(400,{error:'Unknown view'});
     return await instagramApi(new Request(origin+'/admin/api/instagram/'+view+u.search),env,origin);
    }
-   if(segment!=='b2b'&&segment!=='b2c')return json(400,{error:'segment must be b2b, b2c or instagram'});
+   if(segment==='facebook')return json(200,await list(db,'b2c',u.searchParams,isFacebookLead));
+   if(segment!=='b2b'&&segment!=='b2c')return json(400,{error:'segment must be b2b, b2c, facebook or instagram'});
    return json(200,await list(db,segment,u.searchParams));
   }
   if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get('Content-Type')||''))return json(415,{error:'JSON required'});
@@ -87,9 +89,15 @@ export async function leadsApi(req,env,origin,phoneParser){
   if(segment==='instagram'){
    return await instagramApi(new Request(origin+'/admin/api/instagram/leads',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({action,...rest})}),env,origin);
   }
-  if(segment!=='b2b'&&segment!=='b2c')return json(400,{error:'segment must be b2b, b2c or instagram'});
+  if(!['b2b','b2c','facebook'].includes(segment))return json(400,{error:'segment must be b2b, b2c, facebook or instagram'});
   const items=action==='import'?rest.leads:action==='move'?rest.updates:null;
   if(!Array.isArray(items)||!items.length||items.length>25)return json(400,{error:'Send action import (leads) or move (updates) with 1-25 items'});
+  if(segment==='facebook'){
+   if(action==='move')return json(200,await move(db,'b2c',items,isFacebookLead));
+   const leads=items.map(x=>({...x,source:x?.source||'admin-facebook'}));
+   if(leads.some(x=>!FACEBOOK_SOURCES.includes(x.source)))return json(400,{error:'source must be '+FACEBOOK_SOURCES.join(' or ')});
+   return await importB2C(db,leads,phoneParser);
+  }
   if(action==='move')return json(200,await move(db,segment,items));
   if(segment==='b2c')return await importB2C(db,items,phoneParser);
   // Same validation and dedupe as the original B2B import (max 10).

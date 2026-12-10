@@ -13,7 +13,7 @@ import { exportB2BLeads,markB2BContacted } from "./src/b2b-lead-export.mjs";
 import { coffeeDraft,coffeeStatuses } from "./src/coffee-invite.mjs";
 import { instagramPage, instagramApi } from "./src/instagram-leads.mjs";
 import { leadsApi } from "./src/leads-api.mjs";
-import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript } from "./src/admin-lead-pipelines.mjs";
+import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,facebookUrl,FACEBOOK_SOURCES } from "./src/admin-lead-pipelines.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
 import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src/admin-sequence-editor.mjs";
 import {sequenceId,parseSequenceDraft,listSequenceDrafts,loadSequenceDraft,saveSequenceDraft} from "./src/admin-sequence-drafts.mjs";
@@ -1590,7 +1590,7 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":""}`}:adminHeaders;
 
   const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["referrals","Referrals"]].map(([key,label])=>
-    key==="leads"?`<details class="nav-group"${active.startsWith("leads")?" open":""}><summary>Leads</summary><a href="${leadUrl("b2b")}"${active==="leads-b2b"?' aria-current="page"':""}>B2B</a><a href="${leadUrl("b2c")}"${active==="leads-b2c"?' aria-current="page"':""}>B2C</a><a href="/admin/leads/instagram"${active==="leads-instagram"?' aria-current="page"':""}>Instagram</a></details>`:
+    key==="leads"?`<details class="nav-group"${active.startsWith("leads")?" open":""}><summary>Leads</summary><a href="${leadUrl("b2b")}"${active==="leads-b2b"?' aria-current="page"':""}>B2B</a><a href="${leadUrl("b2c")}"${active==="leads-b2c"?' aria-current="page"':""}>B2C</a><a href="${facebookUrl()}"${active==="leads-facebook"?' aria-current="page"':""}>Facebook</a><a href="/admin/leads/instagram"${active==="leads-instagram"?' aria-current="page"':""}>Instagram</a></details>`:
     `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
     `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
      [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"]].map(([part,label])=>
@@ -2396,7 +2396,7 @@ async function adminAddLead(req,env){
       ${sources}${field("first","First name","text",39)}${field("last","Last name","text",39)}${field("email","Email","email",120,false)}${field("phone","Phone number","tel",30,false)}${field("facebook_url","Facebook URL (optional)","url",200,false)}${field("instagram_url","Instagram URL (optional)","url",200,false)}
       <button>Save lead</button></form></section>`,status,"leads");
   }
-  if(req.method==="GET"||req.method==="HEAD")return form();
+  if(req.method==="GET"||req.method==="HEAD")return form({source:new URL(req.url).searchParams.get("source")||""});
   if(!safeAdminPost(req,LIVE_ORIGIN)||Number(req.headers.get("Content-Length")||0)>8192)return ownerFailure("Lead form not available.",403);
   const raw=await req.text();
   if(raw.length>8192)return ownerFailure("Lead form is too long.",413);
@@ -2407,15 +2407,17 @@ async function adminAddLead(req,env){
   if(!lead)return form(d,d.source==="admin-manual"?"Enter a first and last name, valid email, and valid phone number. Facebook and Instagram links are optional.":"Enter a first and last name. Email, phone, Facebook and Instagram links are optional but must be valid if added.",400);
   try{
     if(!await insertBookingLead(env.PRACTICE_DB,lead))return form({},"This form was already used. Open a new lead form to add another person.",409);
-    return new Response(null,{status:303,headers:{...adminHeaders,Location:pipelinesOn(env)?leadUrl("b2c"):"/admin/leads"}});
+    return new Response(null,{status:303,headers:{...adminHeaders,Location:pipelinesOn(env)?(FACEBOOK_SOURCES.includes(lead.source??d.source)?facebookUrl():leadUrl("b2c")):"/admin/leads"}});
   }catch{return form(d,"The lead couldn’t be saved. Try again.",503);}
 }
 const pipelinesOn=env=>env.PRACTICE_LEAD_PIPELINES==="enabled"&&Boolean(env.PRACTICE_DB);
 async function pipelinePage(req,env,u){
- const segment=segmentOf(u.searchParams.get("segment")),view=viewOf(u.searchParams.get("view")), active="leads-"+segment;
+ const facebook=u.pathname.startsWith("/admin/leads/facebook");
+ const segment=facebook?"b2c":segmentOf(u.searchParams.get("segment")),view=facebook&&u.searchParams.get("view")!=="list"?"kanban":viewOf(u.searchParams.get("view")), active=facebook?"leads-facebook":"leads-"+segment;
+ const home=facebook?facebookUrl(view):leadUrl(segment,view), label=facebook?"Facebook":segment.toUpperCase();
  const db=env.PRACTICE_DB;
- const redirect=()=>new Response(null,{status:303,headers:{...adminHeaders,Location:leadUrl(segment,view)}});
- const page=(msg,status)=>practiceHtml('<h1>Leads</h1><p>'+esc(msg)+'</p><a href="'+leadUrl(segment,view)+'">Back to '+segment.toUpperCase()+'</a>',status,active);
+ const redirect=()=>new Response(null,{status:303,headers:{...adminHeaders,Location:home}});
+ const page=(msg,status)=>practiceHtml('<h1>Leads</h1><p>'+esc(msg)+'</p><a href="'+home+'">Back to '+label+'</a>',status,active);
  async function readForm(){
    if(!safeAdminPost(req,LIVE_ORIGIN)||Number(req.headers.get("Content-Length")||0)>8192)return null;
    const raw=await req.text();
@@ -2448,7 +2450,7 @@ async function pipelinePage(req,env,u){
  }
  if(!["GET","HEAD"].includes(req.method))return page("Method not allowed.",405);
  try{
-   const raw=segment==="b2b"?await businessLeads(db):leadCaptureReady(env)?await checkoutLeads(db,leadGateEnabled(env),true):[];
+   const raw=segment==="b2b"?await businessLeads(db):leadCaptureReady(env)?await checkoutLeads(db,leadGateEnabled(env),true,1000):[];
    let rows=await pipelineRows(db,segment,raw);
    if(segment==="b2b"&&communicationsOn(env)){
      try{await ensureCommunicationSchema(db);const sent=await coffeeStatuses(db);rows=rows.map(r=>({...r,coffee:sent.get(r.id)||""}));}catch{}
@@ -2460,7 +2462,7 @@ async function pipelinePage(req,env,u){
      time:l=>l.starts_at?adminWhen(l.starts_at):"Not selected",
      activity:l=>{const stamp=String(l.created_at||"").replace(" ","T");return stamp?adminWhen(/Z|[+-]\d\d:\d\d$/.test(stamp)?stamp:stamp+"Z"):"";},
    };
-   return practiceHtml(renderPipelines({segment,view,rows,auth,pretty,communication:communicationsOn(env)}),200,active,"",view==="kanban"||segment==="b2c"?{script:pipelineScript}:{});
+   return practiceHtml(renderPipelines({segment,view,rows,auth,pretty,communication:communicationsOn(env),channel:facebook?"facebook":""}),200,active,"",view==="kanban"||segment==="b2c"?{script:pipelineScript}:{});
  }catch{console.error("Lead pipelines unavailable");return page("Lead records are temporarily unavailable.",503);}
 }
 
@@ -2565,7 +2567,7 @@ async function adminPage(req,env) {
     try{return await instagramApi(req,env,LIVE_ORIGIN);}
     catch{console.error("Instagram API unavailable");return Response.json({error:"Temporarily unavailable"},{status:503,headers:{"Cache-Control":"no-store"}});}
   }
-  if(pipelinesOn(env)&&["/admin/leads","/admin/leads/","/admin/leads/new"].includes(path))return pipelinePage(req,env,new URL(req.url));
+  if(pipelinesOn(env)&&["/admin/leads","/admin/leads/","/admin/leads/new","/admin/leads/facebook","/admin/leads/facebook/"].includes(path))return pipelinePage(req,env,new URL(req.url));
   if(path==="/admin/leads/new")return adminAddLead(req,env);
   if (path === "/admin/leads" || path === "/admin/leads/") return checkoutLeadsPage(req,env);
   if(path==="/admin/clients"||path==="/admin/clients/"){

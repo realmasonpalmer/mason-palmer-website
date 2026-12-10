@@ -9,6 +9,11 @@ const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt
 export const segmentOf=x=>x==="b2b"?"b2b":"b2c";
 export const viewOf=x=>x==="kanban"?"kanban":"list";
 export const leadUrl=(segment,view="list")=>"/admin/leads?segment="+segmentOf(segment)+"&view="+viewOf(view);
+// Facebook has its own board. It is a view of the same B2C records, picked by
+// lead source, so nothing is copied and stages stay in one place.
+export const FACEBOOK_SOURCES=Object.freeze(["admin-facebook","admin-facebook-engaged"]);
+export const isFacebookLead=row=>FACEBOOK_SOURCES.includes(row.entry_cta);
+export const facebookUrl=(view="kanban")=>"/admin/leads/facebook?view="+viewOf(view);
 // Paid and Engaged are derived (from checkout and from the lead source), never stored.
 const derived=stage=>stage==="paid"||stage==="engaged";
 export const ENGAGED_SOURCES=Object.freeze(["admin-facebook-engaged","admin-instagram-engaged"]);
@@ -80,16 +85,19 @@ export function groupConsumerLeads(rows){
  });
 }
 const hidden=(name,value)=>'<input type="hidden" name="'+e(name)+'" value="'+e(value)+'">';
-export function renderPipelines({segment,view,rows,auth,pretty,notice="",communication=false}){
- if(segment==="b2c")rows=groupConsumerLeads(rows);
- const stages=STAGES[segment], noun=segment==="b2b"?"business":"consumer", count=rows.length;
- const views='<nav aria-label="Lead view" class="pipe-tabs"><a '+(view==="list"?'aria-current="page" ':"")+'href="'+leadUrl(segment)+'">List</a><a '+(view==="kanban"?'aria-current="page" ':"")+'href="'+leadUrl(segment,"kanban")+'">Kanban</a></nav>';
+export function renderPipelines({segment,view,rows,auth,pretty,notice="",communication=false,channel=""}){
+ const facebook=channel==="facebook";
+ // Group first so one person is only ever on one board.
+ if(segment==="b2c")rows=groupConsumerLeads(rows).filter(row=>row.activity.some(isFacebookLead)===facebook);
+ const here=facebook?facebookUrl(view):leadUrl(segment,view);
+ const stages=STAGES[segment], noun=facebook?"Facebook":segment==="b2b"?"business":"consumer", count=rows.length;
+ const views='<nav aria-label="Lead view" class="pipe-tabs"><a '+(view==="list"?'aria-current="page" ':"")+'href="'+(facebook?facebookUrl("list"):leadUrl(segment))+'">List</a><a '+(view==="kanban"?'aria-current="page" ':"")+'href="'+(facebook?facebookUrl():leadUrl(segment,"kanban"))+'">Kanban</a></nav>';
  // Keep B2B first visually in both lead types.
- const choice='<nav aria-label="Lead type" class="pipe-tabs">'+["b2b","b2c"].map(x=>'<a '+(x===segment?'aria-current="page" ':"")+'href="'+leadUrl(x,view)+'">'+x.toUpperCase()+'</a>').join("")+'</nav>';
+ const choice='<nav aria-label="Lead type" class="pipe-tabs">'+["b2b","b2c"].map(x=>'<a '+(x===segment&&!facebook?'aria-current="page" ':"")+'href="'+leadUrl(x,view)+'">'+x.toUpperCase()+'</a>').join("")+'<a '+(facebook?'aria-current="page" ':"")+'href="'+facebookUrl(view)+'">Facebook</a></nav>';
  const controls=choice+views;
  const move=row=>{
    const token=auth.get(row.id);if(!token||row.stage==="paid")return '<span class="pipe-tag" aria-label="Stage">'+e(stages.find(x=>x[0]===row.stage)?.[1]||"Paid")+'</span>';
-   return '<form class="pipe-move" action="'+leadUrl(segment,view)+'" method="post">'+hidden("proof",token)+'<label><span class="pipe-sr">Stage for '+e(row.name)+'</span><select name="stage">'+(row.stage==="engaged"?'<option value="" selected disabled>Engaged</option>':"")+stages.filter(x=>!derived(x[0])).map(([key,label])=>'<option value="'+e(key)+'"'+(row.stage===key?" selected":"")+'>'+e(label)+'</option>').join("")+'</select></label><button type="submit">Move</button></form>';
+   return '<form class="pipe-move" action="'+here+'" method="post">'+hidden("proof",token)+'<label><span class="pipe-sr">Stage for '+e(row.name)+'</span><select name="stage">'+(row.stage==="engaged"?'<option value="" selected disabled>Engaged</option>':"")+stages.filter(x=>!derived(x[0])).map(([key,label])=>'<option value="'+e(key)+'"'+(row.stage===key?" selected":"")+'>'+e(label)+'</option>').join("")+'</select></label><button type="submit">Move</button></form>';
  };
  const b2b=segment==="b2b", facts=row=>b2b?[row.company,row.email,row.phone]:[row.email,row.phone,pretty.product(row),pretty.source(row),pretty.time(row),row.status];
  const contact=(row,mode,label)=>communication?contactLink(segment,row.id,row[mode],mode,label):e(label||"—");
@@ -113,8 +121,8 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
    const column=rows.filter(r=>r.stage===key);
    return '<section class="pipe-lane" aria-label="'+e(label)+'"'+(derived(key)?"":' data-drop-stage="'+key+'"')+'><h2>'+e(label)+' <span class="pipe-count">'+column.length+'</span></h2>'+(column.length?column.map(card).join(""):'<p class="pipe-empty">No leads</p>')+'</section>';
  }).join("")+'</div>';
- const add=b2b?"/admin/leads/new?segment=b2b&view="+view:"/admin/leads/new";
- const body='<style>'+pipelineStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":" · Last 30 days, plus Facebook and Instagram")+'</p></div><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":"Add B2C lead")+'</a></header><div class="pipe-toolbar">'+controls+'</div>'+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
+ const add=b2b?"/admin/leads/new?segment=b2b&view="+view:facebook?"/admin/leads/new?source=admin-facebook":"/admin/leads/new";
+ const body='<style>'+pipelineStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":facebook?" · People from Facebook":" · Last 30 days, plus Instagram")+'</p></div><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":facebook?"Add Facebook lead":"Add B2C lead")+'</a></header><div class="pipe-toolbar">'+controls+'</div>'+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
  return body;
 }
 const pipelineStyles=`
