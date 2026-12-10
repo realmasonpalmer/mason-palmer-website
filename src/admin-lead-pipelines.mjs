@@ -132,6 +132,8 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  return body;
 }
 export const pipelineStyles=`
+/* Wide lead lists scroll sideways rather than breaking words apart. */
+.table-scroll th,.table-scroll td{overflow-wrap:normal;word-break:normal}.table-scroll th{white-space:nowrap}.table-scroll td:first-child{min-width:9rem}
 .pipe-lead-row{cursor:pointer}.pipe-lead-row:has(.pipe-expand[aria-expanded=true]){background:#f2ece2}
 .pipe-expand{display:flex;gap:.4rem;align-items:flex-start;text-align:left;border:0;background:none;color:inherit;font:inherit;padding:0;cursor:pointer}
 .pipe-expand small,.pipe-card-history small{display:block;color:#645a50;font-size:.75rem;font-weight:400}
