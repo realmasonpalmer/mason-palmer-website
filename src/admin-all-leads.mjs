@@ -24,12 +24,12 @@ async function loadAll(db,{consumers}){
  const b2b=await pipelineRows(db,"b2b",await businessLeads(db,1000));
  const b2c=groupConsumerLeads(await pipelineRows(db,"b2c",consumers));
  await ensureInstagramTables(db);
- const {results:ig=[]}=await db.prepare("SELECT handle,display_name,niche,stage,dm_draft,followup_draft,reply_draft,their_reply,created_at FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 1000").bind().all();
+ const {results:ig=[]}=await db.prepare("SELECT handle,display_name,niche,stage,phone,email,dm_draft,followup_draft,reply_draft,their_reply,created_at FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 1000").bind().all();
  return [
   ...b2b.map(r=>({kind:"b2b",type:"B2B",id:r.id,revision:r.revision,name:r.name,detail:r.company,email:r.email,phone:r.phone,facebook_url:r.facebook_url,instagram_url:r.instagram_url,stage:r.stage,added:r.created_at})),
   ...b2c.map(r=>({kind:"b2c",type:r.activity.some(isFacebookLead)?"Facebook":r.activity.some(x=>String(x.entry_cta||"").startsWith("admin-instagram"))?"Instagram":"B2C",
     id:r.id,revision:r.revision,name:r.name,detail:"",email:r.email,phone:r.phone,facebook_url:r.facebook_url,instagram_url:r.instagram_url,stage:r.stage,added:r.created_at})),
-  ...ig.map(r=>({kind:"instagram",type:"Instagram",id:r.handle,name:r.display_name||"@"+r.handle,handle:r.handle,dm_draft:r.dm_draft,followup_draft:r.followup_draft,reply_draft:r.reply_draft,their_reply:r.their_reply,detail:r.niche,stage:r.stage==="not_now"?"closed":r.stage,added:r.created_at})),
+  ...ig.map(r=>({kind:"instagram",type:"Instagram",id:r.handle,name:r.display_name||"@"+r.handle,handle:r.handle,phone:r.phone,email:r.email,dm_draft:r.dm_draft,followup_draft:r.followup_draft,reply_draft:r.reply_draft,their_reply:r.their_reply,detail:r.niche,stage:r.stage==="not_now"?"closed":r.stage,added:r.created_at})),
  ].sort((a,b)=>String(b.added).localeCompare(String(a.added)));
 }
 

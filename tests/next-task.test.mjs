@@ -38,3 +38,16 @@ test("call uses the phone, else Instagram or Facebook",()=>{
  assert.equal(nextTask({kind:"b2c",id,name:"Fay",stage:"new",facebook:true}).call.label,"Call on Facebook");
  assert.equal(nextTask({kind:"instagram",id:"fay.b",handle:"fay.b",name:"Fay",stage:"new"}).call.label,"Call on Instagram");
 });
+test("owner can add a phone and email to an Instagram lead",async()=>{
+ const sql=new DatabaseSync(":memory:");
+ const stmt=(q,a=[])=>({bind:(...x)=>stmt(q,x),all:async()=>({results:sql.prepare(q).all(...a)}),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...a).changes)}})});
+ const env={PRACTICE_DB:{prepare:q=>stmt(q),batch:async xs=>{for(const x of xs)await x.run();}}};
+ const origin="https://masonpalmer.co";
+ const post=body=>leadLogApi(new Request(origin+"/admin/api/lead-log",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams(body)}),env,origin);
+ assert.equal((await post({action:"contact",kind:"instagram",id:"fay.b",phone:"503-555-0100"})).status,404);
+ const {ensureInstagramTables}=await import("../src/instagram-leads.mjs");await ensureInstagramTables(env.PRACTICE_DB);
+ sql.exec("INSERT INTO practice_instagram_leads(handle) VALUES('fay.b')");
+ assert.equal((await post({action:"contact",kind:"instagram",id:"fay.b",phone:"503-555-0100",email:"Fay@Ex.com"})).status,200);
+ assert.deepEqual({...sql.prepare("SELECT phone,email FROM practice_instagram_leads").get()},{phone:"503-555-0100",email:"fay@ex.com"});
+ assert.equal((await post({action:"contact",kind:"instagram",id:"fay.b",email:"nope"})).status,400);
+});

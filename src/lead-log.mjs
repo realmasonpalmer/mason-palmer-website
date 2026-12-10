@@ -2,6 +2,7 @@
 // texts come from practice_communications; DMs and off-site touches are logged
 // here when the owner copies a draft or taps a "Log" button. Owner-only routes.
 import {safeAdminPost} from "./admin-action-forms.mjs";
+import {ensureInstagramTables} from "./instagram-leads.mjs";
 const KINDS=["b2b","b2c","instagram"],CHANNELS=["dm","call","text","email"];
 const ID=/^[A-Za-z0-9._-]{1,128}$/;
 const j=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store"}});
@@ -36,6 +37,18 @@ export async function leadLogApi(req,env,origin){
  if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>2000)return j({error:"Not allowed"},403);
  const f=new URLSearchParams(await req.text());
  const kind=f.get("kind"),id=f.get("id")||"",channel=f.get("channel"),note=(f.get("note")||"").slice(0,200);
+ if(f.get("action")==="contact"){
+  // Add or fix a phone number or email the owner found.
+  const email=(f.get("email")||"").trim().toLowerCase(),phone=(f.get("phone")||"").trim();
+  if(!KINDS.includes(kind)||!ID.test(id)||(email&&!/^[^\s@<>,;]{1,64}@[^\s@<>,;]{1,190}\.[^\s@<>,;]{2,}$/.test(email))||(phone&&!/^[0-9+(). -]{7,30}$/.test(phone))||(!email&&!phone))return j({error:"Check the phone or email"},400);
+  if(kind==="instagram")await ensureInstagramTables(db);
+  const table=kind==="b2b"?"practice_business_leads":kind==="b2c"?"practice_checkout_leads":"practice_instagram_leads",col=kind==="instagram"?"handle":"id";
+  const sets=[],args=[];
+  if(email){sets.push("email=?");args.push(email);}
+  if(phone){sets.push("phone=?");args.push(phone);}
+  const r=await db.prepare(`UPDATE ${table} SET ${sets.join(",")} WHERE ${col}=?`).bind(...args,id).run();
+  return Number(r.meta?.changes)===1?j({ok:true}):j({error:"Lead not found"},404);
+ }
  if(!KINDS.includes(kind)||!ID.test(id)||!CHANNELS.includes(channel))return j({error:"Bad touch"},400);
  await ensure(db);
  await db.prepare("INSERT INTO practice_lead_touches(kind,lead_id,channel,note) VALUES(?,?,?,?)").bind(kind,id,channel,note).run();

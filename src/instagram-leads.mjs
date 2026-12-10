@@ -24,8 +24,10 @@ const ready=new WeakMap();
 // warm = they already engaged with Mason (liked his post), so they skip straight to the DM list.
 async function init(db){
  await db.batch(SCHEMA.map(s=>db.prepare(s)));
- try{await db.prepare("ALTER TABLE practice_instagram_leads ADD COLUMN warm INTEGER NOT NULL DEFAULT 0").bind().run();}
- catch(err){if(!/duplicate column/i.test(String(err?.message||err)))throw err;}
+ for(const col of ["warm INTEGER NOT NULL DEFAULT 0","phone TEXT NOT NULL DEFAULT ''","email TEXT NOT NULL DEFAULT ''"]){
+  try{await db.prepare("ALTER TABLE practice_instagram_leads ADD COLUMN "+col).bind().run();}
+  catch(err){if(!/duplicate column/i.test(String(err?.message||err)))throw err;}
+ }
 }
 export async function ensureInstagramTables(db){
  if(!ready.has(db))ready.set(db,init(db).catch(err=>{ready.delete(db);throw err;}));
@@ -92,7 +94,7 @@ export function buildQueue(rows,events,now=new Date()){
 
 // ---------- JSON API for scheduled jobs (called same-origin from an admin tab) ----------
 const json=(status,body)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
-const COLS="warm,handle,display_name,source,niche,pain_signal,score,angle,comment_1,comment_1_post,comment_2,comment_2_post,dm_draft,followup_draft,their_reply,reply_draft,notes,stage,last_touch_at,created_at,updated_at";
+const COLS="warm,phone,email,handle,display_name,source,niche,pain_signal,score,angle,comment_1,comment_1_post,comment_2,comment_2_post,dm_draft,followup_draft,their_reply,reply_draft,notes,stage,last_touch_at,created_at,updated_at";
 async function readJSON(req){
  const raw=await req.text();
  if(raw.length>120_000)return {error:413};

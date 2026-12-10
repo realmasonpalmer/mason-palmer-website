@@ -94,9 +94,14 @@ document.addEventListener("click",ev=>{
   b.onclick=()=>{sel.value=t.done;sel.form.requestSubmit();};d.append(b);}
  if(t.call){const b=el("button",t.call.label,"primary");b.type="button";
   b.onclick=()=>{send("call",t.call.note);if(t.call.href.startsWith("http"))window.open(t.call.href,"_blank","noopener");else location.href=t.call.href;};d.append(b);}
+ const add=el("form","","task-add");
+ add.innerHTML='<h3>Add phone or email</h3><label>Phone <input name="phone" type="tel" autocomplete="off"></label><label>Email <input name="email" type="email" autocomplete="off"></label><button>Save</button><span class="task-why" role="status"></span>';
+ add.onsubmit=ev=>{ev.preventDefault();const fd=new FormData(add),msg=add.querySelector("[role=status]");
+  fetch("/admin/api/lead-log",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({action:"contact",kind:t.kind,id:t.id,phone:fd.get("phone")||"",email:fd.get("email")||""})})
+   .then(r=>r.ok?(msg.textContent="Saved. Reloading…",setTimeout(()=>location.reload(),600)):r.json().then(x=>msg.textContent=x.error||"Not saved"),()=>msg.textContent="Not saved");};
  const logs=el("p","","task-links");
  for(const [ch,lbl] of [["dm","Log DM"],["call","Log call"],["text","Log text"],["email","Log email"]]){const b=el("button",lbl);b.type="button";b.onclick=()=>send(ch,"Logged by hand");logs.append(b);}
- d.append(el("h3","Contact log"),logBox,logs);
+ d.append(el("h3","Contact log"),logBox,logs,add);
  function show(data){
   if(!data)return;logBox.replaceChildren();
   const c=data.counts;logBox.append(el("p","DMs "+c.dm+" · Calls "+c.call+" · Texts "+c.text+" · Emails "+c.email+" · Total "+data.total,"task-counts"));
@@ -117,5 +122,6 @@ export const taskStyles=`
 .task-why{color:#625951;margin:0 0 .7rem}.task-dialog textarea{width:100%;font:inherit;font-size:.9rem;padding:.5rem;border:1px solid #d6cbbc;border-radius:8px}
 .task-dialog button{margin:.5rem .4rem 0 0;padding:.5rem .8rem;border-radius:7px;border:1px solid #695a48;background:#fffdf8;cursor:pointer}.task-dialog button.primary{background:#292723;color:#fff}
 .task-dialog h3{margin:1rem 0 .3rem;font-size:1rem}.task-counts{font-weight:650;margin:.2rem 0}.task-log ol{max-height:12rem;overflow:auto;padding-left:1.1rem;font-size:.82rem;margin:.3rem 0}
+.task-add label{display:block;margin:.3rem 0;font-size:.85rem}.task-add input{width:100%}
 .task-links{display:flex;flex-wrap:wrap;gap:.5rem}.task-links a{padding:.45rem .8rem;border:1px solid #d6cbbc;border-radius:7px;text-decoration:none;font-weight:600}
 `;
