@@ -33,7 +33,7 @@ export async function addBusinessLead(db,id,data){
  return Number(r.meta?.changes)===1;
 }
 export async function businessLeads(db,limit=150){
- const r=await db.prepare("SELECT l.id,l.name,l.company,l.email,l.phone,l.created_at,COALESCE(NULLIF(s.company_website,''),s.source_url,'') AS website FROM practice_business_leads l LEFT JOIN practice_business_lead_sources s ON s.lead_id=l.id ORDER BY l.created_at DESC,l.id DESC LIMIT "+(Number(limit)||150)).bind().all();
+ const r=await db.prepare("SELECT l.id,l.name,l.company,l.email,l.phone,l.facebook_url,l.instagram_url,l.created_at,COALESCE(NULLIF(s.company_website,''),s.source_url,'') AS website FROM practice_business_leads l LEFT JOIN practice_business_lead_sources s ON s.lead_id=l.id ORDER BY l.created_at DESC,l.id DESC LIMIT "+(Number(limit)||150)).bind().all();
  return r.results||[];
 }
 function stageFor(segment,row,stored){
@@ -115,7 +115,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const coffee=row=>b2b&&communication?coffeeLink(row,e):"";
  const countLabel=row=>row.activity.length+" "+(row.activity.length===1?"activity":"activities");
  const history=row=>'<ol class="pipe-activity">'+row.activity.map(item=>'<li><strong>'+e(pretty.product(item)||"Undecided")+'</strong><span class="pipe-tag">'+e(item.status)+'</span><p>'+e(pretty.source(item))+' · '+e(pretty.activity?.(item)||item.created_at||"")+'</p><p>Appointment: '+e(pretty.time(item))+'</p></li>').join("")+'</ol>'+comm(row);
- const card=row=>'<article class="pipe-card" data-lead-card'+taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,facebook,coffeeSent:Boolean(row.coffee)})+(row.stage!=="paid"?' draggable="true"':"")+'>'+(b2b?'<h3>'+e(row.name)+'</h3>':'<details class="pipe-card-history"><summary>'+e(row.name)+' <small>'+e(countLabel(row))+'</small></summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+contact(row,"email",row.email||"No email")+'<br>'+contact(row,"phone",row.phone||"No phone")+'</p>'+(b2b?comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+move(row)+'</article>';
+ const card=row=>'<article class="pipe-card" data-lead-card'+taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,facebook,facebook_url:row.facebook_url,instagram_url:row.instagram_url,coffeeSent:Boolean(row.coffee)})+(row.stage!=="paid"?' draggable="true"':"")+'>'+(b2b?'<h3>'+e(row.name)+'</h3>':'<details class="pipe-card-history"><summary>'+e(row.name)+' <small>'+e(countLabel(row))+'</small></summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+contact(row,"email",row.email||"No email")+'<br>'+contact(row,"phone",row.phone||"No phone")+'</p>'+(b2b?comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+move(row)+'</article>';
  const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:facebook?["Client name","Email","Phone number","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
  const listRow=row=>{
    if(b2b)return '<tr><td><strong>'+e(row.name)+'</strong>'+(communication?'<br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+'</td></tr>';

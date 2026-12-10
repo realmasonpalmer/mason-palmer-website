@@ -16,3 +16,20 @@ test("message first, then call, then follow up",()=>{
 test("task data is escaped inside the card",()=>{
  assert.doesNotMatch(taskAttr({kind:"b2c",id,name:'"><script>',stage:"new"}),/<script>/);
 });
+import {DatabaseSync} from "node:sqlite";
+import {leadLogApi} from "../src/lead-log.mjs";
+test("copy target opens the right profile and the log counts touches",async()=>{
+ assert.match(nextTask({kind:"instagram",id:"fay.b",handle:"fay.b",name:"Fay",stage:"dmed",followup_draft:"Hi again"}).target.href,/instagram\.com\/fay\.b/);
+ assert.match(nextTask({kind:"b2c",id,name:"Fay Book",stage:"new",facebook:true}).target.href,/facebook\.com\/search/);
+ assert.equal(nextTask({kind:"b2c",id,name:"Fay",stage:"new",phone:"5035550100"}).target.href,"sms:+15035550100");
+ const sql=new DatabaseSync(":memory:");
+ const stmt=(q,a=[])=>({bind:(...x)=>stmt(q,x),all:async()=>({results:sql.prepare(q).all(...a)}),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...a).changes)}})});
+ const env={PRACTICE_DB:{prepare:q=>stmt(q),batch:async xs=>{for(const x of xs)await x.run();}}};
+ const origin="https://masonpalmer.co";
+ const post=body=>leadLogApi(new Request(origin+"/admin/api/lead-log",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams(body)}),env,origin);
+ await post({kind:"instagram",id:"fay.b",channel:"dm",note:"Send the DM"});
+ const r=await (await post({kind:"instagram",id:"fay.b",channel:"call",note:"x"})).json();
+ assert.equal(r.counts.dm,1);assert.equal(r.counts.call,1);assert.equal(r.total,2);
+ assert.equal((await post({kind:"instagram",id:"fay.b",channel:"fax"})).status,400);
+ assert.equal((await leadLogApi(new Request(origin+"/admin/api/lead-log",{method:"POST",headers:{Origin:"https://evil.example","Content-Type":"application/x-www-form-urlencoded"},body:"kind=b2c"}),env,origin)).status,403);
+});

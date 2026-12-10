@@ -17,7 +17,16 @@ export function nextTask(lead){
  if(ig&&lead.handle)links.push({label:"Open Instagram",href:"https://www.instagram.com/"+encodeURIComponent(lead.handle)+"/",out:true});
  if(!ig&&email)links.push({label:"Email",href:contactUrl(kind,id,true)});
  if(!ig&&phone)links.push({label:"Text or call",href:contactUrl(kind,id,false)});
- const task=(title,why,draft="",done="")=>({title,why,draft,done,links});
+ const fbUrl=/^https:\/\//.test(lead.facebook_url||"")?lead.facebook_url:"", igUrl=/^https:\/\//.test(lead.instagram_url||"")?lead.instagram_url:"";
+ const digits=String(phone||"").replace(/\D/g,"");
+ // Where Copy sends you: their profile for a DM, Messages for a text, the email composer otherwise.
+ const target=ig&&lead.handle?{href:"https://www.instagram.com/"+encodeURIComponent(lead.handle)+"/",channel:"dm",label:"Copy and open Instagram"}
+  :lead.facebook?{href:fbUrl||"https://www.facebook.com/search/people/?q="+encodeURIComponent(name||""),channel:"dm",label:"Copy and open Facebook"}
+  :igUrl?{href:igUrl,channel:"dm",label:"Copy and open Instagram"}
+  :fbUrl?{href:fbUrl,channel:"dm",label:"Copy and open Facebook"}
+  :digits.length>=10?{href:"sms:"+(digits.length===10?"+1":"+")+digits,channel:"text",label:"Copy and open Messages"}
+  :email?{href:contactUrl(kind,id,true),channel:"email",label:"Copy and open email"}:null;
+ const task=(title,why,draft="",done="")=>({kind:ig?"instagram":kind,id,title,why,draft,done,links,target,note:title});
 
  if(stage==="closed"||stage==="not_now")return task("No task","They said no or went quiet. Leave them for 30 days.");
  if(DONE.includes(stage))return task("Thank them and ask for a referral","They booked. Ask who else needs a massage.",
@@ -62,13 +71,32 @@ document.addEventListener("click",ev=>{
  const bar=el("div","","task-bar");bar.append(el("strong",(card.querySelector("h3,summary")||{}).textContent||"Lead"));
  const x=el("button","×");x.type="button";x.setAttribute("aria-label","Close");x.onclick=()=>d.close();bar.append(x);d.append(bar);
  d.append(el("h2",t.title),el("p",t.why,"task-why"));
- if(t.draft){const ta=el("textarea");ta.value=t.draft;ta.rows=5;const c=el("button","Copy draft","primary");c.type="button";
-  c.onclick=()=>navigator.clipboard.writeText(ta.value).then(()=>{c.textContent="Copied";setTimeout(()=>c.textContent="Copy draft",1500);},()=>{ta.select();});d.append(ta,c);}
+ const logBox=el("div","","task-log");
+ const send=(channel,note)=>fetch("/admin/api/lead-log",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({kind:t.kind,id:t.id,channel,note})}).then(r=>r.ok?r.json():null).then(show,()=>{});
+ if(t.draft){const ta=el("textarea");ta.value=t.draft;ta.rows=5;
+  const c=el("button",t.target?t.target.label:"Copy draft","primary");c.type="button";
+  c.onclick=()=>{
+   if(t.target&&t.target.href.startsWith("http"))window.open(t.target.href,"_blank","noopener");
+   navigator.clipboard.writeText(ta.value).then(()=>{c.textContent="Copied";setTimeout(()=>c.textContent=t.target?t.target.label:"Copy draft",1500);},()=>ta.select());
+   if(t.target&&!t.target.href.startsWith("http"))location.href=t.target.href;
+   if(t.target)send(t.target.channel,t.note);
+  };d.append(ta,c);}
  if(t.links.length){const row=el("p","","task-links");for(const l of t.links){const a=el("a",l.label);a.href=l.href;if(l.out){a.target="_blank";a.rel="noopener";}row.append(a);}d.append(row);}
  const sel=card.querySelector("form select");
  if(t.done&&sel&&[...sel.options].some(o=>o.value===t.done)&&sel.value!==t.done){
   const b=el("button","Done, move to "+[...sel.options].find(o=>o.value===t.done).textContent);b.type="button";
   b.onclick=()=>{sel.value=t.done;sel.form.requestSubmit();};d.append(b);}
+ const logs=el("p","","task-links");
+ for(const [ch,lbl] of [["dm","Log DM"],["call","Log call"],["text","Log text"],["email","Log email"]]){const b=el("button",lbl);b.type="button";b.onclick=()=>send(ch,"Logged by hand");logs.append(b);}
+ d.append(el("h3","Contact log"),logBox,logs);
+ function show(data){
+  if(!data)return;logBox.replaceChildren();
+  const c=data.counts;logBox.append(el("p","DMs "+c.dm+" · Calls "+c.call+" · Texts "+c.text+" · Emails "+c.email+" · Total "+data.total,"task-counts"));
+  const ol=el("ol");for(const x of data.log.slice(0,30)){const when=new Date(x.at);ol.append(el("li",x.channel.toUpperCase()+" · "+(isNaN(when)?x.at:when.toLocaleString())+(x.note?" · "+x.note:"")));}
+  if(data.log.length)logBox.append(ol);else logBox.append(el("p","No contact yet.","task-why"));
+ }
+ logBox.append(el("p","Loading log…","task-why"));
+ fetch("/admin/api/lead-log?kind="+encodeURIComponent(t.kind)+"&id="+encodeURIComponent(t.id)).then(r=>r.ok?r.json():null).then(show,()=>{});
  d.showModal();
 });
 })();
@@ -80,5 +108,6 @@ export const taskStyles=`
 .task-bar button{border:0;background:none;font-size:1.4rem;min-width:42px;min-height:42px;cursor:pointer}.task-dialog h2{margin:.8rem 0 .2rem;font-size:1.3rem}
 .task-why{color:#625951;margin:0 0 .7rem}.task-dialog textarea{width:100%;font:inherit;font-size:.9rem;padding:.5rem;border:1px solid #d6cbbc;border-radius:8px}
 .task-dialog button{margin:.5rem .4rem 0 0;padding:.5rem .8rem;border-radius:7px;border:1px solid #695a48;background:#fffdf8;cursor:pointer}.task-dialog button.primary{background:#292723;color:#fff}
+.task-dialog h3{margin:1rem 0 .3rem;font-size:1rem}.task-counts{font-weight:650;margin:.2rem 0}.task-log ol{max-height:12rem;overflow:auto;padding-left:1.1rem;font-size:.82rem;margin:.3rem 0}
 .task-links{display:flex;flex-wrap:wrap;gap:.5rem}.task-links a{padding:.45rem .8rem;border:1px solid #d6cbbc;border-radius:7px;text-decoration:none;font-weight:600}
 `;

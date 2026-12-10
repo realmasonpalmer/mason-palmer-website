@@ -14,6 +14,7 @@ import { coffeeDraft,coffeeStatuses } from "./src/coffee-invite.mjs";
 import { instagramPage, instagramApi } from "./src/instagram-leads.mjs";
 import { leadsApi } from "./src/leads-api.mjs";
 import { contentPage,messagesPage } from "./src/job-records.mjs";
+import { leadLogApi } from "./src/lead-log.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,facebookUrl,FACEBOOK_SOURCES } from "./src/admin-lead-pipelines.mjs";
 import {allLeadsPage} from "./src/admin-all-leads.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
@@ -2588,6 +2589,10 @@ async function adminPage(req,env) {
   const path = new URL(req.url).pathname;
   if(path==="/admin/contact")return adminContact(req,env,new URL(req.url));
   if(path==="/admin/referrals"||path==="/admin/referrals/")return referralsAdmin(req,env);
+  if(path==="/admin/api/lead-log"){
+    try{return await leadLogApi(req,env,LIVE_ORIGIN);}
+    catch{console.error("Lead log unavailable");return Response.json({error:"Temporarily unavailable"},{status:503,headers:{"Cache-Control":"no-store"}});}
+  }
   if(path==="/admin/content"||path==="/admin/content/"){
     try{return await contentPage(req,env,LIVE_ORIGIN,(body,status=200,extra={})=>practiceHtml(body,status,"content","",extra));}
     catch{console.error("Content unavailable");return practiceHtml("<h1>Content</h1><p>Temporarily unavailable. Try again.</p>",503,"content");}
