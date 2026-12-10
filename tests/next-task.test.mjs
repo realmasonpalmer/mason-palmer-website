@@ -33,3 +33,8 @@ test("copy target opens the right profile and the log counts touches",async()=>{
  assert.equal((await post({kind:"instagram",id:"fay.b",channel:"fax"})).status,400);
  assert.equal((await leadLogApi(new Request(origin+"/admin/api/lead-log",{method:"POST",headers:{Origin:"https://evil.example","Content-Type":"application/x-www-form-urlencoded"},body:"kind=b2c"}),env,origin)).status,403);
 });
+test("call uses the phone, else Instagram or Facebook",()=>{
+ assert.equal(nextTask({kind:"b2c",id,name:"Fay",stage:"new",phone:"5035550100",facebook:true}).call.label,"Call");
+ assert.equal(nextTask({kind:"b2c",id,name:"Fay",stage:"new",facebook:true}).call.label,"Call on Facebook");
+ assert.equal(nextTask({kind:"instagram",id:"fay.b",handle:"fay.b",name:"Fay",stage:"new"}).call.label,"Call on Instagram");
+});

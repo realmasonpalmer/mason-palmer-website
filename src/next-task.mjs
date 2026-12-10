@@ -26,7 +26,13 @@ export function nextTask(lead){
   :fbUrl?{href:fbUrl,channel:"dm",label:"Copy and open Facebook"}
   :digits.length>=10?{href:"sms:"+(digits.length===10?"+1":"+")+digits,channel:"text",label:"Copy and open Messages"}
   :email?{href:contactUrl(kind,id,true),channel:"email",label:"Copy and open email"}:null;
- const task=(title,why,draft="",done="")=>({kind:ig?"instagram":kind,id,title,why,draft,done,links,target,note:title});
+ // Call: their phone if we have it, otherwise their Instagram or Facebook (logged as a call there).
+ const igProfile=ig&&lead.handle?"https://www.instagram.com/"+encodeURIComponent(lead.handle)+"/":igUrl;
+ const fbProfile=lead.facebook||fbUrl?(fbUrl||"https://www.facebook.com/search/people/?q="+encodeURIComponent(name||"")):"";
+ const call=digits.length>=10?{label:"Call",href:ig?"tel:+"+(digits.length===10?"1":"")+digits:contactUrl(kind,id,false),note:"Phone"}
+  :igProfile?{label:"Call on Instagram",href:igProfile,note:"via Instagram"}
+  :fbProfile?{label:"Call on Facebook",href:fbProfile,note:"via Facebook"}:null;
+ const task=(title,why,draft="",done="")=>({kind:ig?"instagram":kind,id,title,why,draft,done,links,target,call,note:title});
 
  if(stage==="closed"||stage==="not_now")return task("No task","They said no or went quiet. Leave them for 30 days.");
  if(DONE.includes(stage))return task("Thank them and ask for a referral","They booked. Ask who else needs a massage.",
@@ -86,6 +92,8 @@ document.addEventListener("click",ev=>{
  if(t.done&&sel&&[...sel.options].some(o=>o.value===t.done)&&sel.value!==t.done){
   const b=el("button","Done, move to "+[...sel.options].find(o=>o.value===t.done).textContent);b.type="button";
   b.onclick=()=>{sel.value=t.done;sel.form.requestSubmit();};d.append(b);}
+ if(t.call){const b=el("button",t.call.label,"primary");b.type="button";
+  b.onclick=()=>{send("call",t.call.note);if(t.call.href.startsWith("http"))window.open(t.call.href,"_blank","noopener");else location.href=t.call.href;};d.append(b);}
  const logs=el("p","","task-links");
  for(const [ch,lbl] of [["dm","Log DM"],["call","Log call"],["text","Log text"],["email","Log email"]]){const b=el("button",lbl);b.type="button";b.onclick=()=>send(ch,"Logged by hand");logs.append(b);}
  d.append(el("h3","Contact log"),logBox,logs);
