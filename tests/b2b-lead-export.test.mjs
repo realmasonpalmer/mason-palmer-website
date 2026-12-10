@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {exportB2BLeads,markB2BContacted} from '../src/b2b-lead-export.mjs';
+const key='c'.repeat(64);
+const get=(h={Authorization:'Bearer '+key})=>new Request('https://masonpalmer.co/api/b2b/leads/export',{headers:h});
+const post=(body,h={Authorization:'Bearer '+key})=>new Request('https://masonpalmer.co/api/b2b/leads/mark-contacted',{method:'POST',headers:{'Content-Type':'application/json',...h},body:JSON.stringify(body)});
+test('export new leads with email, then mark contacted',async()=>{
+ const sql=new DatabaseSync(':memory:');
+ for(const f of ['0021_lead_pipelines.sql','0022_b2b_lead_import.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ const a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222',c='33333333-3333-4333-8333-333333333333';
+ sql.prepare("INSERT INTO practice_business_leads(id,name,company,email,phone) VALUES(?,?,?,?,?)").run(a,'A One','Co A','a@x.invalid','');
+ sql.prepare("INSERT INTO practice_business_leads(id,name,company,email,phone) VALUES(?,?,?,?,?)").run(b,'B Two','Co B','','555');
+ sql.prepare("INSERT INTO practice_business_leads(id,name,company,email,phone) VALUES(?,?,?,?,?)").run(c,'C Three','Co C','c@x.invalid','');
+ const db={prepare(q){return {bind(...args){return {all:()=>({results:sql.prepare(q).all(...args)}),run:()=>sql.prepare(q).run(...args),exec:()=>sql.prepare(q).run(...args)}}}},batch(items){sql.exec('BEGIN');try{items.forEach(x=>x.run());sql.exec('COMMIT');return [];}catch(e){sql.exec('ROLLBACK');throw e;}}};
+ const env={PRACTICE_B2B_READ_TOKEN:key,PRACTICE_DB:db};
+ assert.equal((await exportB2BLeads(get(),{})).status,503);
+ assert.equal((await exportB2BLeads(get({}),env)).status,401);
+ assert.equal((await exportB2BLeads(get({Authorization:'Bearer '+'d'.repeat(64)}),env)).status,401);
+ const first=await (await exportB2BLeads(get(),env)).json();
+ assert.deepEqual(first.leads.map(x=>x.id),[a,c]);
+ assert.equal((await markB2BContacted(post({ids:['nope']}),env)).status,400);
+ assert.equal((await markB2BContacted(post({ids:[a]}),env)).status,200);
+ const second=await (await exportB2BLeads(get(),env)).json();
+ assert.deepEqual(second.leads.map(x=>x.id),[c]);
+});

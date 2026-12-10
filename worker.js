@@ -9,6 +9,7 @@ import {reconcileGiftRefunds,reserveGiftRedemption,finishGiftRedemption} from ".
 import {GIFT_FLOW,giftSku,giftLineItem,verifiedGift,issuePaidGift} from "./src/gift-card-cart.mjs";
 import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,selfOperationId,pacificDate,availableForPackage,goodPackagePayment,claimRecovery,packageRecoveryKey} from "./src/package-self-booking.mjs";
 import { importB2BLeads } from "./src/b2b-lead-import.mjs";
+import { exportB2BLeads,markB2BContacted } from "./src/b2b-lead-export.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript } from "./src/admin-lead-pipelines.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
 import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src/admin-sequence-editor.mjs";
@@ -2608,6 +2609,10 @@ export default {
         try{return await packageRequest(cleanRequest,env,u);}catch{return reply({error:"Package availability couldn’t be checked right now."},503);}
       }
       return env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(cleanRequest);
+    }
+    if(u.pathname==="/api/b2b/leads/export"||u.pathname==="/api/b2b/leads/mark-contacted"){
+      if(u.origin!==LIVE_ORIGIN)return reply({error:"Not found"},404);
+      return u.pathname.endsWith("/export")?exportB2BLeads(req,env):markB2BContacted(req,env);
     }
     if(u.pathname==="/api/b2b/leads/import"){
       if(u.origin!==LIVE_ORIGIN)return reply({error:"Not found"},404);
