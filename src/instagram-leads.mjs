@@ -2,7 +2,7 @@
 // does every like, comment and DM by hand and taps Done here.
 // Owner-only: every route sits behind adminIdentity (Cloudflare Access).
 import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
-import {pipelineStyles,pipelineScript} from "./admin-lead-pipelines.mjs";
+import {pipelineStyles,pipelineScript,typeTabs} from "./admin-lead-pipelines.mjs";
 
 export const IG_STAGES=[
  ["new","New"],["liked","Liked + followed"],["commented","Commented"],["dmed","DMed"],
@@ -208,7 +208,7 @@ export const instagramCss=`<style>.ig-card{border:1px solid #ded7ca;border-radiu
 const IG_VIEWS=[["today","Today"],["list","List"],["kanban","Kanban"]];
 const igView=v=>v==="list"||v==="kanban"?v:"today";
 const igUrl=view=>"/admin/leads/instagram"+(view==="today"?"":"?view="+view);
-const tabs=view=>`<style>${pipelineStyles}.ig-board{grid-template-columns:repeat(${IG_STAGES.length},minmax(202px,1fr))}</style><div class="pipe-toolbar"><nav class="pipe-tabs" aria-label="Instagram view">${IG_VIEWS.map(([k,l])=>`<a ${k===view?'aria-current="page" ':""}href="${igUrl(k)}">${l}</a>`).join("")}</nav></div>`;
+const tabs=view=>`<style>${pipelineStyles}.ig-board{grid-template-columns:repeat(${IG_STAGES.length},minmax(202px,1fr))}</style><div class="pipe-toolbar">${typeTabs("instagram",view)}<nav class="pipe-tabs" aria-label="Instagram view">${IG_VIEWS.map(([k,l])=>`<a ${k===view?'aria-current="page" ':""}href="${igUrl(k)}">${l}</a>`).join("")}</nav></div>`;
 // Stage picker used by the list and the board. Dragging a card submits the same form.
 async function stageForm(req,r,view){
  const proof=await signAdminForm(req,{action:"ig-stage",handle:r.handle});
@@ -228,6 +228,15 @@ async function allLeads(req,db,view){
   return `<section class="pipe-lane" aria-label="${e(label)}" data-drop-stage="${key}"><h2>${e(label)} <span class="pipe-count">${column.length}</span></h2>${cards.join("")||'<p class="pipe-empty">No leads</p>'}</section>`;
  }));
  return head+`<p class="pipe-help">Drag a card, or choose a stage and select Move.</p><div class="pipe-board ig-board" tabindex="0" aria-label="Instagram Kanban board">${lanes.join("")}</div>`;
+}
+
+export async function setInstagramStage(db,handle,stage){
+ if(!cleanHandle(handle)||!STAGE_SET.has(stage))return false;
+ const touch=["liked","commented","dmed","followed_up"].includes(stage);
+ const res=await db.batch([
+  db.prepare(`UPDATE practice_instagram_leads SET stage=?,updated_at=CURRENT_TIMESTAMP${touch?",last_touch_at=strftime('%Y-%m-%dT%H:%M:%SZ','now')":""} WHERE handle=?`).bind(stage,handle),
+  db.prepare("INSERT INTO practice_instagram_lead_events(handle,stage) SELECT ?,? WHERE EXISTS(SELECT 1 FROM practice_instagram_leads WHERE handle=?)").bind(handle,stage,handle)]);
+ return Number(res[0]?.meta?.changes)===1;
 }
 
 export async function instagramPage(req,env,origin,render){

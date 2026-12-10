@@ -31,8 +31,8 @@ export async function addBusinessLead(db,id,data){
  const r=await db.prepare("INSERT INTO practice_business_leads(id,name,company,email,phone,facebook_url,instagram_url) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").bind(id,data.name,data.company,data.email,data.phone,data.facebook_url||"",data.instagram_url||"").run();
  return Number(r.meta?.changes)===1;
 }
-export async function businessLeads(db){
- const r=await db.prepare("SELECT l.id,l.name,l.company,l.email,l.phone,l.created_at,COALESCE(NULLIF(s.company_website,''),s.source_url,'') AS website FROM practice_business_leads l LEFT JOIN practice_business_lead_sources s ON s.lead_id=l.id ORDER BY l.created_at DESC,l.id DESC LIMIT 150").bind().all();
+export async function businessLeads(db,limit=150){
+ const r=await db.prepare("SELECT l.id,l.name,l.company,l.email,l.phone,l.created_at,COALESCE(NULLIF(s.company_website,''),s.source_url,'') AS website FROM practice_business_leads l LEFT JOIN practice_business_lead_sources s ON s.lead_id=l.id ORDER BY l.created_at DESC,l.id DESC LIMIT "+(Number(limit)||150)).bind().all();
  return r.results||[];
 }
 function stageFor(segment,row,stored){
@@ -84,6 +84,13 @@ export function groupConsumerLeads(rows){
    return {...best,id:representative.id,stage:representative.stage,revision:representative.revision,activity};
  });
 }
+// The lead-type switcher shown on every lead page.
+export function typeTabs(current,view){
+ const list=view==="list";
+ const tabs=[["all","All",list?"/admin/leads?view=list":"/admin/leads"],["b2b","B2B",leadUrl("b2b",view)],["b2c","B2C",leadUrl("b2c",view)],
+  ["facebook","Facebook",facebookUrl(view)],["instagram","Instagram","/admin/leads/instagram"+(view==="today"?"":"?view="+view)]];
+ return '<nav aria-label="Lead type" class="pipe-tabs">'+tabs.map(([key,label,url])=>'<a '+(key===current?'aria-current="page" ':"")+'href="'+url+'">'+label+'</a>').join("")+'</nav>';
+}
 const hidden=(name,value)=>'<input type="hidden" name="'+e(name)+'" value="'+e(value)+'">';
 export function renderPipelines({segment,view,rows,auth,pretty,notice="",communication=false,channel=""}){
  const facebook=channel==="facebook";
@@ -92,8 +99,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const here=facebook?facebookUrl(view):leadUrl(segment,view);
  const stages=STAGES[segment], noun=facebook?"Facebook":segment==="b2b"?"business":"consumer", count=rows.length;
  const views='<nav aria-label="Lead view" class="pipe-tabs"><a '+(view==="list"?'aria-current="page" ':"")+'href="'+(facebook?facebookUrl("list"):leadUrl(segment))+'">List</a><a '+(view==="kanban"?'aria-current="page" ':"")+'href="'+(facebook?facebookUrl():leadUrl(segment,"kanban"))+'">Kanban</a></nav>';
- // Keep B2B first visually in both lead types.
- const choice='<nav aria-label="Lead type" class="pipe-tabs">'+["b2b","b2c"].map(x=>'<a '+(x===segment&&!facebook?'aria-current="page" ':"")+'href="'+leadUrl(x,view)+'">'+x.toUpperCase()+'</a>').join("")+'<a '+(facebook?'aria-current="page" ':"")+'href="'+facebookUrl(view)+'">Facebook</a></nav>';
+ const choice=typeTabs(facebook?"facebook":segment,view);
  const controls=choice+views;
  const move=row=>{
    const token=auth.get(row.id);if(!token||row.stage==="paid")return '<span class="pipe-tag" aria-label="Stage">'+e(stages.find(x=>x[0]===row.stage)?.[1]||"Paid")+'</span>';
@@ -171,6 +177,6 @@ function clear(){board.querySelectorAll("[data-over]").forEach(x=>x.removeAttrib
 board.addEventListener("dragstart",ev=>{card=ev.target.closest("article[data-lead-card][draggable=true]");if(card){ev.dataTransfer.setData("text/plain","lead");ev.dataTransfer.effectAllowed="move";}});
 board.addEventListener("dragend",()=>{card=null;clear();});
 board.addEventListener("dragover",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();clear();lane.dataset.over="yes";ev.dataTransfer.dropEffect="move";});
-board.addEventListener("drop",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();const form=card.querySelector("form"), select=form?.querySelector("select");if(select&&select.value!==lane.dataset.dropStage){select.value=lane.dataset.dropStage;form.requestSubmit();}card=null;clear();});
+board.addEventListener("drop",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();const form=card.querySelector("form"), select=form?.querySelector("select");if(select&&select.value!==lane.dataset.dropStage&&(!select.options||Array.from(select.options).some(o=>o.value===lane.dataset.dropStage))){select.value=lane.dataset.dropStage;form.requestSubmit();}card=null;clear();});
 })();
 `;

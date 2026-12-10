@@ -1,0 +1,76 @@
+// Every lead type on one page. Each lead stays in its own table; this is a view.
+import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
+import {contactLink} from "./admin-communications.mjs";
+import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFacebookLead,typeTabs,pipelineStyles} from "./admin-lead-pipelines.mjs";
+import {ensureInstagramTables,setInstagramStage,IG_STAGES} from "./instagram-leads.mjs";
+
+// One column per stage, in rough order of progress. Instagram "Not now" shares the last one.
+export const ALL_STAGES=Object.freeze([
+ ["new","New"],["engaged","Engaged"],["liked","Liked + followed"],["commented","Commented"],["contacted","Contacted"],
+ ["dmed","DMed"],["followed_up","Followed up"],["replied","Replied"],["conversation","In conversation"],
+ ["checkout","Checkout started"],["booked","Booked"],["won","Won"],["paid","Paid"],["client","Client"],["closed","Not moving forward"]]);
+const label=key=>ALL_STAGES.find(x=>x[0]===key)?.[1]||key;
+// The stages each kind of lead can be moved to by hand.
+const MOVES={
+ b2b:["new","contacted","conversation","won","closed"],
+ b2c:["new","contacted","checkout","closed"],
+ instagram:IG_STAGES.map(([k])=>k==="not_now"?"closed":k),
+};
+const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+export const allUrl=(view="kanban")=>"/admin/leads"+(view==="list"?"?view=list":"");
+
+async function loadAll(db,{consumers}){
+ const b2b=await pipelineRows(db,"b2b",await businessLeads(db,1000));
+ const b2c=groupConsumerLeads(await pipelineRows(db,"b2c",consumers));
+ await ensureInstagramTables(db);
+ const {results:ig=[]}=await db.prepare("SELECT handle,display_name,niche,stage,created_at FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 1000").bind().all();
+ return [
+  ...b2b.map(r=>({kind:"b2b",type:"B2B",id:r.id,revision:r.revision,name:r.name,detail:r.company,email:r.email,phone:r.phone,stage:r.stage,added:r.created_at})),
+  ...b2c.map(r=>({kind:"b2c",type:r.activity.some(isFacebookLead)?"Facebook":r.activity.some(x=>String(x.entry_cta||"").startsWith("admin-instagram"))?"Instagram":"B2C",
+    id:r.id,revision:r.revision,name:r.name,detail:"",email:r.email,phone:r.phone,stage:r.stage,added:r.created_at})),
+  ...ig.map(r=>({kind:"instagram",type:"Instagram",id:r.handle,name:r.display_name||"@"+r.handle,handle:r.handle,detail:r.niche,stage:r.stage==="not_now"?"closed":r.stage,added:r.created_at})),
+ ].sort((a,b)=>String(b.added).localeCompare(String(a.added)));
+}
+
+export async function allLeadsPage(req,{db,origin,consumers,communication,render}){
+ const view=new URL(req.url).searchParams.get("view")==="list"?"list":"kanban";
+ const fail=(msg,status)=>render('<h1>All leads</h1><p>'+e(msg)+'</p><a href="'+allUrl(view)+'">Back to all leads</a>',status);
+ if(req.method==="POST"){
+  if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>8192)return fail("Form not available.",403);
+  const f=new URLSearchParams(await req.text()),p=await verifyAdminForm(req,f.get("proof"),"lead-all-move"),stage=f.get("stage");
+  if(!p||!Object.hasOwn(MOVES,p.kind))return fail("This form expired. Reopen the view and try again.",403);
+  if(!MOVES[p.kind].includes(stage))return fail("That stage isn’t used for this kind of lead.",409);
+  const ok=p.kind==="instagram"
+   ?await setInstagramStage(db,p.id,stage==="closed"?"not_now":stage)
+   :await movePipelineLead(db,{segment:p.kind,id:p.id,stage,revision:p.revision});
+  return ok?new Response(null,{status:303,headers:{Location:allUrl(view),"Cache-Control":"no-store"}}):fail("That stage can’t be changed or the lead was updated. Reopen the view.",409);
+ }
+ if(!["GET","HEAD"].includes(req.method))return fail("Method not allowed.",405);
+ const rows=await loadAll(db,{consumers});
+ const move=async r=>{
+  if(r.stage==="paid")return '<span class="pipe-tag">Paid</span>';
+  const proof=await signAdminForm(req,{action:"lead-all-move",kind:r.kind,id:r.id,revision:r.revision??0});
+  const current=MOVES[r.kind].includes(r.stage)?"":'<option value="" selected disabled>'+e(label(r.stage))+'</option>';
+  return '<form class="pipe-move" method="post" action="'+allUrl(view)+'"><input type="hidden" name="proof" value="'+e(proof)+'"><label><span class="pipe-sr">Stage for '+e(r.name)+'</span><select name="stage">'+current+MOVES[r.kind].map(k=>'<option value="'+k+'"'+(k===r.stage?" selected":"")+'>'+e(label(k))+'</option>').join("")+'</select></label><button>Move</button></form>';
+ };
+ const contact=r=>{
+  if(r.kind==="instagram")return '<a href="https://www.instagram.com/'+encodeURIComponent(r.handle)+'/" target="_blank" rel="noopener">@'+e(r.handle)+'</a>';
+  const one=(value,mode)=>!value?"":communication?contactLink(r.kind,r.id,value,mode,value):e(value);
+  const activity=communication?'<a href="/admin/contact?kind='+r.kind+'&amp;id='+encodeURIComponent(r.id)+'">Communication activity</a>':"";
+  return [one(r.email,"email"),one(r.phone,"phone"),activity].filter(Boolean).join("<br>");
+ };
+ let body;
+ if(view==="list"){
+  const lines=await Promise.all(rows.map(async r=>'<tr><td><strong>'+e(r.name)+'</strong></td><td>'+r.type+'</td><td>'+e(r.detail||"")+'</td><td>'+contact(r)+'</td><td>'+await move(r)+'</td></tr>'));
+  body='<div class="table-scroll" tabindex="0" aria-label="All leads list"><table><thead><tr>'+["Name","Type","Company or niche","Contact","Stage"].map(t=>'<th scope="col">'+t+'</th>').join("")+'</tr></thead><tbody>'+(lines.join("")||'<tr><td colspan="5">No leads yet.</td></tr>')+'</tbody></table></div>';
+ }else{
+  const lanes=await Promise.all(ALL_STAGES.map(async([key,title])=>{
+   const column=rows.filter(r=>r.stage===key);
+   const cards=await Promise.all(column.map(async r=>'<article class="pipe-card" data-lead-card'+(key==="paid"?"":' draggable="true"')+'><h3>'+e(r.name)+'</h3><span class="pipe-tag">'+r.type+'</span>'+(r.detail?'<p class="pipe-detail">'+e(r.detail)+'</p>':"")+'<p class="pipe-contact">'+contact(r)+'</p>'+await move(r)+'</article>'));
+   return '<section class="pipe-lane" aria-label="'+e(title)+'"'+(key==="paid"||key==="engaged"?"":' data-drop-stage="'+key+'"')+'><h2>'+e(title)+' <span class="pipe-count">'+column.length+'</span></h2>'+(cards.join("")||'<p class="pipe-empty">No leads</p>')+'</section>';
+  }));
+  body='<p class="pipe-help">Drag a card, or choose a stage and select Move. A card only drops into stages its lead type uses.</p><div class="pipe-board all-board" tabindex="0" aria-label="All leads Kanban board">'+lanes.join("")+'</div>';
+ }
+ const views='<nav aria-label="Lead view" class="pipe-tabs">'+["list","kanban"].map(v=>'<a '+(v===view?'aria-current="page" ':"")+'href="'+allUrl(v)+'">'+(v==="list"?"List":"Kanban")+'</a>').join("")+'</nav>';
+ return render('<style>'+pipelineStyles+'.all-board{grid-template-columns:repeat('+ALL_STAGES.length+',minmax(202px,1fr))}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+rows.length+' leads · every type</p></div></header><div class="pipe-toolbar">'+typeTabs("all",view)+views+'</div>'+body,200);
+}

@@ -109,6 +109,7 @@ test('authorized admin is private, searchable and escapes user fields',async t=>
  const r=await worker.fetch(new Request(origin+'/admin/clients',{headers:own,method:'POST',body:new URLSearchParams({q:'nOtFoUnD'})}),env);
  assert.match(await r.text(),/No clients match that search/);
 });
+import {ensureInstagramTables} from '../src/instagram-leads.mjs';
 test('owner-only Leads page shows the selected payment variant without exposing contact information publicly',async t=>{
  const db=dbMock();
  db.sql.exec(await readFile(new URL("../migrations/0013_checkout_leads.sql",import.meta.url),"utf8"));
@@ -140,7 +141,7 @@ test('owner-only Leads page shows the selected payment variant without exposing 
    assert.doesNotMatch(await response.text(),/casey@example/);
  }
  const homepage=await worker.fetch(new Request(origin+'/admin',{headers:own}),env);
- assert.match(await homepage.text(),/Calendar<[/]a>.*Clients<[/]a>.*Payments<[/]a>.*<summary>Leads<[/]summary>.*segment=b2b[^"]*">B2B<[/]a>.*segment=b2c[^"]*">B2C<[/]a>/);
+ assert.match(await homepage.text(),/Calendar<[/]a>.*Clients<[/]a>.*Payments<[/]a>.*<summary><a href="[/]admin[/]leads">Leads<[/]a><[/]summary>.*segment=b2b[^"]*">B2B<[/]a>.*segment=b2c[^"]*">B2C<[/]a>/);
  const request=new Request(origin+'/admin/leads',{headers:own});
  const response=await worker.fetch(request,env);
  assert.equal(response.status,200);
@@ -186,6 +187,23 @@ test('owner-only Leads page shows the selected payment variant without exposing 
  const moved=await worker.fetch(new Request(origin+'/admin/leads/facebook?view=kanban',{method:"POST",headers:{...own,Origin:origin},body:new URLSearchParams({proof:moveProof,stage:"contacted"})}),boardEnv);
  assert.equal(moved.status,303);assert.equal(moved.headers.get("Location"),"/admin/leads/facebook?view=kanban");
  assert.equal(db.sql.prepare("SELECT stage FROM practice_lead_pipeline_stages WHERE segment='b2c'").get().stage,"contacted");
+ db.sql.exec(await readFile(new URL("../migrations/0022_b2b_lead_import.sql",import.meta.url),"utf8"));
+ db.sql.exec(await readFile(new URL("../migrations/0034_business_lead_social_urls.sql",import.meta.url),"utf8"));
+ db.sql.prepare("INSERT INTO practice_business_leads(id,name,company) VALUES(?,?,?)").run('d'.repeat(32),'Bo Biz','Acme');
+ const prep=db.prepare.bind(db);
+ db.prepare=q=>{const h=prep(q);return {...h,bind:(...a)=>{const b=h.bind(...a);return {...b,run:async()=>{const r=b.exec();return {...r,meta:r.meta||{changes:0}};}};}};};
+ // This mock compiles SQL early, so build the Instagram tables one statement at a time first.
+ const lazy=q=>({bind(){return this;},run:async()=>db.sql.exec(q)});
+ await ensureInstagramTables({prepare:lazy,batch:async items=>{for(const x of items)await x.run();}});
+ db.sql.exec("INSERT INTO practice_instagram_leads(handle,stage) VALUES('ina.gram','dmed')");
+ const everything=await worker.fetch(new Request(origin+'/admin/leads',{headers:own}),boardEnv);
+ assert.equal(everything.status,200);
+ const allHtml=await everything.text();
+ for(const n of ['Bo Biz','Fay Book','Fictional Lead','@ina.gram','All leads Kanban board'])assert.ok(allHtml.includes(n),n);
+ const card=allHtml.split('<article').find(x=>x.includes('@ina.gram'));
+ const igMove=await worker.fetch(new Request(origin+'/admin/leads',{method:"POST",headers:{...own,Origin:origin},body:new URLSearchParams({proof:card.match(/name="proof" value="([^"]+)"/)[1],stage:"closed"})}),boardEnv);
+ assert.equal(igMove.status,303);
+ assert.equal(db.sql.prepare("SELECT stage FROM practice_instagram_leads").get().stage,"not_now");
  const b2cHtml=await (await worker.fetch(new Request(origin+'/admin/leads?segment=b2c&view=kanban',{headers:own}),boardEnv)).text();
  assert.doesNotMatch(b2cHtml,/Fay Book/);assert.match(b2cHtml,/Fictional Lead/);
 
