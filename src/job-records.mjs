@@ -3,7 +3,7 @@
 // (segment=records); the owner reads it on /admin/content and
 // /admin/leads/facebook/messages. Owner pages sit behind adminIdentity.
 import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
-import {pipelineStyles,pipelineScript} from "./admin-lead-pipelines.mjs";
+import {pipelineStyles,pipelineScript,typeTabs,facebookUrl} from "./admin-lead-pipelines.mjs";
 
 export const KINDS=Object.freeze(["script","hook","video","creator","performance","run","brief","config","outreach","engaged","volume"]);
 export const SCRIPT_STAGES=[["DRAFT","Draft"],["NEEDS REVISION","Needs revision"],["READY TO FILM","Ready to film"],["FILMED","Filmed"],["PUBLISHED","Published"]];
@@ -123,5 +123,6 @@ export async function messagesPage(req,env,render){
  await ensureRecordTables(db);
  const sections=[["Messages sent","outreach"],["Likes and comments to follow up","engaged"],["Daily counts","volume"]];
  const body=await Promise.all(sections.map(async([name,kind])=>`<h2>${name}</h2>${table(await load(db,kind),name,"Nothing saved yet.")}`));
- return render(`${css}<h1>Facebook messages</h1><p><a href="/admin/leads/facebook">Back to the Facebook board</a></p>${body.join("")}`,200);
+ const views=`<style>${pipelineStyles}</style><div class="pipe-toolbar">${typeTabs("facebook","kanban")}<nav class="pipe-tabs" aria-label="Facebook view"><a href="${facebookUrl("list")}">List</a><a href="${facebookUrl()}">Kanban</a><a aria-current="page" href="/admin/leads/facebook/messages">Messages</a></nav></div>`;
+ return render(`${css}<h1>Leads</h1>${views}${body.join("")}`,200);
 }

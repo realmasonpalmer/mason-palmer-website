@@ -34,12 +34,20 @@ test('one key reads and writes every lead type',async()=>{
 });
 
 test('segment=facebook reads, adds and moves only Facebook leads',async()=>{
- const web=await call('/api/leads',{segment:'b2c',action:'import',leads:[{first:'Ina',last:'Gram',source:'admin-instagram'}]});
+ const web=await call('/api/leads',{segment:'b2c',action:'import',leads:[{first:'Ina',last:'Web',source:'admin-manual',email:'ina@x.invalid',phone:'5035550100'}]});
  const added=await call('/api/leads',{segment:'facebook',action:'import',leads:[{first:'Fay',last:'Book'}]});
  const id=added.inserted[0].id,other=web.inserted[0].id;
  const names=(await call('/api/leads?segment=facebook&limit=500')).leads.map(x=>x.name);
- assert.ok(names.includes('Fay Book'));assert.ok(!names.includes('Ina Gram'));
+ assert.ok(names.includes('Fay Book'));assert.ok(!names.includes('Ina Web'));
  const moved=await call('/api/leads',{segment:'facebook',action:'move',updates:[{id,stage:'contacted'},{id:other,stage:'contacted'}]});
  assert.deepEqual(moved.moved,[id]);assert.deepEqual(moved.skipped,[other]);
  assert.equal((await call('/api/leads',{segment:'facebook',action:'import',leads:[{first:'No',last:'Pe',source:'admin-instagram'}]})).status,400);
+});
+
+test('Instagram-source leads go to the Instagram funnel, never B2C',async()=>{
+ const r=await call('/api/leads',{segment:'b2c',action:'import',leads:[{first:'Ina',last:'Gram',source:'admin-instagram',instagram_url:'https://www.instagram.com/ina.gram/'}]});
+ assert.equal(r.funnel,'instagram');assert.equal(r.inserted,1);
+ assert.ok((await call('/api/leads?segment=instagram&view=handles')).handles.includes('ina.gram'));
+ assert.ok(!(await call('/api/leads?segment=b2c&limit=500')).leads.some(x=>x.name==='Ina Gram'));
+ assert.equal((await call('/api/leads',{segment:'b2c',action:'import',leads:[{first:'No',last:'Url',source:'admin-instagram'}]})).status,400);
 });

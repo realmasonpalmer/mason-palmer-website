@@ -1,7 +1,7 @@
 // Every lead type on one page. Each lead stays in its own table; this is a view.
 import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
 import {contactLink} from "./admin-communications.mjs";
-import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFacebookLead,typeTabs,pipelineStyles} from "./admin-lead-pipelines.mjs";
+import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFacebookLead,isInstagramLead,typeTabs,pipelineStyles} from "./admin-lead-pipelines.mjs";
 import {ensureInstagramTables,setInstagramStage,IG_STAGES} from "./instagram-leads.mjs";
 import {taskAttr} from "./next-task.mjs";
 
@@ -22,7 +22,7 @@ export const allUrl=(view="kanban")=>"/admin/leads"+(view==="list"?"?view=list":
 
 async function loadAll(db,{consumers}){
  const b2b=await pipelineRows(db,"b2b",await businessLeads(db,1000));
- const b2c=groupConsumerLeads(await pipelineRows(db,"b2c",consumers));
+ const b2c=groupConsumerLeads(await pipelineRows(db,"b2c",consumers)).filter(r=>!r.activity.some(isInstagramLead));
  await ensureInstagramTables(db);
  const {results:ig=[]}=await db.prepare("SELECT handle,display_name,niche,stage,phone,email,dm_draft,followup_draft,reply_draft,their_reply,created_at FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 1000").bind().all();
  return [

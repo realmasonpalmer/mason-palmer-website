@@ -6,14 +6,16 @@ import {renderPipelines} from "../src/admin-lead-pipelines.mjs";
 
 const row=(id,name,entry_cta,extra={})=>({id,name,entry_cta,email:"",phone:"",status:"Details submitted",stage:"new",plan:"browse",...extra});
 const pretty={product:()=>"Undecided",source:r=>r.entry_cta,time:()=>"Not selected"};
-const rows=[row("a".repeat(32),"Fay Book","admin-facebook"),row("b".repeat(32),"Enga Ged","admin-facebook-engaged",{stage:"engaged"}),row("c".repeat(32),"Inna Gram","admin-instagram"),row("d".repeat(32),"Webb Site","hero")];
+const rows=[row("a".repeat(32),"Fay Book","admin-facebook"),row("b".repeat(32),"Enga Ged","admin-facebook-engaged",{stage:"engaged"}),row("c".repeat(32),"Inna Gram","admin-instagram",{instagram_url:"https://instagram.com/inna.gram"}),row("9".repeat(32),"Noah Url","admin-instagram"),row("d".repeat(32),"Webb Site","hero")];
 
 test("Facebook board shows only Facebook leads and B2C shows the rest",()=>{
  for(const view of ["kanban","list"]){
   const fb=renderPipelines({segment:"b2c",view,rows,auth:new Map(),pretty,channel:"facebook"});
   const b2c=renderPipelines({segment:"b2c",view,rows,auth:new Map(),pretty});
   for(const n of ["Fay Book","Enga Ged"]){assert.match(fb,new RegExp(n));assert.doesNotMatch(b2c,new RegExp(n));}
-  for(const n of ["Inna Gram","Webb Site"]){assert.match(b2c,new RegExp(n));assert.doesNotMatch(fb,new RegExp(n));}
+  assert.match(b2c,/Webb Site/);assert.match(b2c,/Noah Url/);assert.doesNotMatch(fb,/Webb Site/);
+  // Instagram leads live only on the Instagram funnel.
+  for(const n of ["Inna Gram"]){assert.doesNotMatch(b2c,new RegExp(n));assert.doesNotMatch(fb,new RegExp(n));}
  }
 });
 

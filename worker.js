@@ -11,7 +11,7 @@ import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,
 import { importB2BLeads } from "./src/b2b-lead-import.mjs";
 import { exportB2BLeads,markB2BContacted } from "./src/b2b-lead-export.mjs";
 import { coffeeDraft,coffeeStatuses } from "./src/coffee-invite.mjs";
-import { instagramPage, instagramApi } from "./src/instagram-leads.mjs";
+import { instagramPage, instagramApi, addInstagramLeads } from "./src/instagram-leads.mjs";
 import { leadsApi } from "./src/leads-api.mjs";
 import { contentPage,messagesPage } from "./src/job-records.mjs";
 import { leadLogApi } from "./src/lead-log.mjs";
@@ -1593,7 +1593,7 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":""}`}:adminHeaders;
 
   const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["content","Content"],["referrals","Referrals"]].map(([key,label])=>
-    key==="leads"?`<details class="nav-group"${active.startsWith("leads")?" open":""}><summary><a href="/admin/leads">Leads</a></summary><a href="/admin/leads"${active==="leads-all"?' aria-current="page"':""}>All leads</a><a href="${leadUrl("b2b")}"${active==="leads-b2b"?' aria-current="page"':""}>B2B</a><a href="${leadUrl("b2c")}"${active==="leads-b2c"?' aria-current="page"':""}>B2C</a><a href="${facebookUrl()}"${active==="leads-facebook"?' aria-current="page"':""}>Facebook</a><a href="/admin/leads/facebook/messages"${active==="leads-messages"?' aria-current="page"':""}>Facebook messages</a><a href="/admin/leads/instagram"${active==="leads-instagram"?' aria-current="page"':""}>Instagram</a></details>`:
+    key==="leads"?`<details class="nav-group"${active.startsWith("leads")?" open":""}><summary><a href="/admin/leads">Leads</a></summary><a href="/admin/leads"${active==="leads-all"?' aria-current="page"':""}>All leads</a><a href="${leadUrl("b2b")}"${active==="leads-b2b"?' aria-current="page"':""}>B2B</a><a href="${leadUrl("b2c")}"${active==="leads-b2c"?' aria-current="page"':""}>B2C</a><a href="${facebookUrl()}"${active==="leads-facebook"?' aria-current="page"':""}>Facebook</a><a href="/admin/leads/instagram"${active==="leads-instagram"?' aria-current="page"':""}>Instagram</a></details>`:
     `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
     `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
      [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"]].map(([part,label])=>
@@ -2421,7 +2421,7 @@ async function adminAddLead(req,env){
     const field=(name,label,type,max,required=true)=>`<p><label>${label} <input name="${name}" type="${type}" value="${esc(d[name]||"")}"${required?" required":""} maxlength="${max}"></label></p>`;
     const source=d.source||"admin-manual";
     const sources=`<p><label>Source <select name="source">${ADMIN_LEAD_SOURCES.map(([k,l])=>`<option value="${k}"${k===source?" selected":""}>${esc(l)}</option>`).join("")}</select></label></p>`;
-    return practiceHtml(`<p><a href="/admin/leads">← Leads</a></p><h1>Add lead</h1><section><p>Save contact details only. No appointment, message, or payment will be created. Facebook and Instagram leads only need a name.</p>
+    return practiceHtml(`<p><a href="/admin/leads">← Leads</a></p><h1>Add lead</h1><section><p>Save contact details only. No appointment, message, or payment will be created. Facebook and Instagram leads only need a name. Instagram leads also need their profile URL and go to the Instagram funnel, not B2C.</p>
       ${notice?`<p role="alert">${esc(notice)}</p>`:""}<form action="/admin/leads/new" method="post"><input type="hidden" name="proof" value="${esc(proof)}">
       ${sources}${field("first","First name","text",39)}${field("last","Last name","text",39)}${field("email","Email","email",120,false)}${field("phone","Phone number","tel",30,false)}${field("facebook_url","Facebook URL (optional)","url",200,false)}${field("instagram_url","Instagram URL (optional)","url",200,false)}
       <button>Save lead</button></form></section>`,status,"leads");
@@ -2436,6 +2436,12 @@ async function adminAddLead(req,env){
   const lead=parseAdminLead(d,bookingPhone);
   if(!lead)return form(d,d.source==="admin-manual"?"Enter a first and last name, valid email, and valid phone number. Facebook and Instagram links are optional.":"Enter a first and last name. Email, phone, Facebook and Instagram links are optional but must be valid if added.",400);
   try{
+    if(["admin-instagram","admin-instagram-engaged"].includes(lead.source)){
+      if(!lead.instagram_url)return form(d,"Instagram leads need the Instagram profile URL.",400);
+      const done=await addInstagramLeads(env.PRACTICE_DB,[lead]);
+      if(!done)return form(d,"Enter a valid Instagram profile URL.",400);
+      return new Response(null,{status:303,headers:{...adminHeaders,Location:"/admin/leads/instagram?view=kanban"}});
+    }
     if(!await insertBookingLead(env.PRACTICE_DB,lead))return form({},"This form was already used. Open a new lead form to add another person.",409);
     return new Response(null,{status:303,headers:{...adminHeaders,Location:pipelinesOn(env)?(FACEBOOK_SOURCES.includes(lead.source??d.source)?facebookUrl():leadUrl("b2c")):"/admin/leads"}});
   }catch{return form(d,"The lead couldn’t be saved. Try again.",503);}
@@ -2598,8 +2604,8 @@ async function adminPage(req,env) {
     catch{console.error("Content unavailable");return practiceHtml("<h1>Content</h1><p>Temporarily unavailable. Try again.</p>",503,"content");}
   }
   if(path==="/admin/leads/facebook/messages"){
-    try{return await messagesPage(req,env,(body,status=200)=>practiceHtml(body,status,"leads-messages"));}
-    catch{console.error("Facebook messages unavailable");return practiceHtml("<h1>Facebook messages</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-messages");}
+    try{return await messagesPage(req,env,(body,status=200)=>practiceHtml(body,status,"leads-facebook"));}
+    catch{console.error("Facebook messages unavailable");return practiceHtml("<h1>Facebook messages</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-facebook");}
   }
   if(path==="/admin/leads/instagram"||path==="/admin/leads/instagram/"){
     try{return await instagramPage(req,env,LIVE_ORIGIN,(body,status=200,extra={})=>practiceHtml(body,status,"leads-instagram","",extra));}

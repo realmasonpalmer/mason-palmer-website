@@ -280,3 +280,15 @@ export async function instagramPage(req,env,origin,render){
  body+=await section("4. Follow up","followup",q.followup,"One nudge, 3+ days after the DM.");
  return render(body,200,{script:instagramScript});
 }
+
+// Leads added by hand in Admin or by a job through the B2C/Facebook routes with an
+// Instagram source. They go to the Instagram funnel, keyed by profile handle.
+// Returns {inserted, skipped} or null when a lead has no usable Instagram profile.
+export async function addInstagramLeads(db,leads){
+ await ensureInstagramTables(db);
+ const rows=leads.map(x=>({handle:cleanHandle(x.instagram_url||x.handle||""),name:[x.first,x.last].filter(Boolean).join(" "),warm:x.source==="admin-instagram-engaged"?1:0}));
+ if(rows.some(r=>!r.handle))return null;
+ const res=await db.batch(rows.map(r=>db.prepare("INSERT INTO practice_instagram_leads(handle,display_name,source,warm) VALUES(?,?,?,?) ON CONFLICT(handle) DO NOTHING").bind(r.handle,r.name,r.warm?"added by hand":"",r.warm)));
+ const inserted=res.reduce((n,r)=>n+Number(r?.meta?.changes||0),0);
+ return {inserted,skipped:rows.length-inserted};
+}

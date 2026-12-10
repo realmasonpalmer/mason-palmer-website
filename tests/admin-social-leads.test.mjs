@@ -41,7 +41,7 @@ test("engagement leads land in Engaged, can move out, and Engaged is never a sto
  assert.equal(await movePipelineLead(db,{segment:"b2c",id:id(7),stage:"contacted",revision:0}),true);
  rows=await pipelineRows(db,"b2c",await checkoutLeads(db,true,true));
  assert.equal(rows.find(r=>r.id===id(7)).stage,"contacted");
- const html=renderPipelines({segment:"b2c",view:"kanban",rows:rows.map(r=>r.id===id(8)?r:{...r,stage:"engaged"}),auth:new Map(rows.map(r=>[r.id,"t"])),pretty:{product:()=>"",source:()=>"",time:()=>"",activity:()=>""}});
+ const html=renderPipelines({segment:"b2c",view:"kanban",rows:rows.map(r=>r.id===id(8)?r:{...r,stage:"engaged"}),auth:new Map(rows.map(r=>[r.id,"t"])),pretty:{product:()=>"",source:()=>"",time:()=>"",activity:()=>""},channel:"facebook"});
  assert.match(html,/aria-label="Engaged"><h2>Engaged/);
  assert.doesNotMatch(html,/data-drop-stage="engaged"/);
  assert.doesNotMatch(html,/<option value="engaged"/);

@@ -7,8 +7,8 @@
 //   GET  /api/leads?segment=records&kind=script|hook|...[&status=&key=&limit=&offset=]
 //   POST /api/leads {segment:"records", kind, action:"upsert", items:[{key,...}]}
 import {importB2BLeads} from './b2b-lead-import.mjs';
-import {instagramApi} from './instagram-leads.mjs';
-import {pipelineRows,movePipelineLead,isFacebookLead,FACEBOOK_SOURCES} from './admin-lead-pipelines.mjs';
+import {instagramApi,addInstagramLeads} from './instagram-leads.mjs';
+import {pipelineRows,movePipelineLead,isFacebookLead,isInstagramLead,INSTAGRAM_SOURCES,FACEBOOK_SOURCES} from './admin-lead-pipelines.mjs';
 import {parseAdminLead} from './admin-social-leads.mjs';
 import {insertBookingLead} from './booking-lead-gate.mjs';
 import {recordsList,recordsUpsert} from './job-records.mjs';
@@ -50,6 +50,14 @@ async function move(db,segment,updates,only){
 }
 // Skips anyone whose full name is already a B2C lead.
 async function importB2C(db,leads,phoneParser){
+ // Instagram sources never become B2C records: they go to the Instagram funnel.
+ const ig=leads.filter(x=>INSTAGRAM_SOURCES.includes(x?.source));
+ if(ig.length){
+  if(ig.length!==leads.length)return json(400,{error:'Send Instagram leads (source '+INSTAGRAM_SOURCES.join(' or ')+') separately from B2C leads'});
+  if(ig.some(x=>!parseAdminLead({...x,id:crypto.randomUUID()},phoneParser)))return json(400,{error:'Invalid lead fields'});
+  const done=await addInstagramLeads(db,ig);
+  return done?json(200,{ok:true,funnel:'instagram',...done}):json(400,{error:'Instagram leads need instagram_url (or handle)'});
+ }
  const parsed=leads.map(x=>parseAdminLead({...x,id:crypto.randomUUID()},phoneParser));
  const bad=parsed.flatMap((x,i)=>x?[]:[i+1]);
  if(bad.length)return json(400,{error:'Invalid lead fields',rows:bad});
@@ -82,7 +90,7 @@ export async function leadsApi(req,env,origin,phoneParser){
    }
    if(segment==='facebook')return json(200,await list(db,'b2c',u.searchParams,isFacebookLead));
    if(segment!=='b2b'&&segment!=='b2c')return json(400,{error:'segment must be b2b, b2c, facebook or instagram'});
-   return json(200,await list(db,segment,u.searchParams));
+   return json(200,await list(db,segment,u.searchParams,segment==='b2c'?r=>!isInstagramLead(r):undefined));
   }
   if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get('Content-Type')||''))return json(415,{error:'JSON required'});
   const raw=await req.text();
