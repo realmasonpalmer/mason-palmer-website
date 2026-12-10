@@ -13,6 +13,7 @@ import { exportB2BLeads,markB2BContacted } from "./src/b2b-lead-export.mjs";
 import { coffeeDraft,coffeeStatuses } from "./src/coffee-invite.mjs";
 import { instagramPage, instagramApi } from "./src/instagram-leads.mjs";
 import { leadsApi } from "./src/leads-api.mjs";
+import { contentPage,messagesPage } from "./src/job-records.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,facebookUrl,FACEBOOK_SOURCES } from "./src/admin-lead-pipelines.mjs";
 import {allLeadsPage} from "./src/admin-all-leads.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
@@ -1590,9 +1591,9 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const policy=extra.embedded?adminHeaders["Content-Security-Policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'"):adminHeaders["Content-Security-Policy"];
   const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":""}`}:adminHeaders;
 
-  const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["referrals","Referrals"]].map(([key,label])=>
-    key==="leads"?`<details class="nav-group"${active.startsWith("leads")?" open":""}><summary><a href="/admin/leads">Leads</a></summary><a href="/admin/leads"${active==="leads-all"?' aria-current="page"':""}>All leads</a><a href="${leadUrl("b2b")}"${active==="leads-b2b"?' aria-current="page"':""}>B2B</a><a href="${leadUrl("b2c")}"${active==="leads-b2c"?' aria-current="page"':""}>B2C</a><a href="${facebookUrl()}"${active==="leads-facebook"?' aria-current="page"':""}>Facebook</a><a href="/admin/leads/instagram"${active==="leads-instagram"?' aria-current="page"':""}>Instagram</a></details>`:
-    `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
+  const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["content","Content"],["referrals","Referrals"]].map(([key,label])=>
+    key==="leads"?`<details class="nav-group"${active.startsWith("leads")?" open":""}><summary><a href="/admin/leads">Leads</a></summary><a href="/admin/leads"${active==="leads-all"?' aria-current="page"':""}>All leads</a><a href="${leadUrl("b2b")}"${active==="leads-b2b"?' aria-current="page"':""}>B2B</a><a href="${leadUrl("b2c")}"${active==="leads-b2c"?' aria-current="page"':""}>B2C</a><a href="${facebookUrl()}"${active==="leads-facebook"?' aria-current="page"':""}>Facebook</a><a href="/admin/leads/facebook/messages"${active==="leads-messages"?' aria-current="page"':""}>Facebook messages</a><a href="/admin/leads/instagram"${active==="leads-instagram"?' aria-current="page"':""}>Instagram</a></details>`:
+    `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
     `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
      [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"]].map(([part,label])=>
      `<a href="/admin/automations/${part}"${active==="automations-"+part?' aria-current="page"':''}>${label}</a>`).join("")}</details>`;
@@ -2560,6 +2561,14 @@ async function adminPage(req,env) {
   const path = new URL(req.url).pathname;
   if(path==="/admin/contact")return adminContact(req,env,new URL(req.url));
   if(path==="/admin/referrals"||path==="/admin/referrals/")return referralsAdmin(req,env);
+  if(path==="/admin/content"||path==="/admin/content/"){
+    try{return await contentPage(req,env,LIVE_ORIGIN,(body,status=200,extra={})=>practiceHtml(body,status,"content","",extra));}
+    catch{console.error("Content unavailable");return practiceHtml("<h1>Content</h1><p>Temporarily unavailable. Try again.</p>",503,"content");}
+  }
+  if(path==="/admin/leads/facebook/messages"){
+    try{return await messagesPage(req,env,(body,status=200)=>practiceHtml(body,status,"leads-messages"));}
+    catch{console.error("Facebook messages unavailable");return practiceHtml("<h1>Facebook messages</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-messages");}
+  }
   if(path==="/admin/leads/instagram"||path==="/admin/leads/instagram/"){
     try{return await instagramPage(req,env,LIVE_ORIGIN,(body,status=200,extra={})=>practiceHtml(body,status,"leads-instagram","",extra));}
     catch{console.error("Instagram leads unavailable");return practiceHtml("<h1>Instagram leads</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-instagram");}

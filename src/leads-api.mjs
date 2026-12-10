@@ -4,11 +4,14 @@
 // segment=facebook is the B2C records that came from Facebook.
 //   GET  /api/leads?segment=instagram&view=leads|handles|stats|queue
 //   POST /api/leads {segment, action:"import"|"move"|"update", leads|updates}
+//   GET  /api/leads?segment=records&kind=script|hook|...[&status=&key=&limit=&offset=]
+//   POST /api/leads {segment:"records", kind, action:"upsert", items:[{key,...}]}
 import {importB2BLeads} from './b2b-lead-import.mjs';
 import {instagramApi} from './instagram-leads.mjs';
 import {pipelineRows,movePipelineLead,isFacebookLead,FACEBOOK_SOURCES} from './admin-lead-pipelines.mjs';
 import {parseAdminLead} from './admin-social-leads.mjs';
 import {insertBookingLead} from './booking-lead-gate.mjs';
+import {recordsList,recordsUpsert} from './job-records.mjs';
 
 const json=(status,body,headers={})=>Response.json(body,{status,headers:{'Cache-Control':'no-store',...headers}});
 const enc=new TextEncoder();
@@ -71,6 +74,7 @@ export async function leadsApi(req,env,origin,phoneParser){
   const u=new URL(req.url);
   if(req.method==='GET'){
    const segment=u.searchParams.get('segment');
+   if(segment==='records')return await recordsList(db,u.searchParams);
    if(segment==='instagram'){
     const view=u.searchParams.get('view')||'leads';
     if(!['leads','handles','stats','queue'].includes(view))return json(400,{error:'Unknown view'});
@@ -86,6 +90,7 @@ export async function leadsApi(req,env,origin,phoneParser){
   let data;
   try{data=JSON.parse(raw);}catch{return json(400,{error:'Invalid JSON'});}
   const {segment,action,...rest}=data||{};
+  if(segment==='records')return await recordsUpsert(db,{action,...rest});
   if(segment==='instagram'){
    return await instagramApi(new Request(origin+'/admin/api/instagram/leads',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({action,...rest})}),env,origin);
   }
