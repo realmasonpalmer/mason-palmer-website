@@ -105,7 +105,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
    const token=auth.get(row.id);if(!token||row.stage==="paid")return '<span class="pipe-tag" aria-label="Stage">'+e(stages.find(x=>x[0]===row.stage)?.[1]||"Paid")+'</span>';
    return '<form class="pipe-move" action="'+here+'" method="post">'+hidden("proof",token)+'<label><span class="pipe-sr">Stage for '+e(row.name)+'</span><select name="stage">'+(row.stage==="engaged"?'<option value="" selected disabled>Engaged</option>':"")+stages.filter(x=>!derived(x[0])).map(([key,label])=>'<option value="'+e(key)+'"'+(row.stage===key?" selected":"")+'>'+e(label)+'</option>').join("")+'</select></label><button type="submit">Move</button></form>';
  };
- const b2b=segment==="b2b", facts=row=>b2b?[row.company,row.email,row.phone]:[row.email,row.phone,pretty.product(row),pretty.source(row),pretty.time(row),row.status];
+ const b2b=segment==="b2b", facts=row=>b2b?[row.company,row.email,row.phone]:facebook?[row.email,row.phone]:[row.email,row.phone,pretty.product(row),pretty.source(row),pretty.time(row),row.status];
  const contact=(row,mode,label)=>communication?contactLink(segment,row.id,row[mode],mode,label):e(label||"—");
  const site=row=>/^https:\/\//i.test(row.website||"")?'<a href="'+e(row.website)+'" target="_blank" rel="noopener noreferrer">'+e(row.company)+'</a>':e(row.company);
  const cell=(row,x,i)=>b2b&&i===0?site(row):i===(b2b?1:0)?contact(row,"email",x):i===(b2b?2:1)?contact(row,"phone",x):e(x||"—");
@@ -115,7 +115,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const countLabel=row=>row.activity.length+" "+(row.activity.length===1?"activity":"activities");
  const history=row=>'<ol class="pipe-activity">'+row.activity.map(item=>'<li><strong>'+e(pretty.product(item)||"Undecided")+'</strong><span class="pipe-tag">'+e(item.status)+'</span><p>'+e(pretty.source(item))+' · '+e(pretty.activity?.(item)||item.created_at||"")+'</p><p>Appointment: '+e(pretty.time(item))+'</p></li>').join("")+'</ol>'+comm(row);
  const card=row=>'<article class="pipe-card" data-lead-card'+(row.stage!=="paid"?' draggable="true"':"")+'>'+(b2b?'<h3>'+e(row.name)+'</h3>':'<details class="pipe-card-history"><summary>'+e(row.name)+' <small>'+e(countLabel(row))+'</small></summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+contact(row,"email",row.email||"No email")+'<br>'+contact(row,"phone",row.phone||"No phone")+'</p>'+(b2b?comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+move(row)+'</article>';
- const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
+ const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:facebook?["Client name","Email","Phone number","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
  const listRow=row=>{
    if(b2b)return '<tr><td><strong>'+e(row.name)+'</strong>'+(communication?'<br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+'</td></tr>';
    const id="lead-activity-"+e(row.id);
