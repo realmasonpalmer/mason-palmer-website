@@ -5,8 +5,10 @@ export const ADMIN_LEAD_SOURCES=Object.freeze([
  ["admin-manual","Added in Admin"],
  ["admin-facebook","Facebook"],
  ["admin-instagram","Instagram"],
+ ["admin-facebook-engaged","Facebook engagement"],
+ ["admin-instagram-engaged","Instagram engagement"],
 ]);
-export const SOCIAL_LEAD_SOURCES=Object.freeze(["admin-facebook","admin-instagram"]);
+export const SOCIAL_LEAD_SOURCES=Object.freeze(["admin-facebook","admin-instagram","admin-facebook-engaged","admin-instagram-engaged"]);
 export const adminSourceLabel=key=>ADMIN_LEAD_SOURCES.find(x=>x[0]===key)?.[1]||null;
 const trim=(v,max)=>typeof v==="string"&&v.length<=max?v.trim().replace(/\s+/g," "):"";
 const EMAIL=/^([^\s@<>,;]+)@([^\s@<>,;]+)\.([^\s@<>,;]+)$/;

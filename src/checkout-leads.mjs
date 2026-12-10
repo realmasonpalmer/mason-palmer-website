@@ -15,7 +15,7 @@ export async function checkoutLeads(db,gate=false,allActivity=false){
  FROM practice_checkout_leads l LEFT JOIN purchases p ON p.stripe_session_id=l.stripe_session_id
  LEFT JOIN practice_bookings b ON b.purchase_id=p.id
  LEFT JOIN practice_payments payment ON payment.booking_id=b.id
- WHERE (l.created_at>=datetime('now','-30 days')${gate?" OR l.entry_cta IN ('admin-facebook','admin-instagram')":""})
+ WHERE (l.created_at>=datetime('now','-30 days')${gate?" OR l.entry_cta IN ('admin-facebook','admin-instagram','admin-facebook-engaged','admin-instagram-engaged')":""})
  ), dedup AS (
  SELECT *, row_number() OVER(PARTITION BY CASE WHEN email='' THEN id ELSE email END,plan,starts_at${gate?",entry_cta":""} ORDER BY (status='Paid') DESC,
  (status='Checkout created') DESC, created_at DESC,id DESC) AS rk FROM latest
