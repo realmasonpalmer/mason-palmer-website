@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {coffeeDraft,coffeeGreeting,coffeeLeads,renderCoffeeInvites,COFFEE_SUBJECT} from "../src/coffee-invite.mjs";
+import {coffeeDraft,coffeeGreeting,COFFEE_SUBJECT} from "../src/coffee-invite.mjs";
 import {contactView} from "../src/admin-communications.mjs";
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 test("draft is short, plain and addresses the contact",()=>{
@@ -13,14 +13,13 @@ test("draft is short, plain and addresses the contact",()=>{
  assert.doesNotMatch(d.body,/—|\*\*|https?:/);
  assert.equal(coffeeGreeting("General business contact"),"Hi there,");
 });
-test("lead list hides test leads and shows sent state",async()=>{
- const rows=[{id:"a",name:"Sean",company:"Club",email:"s@x.com",mail_status:"accepted"},{id:"b",name:"T",company:"Fictional Test Company",email:"t@example.invalid",mail_status:null},{id:"c",name:"General business contact",company:"Yoga",email:"y@x.com",mail_status:null}];
- const db={prepare:()=>({bind:()=>({all:async()=>({results:rows})})})};
- const leads=await coffeeLeads(db);
- assert.deepEqual(leads.map(l=>l.id),["a","c"]);
- const html=renderCoffeeInvites(leads,esc);
- assert.match(html,/Sent \(accepted by Resend\)/);
- assert.match(html,/kind=b2b&amp;id=c&amp;tab=email&amp;draft=coffee/);
+test("kanban link shows for real leads and sent state for sent ones",async()=>{
+ const {coffeeLink,coffeeStatuses}=await import("../src/coffee-invite.mjs");
+ assert.equal(coffeeLink({id:"t",email:"t@example.invalid"},esc),"");
+ assert.match(coffeeLink({id:"c",email:"y@x.com",coffee:""},esc),/kind=b2b&amp;id=c&amp;tab=email&amp;draft=coffee/);
+ assert.match(coffeeLink({id:"a",email:"s@x.com",coffee:"accepted"},esc),/Coffee invite sent/);
+ const db={prepare:()=>({bind:()=>({all:async()=>({results:[{contact_id:"a",status:"accepted"}]})})})};
+ assert.equal((await coffeeStatuses(db)).get("a"),"accepted");
 });
 test("contact email form is prefilled and escaped, still needs a manual Send",async()=>{
  const db={prepare:()=>({bind:()=>({first:async()=>null,all:async()=>({results:[]})})})};

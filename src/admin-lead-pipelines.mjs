@@ -1,4 +1,5 @@
 import {contactLink} from "./admin-communications.mjs";
+import {coffeeLink} from "./coffee-invite.mjs";
 const STAGES={
  b2b:[["new","New"],["contacted","Contacted"],["conversation","In conversation"],["won","Won"],["closed","Not moving forward"]],
  b2c:[["new","New"],["engaged","Engaged"],["contacted","Contacted"],["checkout","Checkout started"],["paid","Paid"],["closed","Not moving forward"]],
@@ -94,12 +95,13 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const cell=(row,x,i)=>b2b&&i===0?site(row):i===(b2b?1:0)?contact(row,"email",x):i===(b2b?2:1)?contact(row,"phone",x):e(x||"—");
  const tags=row=>b2b?'<p class="pipe-detail">'+site(row)+'</p>':'<p class="pipe-detail">'+e(pretty.product(row))+'</p><span class="pipe-tag">'+e(row.status)+'</span>';
  const comm=row=>communication?'<a href="/admin/contact?kind='+segment+'&amp;id='+encodeURIComponent(row.id)+'">Communication activity</a>':"";
+ const coffee=row=>b2b&&communication?coffeeLink(row,e):"";
  const countLabel=row=>row.activity.length+" "+(row.activity.length===1?"activity":"activities");
  const history=row=>'<ol class="pipe-activity">'+row.activity.map(item=>'<li><strong>'+e(pretty.product(item)||"Undecided")+'</strong><span class="pipe-tag">'+e(item.status)+'</span><p>'+e(pretty.source(item))+' · '+e(pretty.activity?.(item)||item.created_at||"")+'</p><p>Appointment: '+e(pretty.time(item))+'</p></li>').join("")+'</ol>'+comm(row);
- const card=row=>'<article class="pipe-card" data-lead-card'+(row.stage!=="paid"?' draggable="true"':"")+'>'+(b2b?'<h3>'+e(row.name)+'</h3>':'<details class="pipe-card-history"><summary>'+e(row.name)+' <small>'+e(countLabel(row))+'</small></summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+contact(row,"email",row.email||"No email")+'<br>'+contact(row,"phone",row.phone||"No phone")+'</p>'+(b2b?comm(row):"")+move(row)+'</article>';
+ const card=row=>'<article class="pipe-card" data-lead-card'+(row.stage!=="paid"?' draggable="true"':"")+'>'+(b2b?'<h3>'+e(row.name)+'</h3>':'<details class="pipe-card-history"><summary>'+e(row.name)+' <small>'+e(countLabel(row))+'</small></summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+contact(row,"email",row.email||"No email")+'<br>'+contact(row,"phone",row.phone||"No phone")+'</p>'+(b2b?comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+move(row)+'</article>';
  const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
  const listRow=row=>{
-   if(b2b)return '<tr><td><strong>'+e(row.name)+'</strong>'+(communication?'<br>'+comm(row):"")+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+'</td></tr>';
+   if(b2b)return '<tr><td><strong>'+e(row.name)+'</strong>'+(communication?'<br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+'</td></tr>';
    const id="lead-activity-"+e(row.id);
    return '<tr class="pipe-lead-row" data-pipe-expand><td><button class="pipe-expand" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><span><strong>'+e(row.name)+'</strong><small>'+e(countLabel(row))+'</small></span></button></td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+'</td></tr>'
     +'<tr class="pipe-activity-row" id="'+id+'" hidden><td colspan="'+titles.length+'">'+history(row)+'</td></tr>';
