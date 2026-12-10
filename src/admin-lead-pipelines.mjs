@@ -106,7 +106,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
    return '<section class="pipe-lane" aria-label="'+e(label)+'"'+(key==="paid"?"":' data-drop-stage="'+key+'"')+'><h2>'+e(label)+' <span class="pipe-count">'+column.length+'</span></h2>'+(column.length?column.map(card).join(""):'<p class="pipe-empty">No leads</p>')+'</section>';
  }).join("")+'</div>';
  const add=b2b?"/admin/leads/new?segment=b2b&view="+view:"/admin/leads/new";
- const body='<style>'+pipelineStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":" · Last 30 days")+'</p></div><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":"Add B2C lead")+'</a></header><div class="pipe-toolbar">'+controls+'</div>'+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
+ const body='<style>'+pipelineStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":" · Last 30 days, plus Facebook and Instagram")+'</p></div><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":"Add B2C lead")+'</a></header><div class="pipe-toolbar">'+controls+'</div>'+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
  return body;
 }
 const pipelineStyles=`

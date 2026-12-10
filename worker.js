@@ -15,6 +15,7 @@ import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src
 import {sequenceId,parseSequenceDraft,listSequenceDrafts,loadSequenceDraft,saveSequenceDraft} from "./src/admin-sequence-drafts.mjs";
 import {findQuickLeads,loadQuickLead} from "./src/admin-lead-picker.mjs";
 import {renderAdminClientDirectory} from "./src/admin-client-directory.mjs";
+import {ADMIN_LEAD_SOURCES,adminSourceLabel,parseAdminLead} from "./src/admin-social-leads.mjs";
 import {leadGateEnabled,entryOption,parseBookingLead,insertBookingLead,chooseBookingLead,linkBookingLead} from "./src/booking-lead-gate.mjs";
 import {leadCaptureReady,saveCheckoutLead,attachCheckoutLead,checkoutLeads} from "./src/checkout-leads.mjs";
 import { quickDialogMarkup, quickDialogScript } from "./src/admin-quick-dialog.mjs";
@@ -2376,10 +2377,12 @@ async function adminAddLead(req,env){
   if(!leadGateEnabled(env))return practiceHtml("<h1>Add lead</h1><p>Lead storage isn’t available.</p>",503,"leads");
   async function form(d={},notice="",status=200){
     const proof=await signAdminForm(req,{action:"lead-add",id:d.id||crypto.randomUUID()});
-    const field=(name,label,type,max)=>`<p><label>${label} <input name="${name}" type="${type}" value="${esc(d[name]||"")}" required maxlength="${max}"></label></p>`;
-    return practiceHtml(`<p><a href="/admin/leads">← Leads</a></p><h1>Add lead</h1><section><p>Save contact details only. No appointment, message, or payment will be created.</p>
+    const field=(name,label,type,max,required=true)=>`<p><label>${label} <input name="${name}" type="${type}" value="${esc(d[name]||"")}"${required?" required":""} maxlength="${max}"></label></p>`;
+    const source=d.source||"admin-manual";
+    const sources=`<p><label>Source <select name="source">${ADMIN_LEAD_SOURCES.map(([k,l])=>`<option value="${k}"${k===source?" selected":""}>${esc(l)}</option>`).join("")}</select></label></p>`;
+    return practiceHtml(`<p><a href="/admin/leads">← Leads</a></p><h1>Add lead</h1><section><p>Save contact details only. No appointment, message, or payment will be created. Facebook and Instagram leads only need a name.</p>
       ${notice?`<p role="alert">${esc(notice)}</p>`:""}<form action="/admin/leads/new" method="post"><input type="hidden" name="proof" value="${esc(proof)}">
-      ${field("first","First name","text",39)}${field("last","Last name","text",39)}${field("email","Email","email",120)}${field("phone","Phone number","tel",30)}
+      ${sources}${field("first","First name","text",39)}${field("last","Last name","text",39)}${field("email","Email","email",120,false)}${field("phone","Phone number","tel",30,false)}
       <button>Save lead</button></form></section>`,status,"leads");
   }
   if(req.method==="GET"||req.method==="HEAD")return form();
@@ -2388,11 +2391,11 @@ async function adminAddLead(req,env){
   if(raw.length>4096)return ownerFailure("Lead form is too long.",413);
   const f=new URLSearchParams(raw),review=await verifyAdminForm(req,f.get("proof"),"lead-add");
   if(!review)return form({},"That form expired. Review the details and try again.",400);
-  const d={id:review.id,first:f.get("first"),last:f.get("last"),email:f.get("email"),phone:f.get("phone")};
-  const lead=parseBookingLead({...d,source:"booking-direct"},bookingPhone);
-  if(!lead)return form(d,"Enter a first and last name, valid email, and valid phone number.",400);
+  const d={id:review.id,source:f.get("source")||"admin-manual",first:f.get("first"),last:f.get("last"),email:f.get("email")||"",phone:f.get("phone")||""};
+  const lead=parseAdminLead(d,bookingPhone);
+  if(!lead)return form(d,d.source==="admin-manual"?"Enter a first and last name, valid email, and valid phone number.":"Enter a first and last name. Email and phone are optional but must be valid if added.",400);
   try{
-    if(!await insertBookingLead(env.PRACTICE_DB,{...lead,source:"admin-manual"}))return form({},"This form was already used. Open a new lead form to add another person.",409);
+    if(!await insertBookingLead(env.PRACTICE_DB,lead))return form({},"This form was already used. Open a new lead form to add another person.",409);
     return new Response(null,{status:303,headers:{...adminHeaders,Location:pipelinesOn(env)?leadUrl("b2c"):"/admin/leads"}});
   }catch{return form(d,"The lead couldn’t be saved. Try again.",503);}
 }
@@ -2439,7 +2442,7 @@ async function pipelinePage(req,env,u){
    const auth=new Map(await Promise.all(rows.filter(r=>r.stage!=="paid").map(async r=>[r.id,await signAdminForm(req,{action:"lead-pipeline-move",segment,view,id:r.id,revision:r.revision})])));
    const pretty={
      product:l=>{const p=Object.hasOwn(PLANS,l.plan)?PLANS[l.plan]:null;return p? p.name+" · "+p.label+" · "+p.amount+(p.installments>1?" each":""):({"browse":"Undecided","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;},
-     source:l=>l.entry_cta==="admin-manual"?"Added in Admin":entryOption(l.entry_cta)?.[0]||"Checkout form",
+     source:l=>adminSourceLabel(l.entry_cta)||entryOption(l.entry_cta)?.[0]||"Checkout form",
      time:l=>l.starts_at?adminWhen(l.starts_at):"Not selected",
      activity:l=>{const stamp=String(l.created_at||"").replace(" ","T");return stamp?adminWhen(/Z|[+-]\d\d:\d\d$/.test(stamp)?stamp:stamp+"Z"):"";},
    };
@@ -2456,8 +2459,8 @@ async function checkoutLeadsPage(req,env) {
       return p?`${p.name} · ${p.label} · ${p.amount}${p.installments>1?" each":""}`:({"browse":"Undecided","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;
     };
     const leads=await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env));
-    const rows=leads.map(l=>`<tr><td>${esc(l.name)}</td><td>${esc(l.email)}</td><td class="money">${esc(l.phone)}</td><td>${esc(format(l))}</td><td>${esc(l.entry_cta==="admin-manual"?"Added in Admin":entryOption(l.entry_cta)?.[0]||"Checkout form")}</td><td>${esc(l.starts_at?adminWhen(l.starts_at):"Not selected")}</td><td>${esc(l.status)}</td></tr>`).join("");
-    return practiceHtml(`<h1>Leads</h1>${leadGateEnabled(env)?'<p><a class="primary" href="/admin/leads/new">Add lead</a></p>':""}<p>Leads from the last 30 days. The product reflects what they picked, not what they paid for.</p>
+    const rows=leads.map(l=>`<tr><td>${esc(l.name)}</td><td>${esc(l.email)}</td><td class="money">${esc(l.phone)}</td><td>${esc(format(l))}</td><td>${esc(adminSourceLabel(l.entry_cta)||entryOption(l.entry_cta)?.[0]||"Checkout form")}</td><td>${esc(l.starts_at?adminWhen(l.starts_at):"Not selected")}</td><td>${esc(l.status)}</td></tr>`).join("");
+    return practiceHtml(`<h1>Leads</h1>${leadGateEnabled(env)?'<p><a class="primary" href="/admin/leads/new">Add lead</a></p>':""}<p>Leads from the last 30 days, plus all Facebook and Instagram leads. The product reflects what they picked, not what they paid for.</p>
       <div class="table-scroll" tabindex="0" aria-label="Checkout leads"><table><thead><tr><th scope="col">Client Name</th><th scope="col">Email</th><th scope="col">Phone Number</th><th scope="col">Selected product</th><th scope="col">Entry point</th><th scope="col">Selected time</th><th scope="col">Status</th></tr></thead><tbody>${rows||'<tr><td colspan="7">No checkout leads yet.</td></tr>'}</tbody></table></div>`,200,"leads");
   } catch { console.error("Checkout lead view unavailable"); return practiceHtml("<h1>Leads</h1><p>Checkout lead records are temporarily unavailable.</p>",503,"leads"); }
 }

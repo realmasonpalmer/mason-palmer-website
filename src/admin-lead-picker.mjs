@@ -14,7 +14,7 @@ export async function findQuickLeads(db,query){
         PARTITION BY lower(l.email) ORDER BY l.created_at DESC,l.id DESC
       ) AS rn
       FROM practice_checkout_leads l LEFT JOIN clients c ON c.email=lower(l.email)
-      WHERE l.${recent}
+      WHERE l.${recent} AND l.email<>''
     )
     SELECT id,name,email,client_id,client_name FROM latest
     WHERE rn=1 AND (instr(lower(name),?)>0 OR instr(lower(email),?)>0 OR instr(lower(name),?)>0)
