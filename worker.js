@@ -11,7 +11,7 @@ import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,
 import { importB2BLeads } from "./src/b2b-lead-import.mjs";
 import { exportB2BLeads,markB2BContacted } from "./src/b2b-lead-export.mjs";
 import { coffeeDraft,coffeeStatuses } from "./src/coffee-invite.mjs";
-import { instagramPage, instagramApi } from "./src/instagram-leads.mjs";
+import { instagramPage, instagramApi, instagramJobApi } from "./src/instagram-leads.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript } from "./src/admin-lead-pipelines.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
 import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src/admin-sequence-editor.mjs";
@@ -2626,6 +2626,10 @@ export default {
     if(u.pathname==="/api/b2b/leads/export"||u.pathname==="/api/b2b/leads/mark-contacted"){
       if(u.origin!==LIVE_ORIGIN)return reply({error:"Not found"},404);
       return u.pathname.endsWith("/export")?exportB2BLeads(req,env):markB2BContacted(req,env);
+    }
+    if(u.pathname.startsWith("/api/instagram/")){
+      try{return await instagramJobApi(req,env,LIVE_ORIGIN);}
+      catch{console.error("Instagram job API unavailable");return reply({error:"Temporarily unavailable"},503);}
     }
     if(u.pathname==="/api/b2b/leads/import"){
       if(u.origin!==LIVE_ORIGIN)return reply({error:"Not found"},404);

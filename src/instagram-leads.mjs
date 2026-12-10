@@ -1,6 +1,7 @@
 // Instagram B2C prospect list. Scheduled jobs research and draft; the owner
 // does every like, comment and DM by hand and taps Done here.
-// Owner-only: every route sits behind adminIdentity (Cloudflare Access).
+// Owner pages and /admin/api sit behind adminIdentity (Cloudflare Access); the
+// scheduled job uses /api/instagram/* with a bearer token (instagramJobApi).
 import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
 
 export const IG_STAGES=[
@@ -239,4 +240,28 @@ export async function instagramPage(req,env,origin,render){
  body+=await section("3. DM","dm",q.dm,"Warm leads (liked your posts) first. Tweak a word so it sounds like you, then send.");
  body+=await section("4. Follow up","followup",q.followup,"One nudge, 3+ days after the DM.");
  return render(body,200,{script:instagramScript});
+}
+
+// ---------- scheduled-job API (bearer token, no Cloudflare Access sign-in) ----------
+// /api/instagram/handles (GET) and /api/instagram/leads (GET, POST) behave exactly like
+// the /admin/api/instagram/* routes, but authenticate with PRACTICE_INSTAGRAM_JOB_TOKEN
+// (64 hex chars) instead of an owner browser session. No other admin route is reachable.
+const JOB_ROUTES=new Set(["GET handles","GET leads","POST leads"]);
+const enc=new TextEncoder();
+async function sameSecret(a,b){
+ const [l,r]=(await Promise.all([a,b].map(x=>crypto.subtle.digest("SHA-256",enc.encode(x))))).map(x=>new Uint8Array(x));
+ let diff=0;for(let i=0;i<l.length;i++)diff|=l[i]^r[i];
+ return diff===0;
+}
+export async function instagramJobApi(req,env,origin){
+ const u=new URL(req.url),name=u.pathname.slice("/api/instagram/".length);
+ if(u.origin!==origin||!JOB_ROUTES.has(`${req.method} ${name}`))return json(404,{error:"Not found"});
+ const key=typeof env.PRACTICE_INSTAGRAM_JOB_TOKEN==="string"?env.PRACTICE_INSTAGRAM_JOB_TOKEN.trim():"";
+ if(!/^[a-f0-9]{64}$/.test(key))return json(503,{error:"Job API not configured"});
+ const auth=req.headers.get("Authorization")||"";
+ if(!/^Bearer [a-f0-9]{64}$/.test(auth)||!await sameSecret(auth.slice(7),key))return json(401,{error:"Unauthorized"});
+ const target=origin+"/admin/api/instagram/"+name+u.search;
+ if(req.method==="GET")return instagramApi(new Request(target),env,origin);
+ if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get("Content-Type")||""))return json(415,{error:"JSON required"});
+ return instagramApi(new Request(target,{method:"POST",headers:{"Content-Type":"application/json",Origin:origin,"Sec-Fetch-Site":"same-origin"},body:req.body,duplex:"half"}),env,origin);
 }

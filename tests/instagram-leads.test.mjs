@@ -68,3 +68,20 @@ test('warm leads skip like and comment and lead the DM list',async()=>{
  assert.equal(q.like.length,0);
  assert.equal(parseLead({handle:'a',warm:'yes'},true),null);
 });
+test('job API needs the bearer token and only reaches handles and leads',async()=>{
+ const {instagramJobApi}=await import('../src/instagram-leads.mjs');
+ const T='a'.repeat(64),db=d1(),env={PRACTICE_DB:db,PRACTICE_INSTAGRAM_JOB_TOKEN:T};
+ const call=(path,opts={},tok=T)=>instagramJobApi(new Request(O+path,{...opts,headers:{...(tok?{Authorization:'Bearer '+tok}:{}),...(opts.headers||{})}}),env,O);
+ assert.equal((await instagramJobApi(new Request(O+'/api/instagram/handles'),{PRACTICE_DB:db},O)).status,503);
+ assert.equal((await call('/api/instagram/handles',{},null)).status,401);
+ assert.equal((await call('/api/instagram/handles',{},'b'.repeat(64))).status,401);
+ assert.equal((await call('/api/instagram/queue')).status,404);
+ assert.equal((await call('/api/instagram/leads',{method:'POST',body:'{}'})).status,415);
+ const body=JSON.stringify({action:'import',leads:[{handle:'@pdx.runner',warm:true,source:'liked your post on Dec 9'}]});
+ let r=await (await call('/api/instagram/leads',{method:'POST',headers:{'Content-Type':'application/json'},body})).json();
+ assert.equal(r.inserted,1);
+ r=await (await call('/api/instagram/leads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'update',updates:[{handle:'pdx.runner',score:4,dm_draft:'Hey'}]})})).json();
+ assert.equal(r.updated,1);
+ assert.deepEqual((await (await call('/api/instagram/handles')).json()).handles,['pdx.runner']);
+ assert.equal((await (await call('/api/instagram/leads?stage=new')).json()).leads.length,1);
+});
