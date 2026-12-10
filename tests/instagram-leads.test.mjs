@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {instagramApi,instagramPage,buildQueue,cleanHandle,parseLead} from '../src/instagram-leads.mjs';
+const O='https://masonpalmer.co';
+function d1(){
+ const sql=new DatabaseSync(':memory:');
+ const stmt=(q,args=[])=>({bind:(...a)=>stmt(q,a),all:async()=>({results:sql.prepare(q).all(...args)}),run:async()=>{const r=sql.prepare(q).run(...args);return {meta:{changes:Number(r.changes)}};}});
+ return {sql,prepare:q=>stmt(q),batch:async items=>{sql.exec('BEGIN');try{const out=[];for(const x of items)out.push(await x.run());sql.exec('COMMIT');return out;}catch(e){sql.exec('ROLLBACK');throw e;}}};
+}
+const post=body=>new Request(O+'/admin/api/instagram/leads',{method:'POST',headers:{'Content-Type':'application/json',Origin:O,'Sec-Fetch-Site':'same-origin'},body:JSON.stringify(body)});
+test('handles and fields are validated',()=>{
+ assert.equal(cleanHandle('@Run.PDX_'),'run.pdx_');
+ assert.equal(cleanHandle('https://www.instagram.com/climb.pdx/'),'climb.pdx');
+ assert.equal(cleanHandle('bad handle'),null);
+ assert.equal(parseLead({handle:'a',stage:'dmed'},true),null);
+ assert.equal(parseLead({handle:'a',comment_1_post:'https://evil.example/p/1'},false),null);
+ assert.equal(parseLead({handle:'a',extra:1},false),null);
+ assert.deepEqual(parseLead({handle:'a',score:4},false),{handle:'a',fields:{score:4}});
+});
+test('import, update, queue and owner Done flow',async()=>{
+ const db=d1(),env={PRACTICE_DB:db};
+ let r=await (await instagramApi(post({action:'import',leads:[{handle:'@climber1',niche:'climber',source:'#pdxclimbing'},{handle:'climber1'}]}),env,O)).json();
+ assert.deepEqual(r,{ok:true,inserted:1,skipped:0});
+ r=await (await instagramApi(post({action:'import',leads:[{handle:'climber1'}]}),env,O)).json();
+ assert.equal(r.skipped,1);
+ const cross=new Request(O+'/admin/api/instagram/leads',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://evil.example'},body:'{}'});
+ assert.equal((await instagramApi(cross,env,O)).status,403);
+ r=await (await instagramApi(post({action:'update',updates:[{handle:'climber1',score:5,angle:'Forearm pump',comment_1:'Nice send!',comment_1_post:'https://www.instagram.com/p/abc/',dm_draft:'Hey!'},{handle:'ghost',score:1}]}),env,O)).json();
+ assert.deepEqual(r,{ok:true,updated:1,missing:['ghost']});
+ const list=await (await instagramApi(new Request(O+'/admin/api/instagram/leads?stage=new'),env,O)).json();
+ assert.equal(list.leads[0].angle,'Forearm pump');
+ const q=await (await instagramApi(new Request(O+'/admin/api/instagram/queue'),env,O)).json();
+ assert.equal(q.counts.like,1);
+ // move to liked via API, then it should not be in today's comment queue (age 0)
+ await instagramApi(post({action:'update',updates:[{handle:'climber1',stage:'liked'}]}),env,O);
+ db.sql.exec("UPDATE practice_instagram_leads SET last_touch_at='"+new Date().toISOString()+"'");
+ const rows=db.sql.prepare('SELECT * FROM practice_instagram_leads').all();
+ assert.equal(buildQueue(rows,[]).comment.length,0);
+ const later=new Date(Date.now()+36*3600000);
+ assert.equal(buildQueue(rows,[],later).comment.length,1);
+ const stats=await (await instagramApi(new Request(O+'/admin/api/instagram/stats?days=7'),env,O)).json();
+ assert.equal(stats.events.length,1);
+});
+test('queue respects daily caps',()=>{
+ const now=new Date();
+ const rows=Array.from({length:40},(_,i)=>({handle:'h'+i,stage:'new',score:4,dm_draft:'x',comment_1:'y',created_at:''}));
+ const events=Array.from({length:20},()=>({stage:'liked',at:now.toISOString()}));
+ assert.equal(buildQueue(rows,events,now).like.length,5);
+});
+test('owner page renders and rejects forged posts',async()=>{
+ const db=d1(),env={PRACTICE_DB:db};
+ const render=(b,s=200)=>new Response(b,{status:s});
+ const res=await instagramPage(new Request(O+'/admin/leads/instagram'),env,O,render);
+ assert.equal(res.status,200);assert.match(await res.text(),/Instagram leads/);
+ const forged=new Request(O+'/admin/leads/instagram',{method:'POST',headers:{Origin:O,'Content-Type':'application/x-www-form-urlencoded'},body:'proof=x'});
+ assert.equal((await instagramPage(forged,env,O,render)).status,403);
+});
