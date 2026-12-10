@@ -11,6 +11,7 @@ import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,
 import { importB2BLeads } from "./src/b2b-lead-import.mjs";
 import { exportB2BLeads,markB2BContacted } from "./src/b2b-lead-export.mjs";
 import { coffeeDraft,coffeeStatuses } from "./src/coffee-invite.mjs";
+import { instagramPage, instagramApi } from "./src/instagram-leads.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript } from "./src/admin-lead-pipelines.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
 import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src/admin-sequence-editor.mjs";
@@ -1581,7 +1582,7 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":""}`}:adminHeaders;
 
   const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["referrals","Referrals"]].map(([key,label])=>
-    key==="leads"?`<details class="nav-group"${active.startsWith("leads")?" open":""}><summary>Leads</summary><a href="${leadUrl("b2b")}"${active==="leads-b2b"?' aria-current="page"':""}>B2B</a><a href="${leadUrl("b2c")}"${active==="leads-b2c"?' aria-current="page"':""}>B2C</a></details>`:
+    key==="leads"?`<details class="nav-group"${active.startsWith("leads")?" open":""}><summary>Leads</summary><a href="${leadUrl("b2b")}"${active==="leads-b2b"?' aria-current="page"':""}>B2B</a><a href="${leadUrl("b2c")}"${active==="leads-b2c"?' aria-current="page"':""}>B2C</a><a href="/admin/leads/instagram"${active==="leads-instagram"?' aria-current="page"':""}>Instagram</a></details>`:
     `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
     `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
      [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"]].map(([part,label])=>
@@ -2548,6 +2549,14 @@ async function adminPage(req,env) {
   const path = new URL(req.url).pathname;
   if(path==="/admin/contact")return adminContact(req,env,new URL(req.url));
   if(path==="/admin/referrals"||path==="/admin/referrals/")return referralsAdmin(req,env);
+  if(path==="/admin/leads/instagram"||path==="/admin/leads/instagram/"){
+    try{return await instagramPage(req,env,LIVE_ORIGIN,(body,status=200,extra={})=>practiceHtml(body,status,"leads-instagram","",extra));}
+    catch{console.error("Instagram leads unavailable");return practiceHtml("<h1>Instagram leads</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-instagram");}
+  }
+  if(path.startsWith("/admin/api/instagram/")){
+    try{return await instagramApi(req,env,LIVE_ORIGIN);}
+    catch{console.error("Instagram API unavailable");return Response.json({error:"Temporarily unavailable"},{status:503,headers:{"Cache-Control":"no-store"}});}
+  }
   if(pipelinesOn(env)&&["/admin/leads","/admin/leads/","/admin/leads/new"].includes(path))return pipelinePage(req,env,new URL(req.url));
   if(path==="/admin/leads/new")return adminAddLead(req,env);
   if (path === "/admin/leads" || path === "/admin/leads/") return checkoutLeadsPage(req,env);
