@@ -211,9 +211,11 @@ export async function twilioCallback(req,e,origin){
  const route=u.pathname;
  if(route==="/api/twilio/inbound-sms"){
   const phone=dialPhone(p.get("From")), optOut=p.get("OptOutType")==="STOP"||/^(stop|stopall|unsubscribe|cancel|end|quit|revoke|optout)$/i.test(p.get("Body")?.trim()||"");
-  const approved=smsReady(e)&&dialPhone(e.TWILIO_FROM_NUMBER)&&dialPhone(p.get("To"))===dialPhone(e.TWILIO_FROM_NUMBER)
-    &&p.get("MessagingServiceSid")===e.TWILIO_MESSAGING_SERVICE_SID;
-  if(phone&&optOut&&(approved||e.PRACTICE_TWILIO_INBOUND_SMS!=="enabled"))await run(db,`INSERT INTO practice_contact_sms_consent(phone,evidence,consented_at,revoked_at) VALUES(?,'Twilio opt-out',0,?) ON CONFLICT(phone) DO UPDATE SET revoked_at=excluded.revoked_at`,phone,Date.now());
+  const business=dialPhone(e.TWILIO_FROM_NUMBER), service=p.get("MessagingServiceSid");
+  const addressed=Boolean(business&&dialPhone(p.get("To"))===business);
+  const approved=smsReady(e)&&addressed&&service===e.TWILIO_MESSAGING_SERVICE_SID;
+  const approvedStop=addressed&&(!service||service===e.TWILIO_MESSAGING_SERVICE_SID);
+  if(phone&&optOut&&(approvedStop||e.PRACTICE_TWILIO_INBOUND_SMS!=="enabled"))await run(db,`INSERT INTO practice_contact_sms_consent(phone,evidence,consented_at,revoked_at) VALUES(?,'Twilio opt-out',0,?) ON CONFLICT(phone) DO UPDATE SET revoked_at=excluded.revoked_at`,phone,Date.now());
   if(!phone||optOut||p.get("OptOutType")||e.PRACTICE_TWILIO_INBOUND_SMS!=="enabled"||!approved)return twiml("");
   const rawSid=p.get("MessageSid"), body=p.get("Body");
   if(!sid(rawSid,"SM")||!body?.trim()||body.length>1600)return twiml("");
