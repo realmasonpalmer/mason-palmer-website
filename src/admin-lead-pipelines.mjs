@@ -1,4 +1,4 @@
-import {kanbanCard} from "./kanban-inline.mjs";
+import {approvedProfile,kanbanCard} from "./kanban-inline.mjs";
 import {leadTableStyles} from "./lead-table.mjs";
 import {taskAttr,taskName,taskScript,taskStyles} from "./next-task.mjs";
 import {contactLink} from "./admin-communications.mjs";
@@ -101,10 +101,9 @@ export const leadFacebookProfile=row=>[leadDraftActivity(row),row,...(row.activi
  .map(item=>socialUrl(item?.facebook_url,"facebook")).find(Boolean)||"";
 export function dmDraftCard(val,facebookLead){
  if(!val)return "";
- const profile=facebookLead&&leadFacebookProfile(facebookLead);
- const name=String(facebookLead?.name||"").trim();
- const url=profile||(facebookLead&&name?"https://www.facebook.com/search/people/?q="+encodeURIComponent(name):"");
- const label=profile?"Copy & open profile":url?"Copy & search Facebook":"Copy";
+ const profile=facebookLead&&approvedProfile(leadFacebookProfile(facebookLead),"Facebook")?.url;
+ const url=profile||"";
+ const label=profile?"Copy & open profile":"Copy DM";
  const open=url?' data-draft-url="'+e(url)+'"':"";
  return '<details class="pipe-dm"><summary>DM draft</summary><div class="ig-draft"><small>DM</small><textarea readonly rows="3">'+e(val)+'</textarea><button type="button" data-copy-draft'+open+'>'+e(label)+'</button></div></details>';
 }
@@ -156,7 +155,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const coffee=row=>b2b&&communication?coffeeLink(row,e):"";
  const countLabel=row=>row.activity.length+" "+(row.activity.length===1?"activity":"activities");
  const history=row=>'<ol class="pipe-activity">'+row.activity.map(item=>'<li><strong>'+e(pretty.product(item)||"Undecided")+'</strong><span class="pipe-tag">'+e(item.status)+'</span><p>'+e(pretty.source(item))+' · '+e(pretty.activity?.(item)||item.created_at||"")+'</p><p>Appointment: '+e(pretty.time(item))+'</p></li>').join("")+'</ol>'+comm(row);
- const task=row=>taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,facebook,facebook_url:leadFacebookProfile(row),instagram_url:row.instagram_url,dm_draft:leadDmDraft(row),company:row.company,communication,coffeeSent:Boolean(row.coffee),history:row.activity?.slice(0,12).map(item=>[pretty.source(item),item.status,pretty.activity?.(item)||item.created_at].filter(Boolean).join(" · "))});
+ const task=row=>taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,facebook,socialId:facebook?(row.activity?.find(isFacebookLead)?.id||row.id):"",facebook_url:leadFacebookProfile(row),instagram_url:row.instagram_url,dm_draft:leadDmDraft(row),company:row.company,communication,coffeeSent:Boolean(row.coffee),history:row.activity?.slice(0,12).map(item=>[pretty.source(item),item.status,pretty.activity?.(item)||item.created_at].filter(Boolean).join(" · "))});
  const card=row=>{
   const name=b2b&&row.company&&/^general business contact$/i.test(row.name||"")?row.company:row.name;
   const detail=b2b?(name===row.company?"General business contact":row.company):facebook?"Facebook lead":[pretty.product(row),row.status].filter(Boolean).join(" · ");

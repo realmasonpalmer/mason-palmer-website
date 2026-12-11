@@ -78,14 +78,14 @@ test('/facebook list keeps its shortcut; Kanban retains the exact profile for it
  assert.equal(dmDraftCard(''),'');
 });
 
-test('missing profile offers a labeled name search and never opens an invalid address',()=>{
+test('missing or invalid profile copies the DM without a search or external fallback',()=>{
  const card=dmDraftCard('Hey!',{name:"Fay & Book",facebook_url:'https://evil.example/profile'});
- assert.match(card,/data-draft-url="https:\/\/www\.facebook\.com\/search\/people\/\?q=Fay%20%26%20Book"/);
- assert.match(card,/Copy &amp; search Facebook/);
+ assert.doesNotMatch(card,/data-draft-url|facebook\.com\/search/);
+ assert.match(card,/Copy DM/);
  assert.doesNotMatch(card,/evil\.example/);
- assert.match(dmDraftCard('Hi'),/data-copy-draft>Copy</);
+ assert.match(dmDraftCard('Hi'),/data-copy-draft>Copy DM</);
  const grouped=dmDraftCard('Hi',{name:'Fay',facebook_url:'https://facebook.com/old',activity:[{dm_draft:'Hi',facebook_url:'https://facebook.com/current'}]});
- assert.match(grouped,/data-draft-url="https:\/\/facebook\.com\/current"/);
+ assert.match(grouped,/data-draft-url="https:\/\/www\.facebook\.com\/current"/);
 });
 test('one button click begins clipboard write and opens the profile before the copy resolves',async()=>{
  const trace=[];let click,resolve;

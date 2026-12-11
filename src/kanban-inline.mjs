@@ -1,3 +1,4 @@
+import {socialDrawerCss,socialDrawerScript} from "./social-lead-drawer.mjs";
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 
 export function kanbanCard({key,name,detail="",content=""}){
@@ -8,6 +9,7 @@ export function kanbanCard({key,name,detail="",content=""}){
 }
 
 export const kanbanInlineStyles=`
+${socialDrawerCss}
 .pipe-board .pipe-card[data-kanban-inline]{cursor:pointer}
 .pipe-board .pipe-card[data-kanban-inline]:has([aria-current=true]){border-color:#946d50}
 .pipe-card .kanban-card-toggle{display:flex;align-items:flex-start;justify-content:space-between;gap:.6rem;width:100%;min-height:38px;padding:0;border:0;background:transparent;color:inherit;font:inherit;font-weight:700;text-align:left;cursor:pointer}
@@ -89,7 +91,7 @@ export function approvedPost(value){
     ?{id:m[2],url:"https://www.instagram.com/"+m[1]+"/"+m[2]+"/"}:null;
  }catch{return null;}
 }
-export const kanbanPanelScript="const approvedProfile="+approvedProfile.toString()+";const approvedPost="+approvedPost.toString()+";"+String.raw`
+export const kanbanPanelScript="const approvedProfile="+approvedProfile.toString()+";const approvedPost="+approvedPost.toString()+";"+socialDrawerScript+String.raw`
 const makeButton=(label,run,cls="")=>{const b=el("button",label,cls);b.type="button";b.onclick=run;return b;};
 const getCardTask=card=>{try{return JSON.parse(card.dataset.task);}catch{return null;}};
 const kanbanSocial=t=>t.kind==="instagram"||t.type==="Facebook";
@@ -106,6 +108,7 @@ function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFr
  d.className="task-dialog lead-drawer kanban-details-dialog";
  d.setAttribute("aria-label",t.name||"Lead details");
  x.setAttribute("aria-label","Close lead drawer");
+ if(kanbanSocial(t)){presentSocialDrawer(t,card,opener,{d,x,bar,fromList});return;}
 
  if(t.kind==="record"){
   const layout=el("div","","kanban-drawer-layout"),right=el("div","","kanban-lead-details");

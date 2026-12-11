@@ -183,8 +183,8 @@ const draft=(label,val)=>val?`<div class="ig-draft"><small>${e(label)}</small><t
 const DONE_LABEL={like:"Done: followed + liked",comment:"Done: commented",dm:"Done: DM sent",followup:"Done"};
 // Comment drafts with their posts. Some jobs saved them in notes as
 // "Post link: <url> (<date>). Comment draft: <text> | ...", so read those too.
-export function commentPairs(r){
- const saved=[[r.comment_1,r.comment_1_post],[r.comment_2,r.comment_2_post]].filter(x=>x[0]).map(([comment,post])=>({comment,post:postUrl(post)||""}));
+export function commentPairs(r,withSlots=false){
+ const saved=[[r.comment_1,r.comment_1_post,1],[r.comment_2,r.comment_2_post,2]].filter(x=>x[0]).map(([comment,post,slot])=>({comment,post:postUrl(post)||"",...(withSlots?{slot}:{})}));
  if(saved.length)return saved;
  return String(r.notes||"").split(" | ").flatMap(part=>{
   const m=/^\s*Post link:\s*(\S+)[^|]*?Comment draft:\s*([\s\S]+)$/.exec(part);
@@ -238,7 +238,7 @@ async function stageForm(req,r,view){
  return `<form method="post" action="${igUrl(view)}" class="pipe-move"><input type="hidden" name="proof" value="${e(proof)}"><label><span class="pipe-sr">Stage for @${e(r.handle)}</span><select name="stage">${IG_STAGES.map(([k,l])=>`<option value="${k}"${k===r.stage?" selected":""}>${e(l)}</option>`).join("")}</select></label><button>Move</button></form>`;
 }
 const drafts=r=>(commentPairs(r).length?`<details><summary>Comment drafts</summary>${commentList(r)}</details>`:"")+(r.dm_draft?`<details><summary>DM draft</summary>${draft("DM",r.dm_draft)}</details>`:"");
-const igTask=(r,queueTask)=>taskAttr({...r,kind:"instagram",id:r.handle,name:r.display_name||"@"+r.handle,detail:[r.niche,"@"+r.handle].filter(Boolean).join(" · "),comments:commentPairs(r),queueTask});
+const igTask=(r,queueTask)=>taskAttr({...r,kind:"instagram",id:r.handle,name:r.display_name||"@"+r.handle,detail:[r.niche,"@"+r.handle].filter(Boolean).join(" · "),comments:commentPairs(r,true),queueTask});
 async function allLeads(req,db,view){
  const {results:raw=[]}=await db.prepare(`SELECT ${COLS} FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 500`).bind().all();
  const {rows,archive}=await leadArchiveBoard(req,db,raw,r=>({kind:"instagram",id:r.handle,name:r.display_name||"@"+r.handle,source:"Instagram",stage:IG_STAGES.find(x=>x[0]===r.stage)?.[1],back:igUrl(view)}));

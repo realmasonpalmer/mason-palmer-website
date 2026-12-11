@@ -1,4 +1,4 @@
-import {kanbanInlineStyles,kanbanPanelScript} from "./kanban-inline.mjs";
+import {approvedProfile,kanbanInlineStyles,kanbanPanelScript} from "./kanban-inline.mjs";
 import {dialPhone} from "./admin-communications.mjs";
 import {socialUrl} from "./social-url.mjs";
 // The next step for a lead, shown in a popup when the owner clicks a kanban card.
@@ -20,23 +20,23 @@ export function nextTask(lead){
  if(ig&&lead.handle)links.push({label:"Open Instagram",href:"https://www.instagram.com/"+encodeURIComponent(lead.handle)+"/",out:true});
  if(!ig&&email)links.push({label:"Email",href:contactUrl(kind,id,true)});
  if(!ig&&phone)links.push({label:"Text or call",href:contactUrl(kind,id,false)});
- const fbUrl=socialUrl(lead.facebook_url,"facebook")||"", igUrl=socialUrl(lead.instagram_url,"instagram")||"";
+ const fbUrl=approvedProfile(socialUrl(lead.facebook_url,"facebook"),"Facebook")?.url||"", igUrl=socialUrl(lead.instagram_url,"instagram")||"";
  const digits=String(phone||"").replace(/\D/g,"");
  // Where Copy sends you: their profile for a DM, Messages for a text, the email composer otherwise.
  const target=ig&&lead.handle?{href:"https://www.instagram.com/"+encodeURIComponent(lead.handle)+"/",channel:"dm",label:"Copy and open Instagram"}
-  :lead.facebook?{href:fbUrl||"https://www.facebook.com/search/people/?q="+encodeURIComponent(name||""),channel:"dm",label:"Copy and open Facebook"}
+  :lead.facebook?(fbUrl?{href:fbUrl,channel:"dm",label:"Copy and open Facebook"}:null)
   :igUrl?{href:igUrl,channel:"dm",label:"Copy and open Instagram"}
   :fbUrl?{href:fbUrl,channel:"dm",label:"Copy and open Facebook"}
   :digits.length>=10?{href:"sms:"+(digits.length===10?"+1":"+")+digits,channel:"text",label:"Copy and open Messages"}
   :email?{href:contactUrl(kind,id,true),channel:"email",label:"Copy and open email"}:null;
  // Call: their phone if we have it, otherwise their Instagram or Facebook (logged as a call there).
  const igProfile=ig&&lead.handle?"https://www.instagram.com/"+encodeURIComponent(lead.handle)+"/":igUrl;
- const fbProfile=lead.facebook||fbUrl?(fbUrl||"https://www.facebook.com/search/people/?q="+encodeURIComponent(name||"")):"";
+ const fbProfile=fbUrl;
  const call=digits.length>=10?{label:"Call",href:ig?"tel:+"+(digits.length===10?"1":"")+digits:contactUrl(kind,id,false),note:"Phone"}
   :igProfile?{label:"Call on Instagram",href:igProfile,note:"via Instagram"}
   :fbProfile?{label:"Call on Facebook",href:fbProfile,note:"via Facebook"}:null;
  const tools=lead.communication&&!ig?(dialPhone(phone)||email?contactUrl(kind,id,!dialPhone(phone)):""):"";
- const task=(title,why,draft="",done="")=>({kind:ig?"instagram":kind,id,name,stage:lead.filterStage||stage,type:lead.type||(ig?"Instagram":lead.facebook?"Facebook":kind==="b2b"?"B2B":"B2C"),email,phone,tools,detail:lead.detail||lead.company||lead.niche||"",history:lead.history||[],comments:lead.comments||[],dmDraft:lead.dm_draft||"",profiles:{facebook:fbUrl,instagram:igProfile},title,why,draft,done,links,target,call,note:title});
+ const task=(title,why,draft="",done="")=>({kind:ig?"instagram":kind,id,name,socialId:lead.socialId||"",warm:Boolean(lead.warm),stage:lead.filterStage||stage,type:lead.type||(ig?"Instagram":lead.facebook?"Facebook":kind==="b2b"?"B2B":"B2C"),email,phone,tools,detail:lead.detail||lead.company||lead.niche||"",history:lead.history||[],comments:lead.comments||[],dmDraft:lead.dm_draft||"",profiles:{facebook:fbUrl,instagram:igProfile},title,why,draft,done,links,target,call,note:title});
 
  if(ig&&lead.queueTask==="like")return task("Like and follow","Open the profile, like two recent posts and follow the account. Mark Done on the Today card afterward.");
  if(ig&&lead.queueTask==="comment")return task("Leave a comment","Follow the numbered steps on the Today card. Mark Done only after posting.");
@@ -145,7 +145,7 @@ document.addEventListener("click",ev=>{
  const channelUrl=mode=>{const u=new URL(t.tools,location.origin);u.searchParams.set("tab",mode);return u.href;};
  const bar=el("div","","task-bar");bar.append(el("strong",t.name||"Lead"));
  const x=el("button","×");x.type="button";x.setAttribute("aria-label","Close");x.onclick=()=>exitDrawer();bar.append(x);d.append(bar);
- if(inKanban||opensConversation(t)){
+ if(inKanban||opensConversation(t)||kanbanSocial(t)){
   presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,pane,frame,note,action,contactLink,fromList:!inKanban});return;
  }
  d.append(el("p",[t.type,t.detail].filter(Boolean).join(" · "),"task-why"),el("h2",t.title),el("p",t.why,"task-why"));

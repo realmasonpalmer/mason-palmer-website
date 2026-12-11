@@ -4,13 +4,18 @@
 import {safeAdminPost} from "./admin-action-forms.mjs";
 import {ensureInstagramTables} from "./instagram-leads.mjs";
 const KINDS=["b2b","b2c","instagram"],CHANNELS=["dm","call","text","email"];
+const SOCIAL_TASKS=Object.freeze({
+ dm:"DM completed",followup:"Follow-up DM completed",reply:"Reply completed",
+ "comment-1":"Comment 1 completed","comment-2":"Comment 2 completed"
+});
 const ID=/^[A-Za-z0-9._-]{1,128}$/;
 const j=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store"}});
 const ready=new WeakMap();
 async function ensure(db){
  if(!ready.has(db))ready.set(db,db.batch([
   db.prepare("CREATE TABLE IF NOT EXISTS practice_lead_touches (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, lead_id TEXT NOT NULL, channel TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')))"),
-  db.prepare("CREATE INDEX IF NOT EXISTS practice_lead_touches_lead ON practice_lead_touches(kind,lead_id,at)")]).catch(err=>{ready.delete(db);throw err;}));
+  db.prepare("CREATE INDEX IF NOT EXISTS practice_lead_touches_lead ON practice_lead_touches(kind,lead_id,at)"),
+  db.prepare("CREATE TABLE IF NOT EXISTS practice_lead_social_receipts (kind TEXT NOT NULL, lead_id TEXT NOT NULL, task TEXT NOT NULL, at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')), PRIMARY KEY (kind,lead_id,task))")]).catch(err=>{ready.delete(db);throw err;}));
  return ready.get(db);
 }
 const iso=n=>new Date(Number(n)>1e12?Number(n):Number(n)*1000).toISOString();
@@ -22,9 +27,11 @@ export async function leadLog(db,kind,id){
   try{site=((await db.prepare("SELECT channel,subject,status,created_at FROM practice_communications WHERE kind=? AND contact_id=? ORDER BY created_at DESC LIMIT 200").bind(kind,id).all()).results||[])
    .map(r=>({channel:r.channel==="sms"?"text":r.channel,note:[r.subject,r.status].filter(Boolean).join(" · ")+" (sent from site)",at:iso(r.created_at)}));}catch{}
  }
- const log=[...touches,...site].sort((a,b)=>String(b.at).localeCompare(String(a.at)));
+ const {results:receipts=[]}=await db.prepare("SELECT task,at FROM practice_lead_social_receipts WHERE kind=? AND lead_id=? ORDER BY at,task").bind(kind,id).all();
+ const manual=receipts.map(({task,at})=>({channel:task.startsWith("comment-")?"comment":"dm",note:SOCIAL_TASKS[task],at,task}));
+ const log=[...touches,...site,...manual].sort((a,b)=>String(b.at).localeCompare(String(a.at)));
  const counts=Object.fromEntries(CHANNELS.map(c=>[c,log.filter(x=>x.channel===c).length]));
- return {counts,total:log.length,log};
+ return {counts,total:log.length,log,completedTasks:receipts.map(r=>r.task)};
 }
 export async function leadLogApi(req,env,origin){
  const db=env.PRACTICE_DB;if(!db)return j({error:"Unavailable"},503);
@@ -37,6 +44,18 @@ export async function leadLogApi(req,env,origin){
  if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>2000)return j({error:"Not allowed"},403);
  const f=new URLSearchParams(await req.text());
  const kind=f.get("kind"),id=f.get("id")||"",channel=f.get("channel"),note=(f.get("note")||"").slice(0,200);
+ if(f.get("action")==="social-complete"){
+  const task=f.get("task");
+  if(!["b2c","instagram"].includes(kind)||!ID.test(id)||!Object.hasOwn(SOCIAL_TASKS,task))return j({error:"Bad social task"},400);
+  if(kind==="instagram")await ensureInstagramTables(db);
+  await ensure(db);
+  const target=kind==="instagram"?"SELECT 1 FROM practice_instagram_leads WHERE handle=?":
+   "SELECT 1 FROM practice_checkout_leads WHERE id=? AND entry_cta IN ('admin-facebook','admin-facebook-engaged')";
+  const saved=await db.prepare("INSERT INTO practice_lead_social_receipts(kind,lead_id,task) SELECT ?,?,? WHERE EXISTS ("+target+") ON CONFLICT(kind,lead_id,task) DO NOTHING").bind(kind,id,task,id).run();
+  const completed=Number(saved.meta?.changes)===1;
+  if(!completed&&!(await db.prepare(target).bind(id).first()))return j({error:"Lead not found"},404);
+  return j({...await leadLog(db,kind,id),completed});
+ }
  if(f.get("action")==="contact"){
   // Add or fix a phone number or email the owner found.
   const email=(f.get("email")||"").trim().toLowerCase(),phone=(f.get("phone")||"").trim();

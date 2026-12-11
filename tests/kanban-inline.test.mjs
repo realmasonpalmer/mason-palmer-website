@@ -5,7 +5,7 @@ import {pipelineScript} from "../src/admin-lead-pipelines.mjs";
 import {nextTask,taskScript} from "../src/next-task.mjs";
 import {approvedProfile,approvedPost,kanbanCard} from "../src/kanban-inline.mjs";
 
-function fixture(leads,{view="kanban"}={}){
+function fixture(leads,{view="kanban",mockFetch}={}){
  const elements=[],calls=[],handlers={};let focused,focusOptions;
  const list=view==="list",scroller={scrollLeft:120,scrollTop:25};
  const browser={scrollX:15,scrollY:545,open:(...args)=>calls.push(["external",...args]),scrollTo(x,y){this.scrollX=x;this.scrollY=y;}};
@@ -27,8 +27,8 @@ function fixture(leads,{view="kanban"}={}){
   archive.cloneNode=()=>Object.assign(make("form"),{className:"archive-clone"});
   booking.className="booking-fixture";
   data.dataset.task=JSON.stringify(nextTask(x));data.hasAttribute=v=>!list&&v==="data-kanban-inline";
-  data.closest=s=>list&&s===".lead-table-wrap"?scroller:null;
-  data.querySelector=k=>({"[data-kanban-actions]":slot,"[data-kanban-toggle]":!list&&toggle,"[data-task-open]":list&&toggle,
+  data.closest=s=>s==="[hidden]"&&data.hidden?data:list&&s===".lead-table-wrap"?scroller:null;
+  data.querySelector=k=>({"[data-kanban-actions]":slot,"[data-kanban-toggle]":!list&&toggle,"[data-kanban-toggle],[data-task-open]":toggle,"[data-task-open]":list&&toggle,
    ".pipe-move:not([data-lead-archive-form])":list&&stage,"[data-lead-archive-form]":list&&archive,
    "[data-kanban-content]":!list&&{content:{cloneNode:()=>({querySelector:s=>s.startsWith(".pipe-card-history")?booking:null})}}})[k]||null;
   function click(k){const action=k==="action", target=action?slot.children[0]:toggle;
@@ -40,13 +40,14 @@ function fixture(leads,{view="kanban"}={}){
    handlers.click(event);
    return {link,event};
   }
-  return {slot,toggle,click,clickEmail};
+  toggle.click=()=>click();
+  return {slot,toggle,data,click,clickEmail};
  });
  const ctx={
-  document:{createElement:make,body:make("body"),querySelectorAll:()=>list?[]:cards.map(({slot,toggle,click},i)=>({dataset:{task:JSON.stringify(nextTask(leads[i]))},querySelector:()=>slot})),addEventListener:(k,fn)=>{handlers[k]=fn;}},
+  document:{createElement:make,body:make("body"),querySelector:()=>null,querySelectorAll:sel=>sel==="[data-task]"?cards.map(c=>c.data):list?[]:cards.map(({slot,toggle,click},i)=>({dataset:{task:JSON.stringify(nextTask(leads[i]))},querySelector:()=>slot})),addEventListener:(k,fn)=>{handlers[k]=fn;}},
   navigator:{clipboard:{writeText:async v=>calls.push(["copy",v])}},
   window:browser,
-  location:{origin:"https://masonpalmer.co"},fetch:async(url,options)=>{calls.push([options?.method||"GET",url]);return {ok:false};},
+  location:{origin:"https://masonpalmer.co"},fetch:async(url,options)=>{calls.push([options?.method||"GET",url]);return mockFetch?mockFetch(url,options):{ok:false};},
   URL,URLSearchParams,setTimeout(){},clearTimeout(){},
  };
  vm.runInNewContext(taskScript,ctx);
@@ -70,39 +71,59 @@ test("clicking a card opens one drawer without expanding the card; the next acti
  assert.equal(t.focused(),t.cards[0].toggle);
 });
 
-test("Instagram copies the chosen comment and opens only its matching post in Chrome",async()=>{
+test("Instagram shows one draft and opens only the selected comment’s exact post",()=>{
  const t=fixture([{kind:"instagram",handle:"example",id:"example",name:"Example",stage:"liked",dm_draft:"DM draft",comments:[
   {comment:"Draft A",post:"https://www.instagram.com/p/CorrectA/"},
-  {comment:"Draft B",post:"https://www.instagram.com/reel/CorrectB/"},
-  {comment:"Draft C",post:"https://elsewhere.example/p/unsafe"}
+  {comment:"Draft B",post:"https://www.instagram.com/reel/CorrectB/"}
  ]}]);
  t.cards[0].click("action");
- const draft=t.elm(e=>e.children.some(c=>c.textContent==="Comment 2"&&c.tag==="h3"));
- assert.ok(draft);
- draft.children.at(-1).onclick();
+ assert.equal(t.elm(e=>e.tag==="textarea").value,"Draft A");
+ t.elm(e=>e.textContent==="Comment 2").onclick();
+ assert.equal(t.elm(e=>e.tag==="textarea").value,"Draft B");
+ t.elm(e=>e.textContent==="Copy comment & open post ↗").onclick();
  assert.deepEqual(t.calls.filter(c=>c[0]!=="GET"),[["copy","Draft B"],["external","https://www.instagram.com/reel/CorrectB/","_blank","noopener,noreferrer"]]);
- assert.equal(t.box().open,true);
- assert.equal(t.elm(e=>e.tag==="a"&&e.textContent==="Instagram ↗").href,"https://www.instagram.com/example/");
+ assert.ok(t.elm(e=>e.textContent==="Details & history"));
  assert.equal(t.elm(e=>e.className==="kanban-social-pane"),undefined);
  t.elm(e=>e.attrs["aria-label"]==="Close lead drawer").onclick();
  assert.equal(t.focused(),t.cards[0].slot.children[0]);
 });
-
-test("Facebook opens the exact saved profile and copy-only never opens a search",()=>{
+test("Facebook copies and opens the saved profile, or copies only with no exact URL",()=>{
  const sample={kind:"b2c",id:"abc",name:"Sample",stage:"new",facebook:true,dm_draft:"Fictional draft"};
  for(const url of ["https://www.facebook.com/saved.profile","https://www.facebook.com/search/people/?q=Sample",""]){
   const t=fixture([{...sample,facebook_url:url}]);t.cards[0].click();
   const exact=url.includes("saved.profile");
-  t.elm(e=>e.textContent===(exact?"Copy & open Facebook":"Copy DM")).onclick();
+  t.elm(e=>e.textContent===(exact?"Copy DM & open profile ↗":"Copy DM")).onclick();
   const calls=[["copy","Fictional draft"]];
-  if(exact)calls.push(["external",url,"_blank","noopener,noreferrer"]);
+  if(exact)calls.push(["external","https://www.facebook.com/saved.profile","_blank","noopener,noreferrer"]);
   assert.deepEqual(t.calls.filter(c=>c[0]!=="GET"),calls);
-  const link=t.elm(e=>e.tag==="a"&&e.textContent==="Facebook ↗");
-  if(exact){assert.equal(link.href,url);assert.equal(link.target,"_blank");}
-  else{assert.equal(link,undefined);assert.ok(t.elm(e=>e.textContent==="No exact Facebook profile saved."));}
+  assert.ok(t.elm(e=>e.textContent==="Details & history"));
+  assert.ok(t.elm(e=>e.className==="social-details"&&!e.open));
   assert.equal(t.box().open,true);
  }
 });
+test("Complete & Next logs one explicit action and skips hidden and completed leads",async()=>{
+ const receipts=new Map([["completed",["dm"]]]),posted=[];
+ const t=fixture(["first","filtered","completed","next"].map(id=>({kind:"b2c",id,name:id,stage:"new",facebook:true,dm_draft:"Draft for "+id})),{mockFetch:(u,opt)=>{
+  const id=opt?.method==="POST"?opt.body.get("id"):new URL(u,"https://masonpalmer.co").searchParams.get("id");
+  if(opt?.method==="POST"){posted.push(Object.fromEntries(opt.body));receipts.set(id,[opt.body.get("task")]);}
+  return {ok:true,json:async()=>({completedTasks:receipts.get(id)||[],log:[]})};
+ }});
+ t.cards[1].data.hidden=true;
+ t.cards[0].click();
+ const button=t.elm(e=>e.textContent==="Complete & Next →");
+ await Promise.all([button.onclick(),button.onclick()]);
+ assert.equal(t.box().attrs["aria-label"],"next");
+ assert.deepEqual(posted,[{action:"social-complete",kind:"b2c",id:"first",task:"dm"}]);
+ assert.ok(!t.calls.some(c=>c[0]==="external"));
+});
+test("a failed completion leaves the current draft and card in place",async()=>{
+ const t=fixture([{kind:"instagram",id:"a",handle:"a",name:"a",stage:"commented",dm_draft:"draft"}],{mockFetch:()=>({ok:false})});
+ t.cards[0].click();const button=t.elm(e=>e.textContent==="Complete & Next →");
+ await button.onclick();
+ assert.equal(t.box().attrs["aria-label"],"a");assert.equal(button.disabled,false);
+ assert.ok(t.elm(e=>e.textContent==="Could not mark complete. Try again."));
+});
+
 test("profile and post inputs reject non-profile routes and external lookalikes",()=>{
  assert.equal(approvedProfile("https://instagram.com.evil.example/alice","Instagram"),null);
  assert.equal(approvedProfile("https://www.facebook.com/search/people/?q=alice","Facebook"),null);
@@ -186,15 +207,14 @@ test("B2C List defaults to Text, honors explicit Email, and returns focus to the
  assert.ok(t.calls.every(c=>c[0]==="GET"));
 });
 
-test("List keeps social and no-contact fallbacks out of the conversation-first drawer",()=>{
- for(const sample of [
-  {kind:"b2c",id:"social",name:"Facebook sample",stage:"new",email:"sample@example.test",facebook:true,communication:true},
-  {kind:"b2b",id:"missing",name:"No contacts",stage:"new",communication:true},
- ]){
-  const t=fixture([sample],{view:"list"});
-  t.cards[0].click();
-  assert.equal(t.box().attrs["aria-label"],"Next task");
-  assert.equal(t.elm(e=>e.className==="lead-drawer-secondary"),undefined);
-  assert.ok(t.elm(e=>e.className==="task-add"));
- }
+test("List uses the compact social drawer while no-contact B2B retains its fallback",()=>{
+ const social=fixture([{kind:"b2c",id:"s",name:"Facebook sample",stage:"new",facebook:true,dm_draft:"Hey!"}],{view:"list"});
+ social.cards[0].click();
+ assert.equal(social.box().attrs["aria-label"],"Facebook sample");
+ assert.ok(social.elm(e=>e.className==="social-work"));
+ assert.ok(social.elm(e=>e.className==="task-add"));
+ const missing=fixture([{kind:"b2b",id:"m",name:"No contacts",stage:"new",communication:true}],{view:"list"});
+ missing.cards[0].click();
+ assert.equal(missing.box().attrs["aria-label"],"Next task");
+ assert.ok(missing.elm(e=>e.className==="task-add"));
 });

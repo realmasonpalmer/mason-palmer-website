@@ -20,7 +20,8 @@ import {DatabaseSync} from "node:sqlite";
 import {leadLogApi} from "../src/lead-log.mjs";
 test("copy target opens the right profile and the log counts touches",async()=>{
  assert.match(nextTask({kind:"instagram",id:"fay.b",handle:"fay.b",name:"Fay",stage:"dmed",followup_draft:"Hi again"}).target.href,/instagram\.com\/fay\.b/);
- assert.match(nextTask({kind:"b2c",id,name:"Fay Book",stage:"new",facebook:true}).target.href,/facebook\.com\/search/);
+ assert.equal(nextTask({kind:"b2c",id,name:"Fay Book",stage:"new",facebook:true}).target,null);
+ assert.match(nextTask({kind:"b2c",id,name:"Fay",stage:"new",facebook:true,facebook_url:"https://facebook.com/fay.book"}).target.href,/facebook\.com\/fay\.book/);
  assert.equal(nextTask({kind:"b2c",id,name:"Fay",stage:"new",phone:"5035550100"}).target.href,"sms:+15035550100");
  const sql=new DatabaseSync(":memory:");
  const stmt=(q,a=[])=>({bind:(...x)=>stmt(q,x),all:async()=>({results:sql.prepare(q).all(...a)}),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...a).changes)}})});
@@ -35,7 +36,8 @@ test("copy target opens the right profile and the log counts touches",async()=>{
 });
 test("call uses the phone, else Instagram or Facebook",()=>{
  assert.equal(nextTask({kind:"b2c",id,name:"Fay",stage:"new",phone:"5035550100",facebook:true}).call.label,"Call");
- assert.equal(nextTask({kind:"b2c",id,name:"Fay",stage:"new",facebook:true}).call.label,"Call on Facebook");
+ assert.equal(nextTask({kind:"b2c",id,name:"Fay",stage:"new",facebook:true}).call,null);
+ assert.equal(nextTask({kind:"b2c",id,name:"Fay",stage:"new",facebook:true,facebook_url:"https://facebook.com/fay.book"}).call.label,"Call on Facebook");
  assert.equal(nextTask({kind:"instagram",id:"fay.b",handle:"fay.b",name:"Fay",stage:"new"}).call.label,"Call on Instagram");
 });
 test("owner can add a phone and email to an Instagram lead",async()=>{

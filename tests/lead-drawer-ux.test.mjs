@@ -22,14 +22,14 @@ test("one lead drawer points to verified in-app contact tools only for supported
 });
 test("copy and open does not write contact activity, but explicit log does",async()=>{
  const calls=[],elements=[];let handler;
- const el=tag=>({tag,children:[],addEventListener(){},setAttribute(){},append(...items){this.children.push(...items);},replaceChildren(){this.children=[];},showModal(){},querySelector(){return null;}});
- const ctx={document:{createElement:tag=>{const e=el(tag);elements.push(e);return e;},body:el("body"),addEventListener:(event,fn)=>{handler=fn;}},navigator:{clipboard:{writeText:async v=>{calls.push(["copy",v]);}}},window:{open:url=>calls.push(["open",url])},fetch:async(url,opts)=>{calls.push([opts?.method||"GET",url]);return {ok:false};},URLSearchParams,setTimeout(){}};
+ const el=tag=>({tag,children:[],addEventListener(){},setAttribute(){},append(...items){this.children.push(...items);},replaceChildren(){this.children=[];},showModal(){this.open=true;},focus(){},querySelector(){return null;}});
+ const ctx={document:{createElement:tag=>{const e=el(tag);elements.push(e);return e;},body:el("body"),addEventListener:(event,fn)=>{handler=fn;}},navigator:{clipboard:{writeText:async v=>{calls.push(["copy",v]);}}},window:{open:url=>calls.push(["open",url])},fetch:async(url,opts)=>{calls.push([opts?.method||"GET",url]);return {ok:false};},URL,URLSearchParams,setTimeout(){}};
  vm.runInNewContext(taskScript,ctx);
- const card={dataset:{task:JSON.stringify(nextTask({kind:"b2c",id,name:"Fictional",stage:"new",facebook:true,facebook_url:"https://facebook.com/test-person",dm_draft:"Fictional draft"}))},querySelector(){return null;}};
+ const card={dataset:{task:JSON.stringify(nextTask({kind:"b2c",id,name:"Fictional",stage:"new",facebook:true,facebook_url:"https://facebook.com/test.person",dm_draft:"Fictional draft"}))},querySelector(){return null;}};
  handler({target:{closest:q=>q==="[data-task]"?card:q==="[data-task-open]"?el("button"):null}});
- elements.find(x=>x.textContent==="Copy and open Facebook").onclick();
+ elements.find(x=>x.textContent==="Copy DM & open profile ↗").onclick();
  await Promise.resolve();
- assert.deepEqual(calls.filter(([method])=>method!=="GET"),[["copy","Fictional draft"],["open","https://facebook.com/test-person"]]);
+ assert.deepEqual(calls.filter(([method])=>method!=="GET"),[["copy","Fictional draft"],["open","https://www.facebook.com/test.person"]]);
  elements.find(x=>x.textContent==="Log DM").onclick();
  assert.equal(calls.filter(([method])=>method==="POST").length,1);
 });
