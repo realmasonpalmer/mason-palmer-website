@@ -1,4 +1,5 @@
 import {inboundVoiceHistory,inboundVoiceReady,inboundOwnerIdentity} from "./admin-inbound-voice.mjs";
+import {crmReplyAddress} from "./gmail-sync.mjs";
 const ROOT="/admin/contact";
 const schema=[
  `CREATE TABLE IF NOT EXISTS practice_communications (
@@ -165,7 +166,7 @@ export async function communicationAction(req,e,c,sendMail,origin){
  if(channel==="call")return j({id:a.id,token:await twilioToken(e,a.id)});
  try{
   let provider;
-  if(channel==="email")provider=await sendMail(e,"practice-contact/"+a.id,{to:destination,subject,text:body});
+  if(channel==="email")provider=await sendMail(e,"practice-contact/"+a.id,{to:destination,subject,text:body,replyTo:crmReplyAddress(a.id.toLowerCase())});
   else{
    const p=new URLSearchParams({To:destination,MessagingServiceSid:e.TWILIO_MESSAGING_SERVICE_SID,Body:body,StatusCallback:origin+"/api/twilio/sms-result?id="+a.id});
    const r=await fetch("https://api.twilio.com/2010-04-01/Accounts/"+e.TWILIO_ACCOUNT_SID+"/Messages.json",

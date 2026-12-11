@@ -84,3 +84,36 @@ test("recent recipients come only from accepted outbound email at that exact add
  const rows=await gmailCrmStore(db).recentRecipients("shared@example.test",now);
  assert.deepEqual(rows.map(r=>r.kind+":"+r.id),["client:c1"]);
 });
+test("a per-message reply address routes a reply to its own conversation even when records share an address",async()=>{
+ const {gmailEnvelope,crmReplyAddress}=await import("../src/gmail-sync.mjs");
+ const id="0b6a1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d", from="shared@example.test";
+ const raw={id:"m1",threadId:"t1",labelIds:["INBOX"],internalDate:"1797013383123",payload:{headers:[
+  {name:"From",value:"Shared <"+from+">"},{name:"To",value:"Mason Palmer <"+crmReplyAddress(id)+">"}]}};
+ const envelope=gmailEnvelope(raw);
+ assert.deepEqual(envelope.replyTokens,[id]);
+ const client={kind:"client",id:"c1",email:from},lead={kind:"b2c",id:"l1",email:from,phone:null};
+ const base={byMessageIds:async()=>[],bySender:async()=>[client,lead],recentRecipients:async()=>[client,lead]};
+ assert.equal(await resolveGmailContact(envelope,base),null);
+ assert.deepEqual(await resolveGmailContact(envelope,{...base,byReplyTokens:async t=>t[0]===id?[lead]:[]}),{kind:"b2c",id:"l1"});
+ // A different sender using the reply address is never attached or rerouted.
+ const fallback=async()=>{throw new Error("must not fall back")};
+ assert.equal(await resolveGmailContact({...envelope,from:"intruder@example.test"},{byReplyTokens:async()=>[lead],byMessageIds:fallback,bySender:fallback}),null);
+ // Look-alike addresses are ignored.
+ assert.deepEqual(gmailEnvelope({...raw,payload:{headers:[raw.payload.headers[0],{name:"To",value:"xhello+c-"+id+"@masonpalmer.co.evil"}]}}).replyTokens,[]);
+});
+test("reply tokens resolve the original recipient from the communication row",async()=>{
+ const {DatabaseSync}=await import("node:sqlite");
+ const {readFile}=await import("node:fs/promises");
+ const {gmailCrmStore}=await import("../src/gmail-crm-store.mjs");
+ const sql=new DatabaseSync(":memory:");
+ for(const f of ["0001_practice.sql","0013_checkout_leads.sql","0021_lead_pipelines.sql","0030_contact_activity.sql"])
+  sql.exec(await readFile(new URL("../migrations/"+f,import.meta.url),"utf8"));
+ const db={prepare(q){const s=sql.prepare(q);return {bind(...v){return {first:async()=>s.get(...v),all:async()=>({results:s.all(...v)})};}};}};
+ const id="0B6A1C2D-3E4F-4A5B-8C6D-7E8F9A0B1C2D";
+ sql.prepare("INSERT INTO practice_communications(id,kind,contact_id,channel,destination,status,created_at) VALUES(?,?,?,'email',?,'accepted',?)").run(id,"b2c","l1","shared@example.test",1);
+ sql.prepare("INSERT INTO practice_communications(id,kind,contact_id,channel,destination,status,created_at) VALUES(?,?,?,'sms',?,'accepted',?)").run("1b6a1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d","b2c","l2","+15035550000",1);
+ const store=gmailCrmStore(db);
+ assert.deepEqual((await store.byReplyTokens([id.toLowerCase()])).map(r=>r.id),["l1"]);
+ assert.deepEqual(await store.byReplyTokens(["1b6a1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d"]),[]);
+ assert.deepEqual(await store.byReplyTokens(["not-a-token"]),[]);
+});

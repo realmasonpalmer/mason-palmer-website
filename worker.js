@@ -320,9 +320,10 @@ const ownerCopySince = (env, stamp) => {
   const cutoff=Date.parse(env.PRACTICE_OWNER_CC_SINCE||"");
   return Number.isFinite(cutoff)&&Number.isFinite(stamp)&&stamp>=cutoff;
 };
-async function sendMail(env, idempotency, { to, subject, text, html, ics, ccOwner }) {
+const CRM_REPLY_TO = /^hello\+c-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}@masonpalmer\.co$/;
+async function sendMail(env, idempotency, { to, subject, text, html, ics, ccOwner, replyTo }) {
   if (!resendReady(env.RESEND_API_KEY)) throw new Fail("resend_key_not_configured");
-  const payload = { from: RESEND_SENDER, to: [to], reply_to: SENDER, subject, text, ...(ccOwner===true && to.toLowerCase()!==SENDER ? {cc:[SENDER]} : {}), ...(html ? { html } : {}),
+  const payload = { from: RESEND_SENDER, to: [to], reply_to: typeof replyTo==="string"&&CRM_REPLY_TO.test(replyTo) ? replyTo : SENDER, subject, text, ...(ccOwner===true && to.toLowerCase()!==SENDER ? {cc:[SENDER]} : {}), ...(html ? { html } : {}),
     ...(ics ? { attachments: [{ filename: "invite.ics", content: btoa(String.fromCharCode(...new TextEncoder().encode(ics))) }] } : {}) };
   let r;
   try {

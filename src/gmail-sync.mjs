@@ -1,6 +1,6 @@
 const ROOT = "https://gmail.googleapis.com/gmail/v1/users/me/";
 const MAILBOX = "hello@masonpalmer.co";
-const HEADERS = ["From", "To", "Subject", "Message-ID", "In-Reply-To", "References", "Auto-Submitted"];
+const HEADERS = ["From", "To", "Cc", "Subject", "Message-ID", "In-Reply-To", "References", "Auto-Submitted"];
 const MAX_BODY_BYTES = 12000;
 const safeId = value => typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 const historyId = value => typeof value === "string" && /^[0-9]{1,30}$/.test(value);
@@ -11,6 +11,14 @@ function sender(raw){
 }
 function refs(value){
  return (value?.match(/<[^<>\s@]+@[^<>\s@]+>/g)||[]).filter(s=>s.length<=256).slice(-32);
+}
+// Each CRM email carries its own reply address: hello+c-<communication UUID>@masonpalmer.co.
+const REPLY_TOKEN=/(?:^|[\s<,])hello\+c-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})@masonpalmer\.co(?=$|[\s>,])/gi;
+export const crmReplyAddress=id=>"hello+c-"+id+"@masonpalmer.co";
+function replyTokens(...values){
+ const found=new Set();
+ for(const v of values)if(typeof v==="string"&&v.length<=4000)for(const m of v.matchAll(REPLY_TOKEN))found.add(m[1].toLowerCase());
+ return [...found].slice(0,4);
 }
 function headerMap(payload){
  const map=new Map();
@@ -29,7 +37,8 @@ export function gmailEnvelope(m){
  const createdAt=Number(m.internalDate);
  if(!Number.isSafeInteger(createdAt)||createdAt<=0)return null;
  return {id:m.id,threadId:safeId(m.threadId)?m.threadId:null,from,createdAt,subject:(h.get("subject")||"").slice(0,240),
-   replyIds:refs(h.get("in-reply-to")),references:refs(h.get("references")),messageId:refs(h.get("message-id"))[0]||null};
+   replyIds:refs(h.get("in-reply-to")),references:refs(h.get("references")),messageId:refs(h.get("message-id"))[0]||null,
+   replyTokens:replyTokens(h.get("to"),h.get("cc"))};
 }
 function uniqueContact(rows,from){
  const matches=new Map();
@@ -49,7 +58,16 @@ function uniqueContact(rows,from){
  }
  return null;
 }
-export async function resolveGmailContact(envelope,{byMessageIds,bySender,recentRecipients}){
+export async function resolveGmailContact(envelope,{byMessageIds,bySender,recentRecipients,byReplyTokens}){
+ if(envelope.replyTokens?.length&&byReplyTokens){
+  const hits=await byReplyTokens(envelope.replyTokens);
+  // The per-message reply address names its conversation. Attach only when the
+  // sender is the exact address that message went to; never fall through.
+  if(hits.length){
+   if(hits.some(c=>email(c.email)!==envelope.from))return null;
+   return uniqueContact(hits,envelope.from);
+  }
+ }
  const ids=[...new Set([...envelope.replyIds,...envelope.references])];
  if(ids.length){
   const hits=await byMessageIds(ids);

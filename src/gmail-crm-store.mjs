@@ -31,6 +31,12 @@ export function gmailCrmStore(db){
      FROM practice_gmail_outbound_id x JOIN practice_communications c ON c.id=x.communication_id
      WHERE c.channel='email' AND x.message_id IN (${safe.map(()=>"?").join(",")})`,...safe);
   },
+  async byReplyTokens(tokens){
+   const safe=[...new Set(tokens.filter(t=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(t)))].slice(0,4);
+   if(!safe.length)return [];
+   return all(`SELECT DISTINCT kind,contact_id AS id,destination AS email FROM practice_communications
+     WHERE channel='email' AND lower(id) IN (${safe.map(()=>"?").join(",")})`,...safe);
+  },
   async recentRecipients(from,before){
    const at=Number.isSafeInteger(before)?before:Date.now();
    return all(`SELECT DISTINCT kind,contact_id AS id,destination AS email FROM practice_communications
