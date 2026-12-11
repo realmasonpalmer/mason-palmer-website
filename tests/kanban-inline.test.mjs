@@ -9,9 +9,9 @@ function fixture(leads){
  const elements=[],calls=[],handlers={};let focused;
  const make=tag=>{
   const events={},attrs={},classes=new Set();
-  const node={tag,attrs,dataset:{},children:[],hidden:false,open:false,classList:{add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)},
+  const node={tag,attrs,dataset:{},children:[],hidden:false,open:false,classList:{add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v),toggle:(v,on)=>on?classes.add(v):classes.delete(v)},
    setAttribute(k,v){attrs[k]=v;},removeAttribute(k){delete attrs[k];},addEventListener(k,fn){events[k]=fn;},append(...x){this.children.push(...x);},
-   replaceChildren(){this.children=[];},showModal(){this.open=true;},close(){this.open=false;},focus(){focused=this;},
+   scrollIntoView(){},replaceChildren(){this.children=[];},showModal(){this.open=true;},close(){this.open=false;},focus(){focused=this;},
    querySelector(s){if(s===".kanban-hide-contact")return find(this,e=>e.className==="kanban-hide-contact");if(s==="button")return find(this,e=>e.tag==="button");return null;},
    dispatch(k,ev={}){events[k]?.(ev);}
   };elements.push(node);return node;
@@ -108,4 +108,17 @@ test("drag still submits the server-signed form from a card template",()=>{
  boardHandlers.drop({target:{closest:()=>({dataset:{dropStage:"contacted"}})},preventDefault(){}});
  assert.deepEqual(submissions,["contacted"]);
  assert.equal(form.hidden,true);
+});
+
+test("opening a conversation hides its duplicate launch controls and closing restores them",()=>{
+ const t=fixture([{kind:"b2c",id:"abc",name:"Sample",stage:"checkout",phone:"5035550100",email:"person@example.test",communication:true}]);
+ t.cards[0].click();
+ const launch=t.elm(e=>e.className?.includes("contact-launchers"));
+ assert.deepEqual(launch.children.map(b=>b.textContent),["Call","Text","Email"]);
+ launch.children[1].onclick();
+ assert.equal(t.box().classList.contains("contact-tools-open"),true);
+ assert.match(t.elm(e=>e.tag==="iframe").src,/tab=text/);
+ t.elm(e=>e.textContent==="Hide contact tools").onclick();
+ assert.equal(t.box().classList.contains("contact-tools-open"),false);
+ assert.equal(t.focused(),launch.children[0]);
 });

@@ -98,12 +98,13 @@ document.addEventListener("click",ev=>{
  dialog().replaceChildren();
  d.className="task-dialog lead-drawer";d.setAttribute("aria-label","Next task");
  const pane=el("div","","lead-contact-pane"), frame=el("iframe"), note=el("p","","task-why");let frameOpen=false;
+ const setContactOpen=open=>{d.classList.toggle("contact-tools-open",open);};
  const drafts=new Map();
  frame.title="Call, text, and email";frame.setAttribute("allow","microphone 'self'");frame.hidden=true;note.setAttribute("role","status");
  const active=()=>{const doc=frame.contentDocument;return doc?.getElementById("dial-end")?.matches(":enabled")?"Hang up before leaving the call.":(doc?.getElementById("contact-send")?.disabled||doc?.querySelector("[data-contact-sending]"))?"Wait for the message to finish sending.":"";};
  const saveDraft=()=>{const form=frameOpen&&frame.contentDocument?.querySelector("#contact-email,#contact-sms");
   if(form)drafts.set(form.id,{subject:form.elements.subject?.value||"",body:form.elements.body.value});};
- const closeFrame=()=>{const msg=frameOpen&&active();if(msg){note.textContent=msg;return false;}saveDraft();frameOpen=false;frame.hidden=true;frame.removeAttribute("src");note.textContent="";return true;};
+ const closeFrame=()=>{const msg=frameOpen&&active();if(msg){note.textContent=msg;return false;}saveDraft();frameOpen=false;setContactOpen(false);frame.hidden=true;frame.removeAttribute("src");note.textContent="";return true;};
  exitDrawer=()=>{if(closeFrame()){d.close();opener?.focus();}};
  const openContact=(href,body,focusComposer=false)=>{
   if(!t.tools)return;
@@ -111,7 +112,7 @@ document.addEventListener("click",ev=>{
   if(u.origin!==location.origin||u.pathname!=="/admin/contact"||u.searchParams.get("kind")!==t.kind||u.searchParams.get("id")!==String(t.id))return;
   const msg=frameOpen&&active();if(msg){note.textContent=msg;return;}
   if(frameOpen){if(new URL(frame.src).searchParams.get("tab")===u.searchParams.get("tab")&&new URL(frame.src).searchParams.get("draft")===u.searchParams.get("draft"))return;saveDraft();}
-  u.searchParams.set("panel","dialer");frameOpen=true;frame.hidden=false;note.textContent="";
+  u.searchParams.set("panel","dialer");frameOpen=true;setContactOpen(true);frame.hidden=false;note.textContent="";
   frame.onload=()=>{
    const doc=frame.contentDocument;if(!doc)return;
    const f=doc.querySelector("#contact-email,#contact-sms");
@@ -157,9 +158,9 @@ document.addEventListener("click",ev=>{
  const contact=el("section","","task-contact");contact.append(el("h3","Contact details"),el("p",[t.email,t.phone].filter(Boolean).join(" · ")||"No email or phone saved.","task-why"));
  if(t.history?.length){const details=el("details");details.append(el("summary","Lead history"));const items=el("ul");for(const entry of t.history)items.append(el("li",entry));details.append(items);contact.append(details);}
  if(t.tools){
-  const methods=el("div","","task-links");
+  const methods=el("div","","task-links contact-launchers");
   for(const [mode,title,available] of [["call","Call",t.phone],["text","Text",t.phone],["email","Email",t.email]])if(available){const b=el("button",title);b.type="button";b.onclick=()=>openContact(channelUrl(mode));methods.append(b);}
-  const back=el("button","Hide contact tools");back.type="button";back.onclick=()=>{if(closeFrame())back.hidden=true;};
+  const back=el("button","Hide contact tools");back.type="button";back.onclick=()=>{if(closeFrame()){back.hidden=true;methods.querySelector("button")?.focus();}};
   frame.addEventListener("load",()=>{back.hidden=!frameOpen;});back.hidden=true;
   pane.append(note,frame,back);contact.append(methods,pane);
  }else if(t.kind==="instagram"&&t.email){
@@ -195,5 +196,5 @@ export const taskStyles=kanbanInlineStyles+`
 .task-dialog button{margin:.5rem .4rem 0 0;padding:.5rem .8rem;border-radius:7px;border:1px solid #695a48;background:#fffdf8;cursor:pointer}.task-dialog button.primary{background:#292723;color:#fff}
 .task-dialog h3{margin:1rem 0 .3rem;font-size:1rem}.task-counts{font-weight:650;margin:.2rem 0}.task-log ol{max-height:12rem;overflow:auto;padding-left:1.1rem;font-size:.82rem;margin:.3rem 0}
 .task-add label{display:block;margin:.3rem 0;font-size:.85rem}.task-add input{width:100%}
-.task-links{display:flex;flex-wrap:wrap;gap:.5rem}.task-links a{padding:.45rem .8rem;border:1px solid #d6cbbc;border-radius:7px;text-decoration:none;font-weight:600}
+.contact-tools-open .contact-launchers{display:none}.task-links{display:flex;flex-wrap:wrap;gap:.5rem}.task-links a{padding:.45rem .8rem;border:1px solid #d6cbbc;border-radius:7px;text-decoration:none;font-weight:600}
 `;

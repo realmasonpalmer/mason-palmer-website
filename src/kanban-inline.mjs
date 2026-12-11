@@ -119,10 +119,10 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
  const contact=section("Contact details");
  if(t.phone)contact.append(el("p",t.phone));if(t.email)contact.append(el("p",t.email));
  if(!t.phone&&!t.email)contact.append(el("p","No phone or email saved.","task-why"));
- const methods=el("div","","task-links");contact.append(methods);
+ const methods=el("div","","task-links"), launchers=el("div","","task-links contact-launchers");contact.append(launchers,methods);
  let contactOpen=(mode,href="",body="",focus=false)=>{if(t.tools){const back=pane.querySelector(".kanban-hide-contact");if(back)back.hidden=false; openContact(href||channelUrl(mode),body,focus);}};
  for(const [mode,label,valid] of [["call","Call",t.phone],["text","Text",t.phone],["email","Email",t.email]]){
-  if(t.tools&&valid)methods.append(makeButton(label,()=>contactOpen(mode)));
+  if(t.tools&&valid)launchers.append(makeButton(label,()=>contactOpen(mode)));
   else if(mode==="email"&&valid){const a=el("a","Email");a.href="mailto:"+encodeURIComponent(valid);methods.append(a);}
   else if(mode==="call"&&valid){const a=el("a","Call");a.href="tel:"+valid.replace(/[^+0-9]/g,"");methods.append(a);}
  }
@@ -133,7 +133,7 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
    contact.append(el("p","No exact "+site+" profile saved.","task-why"));
  }
  if(t.tools){
-  const back=makeButton("Hide contact tools",()=>{if(closeFrame())back.hidden=true;},"kanban-hide-contact");back.hidden=true;
+  const back=makeButton("Hide contact tools",()=>{if(closeFrame()){back.hidden=true;launchers.querySelector("button")?.focus();}},"kanban-hide-contact");back.hidden=true;
   pane.append(note,frame,back);contact.append(pane);
  }
  const outreach=t.draft||t.dmDraft||t.comments?.length?section("Drafts"):null;
@@ -172,7 +172,7 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
   .then(r=>r.ok?r.json():null).then(showActivity,()=>showActivity(null));
  const logs=el("details");logs.append(el("summary","Log activity"));
  const logNote=el("p");logNote.setAttribute("role","status");
- for(const [channel,label] of [["dm","DM"],["call","Call"],["text","Text"],["email","Email"]]){
+ for(const [channel,label] of [["dm","Log DM"],["call","Log call"],["text","Log text"],["email","Log email"]]){
   logs.append(makeButton(label,async function(){
    this.disabled=true;
    try{
