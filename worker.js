@@ -7,7 +7,7 @@ import {leadTableScript} from "./src/lead-table.mjs";
 import {INVITE_PLANS,invitePlan,validInviteSession,prepareInviteStripe} from "./src/invite-stripe.mjs";
 import {SHORT_PRICES,SHORT_CENTS,SHORT_TERMS,shortPlan,singlePlan,serviceMinutes,shortPackageId,enableShortPackageLedger} from "./src/short-booking.mjs";
 import {readInviteCash,manualVisitMinutes,inviteCashDue,inviteCashLabel} from "./src/invite-cash.mjs";
-import {ensureCommunicationSchema,contactLink,loadContact,incomingGmailActivity,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback,verifyTwilio,twilioIncomingToken,unassignedInboundSmsView} from "./src/admin-communications.mjs";
+import {ensureCommunicationSchema,contactLink,loadContact,incomingActivity,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback,verifyTwilio,twilioIncomingToken,unassignedInboundSmsView} from "./src/admin-communications.mjs";
 import {contactScript,contactCss,voiceSdkUrl,voiceSdkIntegrity} from "./src/admin-contact-ui.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.mjs";
 import {OFFER_ID,DISCOUNT_CENTS,SHORT_OFFER_ID,SHORT_DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer,WELCOME_ID,WELCOME_CENTS,welcomeReady,welcomeEmail,welcomeMatch,knownOffer,requestWelcome} from "./src/first-visit-offer.mjs";
@@ -2576,7 +2576,8 @@ async function adminContact(req,env,u){
     const c=await loadContact(env.PRACTICE_DB,u.searchParams.get("kind"),u.searchParams.get("id"));
     if(!c)return req.method==="POST"?reply({error:"Contact not found."},404):practiceHtml("<h1>Contact not found</h1>",404);
     if(req.method==="POST")return await communicationAction(req,env,c,sendMail,LIVE_ORIGIN);
-    if(req.method==="GET"&&u.searchParams.get("activity")==="gmail")return await incomingGmailActivity(env.PRACTICE_DB,c,adminWhen);
+    const activity=u.searchParams.get("activity");
+    if(req.method==="GET"&&["gmail","inbound"].includes(activity))return await incomingActivity(env.PRACTICE_DB,c,adminWhen,activity==="gmail");
     const {body,voice}=await contactView(env.PRACTICE_DB,env,c,u.searchParams.get("tab"),adminWhen,RESEND_SENDER,c.kind==="b2b"&&u.searchParams.get("draft")==="coffee"?coffeeDraft(c.name):null);
     const embedded=u.searchParams.get("panel")==="dialer"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
     const css=contactCss+(embedded?'main#admin-content{margin:0;padding:16px}main>p:first-child{display:none}main .profile-nav{margin:0 0 12px}main h1{font-size:1.7rem}main section{margin:12px 0}#dial-call,#dial-end,#dial-mute{min-height:44px}':"");

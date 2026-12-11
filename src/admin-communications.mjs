@@ -107,9 +107,10 @@ export function renderCommunications(rows,when){
  return '<h2>Communication activity</h2>'+(rows.length?'<ol class="record-list">'+rows.map(r=>'<li><strong>'+label[r.channel]+'</strong> · '+escape(labels[r.status]||r.status)+' · '+escape(when(new Date(r.created_at).toISOString()))+(r.duration_seconds!=null?' · '+r.duration_seconds+' sec':'')+(r.body?'<details><summary>'+escape(r.subject||"View message")+'</summary><p style="white-space:pre-wrap">'+escape(r.body)+'</p></details>':"")+'</li>').join("")+'</ol>':'<p>No communication activity yet.</p>');
 }
 // Merge activity recorded for the same owner-authorized contact. Never guess across contacts.
-export async function incomingGmailActivity(db,c,when){
- const entries=(await communicationHistory(db,c,50)).filter(r=>r.channel==="email"&&r.status==="received"&&String(r.id).startsWith("gmail-"));
- return j({items:entries.map(r=>({id:r.id,at:r.created_at,when:when(new Date(r.created_at).toISOString()),subject:r.subject,body:r.body}))});
+const liveIncoming=r=>r.status==="received"&&(r.channel==="sms"||(r.channel==="email"&&String(r.id).startsWith("gmail-")));
+export async function incomingActivity(db,c,when,gmailOnly=false){
+ const entries=(await communicationHistory(db,c,50)).filter(r=>liveIncoming(r)&&(!gmailOnly||r.channel==="email"));
+ return j({items:entries.map(r=>({id:r.id,channel:r.channel,at:r.created_at,when:when(new Date(r.created_at).toISOString()),subject:r.subject,body:r.body}))});
 }
 export async function conversationEntries(db,c,env=null){
  const entries=(await communicationHistory(db,c,100)).map(row=>({...row,direction:row.status==="received"?"inbound":"outbound"}));
@@ -134,7 +135,7 @@ export function renderConversation(entries,when){
    const body=String(r.body||"");
    const playback=/^\/admin\/communications\/voicemail\?call=CA[0-9a-f]{32}$/i.test(r.voicemail_url||"")?'<audio controls preload="none" aria-label="Play voicemail" src="'+escape(r.voicemail_url)+'"></audio>':"";
    const content=body?(r.channel==="email"||body.length>220?'<details><summary>'+escape(r.subject||"View full message")+'</summary><p>'+escape(body)+'</p></details>':'<p>'+escape(body)+'</p>'):"";
-   return '<li class="conversation-entry'+(r.direction==="outbound"?' conversation-outbound':'')+'" data-thread-entry'+(i<entries.length-12?' hidden':'')+' data-message-at="'+escape(r.created_at)+'"'+(r.channel==="email"&&r.direction==="inbound"&&String(r.id).startsWith("gmail-")?' data-gmail-id="'+escape(r.id)+'"':"")+'><p class="conversation-meta">'+meta+(r.duration_seconds!=null?' · '+escape(r.duration_seconds)+' sec':'')+'</p>'+content+playback+'</li>';
+   return '<li class="conversation-entry'+(r.direction==="outbound"?' conversation-outbound':'')+'" data-thread-entry'+(i<entries.length-12?' hidden':'')+' data-message-at="'+escape(r.created_at)+'"'+(liveIncoming(r)?' data-inbound-id="'+escape(r.id)+'"':"")+'><p class="conversation-meta">'+meta+(r.duration_seconds!=null?' · '+escape(r.duration_seconds)+' sec':'')+'</p>'+content+playback+'</li>';
   }).join("")+'</ol>'+(!entries.length?'<p data-thread-empty>No communication activity yet.</p>':"")+'</div></section>';
 }
 export async function communicationAction(req,e,c,sendMail,origin){
