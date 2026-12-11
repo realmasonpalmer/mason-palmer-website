@@ -52,15 +52,14 @@ test("emails require explicit Send, preserve exact content and never send a dupl
  const [email]=await communicationHistory(env.PRACTICE_DB,contact);assert.equal(email.body,payload.body);assert.equal(email.status,"accepted");
  assert.equal((await communicationHistory(env.PRACTICE_DB,{...other,email:"other@example.invalid",phone:"+15035550202"})).length,0);
 });
-test("texts default to blocked, and a signed STOP prevents re-enabling",async()=>{
+test("texts are allowed by default, and a signed STOP blocks them",async()=>{
  const env=await fixture(), id=crypto.randomUUID();
- const before=await communicationAction(req({id,action:"sms",confirmed:true,body:"Hello"}),env,contact,null,org);
- assert.equal(before.status,409);
  const consent=()=>communicationAction(req({id,action:"consent",confirmed:true,evidence:"Opted in by phone today"}),env,contact,null,org);
  assert.equal((await consent()).status,200);
  const stop=hook(env,"inbound-sms",{From:contact.phone,Body:"STOP"});
  assert.equal((await twilioCallback(stop,env,org)).status,200);
  assert.equal((await consent()).status,409);
+ assert.equal((await communicationAction(req({id:crypto.randomUUID(),action:"sms",confirmed:true,body:"Hello"}),env,contact,null,org)).status,409);
  assert.match((await contactView(env.PRACTICE_DB,env,contact,"text",x=>x)).body,/opted out/);
 });
 

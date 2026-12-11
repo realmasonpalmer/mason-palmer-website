@@ -112,7 +112,7 @@ export async function communicationAction(req,e,c,sendMail,origin){
  const destination=channel==="email"?c.email:c.phone;
  if(!destination)return j({error:"This contact does not have a usable "+(channel==="email"?"email address.":"phone number.")},400);
  if(channel==="call"&&!voiceReady(e))return j({error:"Calling is not configured."},409);
- if(channel==="sms"&&(!smsReady(e)||!await first(db,"SELECT phone FROM practice_contact_sms_consent WHERE phone=? AND revoked_at IS NULL",destination)))return j({error:"Texting is not ready or this number has not opted in."},409);
+ if(channel==="sms"&&(!smsReady(e)||await first(db,"SELECT phone FROM practice_contact_sms_consent WHERE phone=? AND revoked_at IS NOT NULL",destination)))return j({error:"Texting is not ready or this number opted out."},409);
  if(channel==="email"&&!e.RESEND_API_KEY)return j({error:"Email sending is not configured."},409);
  const body=channel==="call"?null:typeof a.body==="string"?a.body.trim():"";
  const subject=channel==="email"&&typeof a.subject==="string"?a.subject.trim():null;
@@ -199,8 +199,7 @@ export async function contactView(db,e,c,mode,when,sender="",draft=null){
    '<div class="compose-actions"><button type="submit">Review email</button></div></form>':"<p>Email sending is unavailable for this contact.</p>";
  const call='<p>'+escape(c.phone||"No callable number")+'</p><p><button id="dial-call" type="button"'+(voice?'':' disabled')+'>Call</button> <button id="dial-mute" type="button" aria-pressed="false" disabled>Mute</button> <button id="dial-end" type="button" disabled>Hang up</button></p>'+
    (!voice?'<p>Browser calling isn’t connected yet.</p>':"");
- const text=sms&&!consent?.revoked_at?'<form id="contact-sms" data-recipient="'+escape(c.phone)+'"'+(consent?'':' data-needs-consent="1"')+'><div class="compose-row"><span>To</span><div class="compose-recipient">'+escape(c.phone)+'</div></div><label class="compose-message"><span>Message</span><textarea name="body" required maxlength="480" rows="6" placeholder="Write your text"></textarea></label>'+
-   (consent?'':'<label class="compose-consent"><input name="confirm" type="checkbox" required> They agreed to receive texts from this practice.</label>')+
+ const text=sms&&!consent?.revoked_at?'<form id="contact-sms" data-recipient="'+escape(c.phone)+'"'+'><div class="compose-row"><span>To</span><div class="compose-recipient">'+escape(c.phone)+'</div></div><label class="compose-message"><span>Message</span><textarea name="body" required maxlength="480" rows="6" placeholder="Write your text"></textarea></label>'+
    '<div class="compose-actions"><button type="submit">Review text</button></div></form>':
    '<p>'+(consent?.revoked_at?'This number opted out of texts.':'Texting isn’t connected yet.')+'</p>';
  const tabs=[["call","Call",""],["text","Text","&amp;tab=text"],["email","Email","&amp;tab=email"]].map(([key,title,suffix])=>'<a href="'+escape(url)+suffix+'"'+(tab===key?' aria-current="page"':'')+'>'+title+'</a>').join("");
