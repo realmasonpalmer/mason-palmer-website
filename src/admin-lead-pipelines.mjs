@@ -1,3 +1,4 @@
+import {leadTableStyles} from "./lead-table.mjs";
 import {taskAttr,taskName,taskScript,taskStyles} from "./next-task.mjs";
 import {contactLink} from "./admin-communications.mjs";
 import {coffeeLink} from "./coffee-invite.mjs";
@@ -128,7 +129,7 @@ export function leadFinder(stages){
 export function typeTabs(current,view){
  const list=view==="list";
  const tabs=[["all","All",list?"/admin/leads?view=list":"/admin/leads"],["b2b","B2B",leadUrl("b2b",view)],["b2c","B2C",leadUrl("b2c",view)],
-  ["facebook","Facebook",facebookUrl(view)],["instagram","Instagram","/admin/leads/instagram"+(view==="today"?"":"?view="+view)]];
+  ["facebook","Facebook",facebookUrl(view)],["instagram","Instagram","/admin/leads/instagram"+("?view="+view)]];
  return '<nav aria-label="Lead type" class="pipe-tabs">'+tabs.map(([key,label,url])=>'<a '+(key===current?'aria-current="page" ':"")+'href="'+url+'">'+label+'</a>').join("")+'</nav>';
 }
 const hidden=(name,value)=>'<input type="hidden" name="'+e(name)+'" value="'+e(value)+'">';
@@ -138,7 +139,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  if(segment==="b2c")rows=groupConsumerLeads(rows).filter(row=>!row.activity.some(isInstagramLead)&&row.activity.some(isFacebookLead)===facebook);
  const here=facebook?facebookUrl(view):leadUrl(segment,view);
  const stages=segment==="b2c"&&!facebook?STAGES.b2c.filter(x=>x[0]!=="engaged"):STAGES[segment], noun=facebook?"Facebook":segment==="b2b"?"business":"consumer", count=rows.length;
- const views='<nav aria-label="Lead view" class="pipe-tabs"><a '+(view==="list"?'aria-current="page" ':"")+'href="'+(facebook?facebookUrl("list"):leadUrl(segment))+'">List</a><a '+(view==="kanban"?'aria-current="page" ':"")+'href="'+(facebook?facebookUrl():leadUrl(segment,"kanban"))+'">Kanban</a>'+(facebook?'<a href="/admin/leads/facebook/messages">Messages</a>':"")+'</nav>';
+ const views='<nav aria-label="Lead view" class="pipe-tabs"><a '+(view==="list"?'aria-current="page" ':"")+'href="'+(facebook?facebookUrl("list"):leadUrl(segment))+'">List</a><a '+(view==="kanban"?'aria-current="page" ':"")+'href="'+(facebook?facebookUrl():leadUrl(segment,"kanban"))+'">Kanban</a>'+'</nav>';
  const choice=typeTabs(facebook?"facebook":segment,view);
  const controls=choice+views;
  const move=row=>{
@@ -163,13 +164,13 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
    return '<tr class="pipe-lead-row" data-pipe-expand'+task(row)+'><td>'+taskName(row.name)+'<button class="pipe-expand" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><small>'+e(countLabel(row))+'</small></button></td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+(facebook?'<td>'+dmDraftCard(leadDmDraft(row),row)+'</td>':"")+'<td>'+move(row)+'</td></tr>'
     +'<tr class="pipe-activity-row" id="'+id+'" hidden><td colspan="'+titles.length+'">'+history(row)+'</td></tr>';
  };
- const list='<div class="table-scroll" tabindex="0" aria-label="'+noun+' lead list"><table><thead><tr>'+titles.map(t=>'<th scope="col">'+t+'</th>').join("")+'</tr></thead><tbody>'+(rows.length?rows.map(listRow).join(""):'<tr><td colspan="'+titles.length+'">No '+noun+' leads yet.</td></tr>')+'</tbody></table></div>';
+ const list='<div class="table-scroll lead-table-wrap" tabindex="0" aria-label="'+noun+' lead list"><table><thead><tr>'+titles.map(t=>'<th scope="col">'+t+'</th>').join("")+'</tr></thead><tbody>'+(rows.length?rows.map(listRow).join(""):'<tr><td colspan="'+titles.length+'">No '+noun+' leads yet.</td></tr>')+'</tbody></table></div>';
  const board='<div class="pipe-board" tabindex="0" aria-label="'+noun+' Kanban board">'+stages.map(([key,label])=>{
    const column=rows.filter(r=>r.stage===key);
    return '<section class="pipe-lane" aria-label="'+e(label)+'"'+(derived(key)?"":' data-drop-stage="'+key+'"')+'><h2>'+e(label)+' <span class="pipe-count">'+column.length+'</span></h2>'+(column.length?column.map(card).join(""):'<p class="pipe-empty">No leads</p>')+'</section>';
  }).join("")+'</div>';
  const add=b2b?"/admin/leads/new?segment=b2b&view="+view:facebook?"/admin/leads/new?source=admin-facebook":"/admin/leads/new";
- const body='<style>'+pipelineStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":facebook?" · People from Facebook":" · Last 30 days")+'</p></div><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":facebook?"Add Facebook lead":"Add B2C lead")+'</a></header><div class="pipe-toolbar">'+controls+'</div>'+leadFinder(stages)+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
+ const body='<style>'+pipelineStyles+leadTableStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":facebook?" · People from Facebook":" · Last 30 days")+'</p></div><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":facebook?"Add Facebook lead":"Add B2C lead")+'</a></header><div class="pipe-toolbar">'+controls+'</div>'+leadFinder(stages)+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
  return body;
 }
 export const pipelineStyles=taskStyles+`.pipe-dm{margin:6px 0}.pipe-dm .ig-draft textarea{width:100%;font:inherit;padding:8px;border:1px solid #ded7ca;border-radius:6px}.pipe-dm .ig-draft button{margin-top:4px}

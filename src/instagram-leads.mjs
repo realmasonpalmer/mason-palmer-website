@@ -1,3 +1,4 @@
+import {leadTableStyles} from "./lead-table.mjs";
 // Instagram B2C prospect list. Scheduled jobs research and draft; the owner
 // does every like, comment and DM by hand and taps Done here.
 // Owner-only: every route sits behind adminIdentity (Cloudflare Access).
@@ -225,9 +226,9 @@ async function card(req,r,kind){
 export const instagramScript=`document.addEventListener("click",ev=>{const b=ev.target.closest("[data-copy]");if(!b)return;const t=b.parentElement.querySelector("textarea");navigator.clipboard.writeText(t.value).then(()=>{b.textContent="Copied";setTimeout(()=>b.textContent="Copy",1500);},()=>{t.select();});});`;
 export const instagramCss=`<style>.ig-card{border:1px solid #ded7ca;border-radius:10px;padding:12px 14px;margin:10px 0;background:#fff}.ig-card h3{margin:0 0 6px;font-size:1.05rem}.ig-draft textarea{width:100%;font:inherit;padding:8px;border:1px solid #ded7ca;border-radius:6px}.ig-draft button{margin-top:4px}.ig-steps{padding-left:1.3rem;margin:8px 0}.ig-steps li{margin:0 0 12px}.ig-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.ig-act{display:flex;gap:6px}.ig-act input[name=their_reply]{min-width:12rem}.ig-stats{display:flex;flex-wrap:wrap;gap:12px}.ig-stats span{background:#f2ece2;border-radius:6px;padding:4px 10px}</style>`;
 
-const IG_VIEWS=[["today","Today"],["list","List"],["kanban","Kanban"]];
-const igView=v=>v==="list"||v==="kanban"?v:"today";
-const igUrl=view=>"/admin/leads/instagram"+(view==="today"?"":"?view="+view);
+const IG_VIEWS=[["list","List"],["kanban","Kanban"]];
+const igView=v=>v==="kanban"?"kanban":"list";
+const igUrl=view=>"/admin/leads/instagram"+("?view="+view);
 const tabs=view=>`<style>${pipelineStyles}.ig-board{grid-template-columns:repeat(${IG_STAGES.length},minmax(202px,1fr))}</style><div class="pipe-toolbar">${typeTabs("instagram",view)}<nav class="pipe-tabs" aria-label="Instagram view">${IG_VIEWS.map(([k,l])=>`<a ${k===view?'aria-current="page" ':""}href="${igUrl(k)}">${l}</a>`).join("")}</nav></div>`;
 // Stage picker used by the list and the board. Dragging a card submits the same form.
 async function stageForm(req,r,view){
@@ -240,12 +241,12 @@ async function allLeads(req,db,view){
  const {results:rows=[]}=await db.prepare(`SELECT ${COLS} FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 500`).bind().all();
  const head=`${instagramCss}<h1>Instagram leads</h1>${tabs(view)}${leadFinder(IG_STAGES)}`;
  if(view==="list"){
-  const lines=await Promise.all(rows.map(async r=>`<tr${igTask(r)}><td>${taskName("@"+r.handle)}</td><td>${e(r.display_name)}</td><td>${e(r.niche)}</td><td>${e(r.score)}</td><td>${r.warm?"Warm":""}</td><td>${await stageForm(req,r,view)}</td><td>${drafts(r)}</td></tr>`));
-  return head+`<div class="table-scroll" tabindex="0" aria-label="Instagram lead list"><table><thead><tr>${["Profile","Name","Niche","Score","Warm","Stage","Draft"].map(t=>`<th scope="col">${t}</th>`).join("")}</tr></thead><tbody>${lines.join("")||'<tr><td colspan="7">No Instagram leads yet.</td></tr>'}</tbody></table></div>`;
+  const lines=await Promise.all(rows.map(async r=>`<tr${igTask(r)}><td>${taskName("@"+r.handle)}</td><td>${e(r.display_name)}</td><td>${e(r.niche)}</td><td>${await stageForm(req,r,view)}</td><td>${drafts(r)}</td></tr>`));
+  return head+`<style>${leadTableStyles}</style><div class="table-scroll lead-table-wrap" tabindex="0" aria-label="Instagram lead list"><table><thead><tr>${["Profile","Name","Niche","Stage","Draft"].map(t=>`<th scope="col">${t}</th>`).join("")}</tr></thead><tbody>${lines.join("")||'<tr><td colspan="5">No Instagram leads yet.</td></tr>'}</tbody></table></div>`;
  }
  const lanes=await Promise.all(IG_STAGES.map(async([key,label])=>{
   const column=rows.filter(r=>r.stage===key);
-  const cards=await Promise.all(column.map(async r=>`<article class="pipe-card" data-lead-card${igTask(r)} draggable="true"><h3>${taskName("@"+r.handle)}</h3><p class="pipe-detail">${e([r.display_name,r.niche,"score "+r.score,r.warm?"warm":""].filter(Boolean).join(" · "))}</p>${drafts(r)}${await stageForm(req,r,view)}</article>`));
+  const cards=await Promise.all(column.map(async r=>`<article class="pipe-card" data-lead-card${igTask(r)} draggable="true"><h3>${taskName("@"+r.handle)}</h3><p class="pipe-detail">${e([r.display_name,r.niche].filter(Boolean).join(" · "))}</p>${drafts(r)}${await stageForm(req,r,view)}</article>`));
   return `<section class="pipe-lane" aria-label="${e(label)}" data-drop-stage="${key}"><h2>${e(label)} <span class="pipe-count">${column.length}</span></h2>${cards.join("")||'<p class="pipe-empty">No leads</p>'}</section>`;
  }));
  return head+`<p class="pipe-help">Drag a card, or choose a stage and select Move.</p><div class="pipe-board ig-board" tabindex="0" aria-label="Instagram Kanban board">${lanes.join("")}</div>`;
@@ -282,21 +283,7 @@ export async function instagramPage(req,env,origin,render){
   return new Response(null,{status:303,headers:{Location:igUrl(view),"Cache-Control":"no-store"}});
  }
  if(!["GET","HEAD"].includes(req.method))return render("<h1>Method not allowed</h1>",405);
- if(view!=="today")return render(await allLeads(req,db,view),200,{script:instagramScript+"\n"+pipelineScript});
- const {results:rows=[]}=await db.prepare(`SELECT ${COLS} FROM practice_instagram_leads WHERE stage IN ('new','liked','commented','dmed','replied')`).bind().all();
- const {results:ev=[]}=await db.prepare("SELECT stage,at FROM practice_instagram_lead_events WHERE at>=datetime('now','-2 days')").bind().all();
- const {results:totals=[]}=await db.prepare("SELECT stage,COUNT(*) AS n FROM practice_instagram_leads GROUP BY stage").bind().all();
- const q=buildQueue(rows,ev);
- const count=Object.fromEntries(totals.map(t=>[t.stage,t.n]));
- const section=async(title,kind,list,hint)=>`<section><h2>${e(title)} <small>(${list.length})</small></h2><p><small>${e(hint)}</small></p>${list.length?(await Promise.all(list.map(r=>card(req,r,kind)))).join(""):"<p>Nothing here today.</p>"}</section>`;
- let body=`${instagramCss}<h1>Instagram leads</h1>${tabs("today")}<p>Today (${e(q.today)}): like ${q.doneToday.like}/${IG_CAPS.like} · comment ${q.doneToday.comment}/${IG_CAPS.comment} · DM ${q.doneToday.dm}/${IG_CAPS.dm} · follow-up ${q.doneToday.followup}/${IG_CAPS.followup}. Open each profile on your phone, do the action yourself, then tap Done.</p>
-<div class="ig-stats">${IG_STAGES.map(([k,l])=>`<span>${e(l)}: ${count[k]||0}</span>`).join("")}</div>`;
- body+=await section("Replies to answer","reply",q.replies,"Send the reply, then mark Booked or Not now.");
- body+=await section("1. Like and follow","like",q.like,"Follow the numbered steps. Day 1.");
- body+=await section("2. Comment","comment",q.comment,"Open the post, paste the comment. Day 2.");
- body+=await section("3. DM","dm",q.dm,"Warm leads first: follow, comment, then DM. Tweak a word so it sounds like you.");
- body+=await section("4. Follow up","followup",q.followup,"One nudge, 3+ days after the DM.");
- return render(body,200,{script:instagramScript+"\n"+pipelineScript});
+ return render(await allLeads(req,db,view),200,{script:instagramScript+"\n"+pipelineScript});
 }
 
 // Leads added by hand in Admin or by a job through the B2C/Facebook routes with an

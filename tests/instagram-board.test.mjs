@@ -10,12 +10,12 @@ function d1(){
 }
 const headers={"Cf-Access-Jwt-Assertion":"x.y.z",Origin:origin};
 const render=(body,status=200)=>new Response(body,{status});
-test("Instagram has Today, List and Kanban tabs and a card can change stage",async()=>{
+test("Instagram has only List and Kanban tabs and a card can change stage",async()=>{
  const db=d1(),env={PRACTICE_DB:db};
  const get=async q=>(await instagramPage(new Request(origin+"/admin/leads/instagram"+q,{headers}),env,origin,render)).text();
  await get("");
- db.sql.exec("INSERT INTO practice_instagram_leads(handle,dm_draft,stage) VALUES('fay.book','Hi <there>','client')");
- for(const q of ["","?view=list","?view=kanban"])for(const tab of ["Today","List","Kanban"])assert.match(await get(q),new RegExp(">"+tab+"</a>"));
+ db.sql.exec("INSERT INTO practice_instagram_leads(handle,dm_draft,stage,score,warm) VALUES('fay.book','Hi <there>','client',5,1)");
+ for(const q of ["","?view=today","?view=list","?view=kanban"]){const html=await get(q);for(const tab of ["List","Kanban"])assert.match(html,new RegExp(">"+tab+"</a>"));assert.doesNotMatch(html,/>Today<\/a>|>Score<|>Warm<|score 5/);if(q!=="?view=kanban")assert.match(html,/Instagram lead list/);}
  assert.match(await get("?view=list"),/fay\.book/);
  const board=await get("?view=kanban");
  assert.match(board,/pipe-board/);assert.match(board,/Hi &lt;there&gt;/);

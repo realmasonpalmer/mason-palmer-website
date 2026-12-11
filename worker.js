@@ -1,3 +1,4 @@
+import {leadTableScript} from "./src/lead-table.mjs";
 import {INVITE_PLANS,invitePlan,validInviteSession,prepareInviteStripe} from "./src/invite-stripe.mjs";
 import {SHORT_PRICES,SHORT_CENTS,SHORT_TERMS,shortPlan,singlePlan,serviceMinutes,shortPackageId,enableShortPackageLedger} from "./src/short-booking.mjs";
 import {readInviteCash,manualVisitMinutes,inviteCashDue,inviteCashLabel} from "./src/invite-cash.mjs";
@@ -13,7 +14,7 @@ import { exportB2BLeads,markB2BContacted } from "./src/b2b-lead-export.mjs";
 import { coffeeDraft,coffeeStatuses } from "./src/coffee-invite.mjs";
 import { instagramPage, instagramApi, addInstagramLeads } from "./src/instagram-leads.mjs";
 import { leadsApi } from "./src/leads-api.mjs";
-import { contentPage,messagesPage } from "./src/job-records.mjs";
+import { contentPage } from "./src/job-records.mjs";
 import { leadLogApi } from "./src/lead-log.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES } from "./src/admin-lead-pipelines.mjs";
 import {allLeadsPage} from "./src/admin-all-leads.mjs";
@@ -2588,8 +2589,8 @@ async function adminPage(req,env) {
     catch{console.error("Content unavailable");return practiceHtml("<h1>Content</h1><p>Temporarily unavailable. Try again.</p>",503,"content");}
   }
   if(path==="/admin/leads/facebook/messages"){
-    try{return await messagesPage(req,env,(body,status=200)=>practiceHtml(body,status,"leads-facebook"));}
-    catch{console.error("Facebook messages unavailable");return practiceHtml("<h1>Facebook messages</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-facebook");}
+    if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"leads-facebook");
+    return new Response(null,{status:302,headers:{Location:facebookUrl("list"),"Cache-Control":"no-store"}});
   }
   if(path==="/admin/leads/instagram"||path==="/admin/leads/instagram/"){
     try{return await instagramPage(req,env,LIVE_ORIGIN,(body,status=200,extra={})=>practiceHtml(body,status,"leads-instagram","",extra));}
@@ -2602,7 +2603,7 @@ async function adminPage(req,env) {
   if(pipelinesOn(env)&&["/admin/leads","/admin/leads/"].includes(path)&&!new URL(req.url).searchParams.has("segment")){
     try{return await allLeadsPage(req,{db:env.PRACTICE_DB,origin:LIVE_ORIGIN,communication:communicationsOn(env),
       consumers:leadCaptureReady(env)?await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env),true,1000):[],
-      render:(body,status=200)=>practiceHtml(body,status,"leads-all","",{script:pipelineScript+"\n"+draftCopyScript,leadTools:communicationsOn(env)})});}
+      render:(body,status=200)=>practiceHtml(body,status,"leads-all","",{script:pipelineScript+"\n"+draftCopyScript+"\n"+leadTableScript,leadTools:communicationsOn(env)})});}
     catch{console.error("All leads unavailable");return practiceHtml("<h1>All leads</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-all");}
   }
   if(pipelinesOn(env)&&["/admin/leads","/admin/leads/","/admin/leads/new","/admin/leads/facebook","/admin/leads/facebook/"].includes(path))return pipelinePage(req,env,new URL(req.url));

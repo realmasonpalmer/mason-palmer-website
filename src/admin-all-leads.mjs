@@ -1,3 +1,4 @@
+import {leadTableStyles} from "./lead-table.mjs";
 // Every lead type on one page. Each lead stays in its own table; this is a view.
 import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
 import {contactLink} from "./admin-communications.mjs";
@@ -26,10 +27,10 @@ async function loadAll(db,{consumers}){
  await ensureInstagramTables(db);
  const {results:ig=[]}=await db.prepare("SELECT handle,display_name,niche,stage,phone,email,dm_draft,followup_draft,reply_draft,their_reply,created_at FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 1000").bind().all();
  return [
-  ...b2b.map(r=>({kind:"b2b",type:"B2B",id:r.id,revision:r.revision,name:r.name,detail:r.company,email:r.email,phone:r.phone,facebook_url:r.facebook_url,instagram_url:r.instagram_url,stage:r.stage,added:r.created_at})),
+  ...b2b.map(r=>({kind:"b2b",type:"B2B",id:r.id,revision:r.revision,name:r.name,detail:r.company,company:r.company,email:r.email,phone:r.phone,facebook_url:r.facebook_url,instagram_url:r.instagram_url,stage:r.stage,added:r.created_at})),
   ...b2c.map(r=>({kind:"b2c",type:r.activity.some(isFacebookLead)?"Facebook":r.activity.some(x=>String(x.entry_cta||"").startsWith("admin-instagram"))?"Instagram":"B2C",
     id:r.id,revision:r.revision,name:r.name,detail:"",email:r.email,phone:r.phone,facebook_url:leadFacebookProfile(r),instagram_url:r.instagram_url,dm_draft:leadDmDraft(r),stage:r.stage,added:r.created_at})),
-  ...ig.map(r=>({kind:"instagram",type:"Instagram",id:r.handle,name:r.display_name||"@"+r.handle,handle:r.handle,phone:r.phone,email:r.email,dm_draft:r.dm_draft,followup_draft:r.followup_draft,reply_draft:r.reply_draft,their_reply:r.their_reply,detail:r.niche,stage:r.stage==="not_now"?"closed":r.stage,added:r.created_at})),
+  ...ig.map(r=>({kind:"instagram",type:"Instagram",id:r.handle,name:r.display_name||"@"+r.handle,handle:r.handle,phone:r.phone,email:r.email,dm_draft:r.dm_draft,followup_draft:r.followup_draft,reply_draft:r.reply_draft,their_reply:r.their_reply,detail:r.niche,niche:r.niche,stage:r.stage==="not_now"?"closed":r.stage,added:r.created_at})),
  ].sort((a,b)=>String(b.added).localeCompare(String(a.added)));
 }
 
@@ -63,8 +64,41 @@ export async function allLeadsPage(req,{db,origin,consumers,communication,render
  const task=r=>taskAttr({...r,communication,facebook:r.type==="Facebook",filterStage:r.stage,stage:r.kind==="instagram"&&r.stage==="closed"?"not_now":r.stage});
  let body;
  if(view==="list"){
-  const lines=await Promise.all(rows.map(async r=>'<tr'+task(r)+'><td>'+taskName(r.name)+'</td><td>'+r.type+'</td><td>'+e(r.detail||"")+'</td><td>'+contact(r)+'</td><td>'+await move(r)+'</td></tr>'));
-  body='<div class="table-scroll" tabindex="0" aria-label="All leads list"><table><thead><tr>'+["Name","Type","Company or niche","Contact","Stage"].map(t=>'<th scope="col">'+t+'</th>').join("")+'</tr></thead><tbody>'+(lines.join("")||'<tr><td colspan="5">No leads yet.</td></tr>')+'</tbody></table></div>';
+  const columns=[["name","Lead"],["type","Source"],["company","Company"],["niche","Niche"],["stage","Stage"],["added","Added"],["email","Email"],["phone","Phone"],["instagram","Instagram handle"],["facebook","Facebook profile"]];
+  const shown=new Set(columns.slice(0,6).map(([k])=>k));
+  const colAttr=k=>' data-lead-col="'+k+'"'+(shown.has(k)?"":" hidden");
+  const profile=(value,site)=>{
+   try{const url=new URL(value);if(url.protocol!=="https:"||!(url.hostname===site||url.hostname==="www."+site))return null;return url;}
+   catch{return null;}
+  };
+  const link=(url,label)=>'<a href="'+e(url.href)+'" target="_blank" rel="noopener noreferrer">'+e(label)+'</a>';
+  const formatAdded=new Intl.DateTimeFormat("en-US",{month:"short",day:"numeric",year:"numeric",timeZone:"America/Los_Angeles"});
+  const field=(r,key)=>{
+   if(key==="instagram"){
+    const url=profile(r.handle?"https://www.instagram.com/"+encodeURIComponent(r.handle)+"/":r.instagram_url,"instagram.com");
+    const handle=r.handle||url?.pathname.match(/^\/([A-Za-z0-9._]+)\/?$/)?.[1];
+    return handle&&url?["@"+handle,link(url,"@"+handle)]:["",""];
+   }
+   if(key==="facebook"){
+    const url=profile(r.facebook_url,"facebook.com");
+    return url?[url.pathname+url.search,link(url,"Open profile")]:["",""];
+   }
+   if(key==="name")return [r.name,taskName(r.name)];
+   if(key==="stage")return [label(r.stage),'<span class="pipe-tag">'+e(label(r.stage))+'</span>'];
+   if(key==="added"){
+    const added=r.added||"",d=new Date(/^\d{4}-\d\d-\d\d \d/.test(added)?added.replace(" ","T")+"Z":added);
+    return [Number.isFinite(d.getTime())?d.toISOString():"",Number.isFinite(d.getTime())?formatAdded.format(d):""];
+   }
+   const value=r[key]||"";
+   return [value,value&&communication&&r.kind!=="instagram"&&(key==="email"||key==="phone")?contactLink(r.kind,r.id,value,key,value):e(value)];
+  };
+  const lines=await Promise.all(rows.map(async r=>'<tr'+task(r)+'>'+(await Promise.all(columns.map(async ([k])=>{
+   const [value,html]=field(r,k);
+   return '<td'+colAttr(k)+' data-sort-value="'+e(value)+'">'+(k==="stage"&&r.stage!=="paid"?'<details class="lead-stage-control"><summary>'+html+'</summary>'+await move(r)+'</details>':html||'<span aria-label="Not recorded">—</span>')+'</td>';
+  }))).join("")+'</tr>'));
+  const count=columns.length;
+  const picker='<details class="lead-columns" data-lead-columns><summary>Columns</summary><div class="lead-columns-options"><strong>Show columns</strong>'+columns.map(([k,title])=>'<label><input type="checkbox" '+(k==="name"?"disabled":"data-lead-col-choice="+k)+(shown.has(k)?" checked":"")+'> '+e(title)+(k==="name"?" (always shown)":"")+'</label>').join("")+'</div></details>';
+  body='<style>'+leadTableStyles+'</style>'+picker+'<div class="table-scroll lead-table-wrap" tabindex="0" aria-label="All leads list"><table data-all-lead-table><thead><tr>'+columns.map(([k,title])=>'<th scope="col"'+colAttr(k)+'><button type="button" data-lead-sort="'+k+'">'+e(title)+' <span aria-hidden="true">↕</span></button></th>').join("")+'</tr></thead><tbody>'+(lines.join("")||'<tr><td colspan="'+count+'">No leads yet.</td></tr>')+'</tbody></table></div>';
  }else{
   const lanes=await Promise.all(ALL_STAGES.map(async([key,title])=>{
    const column=rows.filter(r=>r.stage===key);
