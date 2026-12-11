@@ -21,6 +21,7 @@ import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordRefe
 import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src/admin-sequence-editor.mjs";
 import {sequenceId,parseSequenceDraft,listSequenceDrafts,loadSequenceDraft,saveSequenceDraft} from "./src/admin-sequence-drafts.mjs";
 import {findQuickLeads,loadQuickLead} from "./src/admin-lead-picker.mjs";
+import {renderAdminPayments,paymentsUnavailable} from "./src/admin-payments.mjs";
 import {renderAdminClientDirectory} from "./src/admin-client-directory.mjs";
 import {ADMIN_LEAD_SOURCES,adminSourceLabel,parseAdminLead} from "./src/admin-social-leads.mjs";
 import {leadGateEnabled,entryOption,parseBookingLead,insertBookingLead,chooseBookingLead,linkBookingLead} from "./src/booking-lead-gate.mjs";
@@ -1587,13 +1588,12 @@ const dialDrawerScript = `
 `;
 function practiceHtml(body, status = 200, active = "", datePicker = "", extra = {}) {
   const picker=body.includes('aria-label="Quick booking"');
-  const dialer=!extra.embedded&&body.includes('href="/admin/contact?');
+  const dialer=!extra.embedded&&!extra.leadTools&&body.includes('href="/admin/contact?');
   const nonce=picker||extra.script||dialer?crypto.randomUUID().replaceAll("-",""):"";
   const policy=extra.embedded?adminHeaders["Content-Security-Policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'"):adminHeaders["Content-Security-Policy"];
-  const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":""}`}:adminHeaders;
+  const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer||extra.leadTools?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":""}`}:adminHeaders;
 
   const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["content","Content"],["referrals","Referrals"]].map(([key,label])=>
-    key==="leads"?`<details class="nav-group"${active.startsWith("leads")?" open":""}><summary><a href="/admin/leads">Leads</a></summary><a href="/admin/leads"${active==="leads-all"?' aria-current="page"':""}>All leads</a><a href="${leadUrl("b2b")}"${active==="leads-b2b"?' aria-current="page"':""}>B2B</a><a href="${leadUrl("b2c")}"${active==="leads-b2c"?' aria-current="page"':""}>B2C</a><a href="${facebookUrl()}"${active==="leads-facebook"?' aria-current="page"':""}>Facebook</a><a href="/admin/leads/instagram"${active==="leads-instagram"?' aria-current="page"':""}>Instagram</a></details>`:
     `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
     `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
      [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"]].map(([part,label])=>
@@ -2107,9 +2107,8 @@ async function ledgerAdmin(req, db, env) {
   const showIntake=intakeReady(env);
   const view=new URL(req.url).pathname.replace(/[/]$/,'');
   const appointmentsOnly=view==="/admin/appointments";
-  const paymentsOnly=view==="/admin/payments";
   if(!["GET","HEAD"].includes(req.method))return practiceHtml("<p>Method not allowed.</p>",405);
-  if(!appointmentsOnly&&!paymentsOnly){
+  if(!appointmentsOnly){
     const quickCalendar=await formatQuickCalendar(req,env);
     const calendar=quickCalendar?.calendar||quickCalendar;
     return practiceHtml(`${calendar}<p class="muted"><a href="/admin/appointments">Appointment records</a> · Pacific time</p>`,200,"today",quickCalendar?.datePicker||"");
@@ -2117,19 +2116,12 @@ async function ledgerAdmin(req, db, env) {
   const dateFormatter = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
   const today = dateFormatter.format(new Date());
   const now = new Date(), window = new Date(now.getTime() - 86400000).toISOString();
-  const query=appointmentsOnly?
-    db.prepare(`SELECT b.id,b.starts_at,b.calendar_status,${editing?"b.cancelled_at,":""}c.id AS client_id,c.name,e.status AS email_status,
+  const query=db.prepare(`SELECT b.id,b.starts_at,b.calendar_status,${editing?"b.cancelled_at,":""}c.id AS client_id,c.name,e.status AS email_status,
       ${showIntake?"EXISTS(SELECT 1 FROM practice_booking_intake i WHERE i.booking_id=b.id)":"0"} AS intake_submitted
       FROM practice_bookings b JOIN clients c ON c.id=b.client_id
       LEFT JOIN email_attempts e ON e.id=b.id || ':clientSent'
-      WHERE b.starts_at>=? OR b.calendar_status='pending' ORDER BY b.starts_at LIMIT 100`).bind(window) :
-    db.prepare(`SELECT b.id,b.starts_at,p.amount_cents,p.paid_at,c.name,u.stripe_session_id
-      ${editing?`,(SELECT COALESCE(SUM(r.amount_cents),0) FROM practice_admin_refunds r WHERE r.booking_id=b.id AND r.stripe_status='succeeded') AS refunded_cents`:""}
-      FROM practice_payments p JOIN practice_bookings b ON b.id=p.booking_id
-      JOIN clients c ON c.id=b.client_id JOIN purchases u ON u.id=b.purchase_id
-      ORDER BY p.paid_at DESC LIMIT 100`);
-  const [data]=await db.batch([query]);
-  const bookingList=appointmentsOnly?data:{results:[]},paymentList=appointmentsOnly?{results:[]}:data;
+      WHERE b.starts_at>=? OR b.calendar_status='pending' ORDER BY b.starts_at LIMIT 100`).bind(window);
+  const [bookingList]=await db.batch([query]);
   const byDay = (bookingList.results || []).filter(x => dateFormatter.format(new Date(x.starts_at)) === today);
   const upcoming = (bookingList.results || []).filter(x => { const day=dateFormatter.format(new Date(x.starts_at)); return day>today || (day!==today&&x.calendar_status==="pending"); });
   const status = x => ({accepted:"Accepted by Resend", failed:"Needs retry", pending:"Queued"})[x] || "Not sent";
@@ -2145,14 +2137,6 @@ async function ledgerAdmin(req, db, env) {
   }))).join("");
   const table = (headers, rows, empty) => rows ? `<table><thead><tr>${headers.map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>` : `<p>${empty}</p>`;
   const bookingHeaders = ["Appointment","Client",...(showIntake?["Intake"]:[]),"Calendar","Confirmation email",...(editing?["Actions"]:[])];
-  const payRows = (await Promise.all((paymentList.results || []).map(async x=>{
-    const button=editing&&env.PRACTICE_ADMIN_REFUNDS==="enabled"?ownerForm("prepare",await signAdminForm(req,{action:"prepare",bookingId:x.id,expectedStart:x.starts_at}),
-      '<label>USD, optional <input inputmode="decimal" name="amount" placeholder="Full remaining amount"></label> <button name="kind" value="refund">Review refund</button>'):(editing?"Use Stripe for refunds":"");
-    return `<tr><td>${esc(adminWhen(x.paid_at))}</td><td>${esc(x.name)}</td><td>$${esc((x.amount_cents/100).toFixed(2))}${editing&&x.refunded_cents?`<br>Refunded here: $${(x.refunded_cents/100).toFixed(2)}`:""}</td><td>${esc(x.stripe_session_id)}</td>${editing?`<td>${button}</td>`:""}</tr>`;
-  }))).join("");
-  if(paymentsOnly){
-    return practiceHtml(`<h1>Payments</h1><section id="payments"><p>Verified paid checkouts recorded by this portal (latest 100). Refunds, installments, and older purchases must still be checked in Stripe.</p>${table(["Checkout started","Client","USD collected","Stripe session",...(editing?["Actions"]:[])],payRows,"No recorded payments yet.")}<a href="https://dashboard.stripe.com/">Open Stripe</a></section>`,200,"payments");
-  }
   let manual="";
   if(quickBookingEnabled(env)){
     try{
@@ -2498,7 +2482,7 @@ async function pipelinePage(req,env,u){
      time:l=>l.starts_at?adminWhen(l.starts_at):"Not selected",
      activity:l=>{const stamp=String(l.created_at||"").replace(" ","T");return stamp?adminWhen(/Z|[+-]\d\d:\d\d$/.test(stamp)?stamp:stamp+"Z"):"";},
    };
-   return practiceHtml(renderPipelines({segment,view,rows,auth,pretty,communication:communicationsOn(env),channel:facebook?"facebook":""}),200,active,"",view==="kanban"||segment==="b2c"?{script:pipelineScript+(facebook?"\n"+draftCopyScript:"")}:{});
+   return practiceHtml(renderPipelines({segment,view,rows,auth,pretty,communication:communicationsOn(env),channel:facebook?"facebook":""}),200,active,"",{script:pipelineScript+(facebook?"\n"+draftCopyScript:""),leadTools:communicationsOn(env)});
  }catch{console.error("Lead pipelines unavailable");return page("Lead records are temporarily unavailable.",503);}
 }
 
@@ -2618,12 +2602,20 @@ async function adminPage(req,env) {
   if(pipelinesOn(env)&&["/admin/leads","/admin/leads/"].includes(path)&&!new URL(req.url).searchParams.has("segment")){
     try{return await allLeadsPage(req,{db:env.PRACTICE_DB,origin:LIVE_ORIGIN,communication:communicationsOn(env),
       consumers:leadCaptureReady(env)?await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env),true,1000):[],
-      render:(body,status=200)=>practiceHtml(body,status,"leads-all","",{script:pipelineScript+"\n"+draftCopyScript})});}
+      render:(body,status=200)=>practiceHtml(body,status,"leads-all","",{script:pipelineScript+"\n"+draftCopyScript,leadTools:communicationsOn(env)})});}
     catch{console.error("All leads unavailable");return practiceHtml("<h1>All leads</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-all");}
   }
   if(pipelinesOn(env)&&["/admin/leads","/admin/leads/","/admin/leads/new","/admin/leads/facebook","/admin/leads/facebook/"].includes(path))return pipelinePage(req,env,new URL(req.url));
   if(path==="/admin/leads/new")return adminAddLead(req,env);
   if (path === "/admin/leads" || path === "/admin/leads/") return checkoutLeadsPage(req,env);
+  if(path==="/admin/payments"||path==="/admin/payments/"){
+    if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"payments");
+    if(!env.PRACTICE_DB)return practiceHtml(paymentsUnavailable(),503,"payments");
+    try{return practiceHtml(await renderAdminPayments(env.PRACTICE_DB,{
+      formatDate:adminWhen,planName:key=>Object.hasOwn(PLANS,key)?PLANS[key].name:null,
+    }),200,"payments");}
+    catch{console.error("Practice payments unavailable");return practiceHtml(paymentsUnavailable(),503,"payments");}
+  }
   if(path==="/admin/clients"||path==="/admin/clients/"){
     if(!["GET","HEAD","POST"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"clients");
     if(req.method==="POST"&&((req.headers.get("Origin")&&req.headers.get("Origin")!==LIVE_ORIGIN)||Number(req.headers.get("Content-Length")||0)>4096))

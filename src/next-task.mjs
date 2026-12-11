@@ -1,3 +1,5 @@
+import {dialPhone} from "./admin-communications.mjs";
+import {socialUrl} from "./social-url.mjs";
 // The next step for a lead, shown in a popup when the owner clicks a kanban card.
 // Order for everyone: message first (DM, email or text), then call, then follow up.
 const first=name=>{const n=String(name||"").trim().replace(/^@/,"").split(/\s+/)[0];return n&&!/^general$/i.test(n)?n:"there";};
@@ -17,7 +19,7 @@ export function nextTask(lead){
  if(ig&&lead.handle)links.push({label:"Open Instagram",href:"https://www.instagram.com/"+encodeURIComponent(lead.handle)+"/",out:true});
  if(!ig&&email)links.push({label:"Email",href:contactUrl(kind,id,true)});
  if(!ig&&phone)links.push({label:"Text or call",href:contactUrl(kind,id,false)});
- const fbUrl=/^https:\/\//.test(lead.facebook_url||"")?lead.facebook_url:"", igUrl=/^https:\/\//.test(lead.instagram_url||"")?lead.instagram_url:"";
+ const fbUrl=socialUrl(lead.facebook_url,"facebook")||"", igUrl=socialUrl(lead.instagram_url,"instagram")||"";
  const digits=String(phone||"").replace(/\D/g,"");
  // Where Copy sends you: their profile for a DM, Messages for a text, the email composer otherwise.
  const target=ig&&lead.handle?{href:"https://www.instagram.com/"+encodeURIComponent(lead.handle)+"/",channel:"dm",label:"Copy and open Instagram"}
@@ -32,8 +34,11 @@ export function nextTask(lead){
  const call=digits.length>=10?{label:"Call",href:ig?"tel:+"+(digits.length===10?"1":"")+digits:contactUrl(kind,id,false),note:"Phone"}
   :igProfile?{label:"Call on Instagram",href:igProfile,note:"via Instagram"}
   :fbProfile?{label:"Call on Facebook",href:fbProfile,note:"via Facebook"}:null;
- const task=(title,why,draft="",done="")=>({kind:ig?"instagram":kind,id,title,why,draft,done,links,target,call,note:title});
+ const tools=lead.communication&&!ig?(dialPhone(phone)||email?contactUrl(kind,id,!dialPhone(phone)):""):"";
+ const task=(title,why,draft="",done="")=>({kind:ig?"instagram":kind,id,name,stage:lead.filterStage||stage,type:lead.type||(ig?"Instagram":lead.facebook?"Facebook":kind==="b2b"?"B2B":"B2C"),email,phone,tools,detail:lead.detail||lead.company||lead.niche||"",history:lead.history||[],title,why,draft,done,links,target,call,note:title});
 
+ if(ig&&lead.queueTask==="like")return task("Like and follow","Open the profile, like two recent posts and follow the account. Mark Done on the Today card afterward.");
+ if(ig&&lead.queueTask==="comment")return task("Leave a comment","Review the post and draft on the Today card. Mark Done only after posting.");
  if(stage==="closed"||stage==="not_now")return task("No task","They said no or went quiet. Leave them for 30 days.");
  if(DONE.includes(stage))return task("Thank them and ask for a referral","They booked. Ask who else needs a massage.",
   `Thanks again ${first(name)}! If you know anyone who'd love a massage, I give $25 for every 60 minute and $50 for every 90 minute session referred.`);
@@ -50,7 +55,7 @@ export function nextTask(lead){
    return task("Find a contact","No email or phone yet. Check their website.");
   }
   if(ig)return task("Send the DM","Step 1: DM. Tweak a word so it sounds like you.",lead.dm_draft||opener(name),"dmed");
-  return task(phone?"Text them":lead.facebook?"Message them on Facebook":email?"Email them":"Send a DM","Step 1: message. Then call.",opener(name),"contacted");
+  return task(phone?"Text them":lead.facebook?"Message them on Facebook":email?"Email them":"Send a DM","Step 1: message. Then call.",lead.dm_draft||opener(name),"contacted");
  }
  if(SENT.includes(stage)||stage==="followed_up"){
   if(phone&&stage!=="followed_up")return task("Call them","Step 2: call. You already messaged them.","","conversation");
@@ -61,39 +66,96 @@ export function nextTask(lead){
 }
 const attr=x=>String(x).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 export const taskAttr=lead=>' data-task="'+attr(JSON.stringify(nextTask(lead)))+'"';
+export const taskName=label=>'<button type="button" class="lead-name" data-task-open aria-haspopup="dialog">'+attr(label)+'</button>';
 
 // Opens only when a card is clicked (not its links, menus or drag).
 export const taskScript=`
 (() => {
 if(typeof document.addEventListener!=="function")return;
-let d=null;
-const dialog=()=>{if(d)return d;d=document.createElement("dialog");d.className="task-dialog";d.setAttribute("aria-label","Next task");document.body.append(d);d.addEventListener("click",ev=>{if(ev.target===d)d.close();});return d;};
+let d=null, exitDrawer=()=>{};
+const dialog=()=>{
+ if(d)return d;
+ d=document.createElement("dialog");d.className="task-dialog lead-drawer";d.setAttribute("aria-label","Next task");
+ document.body.append(d);
+ d.addEventListener("click",ev=>{if(ev.target===d)exitDrawer();});
+ d.addEventListener("cancel",ev=>{ev.preventDefault();exitDrawer();});return d;
+};
 const el=(tag,txt,cls)=>{const x=document.createElement(tag);if(txt)x.textContent=txt;if(cls)x.className=cls;return x;};
 document.addEventListener("click",ev=>{
  const card=ev.target.closest("[data-task]");
- if(!card||ev.target.closest("a,button,select,input,textarea,label,form,summary,details[open]"))return;
+ const contactLink=ev.target.closest('a[href^="/admin/contact?"]');
+ if(!card||(!contactLink&&!ev.target.closest("[data-task-open]")&&ev.target.closest("a,button,select,input,textarea,label,form,summary,[data-pipe-expand],details[open]")))return;
+ if(contactLink&&(ev.metaKey||ev.ctrlKey||ev.altKey||ev.shiftKey||ev.button!==0))return;
  let t;try{t=JSON.parse(card.dataset.task);}catch{return;}
+ if(contactLink&&!t.tools)return;
+ if(contactLink){ev.preventDefault();ev.stopPropagation();}
+ const opener=contactLink||ev.target.closest("[data-task-open]")||card.querySelector("[data-task-open]");
  dialog().replaceChildren();
- const bar=el("div","","task-bar");bar.append(el("strong",(card.querySelector("h3,summary")||{}).textContent||"Lead"));
- const x=el("button","×");x.type="button";x.setAttribute("aria-label","Close");x.onclick=()=>d.close();bar.append(x);d.append(bar);
- d.append(el("h2",t.title),el("p",t.why,"task-why"));
+ const pane=el("div","","lead-contact-pane"), frame=el("iframe"), note=el("p","","task-why");let frameOpen=false;
+ const drafts=new Map();
+ frame.title="Call, text, and email";frame.setAttribute("allow","microphone 'self'");frame.hidden=true;note.setAttribute("role","status");
+ const active=()=>{const doc=frame.contentDocument;return doc?.getElementById("dial-end")?.matches(":enabled")?"Hang up before leaving the call.":doc?.getElementById("contact-send")?.disabled?"Wait for the message to finish sending.":"";};
+ const saveDraft=()=>{const form=frameOpen&&frame.contentDocument?.querySelector("#contact-email,#contact-sms");
+  if(form)drafts.set(form.id,{subject:form.elements.subject?.value||"",body:form.elements.body.value});};
+ const closeFrame=()=>{const msg=frameOpen&&active();if(msg){note.textContent=msg;return false;}saveDraft();frameOpen=false;frame.hidden=true;frame.removeAttribute("src");note.textContent="";return true;};
+ exitDrawer=()=>{if(closeFrame()){d.close();opener?.focus();}};
+ const openContact=(href,body)=>{
+  if(!t.tools)return;
+  const u=new URL(href,location.origin);
+  if(u.origin!==location.origin||u.pathname!=="/admin/contact"||u.searchParams.get("kind")!==t.kind||u.searchParams.get("id")!==String(t.id))return;
+  const msg=frameOpen&&active();if(msg){note.textContent=msg;return;}
+  if(frameOpen){if(new URL(frame.src).searchParams.get("tab")===u.searchParams.get("tab")&&new URL(frame.src).searchParams.get("draft")===u.searchParams.get("draft"))return;saveDraft();}
+  u.searchParams.set("panel","dialer");frameOpen=true;frame.hidden=false;note.textContent="";
+  frame.onload=()=>{
+   const doc=frame.contentDocument;if(!doc)return;
+   const f=doc.querySelector("#contact-email,#contact-sms");
+   if(f){const saved=drafts.get(f.id);if(saved){if(f.elements.subject)f.elements.subject.value=saved.subject;f.elements.body.value=saved.body;}else if(body&&!f.elements.body.value)f.elements.body.value=body.slice(0,f.elements.body.maxLength>0?f.elements.body.maxLength:5000);}
+   doc.addEventListener("keydown",e=>{if(e.key==="Escape"&&!doc.querySelector("dialog[open]")){e.preventDefault();exitDrawer();}});
+   doc.querySelector(".contact-tabs")?.addEventListener("click",e=>{const a=e.target.closest("a[href]");if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;e.preventDefault();if(a.getAttribute("aria-current")!=="page")openContact(a.href);});
+  };
+  frame.src=u.href;
+  pane.scrollIntoView({block:"nearest"});
+ };
+ const channelUrl=mode=>{const u=new URL(t.tools,location.origin);u.searchParams.set("tab",mode);return u.href;};
+ const bar=el("div","","task-bar");bar.append(el("strong",t.name||"Lead"));
+ const x=el("button","×");x.type="button";x.setAttribute("aria-label","Close");x.onclick=()=>exitDrawer();bar.append(x);d.append(bar);
+ d.append(el("p",[t.type,t.detail].filter(Boolean).join(" · "),"task-why"),el("h2",t.title),el("p",t.why,"task-why"));
  const logBox=el("div","","task-log");
  const send=(channel,note)=>fetch("/admin/api/lead-log",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({kind:t.kind,id:t.id,channel,note})}).then(r=>r.ok?r.json():null).then(show,()=>{});
  if(t.draft){const ta=el("textarea");ta.value=t.draft;ta.rows=5;
   const c=el("button",t.target?t.target.label:"Copy draft","primary");c.type="button";
   c.onclick=()=>{
-   if(t.target&&t.target.href.startsWith("http"))window.open(t.target.href,"_blank","noopener");
-   navigator.clipboard.writeText(ta.value).then(()=>{c.textContent="Copied";setTimeout(()=>c.textContent=t.target?t.target.label:"Copy draft",1500);},()=>ta.select());
-   if(t.target&&!t.target.href.startsWith("http"))location.href=t.target.href;
-   if(t.target)send(t.target.channel,t.note);
-  };d.append(ta,c);}
- if(t.links.length){const row=el("p","","task-links");for(const l of t.links){const a=el("a",l.label);a.href=l.href;if(l.out){a.target="_blank";a.rel="noopener";}row.append(a);}d.append(row);}
+   const label=t.target?t.target.label:"Copy draft";
+   const copied=ok=>{c.textContent=ok?"Copied":"Copy manually";setTimeout(()=>c.textContent=label,1500);};
+   const manual=()=>{ta.focus();ta.select();try{return document.execCommand("copy");}catch{return false;}};
+   let p;try{p=navigator.clipboard?.writeText(ta.value);}catch{}
+   if(!p)copied(manual());
+   if(t.target&&t.target.href.startsWith("https://"))window.open(t.target.href,"_blank","noopener,noreferrer");
+   if(p)p.then(()=>copied(true),()=>copied(manual()));
+   if(t.target&&!t.target.href.startsWith("https://")){
+    if(t.tools)openContact(channelUrl(t.target.channel==="email"?"email":"text"),ta.value);
+    else if(p)p.then(()=>location.href=t.target.href,()=>{});else location.href=t.target.href;
+   }
+  };d.append(ta,c);if(t.target)d.append(el("p","Copying and opening does not log a message. Log it after you send.","task-why"));}
+ if(t.links.length){const row=el("p","","task-links");for(const l of t.links){const a=el("a",l.label);a.href=l.href;if(l.out){a.target="_blank";a.rel="noopener noreferrer";}else if(t.tools){a.onclick=e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();openContact(l.href);};}row.append(a);}d.append(row);}
  const sel=card.querySelector("form select");
  if(t.done&&sel&&[...sel.options].some(o=>o.value===t.done)&&sel.value!==t.done){
-  const b=el("button","Done, move to "+[...sel.options].find(o=>o.value===t.done).textContent);b.type="button";
+  const b=el("button","Mark as "+[...sel.options].find(o=>o.value===t.done).textContent);b.type="button";
   b.onclick=()=>{sel.value=t.done;sel.form.requestSubmit();};d.append(b);}
  if(t.call){const b=el("button",t.call.label,"primary");b.type="button";
-  b.onclick=()=>{send("call",t.call.note);if(t.call.href.startsWith("http"))window.open(t.call.href,"_blank","noopener");else location.href=t.call.href;};d.append(b);}
+  b.onclick=()=>{if(t.call.href.startsWith("https://"))window.open(t.call.href,"_blank","noopener,noreferrer");else if(t.tools)openContact(channelUrl("call"));else location.href=t.call.href;};d.append(b);}
+ const contact=el("section","","task-contact");contact.append(el("h3","Contact details"),el("p",[t.email,t.phone].filter(Boolean).join(" · ")||"No email or phone saved.","task-why"));
+ if(t.history?.length){const details=el("details");details.append(el("summary","Lead history"));const items=el("ul");for(const entry of t.history)items.append(el("li",entry));details.append(items);contact.append(details);}
+ if(t.tools){
+  const methods=el("div","","task-links");
+  for(const [mode,title,available] of [["call","Call",t.phone],["text","Text",t.phone],["email","Email",t.email]])if(available){const b=el("button",title);b.type="button";b.onclick=()=>openContact(channelUrl(mode));methods.append(b);}
+  const back=el("button","Hide contact tools");back.type="button";back.onclick=()=>{if(closeFrame())back.hidden=true;};
+  frame.addEventListener("load",()=>{back.hidden=!frameOpen;});back.hidden=true;
+  pane.append(note,frame,back);contact.append(methods,pane);
+ }else if(t.kind==="instagram"&&t.email){
+  const a=el("a","Open email app");a.href="mailto:"+encodeURIComponent(t.email);contact.append(a);
+ }
+ d.append(contact);
  const add=el("form","","task-add");
  add.innerHTML='<h3>Add phone or email</h3><label>Phone <input name="phone" type="tel" autocomplete="off"></label><label>Email <input name="email" type="email" autocomplete="off"></label><button>Save</button><span class="task-why" role="status"></span>';
  add.onsubmit=ev=>{ev.preventDefault();const fd=new FormData(add),msg=add.querySelector("[role=status]");
@@ -110,12 +172,12 @@ document.addEventListener("click",ev=>{
  }
  logBox.append(el("p","Loading log…","task-why"));
  fetch("/admin/api/lead-log?kind="+encodeURIComponent(t.kind)+"&id="+encodeURIComponent(t.id)).then(r=>r.ok?r.json():null).then(show,()=>{});
- d.showModal();
+ d.showModal();if(contactLink)openContact(contactLink.href);
 });
 })();
 `;
 export const taskStyles=`
-.pipe-card[data-task]{cursor:pointer}.pipe-card[data-task]:hover{border-color:#855a3c}
+.lead-name{border:0;background:none;color:inherit;font:inherit;font-weight:650;padding:0;text-align:left;text-decoration:underline;text-underline-offset:.18em;cursor:pointer}.lead-name:focus-visible{outline:2px solid #855a3c;outline-offset:3px}.lead-drawer.task-dialog{position:fixed;inset:0 0 0 auto;margin:0;max-height:100dvh;height:100dvh;max-width:100vw;border-radius:14px 0 0 14px;overflow:auto}.task-contact p{margin:.35rem 0}.lead-contact-pane iframe{width:100%;height:clamp(25rem,75vh,48rem);border:1px solid #ded7ca;border-radius:8px}.lead-contact-pane iframe[hidden]{display:none}.pipe-card[data-task]{cursor:pointer}.pipe-card[data-task]:hover{border-color:#855a3c}
 .task-dialog{width:min(30rem,calc(100% - 1.4rem));border:1px solid #d9cebf;border-radius:14px;padding:14px 20px 18px;background:#fffdf8;color:#292723;box-shadow:0 15px 45px #29241f35}
 .task-dialog::backdrop{background:#2f261d50}.task-bar{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #ded7ca;padding-bottom:6px}
 .task-bar button{border:0;background:none;font-size:1.4rem;min-width:42px;min-height:42px;cursor:pointer}.task-dialog h2{margin:.8rem 0 .2rem;font-size:1.3rem}

@@ -1,6 +1,6 @@
 // Contact log per lead: every DM, call, text and email. Site emails, calls and
 // texts come from practice_communications; DMs and off-site touches are logged
-// here when the owner copies a draft or taps a "Log" button. Owner-only routes.
+// here only after the owner explicitly taps a "Log" button. Owner-only routes.
 import {safeAdminPost} from "./admin-action-forms.mjs";
 import {ensureInstagramTables} from "./instagram-leads.mjs";
 const KINDS=["b2b","b2c","instagram"],CHANNELS=["dm","call","text","email"];

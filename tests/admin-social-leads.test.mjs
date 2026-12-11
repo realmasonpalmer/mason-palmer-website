@@ -44,5 +44,5 @@ test("engagement leads land in Engaged, can move out, and Engaged is never a sto
  const html=renderPipelines({segment:"b2c",view:"kanban",rows:rows.map(r=>r.id===id(8)?r:{...r,stage:"engaged"}),auth:new Map(rows.map(r=>[r.id,"t"])),pretty:{product:()=>"",source:()=>"",time:()=>"",activity:()=>""},channel:"facebook"});
  assert.match(html,/aria-label="Engaged"><h2>Engaged/);
  assert.doesNotMatch(html,/data-drop-stage="engaged"/);
- assert.doesNotMatch(html,/<option value="engaged"/);
+ assert.doesNotMatch((html.match(/<select name="stage">[\s\S]*?<\/select>/g)||[]).join(""),/<option value="engaged"/);
 });

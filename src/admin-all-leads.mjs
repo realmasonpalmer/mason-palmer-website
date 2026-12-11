@@ -1,9 +1,9 @@
 // Every lead type on one page. Each lead stays in its own table; this is a view.
 import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
 import {contactLink} from "./admin-communications.mjs";
-import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFacebookLead,isInstagramLead,typeTabs,pipelineStyles,dmDraftCard,leadDmDraft,leadFacebookProfile} from "./admin-lead-pipelines.mjs";
+import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFacebookLead,isInstagramLead,typeTabs,pipelineStyles,dmDraftCard,leadDmDraft,leadFacebookProfile,leadFinder} from "./admin-lead-pipelines.mjs";
 import {ensureInstagramTables,setInstagramStage,IG_STAGES} from "./instagram-leads.mjs";
-import {taskAttr} from "./next-task.mjs";
+import {taskAttr,taskName} from "./next-task.mjs";
 
 // One column per stage, in rough order of progress. Instagram "Not now" shares the last one.
 export const ALL_STAGES=Object.freeze([
@@ -60,18 +60,19 @@ export async function allLeadsPage(req,{db,origin,consumers,communication,render
   const activity=communication?'<a href="/admin/contact?kind='+r.kind+'&amp;id='+encodeURIComponent(r.id)+'">Communication activity</a>':"";
   return [one(r.email,"email"),one(r.phone,"phone"),activity].filter(Boolean).join("<br>");
  };
+ const task=r=>taskAttr({...r,communication,facebook:r.type==="Facebook",filterStage:r.stage,stage:r.kind==="instagram"&&r.stage==="closed"?"not_now":r.stage});
  let body;
  if(view==="list"){
-  const lines=await Promise.all(rows.map(async r=>'<tr><td><strong>'+e(r.name)+'</strong></td><td>'+r.type+'</td><td>'+e(r.detail||"")+'</td><td>'+contact(r)+'</td><td>'+await move(r)+'</td></tr>'));
+  const lines=await Promise.all(rows.map(async r=>'<tr'+task(r)+'><td>'+taskName(r.name)+'</td><td>'+r.type+'</td><td>'+e(r.detail||"")+'</td><td>'+contact(r)+'</td><td>'+await move(r)+'</td></tr>'));
   body='<div class="table-scroll" tabindex="0" aria-label="All leads list"><table><thead><tr>'+["Name","Type","Company or niche","Contact","Stage"].map(t=>'<th scope="col">'+t+'</th>').join("")+'</tr></thead><tbody>'+(lines.join("")||'<tr><td colspan="5">No leads yet.</td></tr>')+'</tbody></table></div>';
  }else{
   const lanes=await Promise.all(ALL_STAGES.map(async([key,title])=>{
    const column=rows.filter(r=>r.stage===key);
-   const cards=await Promise.all(column.map(async r=>'<article class="pipe-card" data-lead-card'+taskAttr({...r,facebook:r.type==="Facebook",stage:r.kind==="instagram"&&r.stage==="closed"?"not_now":r.stage})+(key==="paid"?"":' draggable="true"')+'><h3>'+e(r.name)+'</h3><span class="pipe-tag">'+r.type+'</span>'+(r.detail?'<p class="pipe-detail">'+e(r.detail)+'</p>':"")+'<p class="pipe-contact">'+contact(r)+'</p>'+(r.kind==="b2c"?dmDraftCard(r.dm_draft,r.type==="Facebook"?r:null):"")+await move(r)+'</article>'));
+   const cards=await Promise.all(column.map(async r=>'<article class="pipe-card" data-lead-card'+task(r)+(key==="paid"?"":' draggable="true"')+'><h3>'+taskName(r.name)+'</h3><span class="pipe-tag">'+r.type+'</span>'+(r.detail?'<p class="pipe-detail">'+e(r.detail)+'</p>':"")+'<p class="pipe-contact">'+contact(r)+'</p>'+(r.kind==="b2c"?dmDraftCard(r.dm_draft,r.type==="Facebook"?r:null):"")+await move(r)+'</article>'));
    return '<section class="pipe-lane" aria-label="'+e(title)+'"'+(key==="paid"||key==="engaged"?"":' data-drop-stage="'+key+'"')+'><h2>'+e(title)+' <span class="pipe-count">'+column.length+'</span></h2>'+(cards.join("")||'<p class="pipe-empty">No leads</p>')+'</section>';
   }));
   body='<p class="pipe-help">Drag a card, or choose a stage and select Move. A card only drops into stages its lead type uses.</p><div class="pipe-board all-board" tabindex="0" aria-label="All leads Kanban board">'+lanes.join("")+'</div>';
  }
  const views='<nav aria-label="Lead view" class="pipe-tabs">'+["list","kanban"].map(v=>'<a '+(v===view?'aria-current="page" ':"")+'href="'+allUrl(v)+'">'+(v==="list"?"List":"Kanban")+'</a>').join("")+'</nav>';
- return render('<style>'+pipelineStyles+'.all-board{grid-template-columns:repeat('+ALL_STAGES.length+',minmax(202px,1fr))}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+rows.length+' leads · every type</p></div></header><div class="pipe-toolbar">'+typeTabs("all",view)+views+'</div>'+body,200);
+ return render('<style>'+pipelineStyles+'.all-board{grid-template-columns:repeat('+ALL_STAGES.length+',minmax(202px,1fr))}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+rows.length+' leads · every type</p></div></header><div class="pipe-toolbar">'+typeTabs("all",view)+views+'</div>'+leadFinder(ALL_STAGES)+body,200);
 }

@@ -1,4 +1,4 @@
-import {taskAttr,taskScript,taskStyles} from "./next-task.mjs";
+import {taskAttr,taskName,taskScript,taskStyles} from "./next-task.mjs";
 import {contactLink} from "./admin-communications.mjs";
 import {coffeeLink} from "./coffee-invite.mjs";
 import {socialUrl} from "./social-url.mjs";
@@ -121,6 +121,9 @@ export const draftCopyScript=`document.addEventListener("click",ev=>{
  if(url)window.open(url,"_blank","noopener,noreferrer");
  if(copy)copy.then(()=>status(true),()=>status(fallback()));
 });`;
+export function leadFinder(stages){
+ return '<div class="lead-finder" data-lead-finder hidden><label>Search leads <input type="search" data-lead-query placeholder="Name, company, email, or phone"></label><label>Stage <select data-lead-stage><option value="">All stages</option>'+stages.map(([key,label])=>'<option value="'+e(key)+'">'+e(label)+'</option>').join("")+'</select></label><span role="status" data-lead-results></span></div>';
+}
 // The lead-type switcher shown on every lead page.
 export function typeTabs(current,view){
  const list=view==="list";
@@ -151,12 +154,13 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const coffee=row=>b2b&&communication?coffeeLink(row,e):"";
  const countLabel=row=>row.activity.length+" "+(row.activity.length===1?"activity":"activities");
  const history=row=>'<ol class="pipe-activity">'+row.activity.map(item=>'<li><strong>'+e(pretty.product(item)||"Undecided")+'</strong><span class="pipe-tag">'+e(item.status)+'</span><p>'+e(pretty.source(item))+' · '+e(pretty.activity?.(item)||item.created_at||"")+'</p><p>Appointment: '+e(pretty.time(item))+'</p></li>').join("")+'</ol>'+comm(row);
- const card=row=>'<article class="pipe-card" data-lead-card'+taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,facebook,facebook_url:row.facebook_url,instagram_url:row.instagram_url,coffeeSent:Boolean(row.coffee)})+(row.stage!=="paid"?' draggable="true"':"")+'>'+(b2b?'<h3>'+e(row.name)+'</h3>':'<details class="pipe-card-history"><summary>'+e(row.name)+' <small>'+e(countLabel(row))+'</small></summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+contact(row,"email",row.email||"No email")+'<br>'+contact(row,"phone",row.phone||"No phone")+'</p>'+(b2b?comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+(facebook?dmDraftCard(leadDmDraft(row),row):"")+move(row)+'</article>';
+ const task=row=>taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,facebook,facebook_url:leadFacebookProfile(row),instagram_url:row.instagram_url,dm_draft:leadDmDraft(row),company:row.company,communication,coffeeSent:Boolean(row.coffee),history:row.activity?.slice(0,12).map(item=>[pretty.source(item),item.status,pretty.activity?.(item)||item.created_at].filter(Boolean).join(" · "))});
+ const card=row=>'<article class="pipe-card" data-lead-card'+task(row)+(row.stage!=="paid"?' draggable="true"':"")+'><h3>'+taskName(row.name)+'</h3>'+(b2b?'':'<details class="pipe-card-history"><summary>'+e(countLabel(row))+'</summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+contact(row,"email",row.email||"No email")+'<br>'+contact(row,"phone",row.phone||"No phone")+'</p>'+(b2b?comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+(facebook?dmDraftCard(leadDmDraft(row),row):"")+move(row)+'</article>';
  const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:facebook?["Client name","Email","Phone number","DM draft","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
  const listRow=row=>{
-   if(b2b)return '<tr><td><strong>'+e(row.name)+'</strong>'+(communication?'<br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+'</td></tr>';
+   if(b2b)return '<tr'+task(row)+'><td>'+taskName(row.name)+(communication?'<br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+'</td></tr>';
    const id="lead-activity-"+e(row.id);
-   return '<tr class="pipe-lead-row" data-pipe-expand><td><button class="pipe-expand" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><span><strong>'+e(row.name)+'</strong><small>'+e(countLabel(row))+'</small></span></button></td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+(facebook?'<td>'+dmDraftCard(leadDmDraft(row),row)+'</td>':"")+'<td>'+move(row)+'</td></tr>'
+   return '<tr class="pipe-lead-row" data-pipe-expand'+task(row)+'><td>'+taskName(row.name)+'<button class="pipe-expand" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><small>'+e(countLabel(row))+'</small></button></td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+(facebook?'<td>'+dmDraftCard(leadDmDraft(row),row)+'</td>':"")+'<td>'+move(row)+'</td></tr>'
     +'<tr class="pipe-activity-row" id="'+id+'" hidden><td colspan="'+titles.length+'">'+history(row)+'</td></tr>';
  };
  const list='<div class="table-scroll" tabindex="0" aria-label="'+noun+' lead list"><table><thead><tr>'+titles.map(t=>'<th scope="col">'+t+'</th>').join("")+'</tr></thead><tbody>'+(rows.length?rows.map(listRow).join(""):'<tr><td colspan="'+titles.length+'">No '+noun+' leads yet.</td></tr>')+'</tbody></table></div>';
@@ -165,11 +169,12 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
    return '<section class="pipe-lane" aria-label="'+e(label)+'"'+(derived(key)?"":' data-drop-stage="'+key+'"')+'><h2>'+e(label)+' <span class="pipe-count">'+column.length+'</span></h2>'+(column.length?column.map(card).join(""):'<p class="pipe-empty">No leads</p>')+'</section>';
  }).join("")+'</div>';
  const add=b2b?"/admin/leads/new?segment=b2b&view="+view:facebook?"/admin/leads/new?source=admin-facebook":"/admin/leads/new";
- const body='<style>'+pipelineStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":facebook?" · People from Facebook":" · Last 30 days")+'</p></div><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":facebook?"Add Facebook lead":"Add B2C lead")+'</a></header><div class="pipe-toolbar">'+controls+'</div>'+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
+ const body='<style>'+pipelineStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":facebook?" · People from Facebook":" · Last 30 days")+'</p></div><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":facebook?"Add Facebook lead":"Add B2C lead")+'</a></header><div class="pipe-toolbar">'+controls+'</div>'+leadFinder(stages)+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
  return body;
 }
 export const pipelineStyles=taskStyles+`.pipe-dm{margin:6px 0}.pipe-dm .ig-draft textarea{width:100%;font:inherit;padding:8px;border:1px solid #ded7ca;border-radius:6px}.pipe-dm .ig-draft button{margin-top:4px}
-/* Wide lead lists scroll sideways rather than breaking words apart. */
+.lead-finder{display:flex;gap:.75rem;align-items:end;flex-wrap:wrap;margin:.25rem 0 1rem}.lead-finder[hidden],[data-task][hidden]{display:none!important}.lead-finder label{display:grid;gap:.25rem;font-size:.84rem;font-weight:650}.lead-finder input,.lead-finder select{font:inherit;color:inherit;background:#fffdf8;border:1px solid #cabcab;border-radius:6px;padding:.45rem .65rem;min-height:40px}.lead-finder input{width:min(20rem,75vw)}.lead-finder [role=status]{font-size:.82rem;color:#625951;padding-block:.5rem}
+ /* Wide lead lists scroll sideways rather than breaking words apart. */
 .table-scroll th,.table-scroll td{overflow-wrap:normal;word-break:normal}.table-scroll th{white-space:nowrap}.table-scroll td:first-child{min-width:9rem}
 .pipe-lead-row{cursor:pointer}.pipe-lead-row:has(.pipe-expand[aria-expanded=true]){background:#f2ece2}
 .pipe-expand{display:flex;gap:.4rem;align-items:flex-start;text-align:left;border:0;background:none;color:inherit;font:inherit;padding:0;cursor:pointer}
@@ -201,6 +206,28 @@ export const pipelineStyles=taskStyles+`.pipe-dm{margin:6px 0}.pipe-dm .ig-draft
 `;
 export const pipelineScript=taskScript+`
 (() => {
+const finder=document.querySelector("[data-lead-finder]");
+if(finder){
+ const q=finder.querySelector("[data-lead-query]"), stage=finder.querySelector("[data-lead-stage]"), count=finder.querySelector("[data-lead-results]");
+ const items=Array.from(document.querySelectorAll("main [data-task]")).flatMap(el=>{
+  try{return [{el,info:JSON.parse(el.dataset.task)}];}catch{return [];}
+ });
+ const filter=()=>{
+  const query=q.value.trim().toLowerCase(), digits=query.replace(/\D/g,"");let shown=0;
+  for(const {el,info} of items){
+   const hay=[info.name,info.type,info.detail,info.email,info.phone].filter(Boolean).join(" ").toLowerCase();
+   const phoneMatch=/^[+(). 0-9-]+$/.test(query)&&digits.length>=3&&String(info.phone||"").replace(/\D/g,"").includes(digits);
+   const show=(!stage.value||info.stage===stage.value)&&(!query||hay.includes(query)||phoneMatch);
+   el.hidden=!show;if(show)shown++;
+   if(!show&&el.matches("tr[data-pipe-expand]")){
+    const b=el.querySelector(".pipe-expand");const history=b&&document.getElementById(b.getAttribute("aria-controls"));
+    if(history){history.hidden=true;b.setAttribute("aria-expanded","false");}
+   }
+  }
+  count.textContent=shown===items.length?shown+" leads":shown+" of "+items.length+" leads";
+ };
+ finder.hidden=false;q.addEventListener("input",filter);stage.addEventListener("change",filter);filter();
+}
 const leadList=document.querySelector(".table-scroll");
 if(leadList)leadList.addEventListener("click",ev=>{
  const row=ev.target.closest("tr[data-pipe-expand]");if(!row)return;
