@@ -1,3 +1,4 @@
+import {kanbanCard} from "./kanban-inline.mjs";
 import {leadTableStyles} from "./lead-table.mjs";
 import {taskAttr,taskName,taskScript,taskStyles} from "./next-task.mjs";
 import {contactLink} from "./admin-communications.mjs";
@@ -156,7 +157,15 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const countLabel=row=>row.activity.length+" "+(row.activity.length===1?"activity":"activities");
  const history=row=>'<ol class="pipe-activity">'+row.activity.map(item=>'<li><strong>'+e(pretty.product(item)||"Undecided")+'</strong><span class="pipe-tag">'+e(item.status)+'</span><p>'+e(pretty.source(item))+' · '+e(pretty.activity?.(item)||item.created_at||"")+'</p><p>Appointment: '+e(pretty.time(item))+'</p></li>').join("")+'</ol>'+comm(row);
  const task=row=>taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,facebook,facebook_url:leadFacebookProfile(row),instagram_url:row.instagram_url,dm_draft:leadDmDraft(row),company:row.company,communication,coffeeSent:Boolean(row.coffee),history:row.activity?.slice(0,12).map(item=>[pretty.source(item),item.status,pretty.activity?.(item)||item.created_at].filter(Boolean).join(" · "))});
- const card=row=>'<article class="pipe-card" data-lead-card'+task(row)+(row.stage!=="paid"?' draggable="true"':"")+'><h3>'+taskName(row.name)+'</h3>'+(b2b?'':'<details class="pipe-card-history"><summary>'+e(countLabel(row))+'</summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+contact(row,"email",row.email||"No email")+'<br>'+contact(row,"phone",row.phone||"No phone")+'</p>'+(b2b?comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+(facebook?dmDraftCard(leadDmDraft(row),row):"")+move(row)+'</article>';
+ const card=row=>{
+  const name=b2b&&row.company&&/^general business contact$/i.test(row.name||"")?row.company:row.name;
+  const detail=b2b?(name===row.company?"General business contact":row.company):facebook?"Facebook lead":[pretty.product(row),row.status].filter(Boolean).join(" · ");
+  const context=!b2b&&row.activity?.length?'<details class="pipe-card-history"><summary>'+(facebook?"Lead history":"Booking details")+'</summary>'+history(row)+'</details>':"";
+  const fields=[row.email,row.phone].filter(Boolean);
+  const basics=fields.length||b2b&&row.website?'<details><summary>Contact details</summary><p class="pipe-contact">'+fields.map(v=>e(v)).join("<br>")+'</p>'+(b2b?site(row):"")+'</details>':"";
+  const stage=row.stage!=="paid"?'<details><summary>Move to…</summary>'+move(row)+'</details>':move(row);
+  return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...row,name})+(row.stage!=="paid"?' draggable="true"':"")+'>'+kanbanCard({key:segment+"-"+row.id,name,detail,content:context+basics+stage})+'</article>';
+ };
  const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:facebook?["Client name","Email","Phone number","DM draft","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
  const listRow=row=>{
    if(b2b)return '<tr'+task(row)+'><td>'+taskName(row.name)+(communication?'<br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+'</td></tr>';

@@ -1,3 +1,4 @@
+import {kanbanInlineStyles,kanbanPanelScript} from "./kanban-inline.mjs";
 import {dialPhone} from "./admin-communications.mjs";
 import {socialUrl} from "./social-url.mjs";
 // The next step for a lead, shown in a popup when the owner clicks a kanban card.
@@ -35,7 +36,7 @@ export function nextTask(lead){
   :igProfile?{label:"Call on Instagram",href:igProfile,note:"via Instagram"}
   :fbProfile?{label:"Call on Facebook",href:fbProfile,note:"via Facebook"}:null;
  const tools=lead.communication&&!ig?(dialPhone(phone)||email?contactUrl(kind,id,!dialPhone(phone)):""):"";
- const task=(title,why,draft="",done="")=>({kind:ig?"instagram":kind,id,name,stage:lead.filterStage||stage,type:lead.type||(ig?"Instagram":lead.facebook?"Facebook":kind==="b2b"?"B2B":"B2C"),email,phone,tools,detail:lead.detail||lead.company||lead.niche||"",history:lead.history||[],title,why,draft,done,links,target,call,note:title});
+ const task=(title,why,draft="",done="")=>({kind:ig?"instagram":kind,id,name,stage:lead.filterStage||stage,type:lead.type||(ig?"Instagram":lead.facebook?"Facebook":kind==="b2b"?"B2B":"B2C"),email,phone,tools,detail:lead.detail||lead.company||lead.niche||"",history:lead.history||[],comments:lead.comments||[],dmDraft:lead.dm_draft||"",title,why,draft,done,links,target,call,note:title});
 
  if(ig&&lead.queueTask==="like")return task("Like and follow","Open the profile, like two recent posts and follow the account. Mark Done on the Today card afterward.");
  if(ig&&lead.queueTask==="comment")return task("Leave a comment","Follow the numbered steps on the Today card. Mark Done only after posting.");
@@ -81,9 +82,14 @@ const dialog=()=>{
  d.addEventListener("cancel",ev=>{ev.preventDefault();exitDrawer();});return d;
 };
 const el=(tag,txt,cls)=>{const x=document.createElement(tag);if(txt)x.textContent=txt;if(cls)x.className=cls;return x;};
+${kanbanPanelScript}
 document.addEventListener("click",ev=>{
  const card=ev.target.closest("[data-task]");
  const contactLink=ev.target.closest('a[href^="/admin/contact?"]');
+ if(card?.hasAttribute?.("data-kanban-inline")&&!contactLink){
+  let t;try{t=JSON.parse(card.dataset.task);}catch{return;}
+  if(expandableClick(ev,card,t))return;
+ }
  if(!card||(!contactLink&&!ev.target.closest("[data-task-open]")&&ev.target.closest("a,button,select,input,textarea,label,form,summary,[data-pipe-expand],details[open]")))return;
  if(contactLink&&(ev.metaKey||ev.ctrlKey||ev.altKey||ev.shiftKey||ev.button!==0))return;
  let t;try{t=JSON.parse(card.dataset.task);}catch{return;}
@@ -91,6 +97,7 @@ document.addEventListener("click",ev=>{
  if(contactLink){ev.preventDefault();ev.stopPropagation();}
  const opener=contactLink||ev.target.closest("[data-task-open]")||card.querySelector("[data-task-open]");
  dialog().replaceChildren();
+ d.className="task-dialog lead-drawer";d.setAttribute("aria-label","Next task");
  const pane=el("div","","lead-contact-pane"), frame=el("iframe"), note=el("p","","task-why");let frameOpen=false;
  const drafts=new Map();
  frame.title="Call, text, and email";frame.setAttribute("allow","microphone 'self'");frame.hidden=true;note.setAttribute("role","status");
@@ -119,6 +126,13 @@ document.addEventListener("click",ev=>{
  const channelUrl=mode=>{const u=new URL(t.tools,location.origin);u.searchParams.set("tab",mode);return u.href;};
  const bar=el("div","","task-bar");bar.append(el("strong",t.name||"Lead"));
  const x=el("button","×");x.type="button";x.setAttribute("aria-label","Close");x.onclick=()=>exitDrawer();bar.append(x);d.append(bar);
+ if(contactLink&&card.hasAttribute?.("data-kanban-inline")){
+  const mode=new URL(contactLink.href,location.origin).searchParams.get("tab");
+  d.classList.add("action-only");if(mode==="email")d.classList.add("action-email");
+  d.setAttribute("aria-label",mode==="email"?"Email composer":"Contact tools");
+  pane.append(note,frame);d.append(pane);d.showModal();
+  openContact(contactLink.href,contactLink.dataset.kanbanDraft);return;
+ }
  d.append(el("p",[t.type,t.detail].filter(Boolean).join(" · "),"task-why"),el("h2",t.title),el("p",t.why,"task-why"));
  const logBox=el("div","","task-log");
  const send=(channel,note)=>fetch("/admin/api/lead-log",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({kind:t.kind,id:t.id,channel,note})}).then(r=>r.ok?r.json():null).then(show,()=>{});
@@ -136,7 +150,7 @@ document.addEventListener("click",ev=>{
     if(t.tools)openContact(channelUrl(t.target.channel==="email"?"email":"text"),ta.value);
     else if(p)p.then(()=>location.href=t.target.href,()=>{});else location.href=t.target.href;
    }
-  };d.append(ta,c);if(t.target)d.append(el("p","Copying and opening does not log a message. Log it after you send.","task-why"));}
+  };d.append(ta,c);}
  if(t.links.length){const row=el("p","","task-links");for(const l of t.links){const a=el("a",l.label);a.href=l.href;if(l.out){a.target="_blank";a.rel="noopener noreferrer";}else if(t.tools){a.onclick=e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();openContact(l.href);};}row.append(a);}d.append(row);}
  const sel=card.querySelector("form select");
  if(t.done&&sel&&[...sel.options].some(o=>o.value===t.done)&&sel.value!==t.done){
@@ -176,7 +190,7 @@ document.addEventListener("click",ev=>{
 });
 })();
 `;
-export const taskStyles=`
+export const taskStyles=kanbanInlineStyles+`
 .lead-name{border:0;background:none;color:inherit;font:inherit;font-weight:650;padding:0;text-align:left;text-decoration:underline;text-underline-offset:.18em;cursor:pointer}.lead-name:focus-visible{outline:2px solid #855a3c;outline-offset:3px}.lead-drawer.task-dialog{position:fixed;inset:0 0 0 auto;margin:0;max-height:100dvh;height:100dvh;max-width:100vw;border-radius:14px 0 0 14px;overflow:auto}.task-contact p{margin:.35rem 0}.lead-contact-pane iframe{width:100%;height:clamp(25rem,75vh,48rem);border:1px solid #ded7ca;border-radius:8px}.lead-contact-pane iframe[hidden]{display:none}.pipe-card[data-task]{cursor:pointer}.pipe-card[data-task]:hover{border-color:#855a3c}
 .task-dialog{width:min(30rem,calc(100% - 1.4rem));border:1px solid #d9cebf;border-radius:14px;padding:14px 20px 18px;background:#fffdf8;color:#292723;box-shadow:0 15px 45px #29241f35}
 .task-dialog::backdrop{background:#2f261d50}.task-bar{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #ded7ca;padding-bottom:6px}

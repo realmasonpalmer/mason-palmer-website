@@ -4,10 +4,11 @@ import vm from "node:vm";
 import {nextTask,taskScript} from "../src/next-task.mjs";
 import {renderPipelines,pipelineScript} from "../src/admin-lead-pipelines.mjs";
 const id="a".repeat(32), pretty={product:()=>"",source:()=>"",time:()=>""};
-test("the same accessible drawer button exists in List and Kanban and filters are local",()=>{
+test("List uses its drawer and Kanban expands accessible cards; filters stay local",()=>{
  for(const view of ["list","kanban"])for(const [segment,channel] of [["b2b",""],["b2c",""],["b2c","facebook"]]){
   const html=renderPipelines({segment,channel,view,rows:[{id,name:"Fictional User",stage:"new",email:"x@example.org",entry_cta:channel?"admin-facebook":"admin-manual"}],auth:new Map(),pretty,communication:true});
-  assert.match(html,/data-task-open aria-haspopup="dialog">Fictional User/);
+  if(view==="list")assert.match(html,/data-task-open aria-haspopup="dialog">Fictional User/);
+  else assert.match(html,/data-kanban-toggle aria-expanded="false" aria-controls="[^"]+"><span>Fictional User/);
   assert.match(html,/data-lead-query/);assert.match(html,/data-lead-stage/);
  }
  assert.doesNotThrow(()=>new vm.Script(pipelineScript));

@@ -73,7 +73,7 @@ test('/facebook list and kanban copy and open the saved profile',async()=>{
  const pretty={product:()=>'',source:()=>'',time:()=>'',activity:()=>''};
  for(const view of ['kanban','list']){
   const html=renderPipelines({segment:'b2c',view,rows,auth:new Map(),pretty,channel:'facebook'});
-  assert.match(html,/DM draft/);assert.match(html,/Hi &lt;Fay&gt;/);assert.match(html,/data-copy-draft data-draft-url="https:\/\/www\.facebook\.com\/profile\.php\?id=12345">Copy &amp; open profile</);
+  assert.match(html,/Hi &lt;Fay&gt;/);if(view==="list"){assert.match(html,/DM draft/);assert.match(html,/data-copy-draft data-draft-url="https:\/\/www\.facebook\.com\/profile\.php\?id=12345">Copy &amp; open profile</);}else{assert.match(html,/<article[^>]+data-kanban-inline/);assert.match(html,/profile\.php\?id=12345/);assert.match(html,/data-kanban-content[^>]* hidden/);}
  }
  assert.equal(dmDraftCard(''),'');
 });
