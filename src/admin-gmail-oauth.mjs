@@ -1,4 +1,4 @@
-import {createGmailReader,syncGmailPage} from "./gmail-sync.mjs";
+import {createGmailReader,syncGmailPage,GmailProfileError} from "./gmail-sync.mjs";
 import {gmailCrmStore,readResendMessageId} from "./gmail-crm-store.mjs";
 
 export const gmailAdminPath="/admin/integrations/gmail";
@@ -26,6 +26,12 @@ const diagnostics={
  "scope-mismatch":"Google did not return the requested read-only permission.",
  "refresh-missing":"Google did not issue a refresh credential.",
  "mailbox-check":"The connected account could not be verified as hello@masonpalmer.co.",
+ "gmail-api-network":"The connection reached Google OAuth, but the Gmail API request did not complete.",
+ "gmail-api-token":"The Gmail API rejected the access token.",
+ "gmail-api-forbidden":"Google OAuth succeeded, but the Gmail API denied this mailbox request.",
+ "gmail-api-response":"The Gmail API returned an unexpected response when checking the account.",
+ "gmail-mailbox-mismatch":"Google returned a mailbox other than hello@masonpalmer.co.",
+ "gmail-history-missing":"Google confirmed the mailbox but did not provide a sync checkpoint.",
  "state-storage":"The CRM could not validate the saved one-time authorization.",
  "token-network":"The CRM could not reach Google’s authorization service.",
  "token-redirect":"Google’s token service returned an unexpected redirect.",
@@ -114,8 +120,9 @@ export async function gmailOwnerPage(req,e,render,fetcher=workerFetch){
    if(!code||code.length>4096||url.searchParams.has("error"))return retry("consent-denied");
    const data=await token(e,{code,redirect_uri:callback,code_verifier:row.verifier,grant_type:"authorization_code"},fetcher);
    if(!data||typeof data.refresh_token!=="string"||data.refresh_token.length>4096)return retry("refresh-missing");
-   const gmail=await createGmailReader(data.access_token,fetcher).catch(()=>null);
-   if(!gmail)return retry("mailbox-check");
+   let gmail;
+   try{gmail=await createGmailReader(data.access_token,fetcher);}
+   catch(error){return retry(error instanceof GmailProfileError?error.code:"mailbox-check");}
    const sealed=await seal(e,data.refresh_token).catch(()=>null);
    if(!sealed)return retry("encryption");
    try{

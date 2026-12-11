@@ -66,18 +66,29 @@ export function gmailPlainBody(payload){
  }
  return plain(payload);
 }
-export async function createGmailReader(accessToken,fetcher=fetch){
+export class GmailProfileError extends Error {
+ constructor(code,message){super(message);this.code=code;}
+}
+export async function createGmailReader(accessToken,fetcher=(input,init)=>globalThis.fetch(input,init)){
  if(typeof accessToken!=="string"||!accessToken.trim())throw new Error("Gmail authorization is required.");
  const get=async (path,query)=>{
   const url=new URL(path,ROOT); for(const [k,v] of query||[])url.searchParams.append(k,v);
-  const response=await fetcher(url,{headers:{Authorization:"Bearer "+accessToken},redirect:"error"});
+  let response;
+  try { response=await fetcher(url.href,{headers:{Authorization:"Bearer "+accessToken,Accept:"application/json"},redirect:"manual"}); }
+  catch { if(path==="profile")throw new GmailProfileError("gmail-api-network","The Gmail API request did not complete.");throw new Error("Gmail request did not complete."); }
+  if(path==="profile"&&!response.ok){
+   const code=response.status===401?"gmail-api-token":response.status===403?"gmail-api-forbidden":"gmail-api-response";
+   throw new GmailProfileError(code,"The Gmail profile request was rejected.");
+  }
   if(response.status===404)return null;
   if(!response.ok)throw new Error("Gmail request failed ("+response.status+").");
   return response.json();
  };
  const profile=await get("profile");
- if(email(profile?.emailAddress)!==MAILBOX||!historyId(profile?.historyId))throw new Error("The connected Gmail account is not the business mailbox.");
- return {mailbox:MAILBOX,historyId:profile.historyId,
+ if(email(profile?.emailAddress)!==MAILBOX)throw new GmailProfileError("gmail-mailbox-mismatch","The connected Gmail account is not the business mailbox.");
+ const cursor=typeof profile.historyId==="number"&&Number.isSafeInteger(profile.historyId)?String(profile.historyId):profile.historyId;
+ if(!historyId(cursor))throw new GmailProfileError("gmail-history-missing","Google did not provide a Gmail history checkpoint.");
+ return {mailbox:MAILBOX,historyId:cursor,
   async history(start,pageToken){
    if(!historyId(start))throw new Error("Invalid Gmail checkpoint.");
    const q=[["startHistoryId",start],["historyTypes","messageAdded"],["labelId","INBOX"],["maxResults","100"]];

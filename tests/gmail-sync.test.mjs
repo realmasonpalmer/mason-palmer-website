@@ -6,8 +6,9 @@ const headers=(from,refer)=>[{name:"From",value:"Visitor <"+from+">"},...(refer?
 const msg=(id,from,ref)=>({id,threadId:"th1",labelIds:["INBOX"],internalDate:"1797013383123",payload:{headers:headers(from,ref)}});
 test("Gmail sync verifies the mailbox, matches a reply, and never requests unrelated bodies",async()=>{
  const requests=[];
- const fetcher=async (u,opts)=>{
-  assert.equal(u.origin,"https://gmail.googleapis.com");assert.equal(opts.redirect,"error");requests.push(u);
+ const fetcher=async (input,opts)=>{
+  const u=new URL(input);
+  assert.equal(u.origin,"https://gmail.googleapis.com");assert.equal(opts.redirect,"manual");requests.push(u);
   if(u.pathname.endsWith("/profile"))return Response.json({emailAddress:"hello@masonpalmer.co",historyId:"200"});
   if(u.pathname.endsWith("/history"))return Response.json({history:[{messagesAdded:["reply","ordinary","unknown","reply"].map(id=>({message:{id}}))}],historyId:"220"});
   const id=u.pathname.split("/").at(-1);
@@ -31,8 +32,8 @@ test("a mismatched or ambiguous email identity is never attached",async()=>{
 });
 test("wrong mailbox is rejected and history cursors advance only at the end",async()=>{
  await assert.rejects(()=>createGmailReader("token",async()=>Response.json({emailAddress:"personal@example.test",historyId:"1"})),/not the business mailbox/);
- const reader=await createGmailReader("token",async u=>u.pathname.endsWith("profile")?Response.json({emailAddress:"hello@masonpalmer.co",historyId:"1"}):
- u.searchParams.get("startHistoryId")==="2"?new Response(null,{status:404}):Response.json({nextPageToken:"page2",historyId:"3"}));
+ const reader=await createGmailReader("token",async input=>new URL(input).pathname.endsWith("profile")?Response.json({emailAddress:"hello@masonpalmer.co",historyId:"1"}):
+ new URL(input).searchParams.get("startHistoryId")==="2"?new Response(null,{status:404}):Response.json({nextPageToken:"page2",historyId:"3"}));
  assert.equal((await reader.history("1")).checkpoint,null);
  assert.deepEqual(await reader.history("2"),{expired:true});
 });
