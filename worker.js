@@ -3,7 +3,7 @@ import {leadTableScript} from "./src/lead-table.mjs";
 import {INVITE_PLANS,invitePlan,validInviteSession,prepareInviteStripe} from "./src/invite-stripe.mjs";
 import {SHORT_PRICES,SHORT_CENTS,SHORT_TERMS,shortPlan,singlePlan,serviceMinutes,shortPackageId,enableShortPackageLedger} from "./src/short-booking.mjs";
 import {readInviteCash,manualVisitMinutes,inviteCashDue,inviteCashLabel} from "./src/invite-cash.mjs";
-import {ensureCommunicationSchema,contactLink,loadContact,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback} from "./src/admin-communications.mjs";
+import {ensureCommunicationSchema,contactLink,loadContact,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback,unassignedInboundSmsView} from "./src/admin-communications.mjs";
 import {contactScript,contactCss,voiceSdkUrl,voiceSdkIntegrity} from "./src/admin-contact-ui.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.mjs";
 import {OFFER_ID,DISCOUNT_CENTS,SHORT_OFFER_ID,SHORT_DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer,WELCOME_ID,WELCOME_CENTS,welcomeReady,welcomeEmail,welcomeMatch,knownOffer,requestWelcome} from "./src/first-visit-offer.mjs";
@@ -2581,6 +2581,12 @@ async function adminPage(req,env) {
   if (new URL(req.url).origin !== LIVE_ORIGIN || !await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
   const path = new URL(req.url).pathname;
   if(path==="/admin/contact")return adminContact(req,env,new URL(req.url));
+  if(path==="/admin/sms/unassigned"){
+    if(!communicationsOn(env)||env.PRACTICE_TWILIO_INBOUND_SMS!=="enabled")return reply({error:"Not found."},404);
+    if(!["GET","HEAD"].includes(req.method))return reply({error:"Method not allowed."},405);
+    try{return practiceHtml(await unassignedInboundSmsView(env.PRACTICE_DB,adminWhen),200,"leads");}
+    catch{return practiceHtml("<h1>Unassigned texts</h1><p>Temporarily unavailable.</p>",503,"leads");}
+  }
   if(path==="/admin/referrals"||path==="/admin/referrals/")return referralsAdmin(req,env);
   if(path==="/admin/api/lead-log"){
     try{return await leadLogApi(req,env,LIVE_ORIGIN);}

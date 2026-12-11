@@ -1,19 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {createHmac} from "node:crypto";
+import {createHmac,generateKeyPairSync,sign} from "node:crypto";
 import {DatabaseSync} from "node:sqlite";
 import {readFile} from "node:fs/promises";
 import worker from "../worker.js";
-import {ensureCommunicationSchema,communicationAction,communicationHistory,contactLink,contactView,dialPhone,twilioCallback,verifyTwilio} from "../src/admin-communications.mjs";
+import {ensureCommunicationSchema,communicationAction,communicationHistory,conversationEntries,contactLink,contactView,dialPhone,twilioCallback,verifyTwilio} from "../src/admin-communications.mjs";
 const org="https://masonpalmer.co", contact={id:"example",kind:"b2c",email:"fixture@example.invalid",phone:"+15035550102",name:"Fixture"};
 const other={...contact,id:"other"};
 const ac="AC"+"a".repeat(32), sk="SK"+"1".repeat(32), ap="AP"+"2".repeat(32), ca="CA"+"3".repeat(32), mg="MG"+"4".repeat(32);
 async function fixture(){
  const sql=new DatabaseSync(":memory:");
- for(const f of ["0013_checkout_leads.sql","0030_contact_activity.sql"])sql.exec(await readFile(new URL("../migrations/"+f,import.meta.url),"utf8"));
+ for(const f of ["0001_practice.sql","0004_single_booking_admin.sql","0009_booking_sms_consent.sql","0013_checkout_leads.sql","0015_admin_quick_booking.sql","0021_lead_pipelines.sql","0027_admin_visit_phone.sql","0030_contact_activity.sql","0041_inbound_sms_receipts.sql"])sql.exec(await readFile(new URL("../migrations/"+f,import.meta.url),"utf8"));
  sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES(?, 'browse', '', ?, ?, ?)").run(contact.id,contact.name,contact.email,contact.phone);
- const db={prepare(q){const p=sql.prepare(q);return {bind(...x){return {run:async()=>({meta:{changes:Number(p.run(...x).changes)}}),first:async()=>p.get(...x),all:async()=>({results:p.all(...x)})}}};}};
- return {PRACTICE_DB:db,RESEND_API_KEY:"re_test",TWILIO_ACCOUNT_SID:ac,TWILIO_API_KEY_SID:sk,TWILIO_API_KEY_SECRET:"fixture",TWILIO_VOICE_APP_SID:ap,TWILIO_AUTH_TOKEN:"fake-token",TWILIO_FROM_NUMBER:"+15035550101",TWILIO_MESSAGING_SERVICE_SID:mg,PRACTICE_TWILIO_VOICE:"enabled",PRACTICE_TWILIO_SMS:"enabled"};
+ const db={batch:async statements=>{
+  sql.exec("BEGIN");
+  try{const out=[];for(const statement of statements)out.push(await statement.run());sql.exec("COMMIT");return out;}
+  catch(err){sql.exec("ROLLBACK");throw err;}
+ },prepare(q){const p=sql.prepare(q);return {bind(...x){return {run:async()=>({meta:{changes:Number(p.run(...x).changes)}}),first:async()=>p.get(...x),all:async()=>({results:p.all(...x)})}}};}};
+ return {sql,PRACTICE_DB:db,RESEND_API_KEY:"re_test",TWILIO_ACCOUNT_SID:ac,TWILIO_API_KEY_SID:sk,TWILIO_API_KEY_SECRET:"fixture",TWILIO_VOICE_APP_SID:ap,TWILIO_AUTH_TOKEN:"fake-token",TWILIO_FROM_NUMBER:"+15035550101",TWILIO_MESSAGING_SERVICE_SID:mg,PRACTICE_TWILIO_VOICE:"enabled",PRACTICE_TWILIO_SMS:"enabled"};
 }
 const req=data=>new Request(org+"/admin/contact",{method:"POST",headers:{"Content-Type":"application/json","Origin":org},body:JSON.stringify(data)});
 const hook=(env,path,params,forged=false)=>{
@@ -139,4 +143,77 @@ test("the shared thread shows the newest twelve and exposes an older-history con
  assert.equal((body.match(/data-thread-entry hidden/g)||[]).length,6);
  assert.equal((body.match(/data-thread-entry/g)||[]).length,18);
  assert.ok(body.indexOf(">Message 1<")<body.indexOf(">Message 18<"));
+});
+
+test("signed ordinary inbound SMS attaches only to the right conversation and retries are idempotent",async t=>{
+ const env=await fixture();
+ const values={From:contact.phone,To:env.TWILIO_FROM_NUMBER,MessagingServiceSid:mg,Body:"Reply <here>",MessageSid:"SM"+"1".repeat(32)};
+ env.PRACTICE_COMMUNICATIONS="enabled";
+ const post=(edits={},forged=false)=>worker.fetch(hook(env,"inbound-sms",{...values,...edits},forged),env,{});
+ await post();assert.equal((await communicationHistory(env.PRACTICE_DB,contact)).length,0);
+ env.PRACTICE_TWILIO_INBOUND_SMS="enabled";
+ assert.equal((await post({},true)).status,403);
+ await post({To:"+15035550999"});await post({MessagingServiceSid:"MG"+"2".repeat(32)});
+ assert.equal((await communicationHistory(env.PRACTICE_DB,contact)).length,0);
+ assert.equal((await post()).status,200);assert.equal((await post()).status,200);
+ const entries=await conversationEntries(env.PRACTICE_DB,contact);
+ assert.equal(entries.length,1);assert.equal(entries[0].direction,"inbound");
+ const shown=(await contactView(env.PRACTICE_DB,env,contact,"text",x=>x)).body;
+ assert.match(shown,/Text · Incoming · Received/);assert.match(shown,/Reply &lt;here&gt;/);
+ env.sql.exec("INSERT INTO practice_business_leads(id,name,company,phone) VALUES('b2b-test','Other','Other','5035550102')");
+ await post({MessageSid:"SM"+"2".repeat(32),Body:"Do not match shared number"});
+ await post({MessageSid:"SM"+"3".repeat(32),Body:"START",OptOutType:"START"});
+ await post({From:"+15035550109",MessageSid:"SM"+"5".repeat(32),Body:"Unmatched private content"});
+ const receipts=env.sql.prepare("SELECT * FROM practice_inbound_sms_receipts ORDER BY sid").all();
+ assert.deepEqual(receipts.map(x=>x.state),["assigned","shared","unmatched"]);
+ assert.equal(receipts[1].contact_id,null);
+ assert.doesNotMatch(JSON.stringify(receipts),/Unmatched private content|Do not match shared number|15035550109/);
+ await post({MessageSid:"SM"+"4".repeat(32),Body:"STOP",OptOutType:"STOP",To:"+15035550999"});
+ assert.doesNotMatch((await contactView(env.PRACTICE_DB,env,contact,"text",x=>x)).body,/opted out/);
+ await post({MessageSid:"SM"+"4".repeat(32),Body:"STOP",OptOutType:"STOP"});
+ assert.equal((await communicationHistory(env.PRACTICE_DB,contact)).length,1);
+ assert.match((await contactView(env.PRACTICE_DB,env,contact,"text",x=>x)).body,/opted out/);
+});
+
+test("unassigned texts are visible only to the owner; their private bodies are never copied",async t=>{
+ const env=await fixture(), path=org+"/admin/sms/unassigned";
+ env.PRACTICE_TWILIO_INBOUND_SMS="enabled";env.PRACTICE_COMMUNICATIONS="enabled";
+ await worker.fetch(hook(env,"inbound-sms",{To:env.TWILIO_FROM_NUMBER,MessagingServiceSid:mg,From:"+15035550109",Body:"Never displayed in CRM",MessageSid:"SM"+"6".repeat(32)}),env,{});
+ assert.equal((await worker.fetch(new Request(path),env,{})).status,403);
+ const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048}),jwk={...publicKey.export({format:"jwk"}),kid:"sms-review"};
+ env.ADMIN_ACCESS_ISSUER="https://fixture.cloudflareaccess.com";env.ADMIN_ACCESS_AUD="sms-review";
+ t.mock.method(globalThis,"fetch",async url=>{
+   assert.equal(url,env.ADMIN_ACCESS_ISSUER+"/cdn-cgi/access/certs");
+   return Response.json({keys:[jwk]});
+ });
+ const encode=x=>Buffer.from(JSON.stringify(x)).toString("base64url");
+ const token=encode({alg:"RS256",kid:jwk.kid})+"."+encode({iss:env.ADMIN_ACCESS_ISSUER,aud:[env.ADMIN_ACCESS_AUD],email:"hello@masonpalmer.co",exp:Date.now()/1000+300});
+ const verified=new Request(path,{headers:{"Cf-Access-Jwt-Assertion":token+"."+sign("RSA-SHA256",Buffer.from(token),privateKey).toString("base64url")}});
+ const res=await worker.fetch(verified,env,{});
+ assert.equal(res.status,200);assert.match(res.headers.get("Cache-Control"),/private, no-store/);
+ const html=await res.text();
+ assert.match(html,/Number ending 0109/);assert.match(html,/No matching contact/);assert.match(html,new RegExp("SM"+"6".repeat(32)));
+ assert.doesNotMatch(html,/Never displayed in CRM|15035550109/);
+});
+
+test("outbound delivery updates cannot duplicate or downgrade an existing final status",async()=>{
+ const env=await fixture();env.PRACTICE_COMMUNICATIONS="enabled";
+ const id=crypto.randomUUID(), other=crypto.randomUUID(), id1="SM"+"7".repeat(32), id2="SM"+"8".repeat(32);
+ const write=env.sql.prepare("INSERT INTO practice_communications(id,kind,contact_id,channel,destination,status,created_at) VALUES(?,'b2c',?,'sms',?,'accepted',?)");
+ write.run(id,contact.id,contact.phone,100);write.run(other,contact.id,contact.phone,110);
+ const post=(key,MessageSid,MessageStatus)=>worker.fetch(hook(env,"sms-result?id="+key,{MessageSid,MessageStatus}),env,{});
+ for(const status of ["sent","delivered","sent","delivered"])assert.equal((await post(id,id1,status)).status,204);
+ for(const status of ["undelivered","sent"])assert.equal((await post(other,id2,status)).status,204);
+ assert.deepEqual((await communicationHistory(env.PRACTICE_DB,contact)).map(r=>r.status),["undelivered","delivered"]);
+});
+test("one paid checkout and its linked client share the incoming message",async()=>{
+ const env=await fixture();env.PRACTICE_TWILIO_INBOUND_SMS="enabled";env.PRACTICE_COMMUNICATIONS="enabled";
+ const email=contact.email;
+ env.sql.prepare("INSERT INTO clients(id,email,name) VALUES('c1',?,'Sample')").run(email);
+ env.sql.exec("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES('pay','c1','cs_link','single',1); UPDATE practice_checkout_leads SET stripe_session_id='cs_link' WHERE id='example';");
+ const sid="SM"+"9".repeat(32);
+ const res=await worker.fetch(hook(env,"inbound-sms",{From:contact.phone,To:env.TWILIO_FROM_NUMBER,MessagingServiceSid:mg,Body:"Shared transaction",MessageSid:sid}),env,{});
+ assert.equal(res.status,200);
+ assert.equal((await communicationHistory(env.PRACTICE_DB,contact))[0]?.body,"Shared transaction");
+ assert.equal((await communicationHistory(env.PRACTICE_DB,{...contact,kind:"client",id:"c1"}))[0]?.body,"Shared transaction");
 });

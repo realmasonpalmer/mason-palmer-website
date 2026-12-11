@@ -91,14 +91,14 @@ export async function communicationHistory(db,c,cap=40){
  if(c.kind==="client"&&c.phone&&c.email)return all(db,`SELECT * FROM practice_communications WHERE (kind='client' AND contact_id=?) OR (kind='b2c' AND contact_id IN (SELECT id FROM practice_checkout_leads WHERE lower(email)=lower(?) AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,'+',''),'(',''),')',''),' ',''),'-','') IN (?,?))) ORDER BY created_at DESC,id DESC LIMIT ?`,c.id,c.email,c.phone.slice(1),c.phone.slice(2),limit);
  return all(db,"SELECT * FROM practice_communications WHERE kind=? AND contact_id=? ORDER BY created_at DESC,id DESC LIMIT ?",c.kind,c.id,limit);
 }
-const labels={draft:"Draft",queued:"Queued",dispatching:"Sending",accepted:"Accepted by provider",sent:"Sent",delivered:"Delivered",undelivered:"Not delivered",failed:"Failed",initiated:"Started",ringing:"Ringing","in-progress":"Connected",completed:"Completed",busy:"Busy","no-answer":"No answer",canceled:"Canceled",review:"Needs verification"};
+const labels={received:"Received",draft:"Draft",queued:"Queued",dispatching:"Sending",accepted:"Accepted by provider",sent:"Sent",delivered:"Delivered",undelivered:"Not delivered",failed:"Failed",initiated:"Started",ringing:"Ringing","in-progress":"Connected",completed:"Completed",busy:"Busy","no-answer":"No answer",canceled:"Canceled",review:"Needs verification"};
 export function renderCommunications(rows,when){
  const label={call:"Call",sms:"Text",email:"Email"};
  return '<h2>Communication activity</h2>'+(rows.length?'<ol class="record-list">'+rows.map(r=>'<li><strong>'+label[r.channel]+'</strong> · '+escape(labels[r.status]||r.status)+' · '+escape(when(new Date(r.created_at).toISOString()))+(r.duration_seconds!=null?' · '+r.duration_seconds+' sec':'')+(r.body?'<details><summary>'+escape(r.subject||"View message")+'</summary><p style="white-space:pre-wrap">'+escape(r.body)+'</p></details>':"")+'</li>').join("")+'</ol>':'<p>No communication activity yet.</p>');
 }
 // Merge activity recorded for the same owner-authorized contact. Never guess across contacts.
 export async function conversationEntries(db,c){
- const entries=(await communicationHistory(db,c,100)).map(row=>({...row,direction:"outbound"}));
+ const entries=(await communicationHistory(db,c,100)).map(row=>({...row,direction:row.status==="received"?"inbound":"outbound"}));
  if(c.kind==="b2b"||c.kind==="b2c"){
   if(await first(db,"SELECT name FROM sqlite_schema WHERE type='table' AND name='practice_lead_touches'")){
    const touches=await all(db,"SELECT id,channel,note,at FROM practice_lead_touches WHERE kind=? AND lead_id=? ORDER BY at DESC,id DESC LIMIT 100",c.kind,c.id);
@@ -113,7 +113,7 @@ export function renderConversation(entries,when){
   (entries.length>12?'<button type="button" data-thread-older aria-controls="conversation-scroll">Show older messages</button>':"")+
   '<div id="conversation-scroll" class="conversation-scroll'+(entries.length?'':' conversation-empty')+'" tabindex="0" role="log" aria-live="polite">'+
   '<ol class="conversation-list"'+(!entries.length?' hidden':'')+'>'+entries.map((r,i)=>{
-   const label=channel[r.channel]||"Activity", state=labels[r.status]||r.status, direction=r.direction==="outbound"?(r.channel==="call"?"Outgoing":"To contact"):"";
+   const label=channel[r.channel]||"Activity", state=labels[r.status]||r.status, direction=r.direction==="outbound"?(r.channel==="call"?"Outgoing":"To contact"):r.direction==="inbound"?"Incoming":"";
    const stamp=new Date(r.created_at);const time=Number.isNaN(stamp.getTime())?"":when(stamp.toISOString());
    const meta=[label,direction,state,time].filter(Boolean).map(escape).join(" · ");
    const body=String(r.body||"");
@@ -167,6 +167,38 @@ export async function communicationAction(req,e,c,sendMail,origin){
   return j({id:a.id,ok:true});
  }catch{await run(db,"UPDATE practice_communications SET status='review' WHERE id=? AND status='dispatching'",a.id);return j({error:"Delivery could not be confirmed. Check Activity before trying again."},503);}
 }
+// Resolve current records only. A checkout record and a client count as one
+// identity only when their Stripe purchase links them and exact email agrees.
+async function inboundTextContact(db,phone){
+ const digits=phone.slice(1), local=phone.slice(2);
+ const normalized=field=>`REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${field},'+',''),'(',''),')',''),' ',''),'-','')`;
+ const query=`SELECT 'b2b' kind,id,email,phone,NULL linked_client FROM practice_business_leads WHERE ${normalized('phone')} IN (?,?)
+ UNION ALL SELECT 'b2c',l.id,l.email,l.phone,p.client_id FROM practice_checkout_leads l LEFT JOIN purchases p ON l.stripe_session_id=p.stripe_session_id WHERE ${normalized('l.phone')} IN (?,?)
+ UNION ALL SELECT 'client',c.id,c.email,NULL,NULL FROM clients c WHERE
+   EXISTS(SELECT 1 FROM practice_manual_visits v WHERE v.client_id=c.id AND v.phone_e164=?)
+   OR EXISTS(SELECT 1 FROM practice_booking_sms_consent s JOIN practice_bookings b ON b.id=s.booking_id WHERE b.client_id=c.id AND s.phone_e164=?)
+   OR EXISTS(SELECT 1 FROM practice_checkout_leads l JOIN purchases p ON l.stripe_session_id=p.stripe_session_id
+       WHERE p.client_id=c.id AND ${normalized('l.phone')} IN (?,?))
+ LIMIT 101`;
+ const candidates=await all(db,query,digits,local,digits,local,phone,phone,digits,local);
+ if(candidates.length>100)return {reason:"shared"};
+ const matches=[];
+ for(const c of candidates)if((c.kind==="client"? (await loadContact(db,c.kind,c.id))?.phone : dialPhone(c.phone))===phone)matches.push(c);
+ if(matches.length<2)return matches.length?{contact:matches[0]}:{reason:"unmatched"};
+ const client=matches.find(m=>m.kind==="client");
+ if(client&&emailOk(client.email)&&matches.every(m=>m===client||(m.kind==="b2c"&&m.linked_client===client.id&&m.email?.toLowerCase()===client.email.toLowerCase()))){
+   // Lead history already supplies these linked messages to the client record.
+   return {contact:matches.find(m=>m.kind==="b2c")};
+ }
+ return {reason:"shared"};
+}
+export async function unassignedInboundSmsView(db,when){
+ const records=await all(db,`SELECT sid,sender_suffix,received_at,state FROM practice_inbound_sms_receipts
+   WHERE state IN ('unmatched','shared') ORDER BY received_at DESC,sid DESC LIMIT 50`);
+ const rows=records.map(r=>'<li><strong>Number ending '+escape(r.sender_suffix)+'</strong> · '+escape(r.state==="shared"?"Shared number":"No matching contact")+' · '+escape(when(new Date(r.received_at).toISOString()))+'<br><small>Twilio message '+escape(r.sid)+'</small></li>').join("");
+ return '<h1>Unassigned texts</h1><p>Incoming texts that could not be matched safely. They were not added to any contact. To review the original, look up the message ID in Twilio.</p>'+
+ (rows?'<ol class="record-list">'+rows+'</ol>':'<p>No unassigned texts.</p>');
+}
 const twiml=body=>new Response('<?xml version="1.0" encoding="UTF-8"?><Response>'+body+'</Response>',{headers:{"Content-Type":"application/xml","Cache-Control":"no-store"}});
 const callProgress=["initiated","ringing","in-progress"];
 const callDone=["completed","busy","no-answer","failed","canceled"];
@@ -179,7 +211,22 @@ export async function twilioCallback(req,e,origin){
  const route=u.pathname;
  if(route==="/api/twilio/inbound-sms"){
   const phone=dialPhone(p.get("From")), optOut=p.get("OptOutType")==="STOP"||/^(stop|stopall|unsubscribe|cancel|end|quit|revoke|optout)$/i.test(p.get("Body")?.trim()||"");
-  if(phone&&optOut)await run(db,`INSERT INTO practice_contact_sms_consent(phone,evidence,consented_at,revoked_at) VALUES(?,'Twilio opt-out',0,?) ON CONFLICT(phone) DO UPDATE SET revoked_at=excluded.revoked_at`,phone,Date.now());
+  const approved=smsReady(e)&&dialPhone(e.TWILIO_FROM_NUMBER)&&dialPhone(p.get("To"))===dialPhone(e.TWILIO_FROM_NUMBER)
+    &&p.get("MessagingServiceSid")===e.TWILIO_MESSAGING_SERVICE_SID;
+  if(phone&&optOut&&(approved||e.PRACTICE_TWILIO_INBOUND_SMS!=="enabled"))await run(db,`INSERT INTO practice_contact_sms_consent(phone,evidence,consented_at,revoked_at) VALUES(?,'Twilio opt-out',0,?) ON CONFLICT(phone) DO UPDATE SET revoked_at=excluded.revoked_at`,phone,Date.now());
+  if(!phone||optOut||p.get("OptOutType")||e.PRACTICE_TWILIO_INBOUND_SMS!=="enabled"||!approved)return twiml("");
+  const rawSid=p.get("MessageSid"), body=p.get("Body");
+  if(!sid(rawSid,"SM")||!body?.trim()||body.length>1600)return twiml("");
+  const msg="SM"+rawSid.slice(2).toLowerCase();
+  if(await first(db,"SELECT sid FROM practice_inbound_sms_receipts WHERE sid=?",msg))return twiml("");
+  const {contact,reason}=await inboundTextContact(db,phone);
+  const now=Date.now();
+  const receipt=db.prepare(`INSERT INTO practice_inbound_sms_receipts(sid,sender_suffix,received_at,state,kind,contact_id)
+   VALUES(?,?,?,?,?,?) ON CONFLICT(sid) DO NOTHING`).bind(msg,phone.slice(-4),now,contact?"assigned":reason,contact?.kind??null,contact?.id??null);
+  if(!contact)await receipt.run(); // No message body or full sender number retained for unknown identity.
+  else await db.batch([receipt,db.prepare(`INSERT INTO practice_communications(id,kind,contact_id,channel,destination,body,status,provider_id,created_at)
+   SELECT ?,kind,contact_id,'sms',?,?,'received',sid,received_at FROM practice_inbound_sms_receipts
+   WHERE sid=? AND state='assigned' AND kind=? AND contact_id=? ON CONFLICT(id) DO NOTHING`).bind("inbound-"+msg,phone,body,msg,contact.kind,contact.id)]);
   return twiml("");
  }
  const id=route==="/api/twilio/voice"?p.get("intent"):u.searchParams.get("id");
@@ -233,6 +280,6 @@ export async function contactView(db,e,c,mode,when,sender="",draft=null){
    '<div class="compose-actions"><button type="submit">'+(direct?'Send text':'Review text')+'</button></div></form>':
    '<p>'+(consent?.revoked_at?'This number opted out of texts.':'Texting isn’t connected yet.')+'</p>';
  const tabs=[["call","Call",""],["text","Text","&amp;tab=text"],["email","Email","&amp;tab=email"]].map(([key,title,suffix])=>'<a href="'+escape(url)+suffix+'"'+(tab===key?' aria-current="page"':'')+'>'+title+'</a>').join("");
- const body='<p><a href="'+escape(back)+'">← Back to record</a></p><h1>'+escape(c.name)+'</h1><nav class="profile-nav contact-tabs" aria-label="Contact methods">'+tabs+'</nav>'+renderConversation(await conversationEntries(db,c),when)+'<section class="contact-pane contact-pane-'+tab+'">'+(tab==="email"?compose:tab==="text"?text:call)+'<p id="contact-status" role="status" aria-live="polite"></p><dialog id="contact-confirm"><h2>Review message</h2><p id="send-to"></p><p id="send-subject"></p><p id="send-body" style="white-space:pre-wrap"></p><button id="contact-send" type="button">Send</button> <button id="contact-cancel" type="button">Keep editing</button></dialog></section>';
+ const body='<p><a href="'+escape(back)+'">← Back to record</a></p><h1>'+escape(c.name)+'</h1><nav class="profile-nav contact-tabs" aria-label="Contact methods">'+tabs+'</nav>'+renderConversation(await conversationEntries(db,c),when)+'<section class="contact-pane contact-pane-'+tab+'">'+(tab==="email"?compose:tab==="text"?text+(e.PRACTICE_TWILIO_INBOUND_SMS==="enabled"?'<p><a href="/admin/sms/unassigned" target="_blank" rel="noopener">Unassigned texts</a></p>':""):call)+'<p id="contact-status" role="status" aria-live="polite"></p><dialog id="contact-confirm"><h2>Review message</h2><p id="send-to"></p><p id="send-subject"></p><p id="send-body" style="white-space:pre-wrap"></p><button id="contact-send" type="button">Send</button> <button id="contact-cancel" type="button">Keep editing</button></dialog></section>';
  return {body,voice:tab==="call"&&voice,sms,email};
 }
