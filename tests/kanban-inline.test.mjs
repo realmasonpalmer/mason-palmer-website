@@ -5,10 +5,19 @@ import {pipelineScript} from "../src/admin-lead-pipelines.mjs";
 import {nextTask,taskScript} from "../src/next-task.mjs";
 import {approvedProfile,approvedPost,kanbanCard} from "../src/kanban-inline.mjs";
 
-function fixture(leads,{view="kanban",mockFetch}={}){
+function fixture(leads,{view="kanban",mockFetch,audio=false,prefs=new Map()}={}){
  const elements=[],calls=[],handlers={};let focused,focusOptions;
  const list=view==="list",scroller={scrollLeft:120,scrollTop:25};
  const browser={scrollX:15,scrollY:545,open:(...args)=>calls.push(["external",...args]),scrollTo(x,y){this.scrollX=x;this.scrollY=y;}};
+ if(audio){
+  browser.localStorage={getItem:k=>prefs.get(k)??null,setItem:(k,v)=>prefs.set(k,v)};
+  browser.AudioContext=class {
+   state="suspended";currentTime=1;destination={};
+   resume(){this.state="running";return Promise.resolve();}
+   createOscillator(){return {frequency:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},start:()=>calls.push(["sound"]),stop(){}};}
+   createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};}
+  };
+ }
  const make=tag=>{
   const events={},attrs={},classes=new Set();
   const node={tag,attrs,dataset:{},children:[],hidden:false,open:false,classList:{add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v),toggle:(v,on)=>on?classes.add(v):classes.delete(v)},
@@ -116,6 +125,33 @@ test("Complete & Next logs one explicit action and skips hidden and completed le
  assert.deepEqual(posted,[{action:"social-complete",kind:"b2c",id:"first",task:"dm"}]);
  assert.ok(!t.calls.some(c=>c[0]==="external"));
 });
+test("completion sound plays once after a new receipt, never on copy, repeats or failure",async()=>{
+ const lead={kind:"instagram",handle:"a",id:"a",name:"A",stage:"commented",dm_draft:"draft"};
+ for(const outcome of ["saved","duplicate","error"]){
+  let confirm;
+  const t=fixture([lead],{audio:true,mockFetch:(_,options)=>options?.method==="POST"?new Promise(resolve=>{confirm=()=>resolve(outcome==="error"?{ok:false}:{ok:true,json:async()=>({completed:outcome==="saved",completedTasks:["dm"]})});}):{ok:false}});
+  t.cards[0].click();
+  t.elm(e=>e.className==="social-copy").onclick();
+  const b=t.elm(e=>e.className==="social-complete"),pending=b.onclick();
+  void b.onclick();
+  assert.equal(t.calls.filter(c=>c[0]==="sound").length,0);
+  confirm();await pending;
+  assert.equal(t.calls.filter(c=>c[0]==="sound").length,outcome==="saved"?1:0);
+ }
+});
+test("muting completion sound persists while completion still advances",async()=>{
+ const leads=["first","second"].map(handle=>({kind:"instagram",handle,id:handle,name:handle,stage:"commented",dm_draft:"draft"}));
+ const prefs=new Map(),mockFetch=(_,options)=>({ok:true,json:async()=>options?.method==="POST"?{completed:true,completedTasks:["dm"]}:{completedTasks:[]}});
+ const t=fixture(leads,{audio:true,prefs,mockFetch});
+ t.cards[0].click();const checkbox=t.elm(e=>e.type==="checkbox");assert.equal(checkbox.checked,true);
+ checkbox.checked=false;checkbox.dispatch("change");
+ const reloaded=fixture(leads,{audio:true,prefs,mockFetch});
+ reloaded.cards[0].click();assert.equal(reloaded.elm(e=>e.type==="checkbox").checked,false);
+ await reloaded.elm(e=>e.className==="social-complete").onclick();
+ assert.equal(reloaded.box().attrs["aria-label"],"second");
+ assert.ok(!reloaded.calls.some(c=>c[0]==="sound"));
+});
+
 test("a failed completion leaves the current draft and card in place",async()=>{
  const t=fixture([{kind:"instagram",id:"a",handle:"a",name:"a",stage:"commented",dm_draft:"draft"}],{mockFetch:()=>({ok:false})});
  t.cards[0].click();const button=t.elm(e=>e.textContent==="Complete & Next →");

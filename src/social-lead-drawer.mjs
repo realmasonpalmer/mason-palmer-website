@@ -15,6 +15,8 @@ export const socialDrawerCss=`
 .social-lead-details details{margin-top:.85rem;border-top:1px solid #ded5c9;padding:.35rem 0}
 .social-lead-details summary{padding:.6rem 0;cursor:pointer;color:#584c41;font-weight:600}
 .social-lead-details .social-history-entry{overflow-wrap:anywhere}
+.social-sound-option{display:flex;align-items:center;gap:.5rem;min-height:44px;color:#584c41;font-size:.85rem}
+.social-sound-option input[type=checkbox]{width:1rem;height:1rem;margin:0;accent-color:#584c41}
 .social-complete-note:not(:empty){margin:.65rem 0;color:#193831}
 @media(prefers-reduced-motion:no-preference){.social-complete-note:not(:empty){animation:social-complete-enter .22s ease-out}@keyframes social-complete-enter{from{opacity:.35;transform:translateY(4px)}to{opacity:1;transform:none}}}
 `;
@@ -37,6 +39,42 @@ const socialDestination=(t,task)=>task?.type==="comment"?approvedPost(task.post)
 const socialKey=t=>t.kind+":"+socialLeadId(t);
 const socialCache=new Map();
 let socialView=0;
+const completionSoundKey="practice-admin:completion-sound";
+let soundPreference=true, completionAudio;
+function completionSoundEnabled(){
+ try{const stored=window.localStorage?.getItem(completionSoundKey);if(stored!==null&&stored!==undefined)soundPreference=stored!=="off";}catch{}
+ return soundPreference;
+}
+function setCompletionSound(enabled){
+ soundPreference=enabled;
+ try{window.localStorage?.setItem(completionSoundKey,enabled?"on":"off");}catch{}
+}
+function prepareCompletionSound(){
+ if(!completionSoundEnabled())return null;
+ try{
+  const Audio=window.AudioContext||window.webkitAudioContext;
+  if(!Audio)return null;
+  if(!completionAudio||completionAudio.state==="closed")completionAudio=new Audio();
+  // Unlock during the click, but make no sound until the new receipt is saved.
+  if(completionAudio.state!=="running")completionAudio.resume()?.catch(()=>{});
+  return completionAudio;
+ }catch{return null;}
+}
+function playCompletionSound(audio){
+ if(!audio||audio.state!=="running"||!completionSoundEnabled())return;
+ try{
+  const tone=audio.createOscillator(),volume=audio.createGain(),at=audio.currentTime;
+  tone.type="sine";
+  tone.frequency.setValueAtTime(460,at);
+  tone.frequency.exponentialRampToValueAtTime(260,at+.052);
+  volume.gain.setValueAtTime(.0001,at);
+  volume.gain.exponentialRampToValueAtTime(.052,at+.005);
+  volume.gain.exponentialRampToValueAtTime(.0001,at+.065);
+  tone.connect(volume);volume.connect(audio.destination);
+  tone.onended=()=>{tone.disconnect();volume.disconnect();};
+  tone.start(at);tone.stop(at+.07);
+ }catch{} // Audio never blocks completion or next-card navigation.
+}
 const socialGet=t=>fetch(socialLogUrl+"?kind="+encodeURIComponent(t.kind)+"&id="+encodeURIComponent(socialLeadId(t)),{cache:"no-store"}).then(r=>r.ok?r.json():null,()=>null);
 function openSocialTarget(url){if(url)window.open(url,"_blank","noopener,noreferrer");}
 function copySocialDraft(ta,button,destination,feedback){
@@ -64,6 +102,10 @@ function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
  let pending=false;const drafts=new Map(),choices=socialLeadChoices(t);
  let recorded=socialCache.get(socialKey(t))||null,completed=new Set(recorded?.completedTasks||[]);
  let selected=choices.find(c=>!completed.has(c.id))||null, edited=false;
+ const soundOption=el("label","","social-sound-option"),soundToggle=el("input");
+ soundToggle.type="checkbox";soundToggle.checked=completionSoundEnabled();
+ soundToggle.addEventListener("change",()=>setCompletionSound(soundToggle.checked));
+ soundOption.append(soundToggle,el("span","Completion sound"));
  const manual=el("details");manual.append(el("summary","Log activity"));
  const logState=el("p");logState.setAttribute("role","status");
  for(const [channel,label] of [["dm","Log DM"],["call","Log call"],["text","Log text"],["email","Log email"]]){
@@ -98,7 +140,7 @@ function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
   else if(t.history?.length){const h=el("ul");for(const item of t.history.filter(Boolean))h.append(el("li",item,"social-history-entry"));detail.append(h);}
   if(recorded?.log?.length){const log=el("ol");for(const row of recorded.log.slice(0,15)){const dt=new Date(row.at);log.append(el("li",row.channel+" · "+(isNaN(dt)?row.at:dt.toLocaleDateString())+(row.note?" · "+row.note:""),"social-history-entry"));}detail.append(el("h3","Activity"),log);}
   else if(recorded)detail.append(el("p","No outreach logged yet.","task-why"));
-  detail.append(manual);
+  detail.append(manual,soundOption);
   if(stage||archive){const controls=el("div");controls.append(el("h3","Stage"));if(stage)controls.append(stage);if(archive)controls.append(archive);detail.append(controls);}
   detail.hidden=detail.children.length<=1;
  }
@@ -140,12 +182,14 @@ function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
   const done=makeButton("Complete & Next →",async ()=>{
    if(pending||completed.has(item.id))return;
    pending=true;done.disabled=true;done.textContent="Completing…";feedback.textContent="";
+   const audio=prepareCompletionSound();
    try{
     const r=await fetch(socialLogUrl,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({action:"social-complete",kind:t.kind,id:socialLeadId(t),task:item.id})});
     const data=r.ok?await r.json():null;
     if(!data?.completedTasks?.includes(item.id)){feedback.textContent="Could not mark complete. Try again.";return;}
     recorded=data;socialCache.set(socialKey(t),data);completed=new Set(data.completedTasks);
     feedback.textContent="Completed ✓";
+    if(data.completed===true&&isCurrent())playCompletionSound(audio);
     const next=await nextLead();
     if(!isCurrent())return;
     if(next){restore();next.click();const note=document.querySelector("dialog[open] .social-complete-note");if(note)note.textContent="Previous task completed ✓";}
