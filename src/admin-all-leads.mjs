@@ -20,6 +20,7 @@ const MOVES={
  instagram:IG_STAGES.map(([k])=>k==="not_now"?"closed":k),
 };
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const visibleLeadFacts=values=>values.filter(value=>value&&!/^(?:undecided|details submitted)$/i.test(String(value).trim())).join(" · ");
 export const allUrl=(view="kanban")=>"/admin/leads"+(view==="list"?"?view=list":"");
 
 async function loadAll(db,{consumers,pretty}){
@@ -30,7 +31,7 @@ async function loadAll(db,{consumers,pretty}){
  return [
   ...b2b.map(r=>({kind:"b2b",type:"B2B",id:r.id,revision:r.revision,name:r.name,detail:r.company,company:r.company,email:r.email,phone:r.phone,facebook_url:r.facebook_url,instagram_url:r.instagram_url,stage:r.stage,added:r.created_at})),
   ...b2c.map(r=>({kind:"b2c",type:r.activity.some(isFacebookLead)?"Facebook":r.activity.some(x=>String(x.entry_cta||"").startsWith("admin-instagram"))?"Instagram":"B2C",
-    id:r.id,revision:r.revision,name:r.name,detail:[pretty?.product(r)||r.plan,r.status].filter(Boolean).join(" · "),email:r.email,phone:r.phone,facebook_url:leadFacebookProfile(r),instagram_url:r.instagram_url,dm_draft:leadDmDraft(r),history:r.activity?.slice(0,12).map(a=>[pretty?.product(a)||a.plan,a.status,a.starts_at&&pretty?.time(a),pretty?.source(a)].filter(Boolean).join(" · ")),stage:r.stage,added:r.created_at})),
+    id:r.id,revision:r.revision,name:r.name,detail:visibleLeadFacts([pretty?.product(r)||r.plan,r.status]),email:r.email,phone:r.phone,facebook_url:leadFacebookProfile(r),instagram_url:r.instagram_url,dm_draft:leadDmDraft(r),history:r.activity?.slice(0,12).map(a=>visibleLeadFacts([pretty?.product(a)||a.plan,a.status,a.starts_at&&pretty?.time(a),pretty?.source(a)])),stage:r.stage,added:r.created_at})),
   ...ig.map(r=>({kind:"instagram",type:"Instagram",id:r.handle,name:r.display_name||"@"+r.handle,handle:r.handle,comments:commentPairs(r),phone:r.phone,email:r.email,dm_draft:r.dm_draft,followup_draft:r.followup_draft,reply_draft:r.reply_draft,their_reply:r.their_reply,detail:r.niche,niche:r.niche,stage:r.stage==="not_now"?"closed":r.stage,added:r.created_at})),
  ].sort((a,b)=>String(b.added).localeCompare(String(a.added)));
 }
