@@ -89,3 +89,17 @@ test("contact tabs isolate call, text, and an exact-sender email composer",async
  assert.doesNotMatch(text.body,/Record permission to text/);
  assert.doesNotMatch(text.body,/id="dial-call"/);
 });
+
+test("B2C email and SMS use Send directly and email has an editable starter",async()=>{
+ const env=await fixture();
+ const mail=(await contactView(env.PRACTICE_DB,env,contact,"email",x=>x)).body;
+ assert.match(mail,/id="contact-email"[^>]*data-send-direct="true"/);
+ assert.match(mail,/>Send email</);
+ assert.match(mail,/name="subject"[^>]*value="A note from Mason Palmer"/);
+ assert.match(mail,/Hi Fixture,/);
+ const sms=(await contactView(env.PRACTICE_DB,env,contact,"text",x=>x)).body;
+ assert.match(sms,/id="contact-sms"[^>]*data-send-direct="true"/);
+ assert.match(sms,/>Send text</);
+ const b2b=(await contactView(env.PRACTICE_DB,env,{...contact,kind:"b2b"},"email",x=>x)).body;
+ assert.doesNotMatch(b2b,/data-send-direct/);assert.match(b2b,/>Review email</);
+});

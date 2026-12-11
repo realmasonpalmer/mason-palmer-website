@@ -1543,7 +1543,7 @@ const dialDrawerScript = `
     if(onCall()){
       note.textContent="Hang up before closing the dialer.";note.hidden=false;return;
     }
-    if(frame.contentDocument?.getElementById("contact-send")?.disabled){note.textContent="Wait for the message to finish sending.";note.hidden=false;return;}
+    if(frame.contentDocument?.getElementById("contact-send")?.disabled||frame.contentDocument?.querySelector("[data-contact-sending]")){note.textContent="Wait for the message to finish sending.";note.hidden=false;return;}
     drawer.close();
   };
   document.getElementById("dialer-drawer-close").onclick=close;
@@ -1569,7 +1569,7 @@ const dialDrawerScript = `
       event.preventDefault();
       if(link.getAttribute("aria-current")==="page")return;
       if(onCall()){note.textContent="Hang up before switching tabs.";note.hidden=false;return;}
-      if(doc.getElementById("contact-send")?.disabled){note.textContent="Wait for the message to finish sending.";note.hidden=false;return;}
+      if(doc.getElementById("contact-send")?.disabled||doc.querySelector("[data-contact-sending]")){note.textContent="Wait for the message to finish sending.";note.hidden=false;return;}
       const form=doc.querySelector("#contact-email,#contact-sms");
       if(form)drafts.set(form.id,{subject:form.elements.subject?.value||"",body:form.elements.body.value});
       restoreDraft=true;

@@ -100,7 +100,7 @@ document.addEventListener("click",ev=>{
  const pane=el("div","","lead-contact-pane"), frame=el("iframe"), note=el("p","","task-why");let frameOpen=false;
  const drafts=new Map();
  frame.title="Call, text, and email";frame.setAttribute("allow","microphone 'self'");frame.hidden=true;note.setAttribute("role","status");
- const active=()=>{const doc=frame.contentDocument;return doc?.getElementById("dial-end")?.matches(":enabled")?"Hang up before leaving the call.":doc?.getElementById("contact-send")?.disabled?"Wait for the message to finish sending.":"";};
+ const active=()=>{const doc=frame.contentDocument;return doc?.getElementById("dial-end")?.matches(":enabled")?"Hang up before leaving the call.":(doc?.getElementById("contact-send")?.disabled||doc?.querySelector("[data-contact-sending]"))?"Wait for the message to finish sending.":"";};
  const saveDraft=()=>{const form=frameOpen&&frame.contentDocument?.querySelector("#contact-email,#contact-sms");
   if(form)drafts.set(form.id,{subject:form.elements.subject?.value||"",body:form.elements.body.value});};
  const closeFrame=()=>{const msg=frameOpen&&active();if(msg){note.textContent=msg;return false;}saveDraft();frameOpen=false;frame.hidden=true;frame.removeAttribute("src");note.textContent="";return true;};
@@ -115,7 +115,7 @@ document.addEventListener("click",ev=>{
   frame.onload=()=>{
    const doc=frame.contentDocument;if(!doc)return;
    const f=doc.querySelector("#contact-email,#contact-sms");
-   if(f){const saved=drafts.get(f.id);if(saved){if(f.elements.subject)f.elements.subject.value=saved.subject;f.elements.body.value=saved.body;}else if(body&&!f.elements.body.value)f.elements.body.value=body.slice(0,f.elements.body.maxLength>0?f.elements.body.maxLength:5000);}
+   if(f){const saved=drafts.get(f.id);if(saved){if(f.elements.subject)f.elements.subject.value=saved.subject;f.elements.body.value=saved.body;}else if(body&&(!f.elements.body.value||f.dataset.sendDirect==="true"))f.elements.body.value=body.slice(0,f.elements.body.maxLength>0?f.elements.body.maxLength:5000);}
    doc.addEventListener("keydown",e=>{if(e.key==="Escape"&&!doc.querySelector("dialog[open]")){e.preventDefault();exitDrawer();}});
    doc.querySelector(".contact-tabs")?.addEventListener("click",e=>{const a=e.target.closest("a[href]");if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;e.preventDefault();if(a.getAttribute("aria-current")!=="page")openContact(a.href);});
   };

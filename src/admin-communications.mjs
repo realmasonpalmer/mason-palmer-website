@@ -191,18 +191,21 @@ export async function contactView(db,e,c,mode,when,sender="",draft=null){
  const voice=c.phone&&voiceReady(e), sms=c.phone&&smsReady(e), email=c.email&&Boolean(e.RESEND_API_KEY);
  const back=c.kind==="client"?"/admin/clients/"+encodeURIComponent(c.id)+"?tab=activity":"/admin/leads?segment="+c.kind;
  const tab=mode==="email"?"email":mode==="text"?"text":"call";
- const compose=email?'<form id="contact-email" data-recipient="'+escape(c.email)+'">'+
+ const direct=c.kind==="b2c", firstName=String(c.name||"").trim().split(/\s+/)[0];
+ const emailDraft=draft||(direct?{subject:"A note from Mason Palmer",body:(firstName?"Hi "+firstName+",":"Hi,")+"\n\nI wanted to check in and see if you have any questions about booking a massage. Happy to help.\n\nMason"}:null);
+ const directAttrs=direct?' data-send-direct="true"':'';
+ const compose=email?'<form id="contact-email" data-recipient="'+escape(c.email)+'"'+directAttrs+'>'+
    (sender?'<div class="compose-row"><span>From</span><div>'+escape(sender)+'</div></div>':"")+
    '<div class="compose-row"><span>To</span><div class="compose-recipient">'+escape(c.email)+'</div></div>'+
-   '<label class="compose-row"><span>Subject</span><input name="subject" type="text" required maxlength="160" placeholder="Add a subject"'+(draft?' value="'+escape(draft.subject)+'"':"")+'></label>'+
-   '<label class="compose-message"><span>Message</span><textarea name="body" required maxlength="5000" rows="9" placeholder="Write your email">'+escape(draft?.body||"")+'</textarea></label>'+
-   '<div class="compose-actions"><button type="submit">Review email</button></div></form>':"<p>Email sending is unavailable for this contact.</p>";
+   '<label class="compose-row"><span>Subject</span><input name="subject" type="text" required maxlength="160" placeholder="Add a subject"'+(emailDraft?' value="'+escape(emailDraft.subject)+'"':"")+'></label>'+
+   '<label class="compose-message"><span>Message</span><textarea name="body" required maxlength="5000" rows="9" placeholder="Write your email">'+escape(emailDraft?.body||"")+'</textarea></label>'+
+   '<div class="compose-actions"><button type="submit">'+(direct?'Send email':'Review email')+'</button></div></form>':"<p>Email sending is unavailable for this contact.</p>";
  const call='<p>'+escape(c.phone||"No callable number")+'</p><p><button id="dial-call" type="button"'+(voice?'':' disabled')+'>Call</button> <button id="dial-mute" type="button" aria-pressed="false" disabled>Mute</button> <button id="dial-end" type="button" disabled>Hang up</button></p>'+
    (!voice?'<p>Browser calling isn’t connected yet.</p>':"");
- const text=sms&&!consent?.revoked_at?'<form id="contact-sms" data-recipient="'+escape(c.phone)+'"'+'><div class="compose-row"><span>To</span><div class="compose-recipient">'+escape(c.phone)+'</div></div><label class="compose-message"><span>Message</span><textarea name="body" required maxlength="480" rows="6" placeholder="Write your text"></textarea></label>'+
-   '<div class="compose-actions"><button type="submit">Review text</button></div></form>':
+ const text=sms&&!consent?.revoked_at?'<form id="contact-sms" data-recipient="'+escape(c.phone)+'"'+directAttrs+'><div class="compose-row"><span>To</span><div class="compose-recipient">'+escape(c.phone)+'</div></div><label class="compose-message"><span>Message</span><textarea name="body" required maxlength="480" rows="6" placeholder="Write your text"></textarea></label>'+
+   '<div class="compose-actions"><button type="submit">'+(direct?'Send text':'Review text')+'</button></div></form>':
    '<p>'+(consent?.revoked_at?'This number opted out of texts.':'Texting isn’t connected yet.')+'</p>';
  const tabs=[["call","Call",""],["text","Text","&amp;tab=text"],["email","Email","&amp;tab=email"]].map(([key,title,suffix])=>'<a href="'+escape(url)+suffix+'"'+(tab===key?' aria-current="page"':'')+'>'+title+'</a>').join("");
- const body='<p><a href="'+escape(back)+'">← Back to record</a></p><h1>'+escape(c.name)+'</h1><nav class="profile-nav contact-tabs" aria-label="Contact methods">'+tabs+'</nav><section class="contact-pane contact-pane-'+tab+'">'+(tab==="email"?compose:tab==="text"?text:call)+'<p id="contact-status" role="status" aria-live="polite"></p><dialog id="contact-confirm"><h2>Review message</h2><p id="send-to"></p><p id="send-subject"></p><p id="send-body" style="white-space:pre-wrap"></p><button id="contact-send" type="button">Send</button> <button id="contact-cancel" type="button">Keep editing</button></dialog></section><section>'+renderCommunications(await communicationHistory(db,c),when)+'</section>';
+ const body='<p><a href="'+escape(back)+'">← Back to record</a></p><h1>'+escape(c.name)+'</h1><nav class="profile-nav contact-tabs" aria-label="Contact methods">'+tabs+'</nav><section class="contact-pane contact-pane-'+tab+'">'+(tab==="email"?compose:tab==="text"?text:call)+'<p id="contact-status" role="status" aria-live="polite"></p><dialog id="contact-confirm"><h2>Review message</h2><p id="send-to"></p><p id="send-subject"></p><p id="send-body" style="white-space:pre-wrap"></p><button id="contact-send" type="button">Send</button> <button id="contact-cancel" type="button">Keep editing</button></dialog></section><section id="contact-activity">'+renderCommunications(await communicationHistory(db,c),when)+'</section>';
  return {body,voice:tab==="call"&&voice,sms,email};
 }

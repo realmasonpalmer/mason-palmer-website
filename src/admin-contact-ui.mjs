@@ -58,11 +58,46 @@ const request=async payload=>{
   return result;
 };
 let draft=null;
+const recentAttempts=new WeakMap();
+const appendAccepted=payload=>{
+ const activity=el("contact-activity");if(!activity)return;
+ let list=activity.querySelector("ol");
+ if(!list){
+  activity.querySelector("p")?.remove();list=document.createElement("ol");list.className="record-list";activity.append(list);
+ }
+ const item=document.createElement("li"),title=document.createElement("strong"),details=document.createElement("details"),summary=document.createElement("summary"),content=document.createElement("p");
+ title.textContent=payload.action==="sms"?"Text":"Email";
+ summary.textContent=payload.subject||"View message";content.textContent=String(payload.body||"").trim();content.style.whiteSpace="pre-wrap";
+ details.append(summary,content);item.append(title," · Accepted by provider · "+new Intl.DateTimeFormat("en-US",{dateStyle:"medium",timeStyle:"short",timeZone:"America/Los_Angeles"}).format(new Date())+" Pacific",details);list.prepend(item);
+};
+const sendDirect=async(form,button,payload)=>{
+ if(form.dataset.contactSending)return;
+ form.dataset.contactSending="true";button.disabled=true;note("Sending…");
+ try{
+  await request(payload);
+  recentAttempts.delete(form);
+  try{appendAccepted(payload);}catch{}
+  form.elements.body.value="";
+  if(form.elements.subject)form.elements.subject.value="";
+  note(payload.action==="sms"?"Text sent to provider.":"Email sent to provider.");
+ }catch(error){note(error.message);}
+ finally{delete form.dataset.contactSending;button.disabled=false;button.focus();}
+};
 for(const action of ["email","sms"]){
  const form=el("contact-"+action);if(!form)continue;
  form.addEventListener("submit",event=>{
    event.preventDefault();const fields=new FormData(form);
-   draft={form,data:{id:crypto.randomUUID(),action,subject:fields.get("subject"),body:fields.get("body"),confirmed:true}};
+   if(form.dataset.contactSending)return;
+   const payload={action,subject:fields.get("subject"),body:fields.get("body"),confirmed:true};
+   if(form.dataset.sendDirect==="true"){
+    const button=form.querySelector('button[type="submit"]');
+    if(!button||button.disabled)return;
+    const previous=recentAttempts.get(form);
+    const attempt=previous&&previous.subject===payload.subject&&previous.body===payload.body?previous:{...payload,id:crypto.randomUUID()};
+    recentAttempts.set(form,attempt);
+    return sendDirect(form,button,attempt);
+   }
+   draft={form,data:{...payload,id:crypto.randomUUID()}};
    el("send-to").textContent="To: "+(form.dataset.recipient||"Current contact");
    el("send-subject").textContent=draft.data.subject||"";el("send-body").textContent=draft.data.body||"";
    el("contact-send").textContent=action==="sms"?"Send text":"Send email";
