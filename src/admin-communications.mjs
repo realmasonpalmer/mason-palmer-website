@@ -102,6 +102,7 @@ export async function communicationHistory(db,c,cap=40){
  if(c.kind==="client"&&c.phone&&c.email)return all(db,`SELECT * FROM practice_communications WHERE (kind='client' AND contact_id=?) OR (kind='b2c' AND contact_id IN (SELECT id FROM practice_checkout_leads WHERE lower(email)=lower(?) AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,'+',''),'(',''),')',''),' ',''),'-','') IN (?,?))) ORDER BY created_at DESC,id DESC LIMIT ?`,c.id,c.email,c.phone.slice(1),c.phone.slice(2),limit);
  return all(db,"SELECT * FROM practice_communications WHERE kind=? AND contact_id=? ORDER BY created_at DESC,id DESC LIMIT ?",c.kind,c.id,limit);
 }
+const callOutcomes=Object.freeze({"no-answer":"No answer",answered:"Answered",voicemail:"Left voicemail"});
 const labels={received:"Received",draft:"Draft",queued:"Queued",dispatching:"Sending",accepted:"Accepted by provider",sent:"Sent",delivered:"Delivered",undelivered:"Not delivered",failed:"Failed",initiated:"Started",ringing:"Ringing","in-progress":"Connected",completed:"Completed",busy:"Busy","no-answer":"No answer",canceled:"Canceled",review:"Needs verification"};
 export function renderCommunications(rows,when){
  const label={call:"Call",sms:"Text",email:"Email"};
@@ -130,7 +131,7 @@ export function renderConversation(entries,when){
   (entries.length>12?'<button type="button" data-thread-older aria-controls="conversation-scroll">Show older messages</button>':"")+
   '<div id="conversation-scroll" class="conversation-scroll'+(entries.length?'':' conversation-empty')+'" tabindex="0" role="log" aria-live="polite">'+
   '<ol class="conversation-list"'+(!entries.length?' hidden':'')+'>'+entries.map((r,i)=>{
-   const label=channel[r.channel]||"Activity", state=labels[r.status]||r.status, direction=r.direction==="outbound"?(r.channel==="call"?"Outgoing":"To contact"):r.direction==="inbound"?"Incoming":"";
+   const label=channel[r.channel]||"Activity", state=(r.channel==="call"&&Object.hasOwn(callOutcomes,r.subject)?callOutcomes[r.subject]:null)||labels[r.status]||r.status, direction=r.direction==="outbound"?(r.channel==="call"?"Outgoing":"To contact"):r.direction==="inbound"?"Incoming":"";
    const stamp=new Date(r.created_at);const time=Number.isNaN(stamp.getTime())?"":when(stamp.toISOString());
    const meta=[label,direction,state,time].filter(Boolean).map(escape).join(" · ");
    const body=String(r.body||"");
@@ -144,8 +145,22 @@ export async function communicationAction(req,e,c,sendMail,origin){
  if(n>20000||!/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||""))return j({error:"Invalid request."},400);
  const raw=await req.text();if(raw.length>20000)return j({error:"Message is too long."},400);
  let a;try{a=JSON.parse(raw);}catch{return j({error:"Invalid request."},400);}
- if(!a||!UUID.test(a.id||"")||!["call","sms","email","consent"].includes(a.action))return j({error:"Invalid request."},400);
+ if(!a||!UUID.test(a.id||"")||!["call","sms","email","consent","call-outcome"].includes(a.action))return j({error:"Invalid request."},400);
  const now=Date.now(), channel=a.action;
+ if(channel==="call-outcome"){
+  if(!Object.hasOwn(callOutcomes,a.outcome))return j({error:"Choose a call outcome."},400);
+  // Outbound calls reserve subject for the owner outcome. Preserve provider result, duration and identity.
+  const match="id=? AND kind=? AND contact_id=? AND channel='call' AND provider_id GLOB 'CA*'";
+  const terminal="status IN ('completed','busy','no-answer','canceled')";
+  const saved=await run(db,`UPDATE practice_communications SET subject=? WHERE ${match} AND ${terminal} AND subject IS NULL`,a.outcome,a.id,c.kind,c.id);
+  if(saved.meta?.changes===1)return j({ok:true,completed:true,outcome:a.outcome});
+  const call=await first(db,`SELECT subject,status FROM practice_communications WHERE ${match}`,a.id,c.kind,c.id);
+  if(!call)return j({error:"No finished call to log yet."},409);
+  if(call.subject===a.outcome)return j({ok:true,completed:false,outcome:a.outcome});
+  if(call.subject)return j({error:"This call already has a different outcome."},409);
+  if(call.status==="failed")return j({error:"This call failed. Start a new call before logging an outcome."},409);
+  return j({error:"The call hasn’t finished processing. Try again in a moment."},409);
+ }
  if(channel==="consent"){
   const evidence=typeof a.evidence==="string"?a.evidence.trim():"";
   if(a.confirmed!==true||!c.phone||!smsReady(e)||evidence.length<12||evidence.length>260)return j({error:"Enter where and when this person agreed to receive texts."},400);
@@ -299,7 +314,7 @@ export async function contactView(db,e,c,mode,when,sender="",draft=null){
    '<label class="compose-message"><span>Message</span><textarea name="body" required maxlength="5000" rows="9" placeholder="Write your email">'+escape(emailDraft?.body||"")+'</textarea></label>'+
    '<div class="compose-actions"><button type="submit">'+(direct?'Send email':'Review email')+'</button></div></form>':"<p>Email sending is unavailable for this contact.</p>";
  const call='<p>'+escape(c.phone||"No callable number")+'</p><p><button id="dial-call" type="button"'+(voice?'':' disabled')+'>Call</button> <button id="dial-mute" type="button" aria-pressed="false" disabled>Mute</button> <button id="dial-end" type="button" disabled>Hang up</button></p>'+
-   (!voice?'<p>Browser calling isn’t connected yet.</p>':"");
+   (voice?'<form id="call-outcome" hidden><fieldset><legend>Call outcome</legend><div class="call-outcome-choices">'+Object.entries(callOutcomes).map(([key,label])=>'<label><input type="radio" name="outcome" value="'+key+'" required> '+label+'</label>').join("")+'</div><button type="submit" disabled>Complete &amp; Next</button></fieldset></form>':'<p>Browser calling isn’t connected yet.</p>');
  const text=sms&&!consent?.revoked_at?'<form id="contact-sms" data-recipient="'+escape(c.phone)+'"'+directAttrs+'><div class="compose-row"><span>To</span><div class="compose-recipient">'+escape(c.phone)+'</div></div><label class="compose-message"><span>Message</span><textarea name="body" required maxlength="480" rows="6" placeholder="Write your text">'+escape(textDraft)+'</textarea></label>'+
    '<div class="compose-actions"><button type="submit">'+(direct?'Send text':'Review text')+'</button></div></form>':
    '<p>'+(consent?.revoked_at?'This number opted out of texts.':'Texting isn’t connected yet.')+'</p>';

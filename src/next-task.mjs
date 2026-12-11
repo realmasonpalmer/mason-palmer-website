@@ -1,5 +1,6 @@
 import {approvedProfile,kanbanInlineStyles,kanbanPanelScript} from "./kanban-inline.mjs";
 import {dialPhone} from "./admin-communications.mjs";
+import {outreachEligible,outreachIdentity,nextOutreachRow} from "./lead-outreach-queue.mjs";
 import {socialUrl} from "./social-url.mjs";
 // The next step for a lead, shown in a popup when the owner clicks a kanban card.
 // Order for everyone: message first (DM, email or text), then call, then follow up.
@@ -91,6 +92,18 @@ const contactEditForm=t=>{
  return add;
 };
 ${kanbanPanelScript}
+const outreachEligible=${outreachEligible.toString()};
+const outreachIdentity=${outreachIdentity.toString()};
+const nextOutreachRow=${nextOutreachRow.toString()};
+let queueHandoff=null;
+const visits={call:new Set(),text:new Set(),email:new Set()};
+function nextVisibleContact(card,t,mode){
+ const scope=card.closest("[data-crm-lead-board], table")||card.closest("main");
+ if(!scope||!visits[mode])return null;
+ const modeSelector=card.hasAttribute("data-kanban-inline")?"[data-kanban-inline][data-task]":"tr[data-task]";
+ const rows=[...scope.querySelectorAll(modeSelector)].map(node=>({node,current:node===card,hidden:node.hidden||Boolean(node.closest("[hidden]")),record:getCardTask(node)}));
+ return nextOutreachRow(rows,t,mode,visits[mode])?.node||null;
+}
 document.addEventListener("click",ev=>{
  const card=ev.target.closest("[data-task]");
  const contactLink=ev.target.closest('a[href^="/admin/contact?"]');
@@ -102,6 +115,8 @@ document.addEventListener("click",ev=>{
  let t;try{t=JSON.parse(card.dataset.task);}catch{return;}
  if(contactLink&&!t.tools)return;
  if(contactLink){ev.preventDefault();ev.stopPropagation();}
+ const continued=queueHandoff?.card===card?queueHandoff:null;
+ if(continued)queueHandoff=null;
  const opener=contactLink||action||cardToggle||ev.target.closest("[data-task-open]")||card.querySelector(inKanban?"[data-kanban-toggle]":"[data-task-open]");
  dialog().replaceChildren();
  d.className="task-dialog lead-drawer";d.setAttribute("aria-label","Next task");
@@ -120,11 +135,34 @@ document.addEventListener("click",ev=>{
   if(u.origin!==location.origin||u.pathname!=="/admin/contact"||u.searchParams.get("kind")!==t.kind||u.searchParams.get("id")!==String(t.id))return;
   const msg=frameOpen&&active();if(msg){note.textContent=msg;return;}
   if(frameOpen){if(new URL(frame.src).searchParams.get("tab")===u.searchParams.get("tab")&&new URL(frame.src).searchParams.get("draft")===u.searchParams.get("draft"))return;saveDraft();}
+  const mode=u.searchParams.get("tab")||"call";
+  const slotWork=Boolean(window.crmSlotOutreach?.draft(t));
+  const queued=!slotWork&&outreachEligible(t,mode)&&!outreachIdentity(t).some(key=>visits[mode].has(key))&&(continued?.mode===mode||nextVisibleContact(card,t,mode));
+  if(queued)u.searchParams.set("queue","1");else u.searchParams.delete("queue");
   fitContact=fit;fitObserver?.disconnect();fitObserver=null;
   if(fitContact)u.searchParams.set("layout","full");
   u.searchParams.set("panel","dialer");frameOpen=true;setContactOpen(true);frame.hidden=false;note.textContent="";
   frame.onload=()=>{
    const doc=frame.contentDocument;if(!doc)return;
+   if(queued){
+    let sound=null;
+    const forChannel=e=>(e.detail?.channel||(e.detail?.action==="sms"?"text":e.detail?.action))===mode;
+    const stillHere=()=>frameOpen&&d.open&&frame.contentDocument===doc;
+    doc.addEventListener("crm-outreach-intent",e=>{if(forChannel(e)&&stillHere())sound=prepareCompletionSound();});
+    doc.addEventListener("crm-outreach-accepted",e=>{
+     if(!forChannel(e)||!stillHere()||!e.detail?.id)return;
+     const keys=outreachIdentity(t);
+     if(keys.some(key=>visits[mode].has(key)))return;
+     keys.forEach(key=>visits[mode].add(key));
+     if(e.detail.completed!==false)playCompletionSound(sound);
+     const next=nextVisibleContact(card,t,mode);
+     const toggle=next?.querySelector("[data-kanban-toggle],[data-task-open]");
+     if(!toggle){note.textContent="All done for this view.";note.tabIndex=-1;note.focus({preventScroll:true});return;}
+     exitDrawer();if(d.open){note.textContent="Saved. Close the drawer to keep going.";return;}
+     queueHandoff={card:next,mode};toggle.click();
+     if(queueHandoff?.card===next){queueHandoff=null;toggle.focus({preventScroll:true});}
+    });
+   }
    if(fitContact){
     const content=doc.getElementById("admin-content");
     if(content){
@@ -148,7 +186,7 @@ document.addEventListener("click",ev=>{
  const bar=el("div","","task-bar");bar.append(el("strong",t.name||"Lead"));
  const x=el("button","×");x.type="button";x.setAttribute("aria-label","Close");x.onclick=()=>exitDrawer();bar.append(x);d.append(bar);
  if(inKanban||opensConversation(t)||kanbanSocial(t)){
-  presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,pane,frame,note,action,contactLink,fromList:!inKanban});return;
+  presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,pane,frame,note,action,contactLink,queueMode:continued?.mode,fromList:!inKanban});return;
  }
  d.append(el("p",[t.type,t.detail].filter(Boolean).join(" · "),"task-why"),el("h2",t.title),el("p",t.why,"task-why"));
  const logBox=el("div","","task-log");

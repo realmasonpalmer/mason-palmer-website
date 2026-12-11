@@ -31,8 +31,9 @@ export const contactCss=`
 #contact-email .compose-message,#contact-sms .compose-message{display:block;padding:.62rem .9rem .35rem}
 #contact-email .compose-message textarea,#contact-sms .compose-message textarea{width:100%;margin:0;padding:.36rem .08rem;border:0;background:transparent;resize:vertical;font-size:.91rem;min-height:9.25rem}
 #contact-email .compose-message textarea:focus-visible,#contact-sms .compose-message textarea:focus-visible{outline:2px solid #755134;outline-offset:1px}
-.compose-actions{display:flex;justify-content:flex-end;padding:.58rem .9rem;border-top:1px solid #ebe3da}
+.compose-actions{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:flex-end;padding:.58rem .9rem;border-top:1px solid #ebe3da}
 .compose-actions button,#contact-send{min-height:44px;border:1px solid #292723;background:#292723;color:#fff7ee;padding:.42rem .78rem;border-radius:7px;font:650 .85rem system-ui;cursor:pointer}
+.compose-actions:has([data-send-next]) button:not([data-send-next]){background:#fffdf8;color:#292723;border-color:#cabfb2}
 .contact-pane:has(#contact-email,#contact-sms)>#contact-status{margin:.4rem .9rem;font-size:.82rem;min-height:0}
 .contact-pane:has(#contact-email,#contact-sms)>#contact-status:empty{margin:0}
 #admin-content:has(.phone-surface)>.contact-pane-call{background:none;border:0;padding:0;margin:0}
@@ -41,6 +42,12 @@ ${phoneSurfaceCss}
 #dial-call .phone-action-icon{background:#158046;color:white}
 #dial-end .phone-action-icon{background:#c4333d;color:white}
 #dial-mute[aria-pressed="true"] .phone-action-icon{background:#fff7ee;color:#24211e}
+#call-outcome fieldset{display:grid;gap:.75rem;border:0;margin:0;padding:0}
+#call-outcome legend{font-weight:700;padding:0;margin-bottom:.45rem}
+#call-outcome .call-outcome-choices{display:flex;flex-wrap:wrap;gap:.45rem}
+#call-outcome label{display:flex;align-items:center;min-height:44px;padding:0 .65rem;border:1px solid #cfc3b6;border-radius:.65rem;cursor:pointer}
+#call-outcome label:has(input:checked){background:#211d19;color:#fff}
+#call-outcome button{justify-self:start;min-height:44px}
 .phone-controls button:enabled:hover .phone-action-icon{border-color:#fff7ee}
 .phone-controls button:disabled{opacity:.62;cursor:not-allowed}
 #admin-content:has(.phone-surface)>section{margin:0 0 14px}
@@ -84,6 +91,10 @@ const request=async payload=>{
   const result=await response.json().catch(()=>({}));
   if(!response.ok)throw Error(result.error||"That action couldn’t be completed. Check Activity before trying again.");
   return result;
+};
+const inQueue=query.get("queue")==="1"&&typeof window!=="undefined"&&window.parent!==window;
+const queueEvent=(type,attempt)=>{
+ if(inQueue)document.dispatchEvent(new CustomEvent("crm-outreach-"+type,{detail:{action:attempt.action,channel:attempt.action==="sms"?"text":"email",id:attempt.id}}));
 };
 let draft=null;
 const scroller=el("conversation-scroll"), earlier=document.querySelector?.("[data-thread-older]");
@@ -149,37 +160,52 @@ const appendAccepted=payload=>{
  else item.append(meta,content);
  list.append(item);activity.scrollTop=activity.scrollHeight;
 };
-const sendDirect=async(form,button,payload)=>{
+const messageAccepted=(payload,result)=>result.ok===true&&result.id===payload.id;
+const markAccepted=(form,payload)=>{
+ recentAttempts.delete(form);
+ try{appendAccepted(payload);}catch{}
+ form.elements.body.value="";
+ if(form.elements.subject)form.elements.subject.value="";
+ note(payload.action==="sms"?"Text sent to provider.":"Email sent to provider.");
+};
+const sendDirect=async(form,button,payload,advance)=>{
  if(form.dataset.contactSending)return;
  form.dataset.contactSending="true";button.disabled=true;note("Sending…");
+ let accepted=false;
  try{
-  await request(payload);
-  recentAttempts.delete(form);
-  try{appendAccepted(payload);}catch{}
-  form.elements.body.value="";
-  if(form.elements.subject)form.elements.subject.value="";
-  note(payload.action==="sms"?"Text sent to provider.":"Email sent to provider.");
+  if(advance)queueEvent("intent",payload);
+  const result=await request(payload);
+  if(advance&&!messageAccepted(payload,result))throw Error("Check Activity before trying again. Sending could not be confirmed.");
+  markAccepted(form,payload);accepted=true;
  }catch(error){note(error.message);}
  finally{delete form.dataset.contactSending;button.disabled=false;button.focus();}
+ if(advance&&accepted)queueEvent("accepted",payload);
 };
 for(const action of ["email","sms"]){
  const form=el("contact-"+action);if(!form)continue;
+ const actions=inQueue?form.querySelector(".compose-actions"):null;
+ let nextButton=null;
+ if(actions){
+  nextButton=document.createElement("button");nextButton.type="submit";nextButton.setAttribute("data-send-next","");
+  nextButton.textContent="Send & next →";actions.append(nextButton);
+ }
  form.addEventListener("submit",event=>{
    event.preventDefault();const fields=new FormData(form);
    if(form.dataset.contactSending)return;
+   const advance=Boolean(nextButton&&event.submitter===nextButton);
    const payload={action,subject:fields.get("subject"),body:fields.get("body"),confirmed:true};
+   const previous=recentAttempts.get(form);
+   const attempt=previous&&previous.subject===payload.subject&&previous.body===payload.body?previous:{...payload,id:crypto.randomUUID()};
    if(form.dataset.sendDirect==="true"){
-    const button=form.querySelector('button[type="submit"]');
+    const button=event.submitter||form.querySelector('button[type="submit"]');
     if(!button||button.disabled)return;
-    const previous=recentAttempts.get(form);
-    const attempt=previous&&previous.subject===payload.subject&&previous.body===payload.body?previous:{...payload,id:crypto.randomUUID()};
     recentAttempts.set(form,attempt);
-    return sendDirect(form,button,attempt);
+    return sendDirect(form,button,attempt,advance);
    }
-   draft={form,data:{...payload,id:crypto.randomUUID()}};
+   draft={form,data:attempt,advance,opener:event.submitter};
    el("send-to").textContent="To: "+(form.dataset.recipient||"Current contact");
    el("send-subject").textContent=draft.data.subject||"";el("send-body").textContent=draft.data.body||"";
-   el("contact-send").textContent=action==="sms"?"Send text":"Send email";
+   el("contact-send").textContent=advance?"Send & next →":action==="sms"?"Send text":"Send email";
    dialog.showModal();el("contact-cancel").focus();
  });
 }
@@ -187,10 +213,21 @@ el("contact-cancel").onclick=()=>dialog.close();
 dialog.addEventListener("cancel",event=>{if(el("contact-send").disabled)event.preventDefault();});
 el("contact-send").onclick=async event=>{
  if(!draft||event.currentTarget.disabled)return;const button=event.currentTarget;
+ const {form,data,advance,opener}=draft;draft=null;
  button.disabled=true;el("contact-cancel").disabled=true;
- try{await request(draft.data);draft.form.reset();dialog.close();location.reload();}
- catch(error){dialog.close();note(error.message);}
+ let accepted=false;
+ try{
+  recentAttempts.set(form,data);
+  if(advance)queueEvent("intent",data);
+  const result=await request(data);
+  if(advance&&!messageAccepted(data,result))throw Error("Check Activity before trying again. Sending could not be confirmed.");
+  dialog.close();
+  if(advance){markAccepted(form,data);accepted=true;}
+  else{form.reset();location.reload();}
+ }
+ catch(error){dialog.close();note(error.message);opener?.focus();}
  finally{button.disabled=false;el("contact-cancel").disabled=false;}
+ if(advance&&accepted){opener?.focus();queueEvent("accepted",data);}
 };
 const start=el("dial-call"), mute=el("dial-mute"), end=el("dial-end");
 if(!start)return;
@@ -223,31 +260,63 @@ const muteLabel=text=>{(actionLabels.get(mute)||mute).textContent=text;};
 const showControls=inCall=>{if(onPhone){start.hidden=inCall;mute.hidden=!inCall;end.hidden=!inCall;}};
 showControls(false);
 
-const clear=text=>{
+const outcomeForm=el("call-outcome"), outcomeButton=outcomeForm?.querySelector("button");
+const callQueue=Boolean(onPhone&&query.get("queue")==="1");
+let currentIntent=null,outcomeIntent=null,savingOutcome=false;
+const callQueueSignal=(type,id,completed)=>{if(callQueue)document.dispatchEvent(new CustomEvent(type,{detail:{channel:"call",id,completed}}));};
+if(outcomeButton){
+ if(!callQueue)outcomeButton.textContent="Save outcome";
+ outcomeForm.onchange=()=>{outcomeButton.disabled=savingOutcome||!new FormData(outcomeForm).get("outcome");};
+ outcomeForm.onsubmit=async event=>{
+  event.preventDefault();
+  const outcome=new FormData(outcomeForm).get("outcome");
+  if(!outcomeIntent||!outcome||active||starting||savingOutcome)return;
+  const id=outcomeIntent;
+  savingOutcome=true;outcomeForm.setAttribute("data-contact-sending","");start.disabled=true;outcomeButton.disabled=true;callQueueSignal("crm-outreach-intent",id);
+  let completed=null;
+  try{
+   const result=await request({action:"call-outcome",id,outcome});
+   if(result.ok!==true)throw Error("Could not save the call outcome.");
+   outcomeIntent=null;outcomeForm.hidden=true;note("Call outcome saved.");
+   completed=result.completed===true;
+   if(!callQueue)start.focus();
+  }catch(error){note(error.message);}
+  finally{savingOutcome=false;outcomeForm.removeAttribute("data-contact-sending");start.disabled=!enabled;outcomeButton.disabled=!outcomeIntent;}
+  if(completed!==null)callQueueSignal("crm-outreach-accepted",id,completed);
+ };
+}
+
+const clear=(text,canLog=false)=>{
  if(!active&&!starting)return;
+ outcomeIntent=canLog&&active?currentIntent:null;currentIntent=null;
  ended=true;active=null;starting=false;start.disabled=!enabled;end.disabled=true;mute.disabled=true;
  showControls(false);muteLabel("Mute");mute.setAttribute("aria-pressed","false");
- if(device){device.destroy();device=null;}note(text);if(onPhone&&enabled)start.focus();
+ if(device){device.destroy();device=null;}
+ if(outcomeIntent&&outcomeForm){
+   outcomeForm.hidden=false;outcomeForm.reset();outcomeButton.disabled=true;
+   note("Call ended.");outcomeForm.querySelector("input")?.focus();
+ }else{note(text);if(onPhone&&enabled)start.focus();}
 };
 start.onclick=async()=>{
  if(start.disabled||starting||active)return;
  if(!window.Twilio?.Device){note("The calling library didn’t load. Refresh and try again.");return;}
+ outcomeIntent=null;if(outcomeForm)outcomeForm.hidden=true;
  starting=true;ended=false;start.disabled=true;end.disabled=false;showControls(true);if(onPhone)end.focus();note("Starting call…");
  try{
    const {id,token}=await request({action:"call",id:crypto.randomUUID()});if(ended)return;
-   device=new Twilio.Device(token,{closeProtection:true,logLevel:4});
+   currentIntent=id;device=new Twilio.Device(token,{closeProtection:true,logLevel:4});
    device.on("error",()=>clear("Couldn’t connect. Check microphone access and Activity."));
    const call=await device.connect({params:{intent:id}});if(ended){call.disconnect();return;}
    active=call;starting=false;note("Connecting…");
    call.on("ringing",()=>note("Ringing…"));
    call.on("accept",()=>{mute.disabled=false;note("Connected");});
-   call.on("disconnect",()=>clear("Call ended. Refresh to see Twilio’s final status."));
-   call.on("cancel",()=>clear("Call ended. Refresh to see Twilio’s final status."));
-   call.on("reject",()=>clear("Call was declined. Refresh to see Activity."));
+   call.on("disconnect",()=>clear("Call ended.",true));
+   call.on("cancel",()=>clear("Call ended.",true));
+   call.on("reject",()=>clear("Call was declined.",true));
    call.on("error",()=>clear("The call failed. Refresh to see Activity."));
  }catch(error){clear("Couldn’t start the call. Check microphone access and Activity.");}
 };
-end.onclick=()=>{if(active)active.disconnect();clear("Call ended. Refresh to see Activity.");};
+end.onclick=()=>{if(active)active.disconnect();clear("Call ended.",true);};
 mute.onclick=()=>{if(!active)return;const muted=!active.isMuted();active.mute(muted);mute.setAttribute("aria-pressed",String(muted));muteLabel(muted?"Unmute":"Mute");};
 })();
 `;

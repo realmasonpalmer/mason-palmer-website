@@ -275,3 +275,29 @@ test("new numbers create exactly one unnamed lead with all their inbound texts",
  const {body}=await contactView(env.PRACTICE_DB,env,{...leads[0],kind:"b2c"},"text",x=>x);
  assert.doesNotMatch(body,/Unassigned texts/);
 });
+
+test("call outcome requires an explicit choice and a terminal call on this contact, with safe retries",async()=>{
+ const env=await fixture();
+ for(const outcome of ["answered","no-answer","voicemail"]){
+  const id=crypto.randomUUID(), payload={action:"call-outcome",id,outcome};
+  const record=(p=payload,c=contact)=>communicationAction(req(p),env,c,null,org);
+  assert.equal((await record()).status,409);
+  assert.equal((await communicationAction(req({id,action:"call"}),env,contact,null,org)).status,200);
+  assert.equal((await record()).status,409);
+  const data={intent:id,CallSid:ca,From:"client:practice_"+id.replaceAll("-","")};
+  await twilioCallback(hook(env,"voice",data),env,org);
+  assert.equal((await record()).status,409);
+  await twilioCallback(hook(env,"voice-result?id="+id,{CallSid:ca,DialCallStatus:"completed",DialCallDuration:"19"}),env,org);
+  assert.equal((await record(payload,other)).status,409);
+  assert.equal((await record({...payload,outcome:"constructor"})).status,400);
+  const before=env.sql.prepare("SELECT * FROM practice_communications WHERE id=?").get(id);
+  assert.equal(before.subject,null);
+  assert.deepEqual(await (await record()).json(),{ok:true,completed:true,outcome});
+  assert.deepEqual(await (await record()).json(),{ok:true,completed:false,outcome});
+  assert.equal((await record({...payload,outcome:outcome==="answered"?"voicemail":"answered"})).status,409);
+  assert.deepEqual({...env.sql.prepare("SELECT * FROM practice_communications WHERE id=?").get(id)},{...before,subject:outcome});
+ }
+ assert.match((await contactView(env.PRACTICE_DB,env,contact,"call",()=>"Today")).body,/Outgoing · Left voicemail/);
+ assert.match((await contactView(env.PRACTICE_DB,env,contact,"call",()=>"Today")).body,/<form id="call-outcome" hidden>/);
+ assert.equal(env.sql.prepare("SELECT count(*) AS n FROM practice_communications").get().n,3);
+});

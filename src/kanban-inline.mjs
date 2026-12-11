@@ -104,7 +104,7 @@ for(const card of document.querySelectorAll?.("[data-kanban-inline]")||[]){
  const t=getCardTask(card),slot=card.querySelector("[data-kanban-actions]");
  if(t&&slot){const action=makeButton(mainAction(t),null,"kanban-primary");action.dataset.kanbanNext="";slot.append(action);}
 }
-function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,pane,frame,note,action,contactLink,fromList}){
+function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,pane,frame,note,action,contactLink,queueMode,fromList}){
  d.className="task-dialog lead-drawer kanban-details-dialog";
  d.setAttribute("aria-label",t.name||"Lead details");
  x.setAttribute("aria-label","Close lead drawer");
@@ -267,9 +267,10 @@ function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFr
   const coffee=!slotDraft&&t.links?.find(l=>l.label==="Review coffee invite");
   const leadAction=String(t.title||"");
   const defaultMode=slotDraft?(t.email?"email":"text"):coffee?"email":/^Text\b/i.test(leadAction)&&t.phone?"text":/^Call\b/i.test(leadAction)&&t.phone?"call":t.email?"email":t.phone?"text":"call";
-  const mode=contactLink?(new URL(contactLink.href,location.origin).searchParams.get("tab")||"call"):defaultMode;
-  const draft=contactLink?.dataset.kanbanDraft||(!coffee&&mode!=="call"?slotDraft||t.draft:"");
-  openContact(contactLink?.href||coffee?.href||channelUrl(mode),draft,Boolean(action&&mode!=="call"),true);
+  const mode=queueMode||(contactLink?(new URL(contactLink.href,location.origin).searchParams.get("tab")||"call"):defaultMode);
+  const channelCoffee=mode==="email"?coffee:null;
+  const draft=contactLink?.dataset.kanbanDraft||(!channelCoffee&&mode===defaultMode&&mode!=="call"?slotDraft||t.draft:"");
+  openContact(contactLink?.href||channelCoffee?.href||channelUrl(mode),draft,Boolean(action&&!queueMode&&mode!=="call"),true);
   x.focus({preventScroll:true});return;
  }
  if(contactLink){
