@@ -103,7 +103,8 @@ test("drag still submits the server-signed form from a card template",()=>{
  const form={isConnected:false,querySelector:()=>select,requestSubmit(){submissions.push(select.value);}};
  const card={querySelector:key=>key==="[data-kanban-content]"?{content:{querySelector:()=>({cloneNode:()=>form})}}:null,append(f){f.isConnected=true;}};
  const board={addEventListener:(event,fn)=>{boardHandlers[event]=fn;},querySelectorAll:()=>[]};
- vm.runInNewContext(pipelineScript,{document:{addEventListener(){},querySelector:q=>q===".pipe-board"?board:null},URL,URLSearchParams});
+ vm.runInNewContext(pipelineScript,{document:{addEventListener(){},querySelector:q=>q===".pipe-board"?board:null,
+  createElement:()=>({dataset:{},setAttribute(){},removeAttribute(){},addEventListener(){}}),body:{append(){}}},URL,URLSearchParams});
  boardHandlers.dragstart({target:{closest:()=>card},dataTransfer:{setData(){}}});
  boardHandlers.drop({target:{closest:()=>({dataset:{dropStage:"contacted"}})},preventDefault(){}});
  assert.deepEqual(submissions,["contacted"]);

@@ -209,6 +209,7 @@ export const pipelineStyles=taskStyles+`.pipe-dm{margin:6px 0}.pipe-dm .ig-draft
 .pipe-lane h2{display:flex;align-items:center;justify-content:space-between;gap:.35rem;font-size:.95rem;margin:.1rem 0 .75rem}
 .pipe-count,.pipe-tag{font-size:.72rem;padding:.15rem .4rem;border-radius:9px;background:#e5dac9;color:#4a3b30}
 .pipe-board .pipe-card{margin:0 0 .6rem;padding:.72rem;border:1px solid #d6cbbc;background:#fffdf8;border-radius:8px;overflow-wrap:anywhere}
+.pipe-trash{position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);z-index:50;display:flex;align-items:center;gap:.6rem;padding:.9rem 1.6rem;border:2px dashed #855a3c;border-radius:14px;background:#fffdf8;color:#503827;font-weight:700;box-shadow:0 6px 24px #2f261d33}.pipe-trash[hidden]{display:none}.pipe-trash[data-over=yes]{background:#855a3c;color:#fffdf8;border-style:solid}.pipe-trash span:first-child{font-size:1.4rem}
 .pipe-card[draggable="true"] h3{cursor:grab}.pipe-lane[data-over="yes"]{outline:2px solid #855a3c;outline-offset:-2px}
 .pipe-card h3{margin:0 0 .32rem;font-size:.98rem}.pipe-detail,.pipe-contact{font-size:.82rem;margin:.3rem 0}.pipe-empty,.pipe-help{font-size:.88rem;color:#625951}
 .pipe-move{gap:.25rem;margin:0}.pipe-move select,.pipe-move button{padding:.26rem .4rem;font-size:.75rem;max-width:100%;margin:0}
@@ -269,9 +270,29 @@ if(leadList)leadList.addEventListener("click",ev=>{
 const board=document.querySelector(".pipe-board");if(!board)return;
 let card=null;
 function clear(){board.querySelectorAll("[data-over]").forEach(x=>x.removeAttribute("data-over"));}
-board.addEventListener("dragstart",ev=>{card=ev.target.closest("article[data-lead-card][draggable=true]");if(card){ev.dataTransfer.setData("text/plain","lead");ev.dataTransfer.effectAllowed="move";}});
-board.addEventListener("dragend",()=>{card=null;clear();});
+// A card's stage form may live in its <template>; clone it so the signed form is submitted unchanged.
+const stageForm=c=>c?.querySelector("[data-kanban-content]")?.content.querySelector("form")?.cloneNode(true)||c?.querySelector("form");
+function moveCard(c,stage){
+ const form=stageForm(c),select=form?.querySelector("select");
+ if(!select||select.value===stage||!Array.from(select.options||[]).some(o=>o.value===stage))return;
+ select.value=stage;if(!form.isConnected){form.hidden=true;c.append(form);}form.requestSubmit();
+}
+// Trash bin: appears at the bottom of the screen while a card is dragged. Dropping
+// on it moves the card to the board's own end-of-pipeline stage (Not moving forward,
+// Rejected, Archived...), through the same signed form as the "Move to" menu.
+const ARCHIVE_STAGES=["closed","ARCHIVED","REJECTED","not_now"];
+const bin=document.createElement("div");
+bin.className="pipe-trash";bin.hidden=true;bin.setAttribute("data-trash","");bin.setAttribute("role","button");bin.setAttribute("aria-label","Archive card: drop here");
+bin.innerHTML='<span aria-hidden="true">\u{1F5D1}</span><span data-trash-label>Drop here to archive</span>';
+document.body.append(bin);
+const archiveStage=c=>{const o=Array.from(stageForm(c)?.querySelector("select")?.options||[]);return ARCHIVE_STAGES.find(v=>o.some(x=>x.value===v))||"";};
+const hideBin=()=>{bin.hidden=true;bin.removeAttribute("data-over");};
+bin.addEventListener("dragover",ev=>{if(!card||!archiveStage(card))return;ev.preventDefault();ev.dataTransfer.dropEffect="move";bin.dataset.over="yes";});
+bin.addEventListener("dragleave",()=>bin.removeAttribute("data-over"));
+bin.addEventListener("drop",ev=>{const stage=archiveStage(card);if(!card||!stage)return;ev.preventDefault();moveCard(card,stage);card=null;hideBin();clear();});
+board.addEventListener("dragstart",ev=>{card=ev.target.closest("article[data-lead-card][draggable=true]");if(card){ev.dataTransfer.setData("text/plain","lead");ev.dataTransfer.effectAllowed="move";if(archiveStage(card))bin.hidden=false;}});
+board.addEventListener("dragend",()=>{card=null;clear();hideBin();});
 board.addEventListener("dragover",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();clear();lane.dataset.over="yes";ev.dataTransfer.dropEffect="move";});
-board.addEventListener("drop",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();const form=card.querySelector("[data-kanban-content]")?.content.querySelector("form")?.cloneNode(true)||card.querySelector("form"), select=form?.querySelector("select");if(select&&select.value!==lane.dataset.dropStage&&(!select.options||Array.from(select.options).some(o=>o.value===lane.dataset.dropStage))){select.value=lane.dataset.dropStage;if(!form.isConnected){form.hidden=true;card.append(form);}form.requestSubmit();}card=null;clear();});
+board.addEventListener("drop",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();moveCard(card,lane.dataset.dropStage);card=null;clear();});
 })();
 `;
