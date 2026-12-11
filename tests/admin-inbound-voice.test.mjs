@@ -73,6 +73,19 @@ test("caller hangup is missed, a shared number remains unassigned, and unknown r
  assert.match(await (await post("",{...start,CallSid:next})).text(),/<Record/);
  assert.equal(find(sql,next).voicemail_attempt,1);
 });
+test("incoming calls and voicemail join the same exact group as live SMS",async()=>{
+ const {post,env,sql}=await fixture();
+ sql.exec("INSERT INTO clients(id,email,name) VALUES('client1','sample@example.test','Owner'); INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES('p','client1','cs_link','single',1); UPDATE practice_checkout_leads SET stripe_session_id='cs_link' WHERE id='fixture'; INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES('aaa-copy','browse','','Copy','sample@example.test','503-555-0102');");
+ assert.match(await (await post("",start)).text(),/<Dial/);
+ assert.equal(find(sql,call).contact_id,"aaa-copy");
+ await post("-result",{DialCallStatus:"no-answer"});
+ await post("-recording?call="+call,{RecordingSid:recording,RecordingDuration:"8",RecordingStatus:"completed"});
+ for(const [kind,id] of [["client","client1"],["b2c","fixture"],["b2c","aaa-copy"]]){
+  const c=await loadContact(env.PRACTICE_DB,kind,id);
+  assert.deepEqual((await inboundVoiceHistory(env.PRACTICE_DB,c,true)).map(x=>x.status),["Missed call","Voicemail"]);
+ }
+ assert.deepEqual(await inboundVoiceHistory(env.PRACTICE_DB,{kind:"b2c",id:"other",email:"other@example.test",phone:start.From},true),[]);
+});
 test("voicemail playback is owner-only and sends Twilio media only through the authenticated server proxy",async()=>{
  const {post,env}=await fixture();
  await post("",start);await post("-result",{DialCallStatus:"no-answer"});

@@ -1,3 +1,4 @@
+import {exactPhoneGroupContact} from "./contact-phone-group.mjs";
 // Inbound telephony is separate from the existing outbound dialer.
 const START="/api/twilio/inbound-voice";
 const RESULT=START+"-result", STATUS=START+"-status", RECORDING=START+"-recording", END=START+"-end";
@@ -28,18 +29,21 @@ const alias=(caller)=>[caller.slice(1),caller.startsWith("+1")&&caller.length===
 async function inboundContact(db,caller,loadContact){
  if(!caller)return null;
  const [int,local]=alias(caller);
- const rows=await all(db,`SELECT 'b2b' kind,id FROM practice_business_leads WHERE ${normSql("phone")} IN (?,?)
- UNION SELECT 'b2c',id FROM practice_checkout_leads WHERE ${normSql("phone")} IN (?,?)
- UNION SELECT 'client',client_id FROM practice_manual_visits WHERE phone_e164=?
- UNION SELECT 'client',b.client_id FROM practice_booking_sms_consent s JOIN practice_bookings b ON b.id=s.booking_id WHERE s.phone_e164=?
- UNION SELECT 'client',p.client_id FROM practice_checkout_leads l JOIN purchases p ON p.stripe_session_id=l.stripe_session_id WHERE ${normSql("l.phone")} IN (?,?)
- LIMIT 20`,int,local,int,local,caller,caller,int,local);
- if(rows.length===20)return null;
+ const rows=await all(db,`SELECT 'b2b' kind,id,email,phone,NULL linked_client FROM practice_business_leads WHERE ${normSql("phone")} IN (?,?)
+ UNION ALL SELECT 'b2c',l.id,l.email,l.phone,p.client_id FROM practice_checkout_leads l
+ LEFT JOIN purchases p ON p.stripe_session_id=l.stripe_session_id WHERE ${normSql("l.phone")} IN (?,?)
+ UNION ALL SELECT 'client',c.id,c.email,NULL,NULL FROM clients c WHERE
+ EXISTS(SELECT 1 FROM practice_manual_visits WHERE client_id=c.id AND phone_e164=?)
+ OR EXISTS(SELECT 1 FROM practice_booking_sms_consent s JOIN practice_bookings b ON b.id=s.booking_id WHERE b.client_id=c.id AND s.phone_e164=?)
+ OR EXISTS(SELECT 1 FROM practice_checkout_leads l JOIN purchases p ON p.stripe_session_id=l.stripe_session_id
+   WHERE p.client_id=c.id AND ${normSql("l.phone")} IN (?,?))
+ LIMIT 101`,int,local,int,local,caller,caller,int,local);
+ if(rows.length>100)return null;
  const current=(await Promise.all(rows.map(async r=>{
-  const c=await loadContact(db,r.kind,r.id);
-  return normalizePhone(c?.phone)===caller?r:null;
+  const value=r.kind==="client"?(await loadContact(db,r.kind,r.id))?.phone:r.phone;
+  return normalizePhone(value)===caller?r:null;
  }))).filter(Boolean);
- return current.length===1?current[0]:null;
+ return exactPhoneGroupContact(current);
 }
 export function inboundVoiceReady(e){
  const business=phone(e.TWILIO_FROM_NUMBER);
@@ -64,7 +68,7 @@ export async function inboundVoiceCallback(req,e,origin,{verifyTwilio,loadContac
   if(p.get("Direction")!=="inbound"||p.get("To")!==e.TWILIO_FROM_NUMBER)return reply(403);
   const caller=phone(p.get("From"));
   // Keep unrecognized callers unassigned; never guess which contact should see the record.
-  const contact=await inboundContact(db,caller,loadContact);
+  const contact=await inboundContact(db,caller,loadContact).catch(()=>null);
   const row=await first(db,`INSERT INTO practice_inbound_calls(call_sid,caller_phone,kind,contact_id,created_at)
     VALUES(?,?,?,?,?) ON CONFLICT(call_sid) DO UPDATE SET call_sid=excluded.call_sid RETURNING status`,call,caller,contact?.kind??null,contact?.id??null,Date.now());
   if(row?.status!=="ringing")return hangup();
@@ -107,8 +111,13 @@ export async function inboundVoiceCallback(req,e,origin,{verifyTwilio,loadContac
 }
 export async function inboundVoiceHistory(db,c,enabled){
  if(!enabled||!c?.kind||!c.id)return [];
- const calls=await all(db,`SELECT call_sid,status,duration_seconds,recording_seconds,created_at,recording_sid
- FROM practice_inbound_calls WHERE kind=? AND contact_id=? ORDER BY created_at DESC LIMIT 50`,c.kind,c.id);
+ const currentPhone=normalizePhone(c.phone);
+ const query=`SELECT call_sid,status,duration_seconds,recording_seconds,created_at,recording_sid FROM practice_inbound_calls`;
+ const sameGroup=currentPhone&&c.email&&["client","b2c"].includes(c.kind);
+ const calls=sameGroup?await all(db,query+` WHERE (kind=? AND contact_id=?) OR
+   (kind='b2c' AND caller_phone=? AND contact_id IN (SELECT id FROM practice_checkout_leads WHERE lower(email)=lower(?) AND ${normSql("phone")} IN (?,?)))
+   ORDER BY created_at DESC LIMIT 50`,c.kind,c.id,currentPhone,c.email,...alias(currentPhone)):
+   await all(db,query+" WHERE kind=? AND contact_id=? ORDER BY created_at DESC LIMIT 50",c.kind,c.id);
  return calls.flatMap(call=>[
   {id:"incoming-"+call.call_sid,channel:"call",direction:"inbound",status:call.status==="answered"?"Answered":call.status==="missed"?"Missed call":"Ringing",created_at:call.created_at,duration_seconds:call.duration_seconds},
   ...(call.recording_sid?[{id:"voicemail-"+call.call_sid,channel:"call",direction:"inbound",status:"Voicemail",created_at:call.created_at+1,duration_seconds:call.recording_seconds,voicemail_url:MEDIA+"?call="+call.call_sid}]:[])

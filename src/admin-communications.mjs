@@ -1,3 +1,4 @@
+import {exactPhoneGroupContact} from "./contact-phone-group.mjs";
 import {inboundVoiceHistory,inboundVoiceReady,inboundOwnerIdentity} from "./admin-inbound-voice.mjs";
 import {crmReplyAddress} from "./gmail-sync.mjs";
 const ROOT="/admin/contact";
@@ -201,22 +202,8 @@ async function inboundTextContact(db,phone){
  if(candidates.length>100)return {reason:"shared"};
  const matches=[];
  for(const c of candidates)if((c.kind==="client"? (await loadContact(db,c.kind,c.id))?.phone : dialPhone(c.phone))===phone)matches.push(c);
- if(matches.length<2)return matches.length?{contact:matches[0]}:{reason:"unmatched"};
- // Use the same exact email-and-phone grouping as the B2C board. Keep every
- // source ID and activity record; store one reply under a stable group member.
- const email=String(matches[0].email||"").toLowerCase();
- if(emailOk(email)&&matches.every(m=>m.kind==="b2c"&&String(m.email||"").toLowerCase()===email)){
-  return {contact:[...matches].sort((a,b)=>a.id.localeCompare(b.id))[0]};
- }
- const clients=matches.filter(m=>m.kind==="client"),client=clients[0];
- if(clients.length===1&&emailOk(client.email)&&matches.every(m=>m===client||
-    (m.kind==="b2c"&&(!m.linked_client||m.linked_client===client.id)&&m.email?.toLowerCase()===client.email.toLowerCase()))){
-   // The client and exact email+phone checkout copies share history, even when
-   // some copies were not the paid checkout. Keep separate clients and leads
-   // linked to another client ambiguous, and never infer identity from phone alone.
-   return {contact:matches.filter(m=>m.kind==="b2c").sort((a,b)=>a.id.localeCompare(b.id))[0]};
- }
- return {reason:"shared"};
+ const contact=exactPhoneGroupContact(matches);
+ return contact?{contact}:{reason:matches.length?"shared":"unmatched"};
 }
 export async function unassignedInboundSmsView(db,when){
  const records=await all(db,`SELECT sid,sender_suffix,received_at,state FROM practice_inbound_sms_receipts
