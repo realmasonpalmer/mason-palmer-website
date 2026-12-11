@@ -4,6 +4,7 @@
 // segment=facebook is the B2C records that came from Facebook.
 //   GET  /api/leads?segment=instagram&view=leads|handles|stats|queue
 //   POST /api/leads {segment, action:"import"|"move"|"update", leads|updates}
+// segment=facebook: import takes optional dm_draft; update takes {id|name, dm_draft?, notes?} (1-50).
 //   GET  /api/leads?segment=records&kind=script|hook|...[&status=&key=&limit=&offset=]
 //   POST /api/leads {segment:"records", kind, action:"upsert", items:[{key,...}]}
 import {importB2BLeads} from './b2b-lead-import.mjs';
@@ -24,7 +25,7 @@ async function sameSecret(a,b){
 }
 const SQL={
  b2b:`SELECT l.id,l.name,l.company,l.email,l.phone,l.created_at FROM practice_business_leads l`,
- b2c:`SELECT l.id,l.name,l.email,l.phone,l.entry_cta,l.facebook_url,l.instagram_url,l.created_at,
+ b2c:`SELECT l.id,l.name,l.email,l.phone,l.entry_cta,l.facebook_url,l.instagram_url,l.dm_draft,l.notes,l.created_at,
   CASE WHEN EXISTS(SELECT 1 FROM purchases p JOIN practice_bookings b ON b.purchase_id=p.id JOIN practice_payments y ON y.booking_id=b.id WHERE p.stripe_session_id=l.stripe_session_id) THEN 'Paid'
   WHEN l.stripe_session_id IS NOT NULL THEN 'Checkout created' ELSE 'Details submitted' END status
   FROM practice_checkout_leads l`,
@@ -48,8 +49,41 @@ async function move(db,segment,updates,only){
  }
  return {ok:true,moved,skipped};
 }
+// Facebook-only text fields, capped like the Instagram funnel.
+export const FACEBOOK_TEXT=Object.freeze({dm_draft:600,notes:1000});
+const cleanText=(v,max)=>typeof v==='string'&&v.length<=max?v.trim():null;
+// {id|name, dm_draft?, notes?}: unknown fields reject the whole call.
+async function updateFacebook(db,updates){
+ const parsed=updates.map(x=>{
+  if(!x||typeof x!=='object'||Array.isArray(x))return null;
+  const {id,name,...rest}=x,fields={};
+  if((id==null)===(name==null))return null;
+  if(id!=null&&(typeof id!=='string'||!id))return null;
+  if(name!=null&&(typeof name!=='string'||!name.trim()))return null;
+  for(const [k,v] of Object.entries(rest)){
+   if(!Object.hasOwn(FACEBOOK_TEXT,k))return null;
+   const t=cleanText(v,FACEBOOK_TEXT[k]);if(t===null)return null;
+   fields[k]=t;
+  }
+  return Object.keys(fields).length?{id,name:name?.trim(),fields}:null;
+ });
+ const bad=parsed.flatMap((x,i)=>x?[]:[i+1]);
+ if(bad.length)return json(400,{error:'Each update needs id or name and only '+Object.keys(FACEBOOK_TEXT).join(', ')+' (dm_draft up to 600 chars, notes up to 1000)',rows:bad});
+ const updated=[],missing=[],ambiguous=[];
+ for(const u of parsed){
+  const key=u.id??u.name;
+  const {results=[]}=await db.prepare(`SELECT l.id,l.entry_cta FROM practice_checkout_leads l WHERE ${u.id!=null?'l.id=?':'lower(l.name)=lower(?)'}`).bind(key).all();
+  const hits=results.filter(isFacebookLead);
+  if(!hits.length){missing.push(key);continue;}
+  if(hits.length>1){ambiguous.push(key);continue;}
+  const cols=Object.keys(u.fields);
+  await db.prepare(`UPDATE practice_checkout_leads SET ${cols.map(c=>c+'=?').join(',')} WHERE id=?`).bind(...cols.map(c=>u.fields[c]),hits[0].id).run();
+  updated.push(hits[0].id);
+ }
+ return json(200,{ok:true,updated,missing,ambiguous});
+}
 // Skips anyone whose full name is already a B2C lead.
-async function importB2C(db,leads,phoneParser){
+async function importB2C(db,leads,phoneParser,drafts=[]){
  // Instagram sources never become B2C records: they go to the Instagram funnel.
  const ig=leads.filter(x=>INSTAGRAM_SOURCES.includes(x?.source));
  if(ig.length){
@@ -67,6 +101,8 @@ async function importB2C(db,leads,phoneParser){
   const {results=[]}=await db.prepare('SELECT id FROM practice_checkout_leads WHERE lower(name)=lower(?) LIMIT 1').bind(name).all();
   if(results.length){skipped.push({name,id:results[0].id});continue;}
   await insertBookingLead(db,l);
+  const draft=drafts[parsed.indexOf(l)];
+  if(draft)await db.prepare('UPDATE practice_checkout_leads SET dm_draft=? WHERE id=?').bind(draft,l.id).run();
   inserted.push({name,id:l.id});
  }
  return json(200,{ok:true,inserted,skipped});
@@ -103,13 +139,20 @@ export async function leadsApi(req,env,origin,phoneParser){
    return await instagramApi(new Request(origin+'/admin/api/instagram/leads',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({action,...rest})}),env,origin);
   }
   if(!['b2b','b2c','facebook'].includes(segment))return json(400,{error:'segment must be b2b, b2c, facebook or instagram'});
+  if(segment==='facebook'&&action==='update'){
+   const updates=rest.updates;
+   if(!Array.isArray(updates)||!updates.length||updates.length>50)return json(400,{error:'Send action update (updates) with 1-50 items'});
+   return await updateFacebook(db,updates);
+  }
   const items=action==='import'?rest.leads:action==='move'?rest.updates:null;
-  if(!Array.isArray(items)||!items.length||items.length>25)return json(400,{error:'Send action import (leads) or move (updates) with 1-25 items'});
+  if(!Array.isArray(items)||!items.length||items.length>25)return json(400,{error:'Send action import (leads) or move (updates) with 1-25 items'+(segment==='facebook'?', or update (updates) with 1-50':'')});
   if(segment==='facebook'){
    if(action==='move')return json(200,await move(db,'b2c',items,isFacebookLead));
-   const leads=items.map(x=>({...x,source:x?.source||'admin-facebook'}));
+   const drafts=items.map(x=>x?.dm_draft==null?'':cleanText(x.dm_draft,FACEBOOK_TEXT.dm_draft));
+   if(drafts.some(x=>x===null))return json(400,{error:'dm_draft must be text up to 600 chars',rows:drafts.flatMap((x,i)=>x===null?[i+1]:[])});
+   const leads=items.map(x=>{const {dm_draft,...l}=x||{};return {...l,source:l.source||'admin-facebook'};});
    if(leads.some(x=>!FACEBOOK_SOURCES.includes(x.source)))return json(400,{error:'source must be '+FACEBOOK_SOURCES.join(' or ')});
-   return await importB2C(db,leads,phoneParser);
+   return await importB2C(db,leads,phoneParser,drafts);
   }
   if(action==='move')return json(200,await move(db,segment,items));
   if(segment==='b2c')return await importB2C(db,items,phoneParser);

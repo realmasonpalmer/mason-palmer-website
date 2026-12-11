@@ -91,6 +91,10 @@ export function groupConsumerLeads(rows){
    return {...best,id:representative.id,stage:representative.stage,revision:representative.revision,activity};
  });
 }
+// A Facebook lead's DM draft with a Copy button, like the Instagram DM card.
+export const leadDmDraft=row=>row.activity?.find(x=>x.dm_draft)?.dm_draft||row.dm_draft||"";
+export const dmDraftCard=val=>val?'<details class="pipe-dm"><summary>DM draft</summary><div class="ig-draft"><small>DM</small><textarea readonly rows="3">'+e(val)+'</textarea><button type="button" data-copy-draft>Copy</button></div></details>':"";
+export const draftCopyScript=`document.addEventListener("click",ev=>{const b=ev.target.closest("[data-copy-draft]");if(!b)return;const t=b.parentElement.querySelector("textarea");navigator.clipboard.writeText(t.value).then(()=>{b.textContent="Copied";setTimeout(()=>b.textContent="Copy",1500);},()=>{t.select();});});`;
 // The lead-type switcher shown on every lead page.
 export function typeTabs(current,view){
  const list=view==="list";
@@ -121,12 +125,12 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const coffee=row=>b2b&&communication?coffeeLink(row,e):"";
  const countLabel=row=>row.activity.length+" "+(row.activity.length===1?"activity":"activities");
  const history=row=>'<ol class="pipe-activity">'+row.activity.map(item=>'<li><strong>'+e(pretty.product(item)||"Undecided")+'</strong><span class="pipe-tag">'+e(item.status)+'</span><p>'+e(pretty.source(item))+' · '+e(pretty.activity?.(item)||item.created_at||"")+'</p><p>Appointment: '+e(pretty.time(item))+'</p></li>').join("")+'</ol>'+comm(row);
- const card=row=>'<article class="pipe-card" data-lead-card'+taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,facebook,facebook_url:row.facebook_url,instagram_url:row.instagram_url,coffeeSent:Boolean(row.coffee)})+(row.stage!=="paid"?' draggable="true"':"")+'>'+(b2b?'<h3>'+e(row.name)+'</h3>':'<details class="pipe-card-history"><summary>'+e(row.name)+' <small>'+e(countLabel(row))+'</small></summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+contact(row,"email",row.email||"No email")+'<br>'+contact(row,"phone",row.phone||"No phone")+'</p>'+(b2b?comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+move(row)+'</article>';
- const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:facebook?["Client name","Email","Phone number","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
+ const card=row=>'<article class="pipe-card" data-lead-card'+taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,facebook,facebook_url:row.facebook_url,instagram_url:row.instagram_url,coffeeSent:Boolean(row.coffee)})+(row.stage!=="paid"?' draggable="true"':"")+'>'+(b2b?'<h3>'+e(row.name)+'</h3>':'<details class="pipe-card-history"><summary>'+e(row.name)+' <small>'+e(countLabel(row))+'</small></summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+contact(row,"email",row.email||"No email")+'<br>'+contact(row,"phone",row.phone||"No phone")+'</p>'+(b2b?comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+(facebook?dmDraftCard(leadDmDraft(row)):"")+move(row)+'</article>';
+ const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:facebook?["Client name","Email","Phone number","DM draft","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
  const listRow=row=>{
    if(b2b)return '<tr><td><strong>'+e(row.name)+'</strong>'+(communication?'<br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+'</td></tr>';
    const id="lead-activity-"+e(row.id);
-   return '<tr class="pipe-lead-row" data-pipe-expand><td><button class="pipe-expand" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><span><strong>'+e(row.name)+'</strong><small>'+e(countLabel(row))+'</small></span></button></td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+'</td></tr>'
+   return '<tr class="pipe-lead-row" data-pipe-expand><td><button class="pipe-expand" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><span><strong>'+e(row.name)+'</strong><small>'+e(countLabel(row))+'</small></span></button></td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+(facebook?'<td>'+dmDraftCard(leadDmDraft(row))+'</td>':"")+'<td>'+move(row)+'</td></tr>'
     +'<tr class="pipe-activity-row" id="'+id+'" hidden><td colspan="'+titles.length+'">'+history(row)+'</td></tr>';
  };
  const list='<div class="table-scroll" tabindex="0" aria-label="'+noun+' lead list"><table><thead><tr>'+titles.map(t=>'<th scope="col">'+t+'</th>').join("")+'</tr></thead><tbody>'+(rows.length?rows.map(listRow).join(""):'<tr><td colspan="'+titles.length+'">No '+noun+' leads yet.</td></tr>')+'</tbody></table></div>';
@@ -138,7 +142,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const body='<style>'+pipelineStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":facebook?" · People from Facebook":" · Last 30 days")+'</p></div><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":facebook?"Add Facebook lead":"Add B2C lead")+'</a></header><div class="pipe-toolbar">'+controls+'</div>'+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
  return body;
 }
-export const pipelineStyles=taskStyles+`
+export const pipelineStyles=taskStyles+`.pipe-dm{margin:6px 0}.pipe-dm .ig-draft textarea{width:100%;font:inherit;padding:8px;border:1px solid #ded7ca;border-radius:6px}.pipe-dm .ig-draft button{margin-top:4px}
 /* Wide lead lists scroll sideways rather than breaking words apart. */
 .table-scroll th,.table-scroll td{overflow-wrap:normal;word-break:normal}.table-scroll th{white-space:nowrap}.table-scroll td:first-child{min-width:9rem}
 .pipe-lead-row{cursor:pointer}.pipe-lead-row:has(.pipe-expand[aria-expanded=true]){background:#f2ece2}
