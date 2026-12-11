@@ -91,14 +91,14 @@ export async function communicationHistory(db,c,cap=40){
  if(c.kind==="client"&&c.phone&&c.email)return all(db,`SELECT * FROM practice_communications WHERE (kind='client' AND contact_id=?) OR (kind='b2c' AND contact_id IN (SELECT id FROM practice_checkout_leads WHERE lower(email)=lower(?) AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,'+',''),'(',''),')',''),' ',''),'-','') IN (?,?))) ORDER BY created_at DESC,id DESC LIMIT ?`,c.id,c.email,c.phone.slice(1),c.phone.slice(2),limit);
  return all(db,"SELECT * FROM practice_communications WHERE kind=? AND contact_id=? ORDER BY created_at DESC,id DESC LIMIT ?",c.kind,c.id,limit);
 }
-const labels={draft:"Draft",queued:"Queued",dispatching:"Sending",accepted:"Accepted by provider",sent:"Sent",delivered:"Delivered",undelivered:"Not delivered",failed:"Failed",initiated:"Started",ringing:"Ringing","in-progress":"Connected",completed:"Completed",busy:"Busy","no-answer":"No answer",canceled:"Canceled",review:"Needs verification"};
+const labels={received:"Received",draft:"Draft",queued:"Queued",dispatching:"Sending",accepted:"Accepted by provider",sent:"Sent",delivered:"Delivered",undelivered:"Not delivered",failed:"Failed",initiated:"Started",ringing:"Ringing","in-progress":"Connected",completed:"Completed",busy:"Busy","no-answer":"No answer",canceled:"Canceled",review:"Needs verification"};
 export function renderCommunications(rows,when){
  const label={call:"Call",sms:"Text",email:"Email"};
  return '<h2>Communication activity</h2>'+(rows.length?'<ol class="record-list">'+rows.map(r=>'<li><strong>'+label[r.channel]+'</strong> · '+escape(labels[r.status]||r.status)+' · '+escape(when(new Date(r.created_at).toISOString()))+(r.duration_seconds!=null?' · '+r.duration_seconds+' sec':'')+(r.body?'<details><summary>'+escape(r.subject||"View message")+'</summary><p style="white-space:pre-wrap">'+escape(r.body)+'</p></details>':"")+'</li>').join("")+'</ol>':'<p>No communication activity yet.</p>');
 }
 // Merge activity recorded for the same owner-authorized contact. Never guess across contacts.
 export async function conversationEntries(db,c){
- const entries=(await communicationHistory(db,c,100)).map(row=>({...row,direction:"outbound"}));
+ const entries=(await communicationHistory(db,c,100)).map(row=>({...row,direction:row.status==="received"?"inbound":"outbound"}));
  if(c.kind==="b2b"||c.kind==="b2c"){
   if(await first(db,"SELECT name FROM sqlite_schema WHERE type='table' AND name='practice_lead_touches'")){
    const touches=await all(db,"SELECT id,channel,note,at FROM practice_lead_touches WHERE kind=? AND lead_id=? ORDER BY at DESC,id DESC LIMIT 100",c.kind,c.id);
@@ -113,7 +113,7 @@ export function renderConversation(entries,when){
   (entries.length>12?'<button type="button" data-thread-older aria-controls="conversation-scroll">Show older messages</button>':"")+
   '<div id="conversation-scroll" class="conversation-scroll'+(entries.length?'':' conversation-empty')+'" tabindex="0" role="log" aria-live="polite">'+
   '<ol class="conversation-list"'+(!entries.length?' hidden':'')+'>'+entries.map((r,i)=>{
-   const label=channel[r.channel]||"Activity", state=labels[r.status]||r.status, direction=r.direction==="outbound"?(r.channel==="call"?"Outgoing":"To contact"):"";
+   const label=channel[r.channel]||"Activity", state=labels[r.status]||r.status, direction=r.direction==="outbound"?(r.channel==="call"?"Outgoing":"To contact"):r.direction==="inbound"?"Incoming":"";
    const stamp=new Date(r.created_at);const time=Number.isNaN(stamp.getTime())?"":when(stamp.toISOString());
    const meta=[label,direction,state,time].filter(Boolean).map(escape).join(" · ");
    const body=String(r.body||"");
