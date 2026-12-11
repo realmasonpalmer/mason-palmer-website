@@ -91,10 +91,36 @@ export function groupConsumerLeads(rows){
    return {...best,id:representative.id,stage:representative.stage,revision:representative.revision,activity};
  });
 }
-// A Facebook lead's DM draft with a Copy button, like the Instagram DM card.
-export const leadDmDraft=row=>row.activity?.find(x=>x.dm_draft)?.dm_draft||row.dm_draft||"";
-export const dmDraftCard=val=>val?'<details class="pipe-dm"><summary>DM draft</summary><div class="ig-draft"><small>DM</small><textarea readonly rows="3">'+e(val)+'</textarea><button type="button" data-copy-draft>Copy</button></div></details>':"";
-export const draftCopyScript=`document.addEventListener("click",ev=>{const b=ev.target.closest("[data-copy-draft]");if(!b)return;const t=b.parentElement.querySelector("textarea");navigator.clipboard.writeText(t.value).then(()=>{b.textContent="Copied";setTimeout(()=>b.textContent="Copy",1500);},()=>{t.select();});});`;
+// Prefer the profile saved alongside the draft, then another Facebook
+// activity's profile in the same contact group. Never guess a profile URL.
+const leadDraftActivity=row=>row.activity?.find(x=>x.dm_draft);
+export const leadDmDraft=row=>leadDraftActivity(row)?.dm_draft||row.dm_draft||"";
+export const leadFacebookProfile=row=>[leadDraftActivity(row),row,...(row.activity||[])]
+ .map(item=>socialUrl(item?.facebook_url,"facebook")).find(Boolean)||"";
+export function dmDraftCard(val,facebookLead){
+ if(!val)return "";
+ const profile=facebookLead&&leadFacebookProfile(facebookLead);
+ const name=String(facebookLead?.name||"").trim();
+ const url=profile||(facebookLead&&name?"https://www.facebook.com/search/people/?q="+encodeURIComponent(name):"");
+ const label=profile?"Copy & open profile":url?"Copy & search Facebook":"Copy";
+ const open=url?' data-draft-url="'+e(url)+'"':"";
+ return '<details class="pipe-dm"><summary>DM draft</summary><div class="ig-draft"><small>DM</small><textarea readonly rows="3">'+e(val)+'</textarea><button type="button" data-copy-draft'+open+'>'+e(label)+'</button></div></details>';
+}
+export const draftCopyScript=`document.addEventListener("click",ev=>{
+ const b=ev.target.closest("[data-copy-draft]");if(!b)return;
+ const t=b.parentElement.querySelector("textarea");if(!t)return;
+ const label=b.dataset.copyLabel||(b.dataset.copyLabel=b.textContent);
+ const fallback=()=>{t.focus();t.select();try{return document.execCommand("copy");}catch{return false;}};
+ const status=ok=>{b.textContent=ok?"Copied":"Select and copy manually";clearTimeout(b.copyTimer);b.copyTimer=setTimeout(()=>b.textContent=label,1800);};
+ let copy;
+ try{copy=navigator.clipboard?.writeText(t.value);}catch{}
+ if(!copy)status(fallback());
+ // Open synchronously in the same click; waiting for the clipboard promise
+ // can let popup blockers consume the user gesture.
+ const url=b.dataset.draftUrl;
+ if(url)window.open(url,"_blank","noopener,noreferrer");
+ if(copy)copy.then(()=>status(true),()=>status(fallback()));
+});`;
 // The lead-type switcher shown on every lead page.
 export function typeTabs(current,view){
  const list=view==="list";
@@ -125,12 +151,12 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const coffee=row=>b2b&&communication?coffeeLink(row,e):"";
  const countLabel=row=>row.activity.length+" "+(row.activity.length===1?"activity":"activities");
  const history=row=>'<ol class="pipe-activity">'+row.activity.map(item=>'<li><strong>'+e(pretty.product(item)||"Undecided")+'</strong><span class="pipe-tag">'+e(item.status)+'</span><p>'+e(pretty.source(item))+' · '+e(pretty.activity?.(item)||item.created_at||"")+'</p><p>Appointment: '+e(pretty.time(item))+'</p></li>').join("")+'</ol>'+comm(row);
- const card=row=>'<article class="pipe-card" data-lead-card'+taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,facebook,facebook_url:row.facebook_url,instagram_url:row.instagram_url,coffeeSent:Boolean(row.coffee)})+(row.stage!=="paid"?' draggable="true"':"")+'>'+(b2b?'<h3>'+e(row.name)+'</h3>':'<details class="pipe-card-history"><summary>'+e(row.name)+' <small>'+e(countLabel(row))+'</small></summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+contact(row,"email",row.email||"No email")+'<br>'+contact(row,"phone",row.phone||"No phone")+'</p>'+(b2b?comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+(facebook?dmDraftCard(leadDmDraft(row)):"")+move(row)+'</article>';
+ const card=row=>'<article class="pipe-card" data-lead-card'+taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,facebook,facebook_url:row.facebook_url,instagram_url:row.instagram_url,coffeeSent:Boolean(row.coffee)})+(row.stage!=="paid"?' draggable="true"':"")+'>'+(b2b?'<h3>'+e(row.name)+'</h3>':'<details class="pipe-card-history"><summary>'+e(row.name)+' <small>'+e(countLabel(row))+'</small></summary>'+history(row)+'</details>')+tags(row)+'<p class="pipe-contact">'+contact(row,"email",row.email||"No email")+'<br>'+contact(row,"phone",row.phone||"No phone")+'</p>'+(b2b?comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+(facebook?dmDraftCard(leadDmDraft(row),row):"")+move(row)+'</article>';
  const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:facebook?["Client name","Email","Phone number","DM draft","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
  const listRow=row=>{
    if(b2b)return '<tr><td><strong>'+e(row.name)+'</strong>'+(communication?'<br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+'</td></tr>';
    const id="lead-activity-"+e(row.id);
-   return '<tr class="pipe-lead-row" data-pipe-expand><td><button class="pipe-expand" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><span><strong>'+e(row.name)+'</strong><small>'+e(countLabel(row))+'</small></span></button></td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+(facebook?'<td>'+dmDraftCard(leadDmDraft(row))+'</td>':"")+'<td>'+move(row)+'</td></tr>'
+   return '<tr class="pipe-lead-row" data-pipe-expand><td><button class="pipe-expand" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><span><strong>'+e(row.name)+'</strong><small>'+e(countLabel(row))+'</small></span></button></td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+(facebook?'<td>'+dmDraftCard(leadDmDraft(row),row)+'</td>':"")+'<td>'+move(row)+'</td></tr>'
     +'<tr class="pipe-activity-row" id="'+id+'" hidden><td colspan="'+titles.length+'">'+history(row)+'</td></tr>';
  };
  const list='<div class="table-scroll" tabindex="0" aria-label="'+noun+' lead list"><table><thead><tr>'+titles.map(t=>'<th scope="col">'+t+'</th>').join("")+'</tr></thead><tbody>'+(rows.length?rows.map(listRow).join(""):'<tr><td colspan="'+titles.length+'">No '+noun+' leads yet.</td></tr>')+'</tbody></table></div>';

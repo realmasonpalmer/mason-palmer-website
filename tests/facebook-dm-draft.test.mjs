@@ -1,9 +1,10 @@
 import test from 'node:test';
+import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {leadsApi} from '../src/leads-api.mjs';
-import {renderPipelines,pipelineRows,dmDraftCard} from '../src/admin-lead-pipelines.mjs';
+import {renderPipelines,pipelineRows,dmDraftCard,draftCopyScript} from '../src/admin-lead-pipelines.mjs';
 import {checkoutLeads} from '../src/checkout-leads.mjs';
 const O='https://masonpalmer.co',key='c'.repeat(64);
 function d1(){
@@ -64,15 +65,40 @@ test('update rejects unknown fields, bad keys and oversize batches',async()=>{
  assert.equal(await bad(Array.from({length:50},(_,i)=>({id:'i'+i,notes:'x'}))),200);
  assert.equal((await call('/api/leads',{segment:'b2c',action:'update',updates:[{id:'a',notes:'x'}]})).status,400);
 });
-test('/facebook page shows the draft with a Copy button',async()=>{
+test('/facebook list and kanban copy and open the saved profile',async()=>{
  const {db,call}=setup();
- await call('/api/leads',{segment:'facebook',action:'import',leads:[{first:'Fay',last:'Book',dm_draft:'Hi <Fay>'}]});
+ await call('/api/leads',{segment:'facebook',action:'import',leads:[{first:'Fay',last:'Book',dm_draft:'Hi <Fay>',facebook_url:'https://www.facebook.com/profile.php?id=12345'}]});
  const rows=await pipelineRows(db,'b2c',await checkoutLeads(db,true,true));
  assert.equal(rows[0].dm_draft,'Hi <Fay>');
  const pretty={product:()=>'',source:()=>'',time:()=>'',activity:()=>''};
  for(const view of ['kanban','list']){
   const html=renderPipelines({segment:'b2c',view,rows,auth:new Map(),pretty,channel:'facebook'});
-  assert.match(html,/DM draft/);assert.match(html,/Hi &lt;Fay&gt;/);assert.match(html,/data-copy-draft>Copy</);
+  assert.match(html,/DM draft/);assert.match(html,/Hi &lt;Fay&gt;/);assert.match(html,/data-copy-draft data-draft-url="https:\/\/www\.facebook\.com\/profile\.php\?id=12345">Copy &amp; open profile</);
  }
  assert.equal(dmDraftCard(''),'');
+});
+
+test('missing profile offers a labeled name search and never opens an invalid address',()=>{
+ const card=dmDraftCard('Hey!',{name:"Fay & Book",facebook_url:'https://evil.example/profile'});
+ assert.match(card,/data-draft-url="https:\/\/www\.facebook\.com\/search\/people\/\?q=Fay%20%26%20Book"/);
+ assert.match(card,/Copy &amp; search Facebook/);
+ assert.doesNotMatch(card,/evil\.example/);
+ assert.match(dmDraftCard('Hi'),/data-copy-draft>Copy</);
+ const grouped=dmDraftCard('Hi',{name:'Fay',facebook_url:'https://facebook.com/old',activity:[{dm_draft:'Hi',facebook_url:'https://facebook.com/current'}]});
+ assert.match(grouped,/data-draft-url="https:\/\/facebook\.com\/current"/);
+});
+test('one button click begins clipboard write and opens the profile before the copy resolves',async()=>{
+ const trace=[];let click,resolve;
+ const url='https://www.facebook.com/fay.book';
+ const t={value:'Hey Fay!',focus(){},select(){},};
+ const b={parentElement:{querySelector:()=>t},dataset:{draftUrl:url},textContent:'Copy & open profile'};
+ vm.runInNewContext(draftCopyScript,{
+  document:{addEventListener:(event,handler)=>{assert.equal(event,'click');click=handler;}},
+  navigator:{clipboard:{writeText:value=>{trace.push(['copy',value]);return new Promise(r=>resolve=r);}}},
+  window:{open:(...args)=>trace.push(['open',...args])},clearTimeout(){},setTimeout(){},
+ });
+ click({target:{closest:()=>b}});
+ assert.deepEqual(trace,[['copy','Hey Fay!'],['open',url,'_blank','noopener,noreferrer']]);
+ resolve();await Promise.resolve();
+ assert.equal(b.textContent,'Copied');
 });

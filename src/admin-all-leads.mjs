@@ -1,7 +1,7 @@
 // Every lead type on one page. Each lead stays in its own table; this is a view.
 import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
 import {contactLink} from "./admin-communications.mjs";
-import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFacebookLead,isInstagramLead,typeTabs,pipelineStyles,dmDraftCard,leadDmDraft} from "./admin-lead-pipelines.mjs";
+import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFacebookLead,isInstagramLead,typeTabs,pipelineStyles,dmDraftCard,leadDmDraft,leadFacebookProfile} from "./admin-lead-pipelines.mjs";
 import {ensureInstagramTables,setInstagramStage,IG_STAGES} from "./instagram-leads.mjs";
 import {taskAttr} from "./next-task.mjs";
 
@@ -28,7 +28,7 @@ async function loadAll(db,{consumers}){
  return [
   ...b2b.map(r=>({kind:"b2b",type:"B2B",id:r.id,revision:r.revision,name:r.name,detail:r.company,email:r.email,phone:r.phone,facebook_url:r.facebook_url,instagram_url:r.instagram_url,stage:r.stage,added:r.created_at})),
   ...b2c.map(r=>({kind:"b2c",type:r.activity.some(isFacebookLead)?"Facebook":r.activity.some(x=>String(x.entry_cta||"").startsWith("admin-instagram"))?"Instagram":"B2C",
-    id:r.id,revision:r.revision,name:r.name,detail:"",email:r.email,phone:r.phone,facebook_url:r.facebook_url,instagram_url:r.instagram_url,dm_draft:leadDmDraft(r),stage:r.stage,added:r.created_at})),
+    id:r.id,revision:r.revision,name:r.name,detail:"",email:r.email,phone:r.phone,facebook_url:leadFacebookProfile(r),instagram_url:r.instagram_url,dm_draft:leadDmDraft(r),stage:r.stage,added:r.created_at})),
   ...ig.map(r=>({kind:"instagram",type:"Instagram",id:r.handle,name:r.display_name||"@"+r.handle,handle:r.handle,phone:r.phone,email:r.email,dm_draft:r.dm_draft,followup_draft:r.followup_draft,reply_draft:r.reply_draft,their_reply:r.their_reply,detail:r.niche,stage:r.stage==="not_now"?"closed":r.stage,added:r.created_at})),
  ].sort((a,b)=>String(b.added).localeCompare(String(a.added)));
 }
@@ -67,7 +67,7 @@ export async function allLeadsPage(req,{db,origin,consumers,communication,render
  }else{
   const lanes=await Promise.all(ALL_STAGES.map(async([key,title])=>{
    const column=rows.filter(r=>r.stage===key);
-   const cards=await Promise.all(column.map(async r=>'<article class="pipe-card" data-lead-card'+taskAttr({...r,facebook:r.type==="Facebook",stage:r.kind==="instagram"&&r.stage==="closed"?"not_now":r.stage})+(key==="paid"?"":' draggable="true"')+'><h3>'+e(r.name)+'</h3><span class="pipe-tag">'+r.type+'</span>'+(r.detail?'<p class="pipe-detail">'+e(r.detail)+'</p>':"")+'<p class="pipe-contact">'+contact(r)+'</p>'+(r.kind==="b2c"?dmDraftCard(r.dm_draft):"")+await move(r)+'</article>'));
+   const cards=await Promise.all(column.map(async r=>'<article class="pipe-card" data-lead-card'+taskAttr({...r,facebook:r.type==="Facebook",stage:r.kind==="instagram"&&r.stage==="closed"?"not_now":r.stage})+(key==="paid"?"":' draggable="true"')+'><h3>'+e(r.name)+'</h3><span class="pipe-tag">'+r.type+'</span>'+(r.detail?'<p class="pipe-detail">'+e(r.detail)+'</p>':"")+'<p class="pipe-contact">'+contact(r)+'</p>'+(r.kind==="b2c"?dmDraftCard(r.dm_draft,r.type==="Facebook"?r:null):"")+await move(r)+'</article>'));
    return '<section class="pipe-lane" aria-label="'+e(title)+'"'+(key==="paid"||key==="engaged"?"":' data-drop-stage="'+key+'"')+'><h2>'+e(title)+' <span class="pipe-count">'+column.length+'</span></h2>'+(cards.join("")||'<p class="pipe-empty">No leads</p>')+'</section>';
   }));
   body='<p class="pipe-help">Drag a card, or choose a stage and select Move. A card only drops into stages its lead type uses.</p><div class="pipe-board all-board" tabindex="0" aria-label="All leads Kanban board">'+lanes.join("")+'</div>';
