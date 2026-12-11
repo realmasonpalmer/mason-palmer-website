@@ -1,0 +1,61 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {DatabaseSync} from "node:sqlite";
+import worker from "../worker.js";
+import {gmailOwnerPage,gmailAdminPath,syncBusinessGmail} from "../src/admin-gmail-oauth.mjs";
+const org="https://masonpalmer.co", url=org+gmailAdminPath, scope="https://www.googleapis.com/auth/gmail.readonly";
+async function fixture(){
+ const sql=new DatabaseSync(":memory:");
+ for(const f of ["0001_practice.sql","0013_checkout_leads.sql","0021_lead_pipelines.sql","0030_contact_activity.sql","0037_gmail_reply_index.sql","0042_gmail_connection.sql"])
+  sql.exec(await readFile(new URL("../migrations/"+f,import.meta.url),"utf8"));
+ const db={prepare(q){const s=sql.prepare(q);return {bind(...v){return {first:async()=>s.get(...v),all:async()=>({results:s.all(...v)}),run:async()=>({meta:{changes:s.run(...v).changes}})};}};}};
+ return {sql,PRACTICE_DB:db,PRACTICE_GMAIL_READONLY:"enabled",GMAIL_OAUTH_CLIENT_ID:"fixture.apps.googleusercontent.com",GMAIL_OAUTH_CLIENT_SECRET:"fixture-at-least-16-bytes"};
+}
+const render=html=>new Response(html);
+const post=(path,origin=org)=>new Request(url+path,{method:"POST",headers:{Origin:origin}});
+const begin=async e=>{
+ const response=await gmailOwnerPage(post("/connect"),e,render);
+ assert.equal(response.status,303);
+ const location=new URL(response.headers.get("Location"));
+ assert.equal(location.hostname,"accounts.google.com");
+ assert.equal(location.searchParams.get("scope"),scope);
+ assert.equal(location.searchParams.get("redirect_uri"),url+"/callback");
+ assert.equal(location.searchParams.get("code_challenge_method"),"S256");
+ const cookie=response.headers.get("Set-Cookie").split(";")[0];
+ const req=new Request(url+"/callback?code=fixture&state="+location.searchParams.get("state"),{headers:{Cookie:cookie}});
+ return req;
+};
+test("live app rejects anonymous access and cross-site connection requests",async()=>{
+ const e=await fixture();
+ assert.equal((await worker.fetch(new Request(url),e,{})).status,403);
+ assert.equal((await gmailOwnerPage(post("/connect","https://elsewhere.example"),e,render)).status,403);
+});
+test("connection is browser-bound, single-use, exact account and encrypted; disconnect removes it",async()=>{
+ const e=await fixture(), request=await begin(e);let calls=0;
+ const fake=async (u,o)=>{
+  calls++;const s=String(u);
+  if(s.endsWith("/token")){assert.ok(o.body.get("code_verifier"));return Response.json({access_token:"access-fixture",refresh_token:"refresh-fixture",scope});}
+  if(s.endsWith("/revoke")){assert.equal(o.body.get("token"),"refresh-fixture");return new Response(null);}
+  return Response.json({emailAddress:"hello@masonpalmer.co",historyId:"300"});
+ };
+ const wrong=new Request(request.url,{headers:{Cookie:"__Host-mason-gmail-connect="+"b".repeat(43)}});
+ assert.match((await gmailOwnerPage(wrong,e,render,fake)).headers.get("Location"),/retry/);
+ assert.equal(calls,0);
+ assert.equal((await gmailOwnerPage(request,e,render,fake)).headers.get("Location"),gmailAdminPath);
+ const row=e.sql.prepare("SELECT * FROM practice_gmail_connection").get();
+ assert.equal(row.history_id,"300");assert.doesNotMatch(row.sealed_refresh,/refresh-fixture/);
+ assert.match((await gmailOwnerPage(request,e,render,fake)).headers.get("Location"),/retry/);
+ assert.equal(calls,2);
+ assert.match(await (await gmailOwnerPage(new Request(url),e,render)).text(),/Disconnect Gmail/);
+ await gmailOwnerPage(post("/disconnect"),e,render,fake);
+ assert.equal(e.sql.prepare("SELECT count(*) n FROM practice_gmail_connection").get().n,0);
+ assert.equal(calls,3);
+ assert.deepEqual(await syncBusinessGmail(e,()=>assert.fail("Disconnected Gmail cannot be read")),{state:"idle"});
+});
+test("a different Gmail account cannot be connected",async()=>{
+ const e=await fixture(), req=await begin(e);
+ const fake=async u=>String(u).endsWith("/token")?Response.json({access_token:"access",refresh_token:"refresh",scope}):Response.json({emailAddress:"personal@example.test",historyId:"300"});
+ assert.match((await gmailOwnerPage(req,e,render,fake)).headers.get("Location"),/retry/);
+ assert.equal(e.sql.prepare("SELECT count(*) n FROM practice_gmail_connection").get().n,0);
+});

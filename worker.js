@@ -1,3 +1,4 @@
+import {gmailAdminPath,gmailOwnerPage,syncBusinessGmail} from "./src/admin-gmail-oauth.mjs";
 import {attachIncomingVoiceUi} from "./src/admin-incoming-ui.mjs";
 import {inboundVoicePaths,inboundVoiceMediaPath,inboundVoiceCallback,inboundVoiceMedia,inboundVoiceTokenPath,inboundVoiceReady,inboundVoiceLogPath,renderInboundVoiceLog} from "./src/admin-inbound-voice.mjs";
 import {adminResumeScript,clientResumeScript} from "./src/admin-resume.mjs";
@@ -2586,6 +2587,7 @@ async function adminPage(req,env) {
 }
 async function adminPageVerified(req,env) {
   const path = new URL(req.url).pathname;
+  if(path===gmailAdminPath||path.startsWith(gmailAdminPath+"/"))return gmailOwnerPage(req,env,body=>practiceHtml(body,200,"",""));
   if(path==="/admin/contact")return adminContact(req,env,new URL(req.url));
   if(path==="/admin/sms/unassigned"){
     if(!communicationsOn(env)||env.PRACTICE_TWILIO_INBOUND_SMS!=="enabled")return reply({error:"Not found."},404);
@@ -2688,6 +2690,9 @@ async function adminPageVerified(req,env) {
 }
 
 export default {
+  async scheduled(_event,env,ctx){
+    ctx.waitUntil(syncBusinessGmail(env).catch(()=>console.error("Gmail sync unavailable")));
+  },
   async fetch(req, env, ctx) {
     const u = new URL(req.url);
     if(["/api/booking/invite","/api/booking/promo"].includes(u.pathname)&&req.method==="POST"){

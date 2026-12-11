@@ -26,6 +26,7 @@
     }
   ],
   "keep_vars": true,
+  "triggers": {"crons": ["*/5 * * * *"]},
   "d1_databases": [
     {
       "binding": "PRACTICE_DB",
@@ -46,6 +47,8 @@
     "PRACTICE_COMMUNICATIONS": "enabled",
     "PRACTICE_TWILIO_INBOUND_SMS": "enabled",
     "PRACTICE_TWILIO_INBOUND_VOICE": "enabled",
-    "TWILIO_INBOUND_VOICE_MODE": "crm"
+    "TWILIO_INBOUND_VOICE_MODE": "crm",
+    "PRACTICE_GMAIL_READONLY": "enabled",
+    "GMAIL_OAUTH_CLIENT_ID": "956797295750-dnfmstrjbhpvvn204354tikrpgk33s02.apps.googleusercontent.com"
   }
 }
