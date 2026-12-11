@@ -226,6 +226,24 @@ test("one paid checkout and its linked client share the incoming message",async(
  assert.equal((await communicationHistory(env.PRACTICE_DB,{...contact,kind:"client",id:"c1"}))[0]?.body,"Shared transaction");
 });
 
+test("a client and an unlinked but exact checkout copy share SMS without merging records",async()=>{
+ const env=await fixture();env.PRACTICE_TWILIO_INBOUND_SMS="enabled";env.PRACTICE_COMMUNICATIONS="enabled";
+ env.sql.prepare("INSERT INTO clients(id,email,name) VALUES('c1',?,'Sample')").run(contact.email);
+ env.sql.exec("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES('pay','c1','cs_link','single',1); UPDATE practice_checkout_leads SET stripe_session_id='cs_link' WHERE id='example';");
+ env.sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES('unlinked','browse','','Copy',?,?)").run(contact.email.toUpperCase(),"503-555-0102");
+ const event=(char,Body)=>worker.fetch(hook(env,"inbound-sms",{From:contact.phone,To:env.TWILIO_FROM_NUMBER,MessagingServiceSid:mg,Body,MessageSid:"SM"+char.repeat(32)}),env,{});
+ await event("7","Live SMS exact group");await event("7","Live SMS exact group");
+ for(const c of [contact,{...contact,id:"unlinked"},{...contact,kind:"client",id:"c1"}]){
+  const {items}=await (await incomingActivity(env.PRACTICE_DB,c,x=>x)).json();
+  assert.deepEqual(items.map(x=>x.body),["Live SMS exact group"]);
+ }
+ env.sql.prepare("INSERT INTO clients(id,email,name) VALUES('c2',?,'Different person')").run("different@example.invalid");
+ env.sql.exec("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES('pay2','c2','cs_conflict','single',1); UPDATE practice_checkout_leads SET stripe_session_id='cs_conflict' WHERE id='unlinked';");
+ await event("8","Do not attach on conflicting linkage");
+ const rec=env.sql.prepare("SELECT state FROM practice_inbound_sms_receipts WHERE sid=?").get("SM"+"8".repeat(32));
+ assert.equal(rec.state,"shared");
+ assert.equal(env.sql.prepare("SELECT count(*) n FROM practice_communications").get().n,1);
+});
 test("repeat checkout records share one incoming SMS without losing records or unrelated email matches",async()=>{
  const env=await fixture();
  env.PRACTICE_COMMUNICATIONS="enabled";

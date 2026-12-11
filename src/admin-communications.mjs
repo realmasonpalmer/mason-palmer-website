@@ -208,10 +208,13 @@ async function inboundTextContact(db,phone){
  if(emailOk(email)&&matches.every(m=>m.kind==="b2c"&&String(m.email||"").toLowerCase()===email)){
   return {contact:[...matches].sort((a,b)=>a.id.localeCompare(b.id))[0]};
  }
- const client=matches.find(m=>m.kind==="client");
- if(client&&emailOk(client.email)&&matches.every(m=>m===client||(m.kind==="b2c"&&m.linked_client===client.id&&m.email?.toLowerCase()===client.email.toLowerCase()))){
-   // Lead history already supplies these linked messages to the client record.
-   return {contact:matches.find(m=>m.kind==="b2c")};
+ const clients=matches.filter(m=>m.kind==="client"),client=clients[0];
+ if(clients.length===1&&emailOk(client.email)&&matches.every(m=>m===client||
+    (m.kind==="b2c"&&(!m.linked_client||m.linked_client===client.id)&&m.email?.toLowerCase()===client.email.toLowerCase()))){
+   // The client and exact email+phone checkout copies share history, even when
+   // some copies were not the paid checkout. Keep separate clients and leads
+   // linked to another client ambiguous, and never infer identity from phone alone.
+   return {contact:matches.filter(m=>m.kind==="b2c").sort((a,b)=>a.id.localeCompare(b.id))[0]};
  }
  return {reason:"shared"};
 }
