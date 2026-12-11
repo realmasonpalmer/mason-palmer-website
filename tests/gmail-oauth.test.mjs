@@ -78,3 +78,27 @@ test("production token fetch retains the Worker receiver and rejects credential 
  assert.match((await gmailOwnerPage(req,e,render)).headers.get("Location"),/token-redirect/);
  assert.equal(number,1);
 });
+
+test("scheduled sync stores one message across an exact repeat checkout group and advances the checkpoint",async()=>{
+ const e=await fixture(), request=await begin(e);
+ const address="fixture@example.test";
+ const lead=e.sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES(?,'browse','','Fixture',?,?)");
+ lead.run("first",address,"+15035550102");lead.run("later",address,"503-555-0102");
+ const fake=async (u,o)=>{
+  const x=new URL(u);
+  if(x.pathname==="/token")return Response.json({access_token:"access-fixture",refresh_token:"refresh-fixture",scope});
+  if(x.pathname.endsWith("/profile"))return Response.json({emailAddress:"hello@masonpalmer.co",historyId:"300"});
+  if(x.pathname.endsWith("/history"))return Response.json({historyId:"310",history:[{messagesAdded:[{message:{id:"known"}},{message:{id:"known"}}]}]});
+  if(x.pathname.endsWith("/messages/known")){
+   if(x.searchParams.get("format")==="full")return Response.json({id:"known",payload:{mimeType:"text/plain",body:{data:"aGVsbG8"}}});
+   return Response.json({id:"known",labelIds:["INBOX"],internalDate:"1797013383123",payload:{headers:[{name:"From",value:address}]}});
+  }
+  assert.fail("Unexpected provider path: "+x.pathname);
+ };
+ assert.equal((await gmailOwnerPage(request,e,render,fake)).headers.get("Location"),gmailAdminPath);
+ assert.deepEqual(await syncBusinessGmail(e,fake),{state:"ready"});
+ assert.deepEqual(await syncBusinessGmail(e,fake),{state:"ready"});
+ const rows=e.sql.prepare("SELECT contact_id,body FROM practice_communications").all();
+ assert.equal(rows.length,1);assert.equal(rows[0].contact_id,"first");assert.equal(rows[0].body,"hello");
+ assert.equal(e.sql.prepare("SELECT history_id FROM practice_gmail_connection").get().history_id,"310");
+});

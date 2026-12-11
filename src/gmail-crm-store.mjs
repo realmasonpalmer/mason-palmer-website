@@ -20,9 +20,9 @@ export function gmailCrmStore(db){
   async bySender(from){
    // Resolve only exact addresses. Keep separate lead types ambiguous rather than guessing.
    // A verified client and its own checkout records already share a timeline when phone/email match.
-   return all(`SELECT 'client' AS kind,id,email FROM clients WHERE lower(email)=?
-     UNION ALL SELECT 'b2c',id,email FROM practice_checkout_leads WHERE lower(email)=?
-     UNION ALL SELECT 'b2b',id,email FROM practice_business_leads WHERE lower(email)=? LIMIT 25`,from,from,from);
+   return all(`SELECT 'client' AS kind,id,email,NULL phone FROM clients WHERE lower(email)=?
+     UNION ALL SELECT 'b2c',id,email,phone FROM practice_checkout_leads WHERE lower(email)=?
+     UNION ALL SELECT 'b2b',id,email,phone FROM practice_business_leads WHERE lower(email)=? LIMIT 25`,from,from,from);
   },
   async byMessageIds(ids){
    const safe=[...new Set(ids.filter(messageId))].slice(0,64);

@@ -81,7 +81,7 @@ export async function gmailOwnerPage(req,e,render,fetcher=workerFetch){
   if(path===gmailAdminPath&&req.method==="GET"){
    const existing=await first(db,"SELECT state,last_sync_at FROM practice_gmail_connection WHERE id=1");
    const why=url.searchParams.get("reason");
-   const note=url.searchParams.get("result")==="retry"?'<p role="alert">Gmail wasn’t connected. '+(Object.hasOwn(diagnostics,why)?diagnostics[why]:"Try again with the business inbox.")+'</p>':"";
+   const note=!existing&&url.searchParams.get("result")==="retry"?'<p role="alert">Gmail wasn’t connected. '+(Object.hasOwn(diagnostics,why)?diagnostics[why]:"Try again with the business inbox.")+'</p>':"";
    const status=!existing?"Not connected":existing.state==="ready"?"Connected":"Connected · Sync needs attention";
    return render('<h1>Gmail</h1><p><strong>'+status+'</strong> · hello@masonpalmer.co</p>'+note+
     '<p>Read-only inbox access. Resend still sends email. New matched replies appear in the contact’s conversation.</p>'+
@@ -146,9 +146,11 @@ export async function gmailOwnerPage(req,e,render,fetcher=workerFetch){
 export async function syncBusinessGmail(e,fetcher=workerFetch,now=Date.now()){
  if(!gmailConfigured(e))return {state:"off"};
  const db=e.PRACTICE_DB;
- const row=await first(db,`UPDATE practice_gmail_connection SET lease_until=? WHERE id=1 AND lease_until<=?
-  RETURNING generation,sealed_refresh,history_id`,now+240000,now);
+ const lease=now+240000;
+ const row=await first(db,`SELECT generation,sealed_refresh,history_id FROM practice_gmail_connection WHERE id=1 AND lease_until<=?`,now);
  if(!row)return {state:"idle"};
+ const claimed=await run(db,"UPDATE practice_gmail_connection SET lease_until=? WHERE id=1 AND generation=? AND lease_until<=?",lease,row.generation,now);
+ if(Number(claimed.meta?.changes)!==1)return {state:"idle"};
  let state="ready",checkpoint=row.history_id;
  try{
   const data=await token(e,{refresh_token:await open(e,row.sealed_refresh),grant_type:"refresh_token"},fetcher);
@@ -176,6 +178,6 @@ export async function syncBusinessGmail(e,fetcher=workerFetch,now=Date.now()){
   }
  }catch{state="retry";}
  await run(db,`UPDATE practice_gmail_connection SET history_id=?,last_sync_at=?,state=?,lease_until=0
-   WHERE id=1 AND generation=?`,checkpoint,now,state,row.generation);
+   WHERE id=1 AND generation=? AND lease_until=?`,checkpoint,now,state,row.generation,lease);
  return {state};
 }

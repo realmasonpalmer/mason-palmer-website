@@ -34,9 +34,20 @@ export function gmailEnvelope(m){
 function uniqueContact(rows,from){
  const matches=new Map();
  for(const c of rows||[])if(["client","b2c","b2b"].includes(c.kind)&&safeId(c.id)&&email(c.email)===from){
-  matches.set(c.kind+":"+c.id,{kind:c.kind,id:c.id});
+  matches.set(c.kind+":"+c.id,{kind:c.kind,id:c.id,phone:c.phone});
  }
- return matches.size===1?[...matches.values()][0]:null;
+ const entries=[...matches.values()];
+ if(entries.length===1)return {kind:entries[0].kind,id:entries[0].id};
+ const norm=value=>{
+   if(typeof value!=="string"||!/^\+?[0-9(). -]+$/.test(value.trim()))return null;
+   const digits=value.replace(/\D/g,"");
+   return /^[2-9][0-9]{2}[2-9][0-9]{6}$/.test(digits)&&!value.trim().startsWith("+")?"1"+digits:/^1[2-9][0-9]{2}[2-9][0-9]{6}$/.test(digits)?digits:null;
+ };
+ const phone=norm(entries[0]?.phone);
+ if(phone&&entries.every(c=>c.kind==="b2c"&&norm(c.phone)===phone)){
+  return {kind:"b2c",id:entries.sort((x,y)=>x.id.localeCompare(y.id))[0].id};
+ }
+ return null;
 }
 export async function resolveGmailContact(envelope,{byMessageIds,bySender}){
  const ids=[...new Set([...envelope.replyIds,...envelope.references])];
