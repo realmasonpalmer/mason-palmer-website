@@ -127,7 +127,7 @@ export async function renderInboundVoiceLog(db,when,escape){
 }
 // Call only from the owner-verified admin router. Resolve the provider SID from D1;
 // never fetch a user/whitelisted callback URL or accept redirects.
-export async function inboundVoiceMedia(req,e,fetcher=fetch){
+export async function inboundVoiceMedia(req,e,fetcher=(...args)=>globalThis.fetch(...args)){
  if(req.method!=="GET"&&req.method!=="HEAD")return reply(405);
  const u=new URL(req.url),call=sid(u.searchParams.get("call"),"CA");
  if(!call||!inboundVoiceReady(e))return reply(404);

@@ -113,3 +113,19 @@ test("browser controls use a private token, preserve other admin content and exc
  assert.equal(inline.length,1);assert.doesNotThrow(()=>new Function(inline[0][1]));
  assert.equal(await (await attachIncomingVoiceUi(new Request(origin+"/admin",{headers:{"Sec-Fetch-Dest":"iframe"}}),make())).text(),original);
 });
+
+test("the default recording fetch keeps the Worker fetch receiver",async()=>{
+ const {post,env}=await fixture();
+ await post("",start);await post("-result",{DialCallStatus:"no-answer"});
+ await post("-recording?call="+call,{RecordingSid:recording,RecordingDuration:"8",RecordingStatus:"completed"});
+ const saved=globalThis.fetch;
+ let called=false;
+ try{
+  globalThis.fetch=function(_url,init){
+   assert.equal(this,globalThis);assert.equal(init.redirect,"error");
+   called=true;return Promise.resolve(new Response("sample",{headers:{"Content-Type":"audio/mpeg"}}));
+  };
+  const res=await inboundVoiceMedia(new Request(origin+"/admin/communications/voicemail?call="+call),env);
+  assert.equal(called,true);assert.equal(res.status,200);assert.equal(await res.text(),"sample");
+ }finally{globalThis.fetch=saved;}
+});
