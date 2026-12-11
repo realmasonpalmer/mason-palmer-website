@@ -3,6 +3,7 @@ const mailbox="hello@masonpalmer.co";
 const audience="https://masonpalmer.co"+gmailPushPath;
 const keysUrl="https://www.googleapis.com/oauth2/v3/certs";
 const cleanId=x=>typeof x==="string"&&/^[0-9]{1,30}$/.test(x);
+const notificationId=x=>cleanId(x)?x:Number.isSafeInteger(x)&&x>0?String(x):null;
 const topicPattern=/^projects\/[a-z][a-z0-9-]{4,62}\/topics\/[A-Za-z][A-Za-z0-9._~-]{2,254}$/;
 export const gmailPushConfigured=e=>e.PRACTICE_GMAIL_PUSH==="enabled"&&topicPattern.test(e.GMAIL_PUSH_TOPIC||"")&&
  /^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(e.GMAIL_PUSH_SERVICE_ACCOUNT||"")&&cleanId(e.GMAIL_PUSH_SERVICE_ACCOUNT_ID);
@@ -40,10 +41,13 @@ export async function verifyGmailPush(header,e,fetcher,now=Date.now()){
  return crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,b64(s),new TextEncoder().encode(h+"."+p));
 }
 export async function gmailPush(req,e,sync,fetcher=(...args)=>globalThis.fetch(...args),verify=verifyGmailPush){
- const respond=status=>new Response(null,{status,headers:{"Cache-Control":"no-store"}});
+ const respond=(status,code)=>{
+  if(code)console.warn("Gmail push: "+code);
+  return new Response(null,{status,headers:{"Cache-Control":"no-store"}});
+ };
  if(!gmailPushConfigured(e)||new URL(req.url).origin!=="https://masonpalmer.co")return respond(404);
  if(req.method!=="POST")return respond(405);
- try{if(!await verify(req.headers.get("Authorization"),e,fetcher))return respond(403);}catch{return respond(503);}
+ try{if(!await verify(req.headers.get("Authorization"),e,fetcher))return respond(403,"token-rejected");}catch{return respond(503,"token-verification-unavailable");}
  let data;
  try{
   if(!req.body||Number(req.headers.get("Content-Length")||0)>8192)return respond(413);
@@ -53,10 +57,11 @@ export async function gmailPush(req,e,sync,fetcher=(...args)=>globalThis.fetch(.
   if(typeof envelope?.message?.data!=="string")return respond(400);
   data=decode(envelope.message.data);
  }catch{return respond(400);}
- if(data?.emailAddress!==mailbox||!cleanId(data?.historyId))return respond(400);
+ const targetHistory=notificationId(data?.historyId);
+ if(data?.emailAddress!==mailbox||!targetHistory)return respond(400,"notification-invalid");
  // Only sync from the durable, previously confirmed checkpoint, never from the notification.
- try{const result=await sync(e,fetcher,Date.now(),{targetHistory:data.historyId});return respond(["ready","off","disconnected"].includes(result.state)?204:503);}
- catch{return respond(503);}
+ try{const result=await sync(e,fetcher,Date.now(),{targetHistory});return ["ready","off","disconnected"].includes(result.state)?respond(204):respond(503,["idle","backlog","retry","checkpoint_expired"].includes(result.state)?result.state:"sync-unavailable");}
+ catch{return respond(503,"sync-exception");}
 }
 export async function renewGmailWatch(accessToken,topic,fetcher){
  const r=await fetcher("https://gmail.googleapis.com/gmail/v1/users/me/watch",{

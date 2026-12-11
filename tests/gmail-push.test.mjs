@@ -12,7 +12,9 @@ test("Gmail push is off by default, verifies sender and invokes durable catch-up
  assert.equal((await gmailPush(call("bad"),e,sync,null,async()=>true)).status,400);
  assert.equal((await gmailPush(call("123"),e,sync,null,async()=>true)).status,204);
  assert.equal((await gmailPush(call("123"),e,async()=>({state:"idle"}),null,async()=>true)).status,503);
- assert.equal(hits,1);
+ assert.equal((await gmailPush(call(123),e,sync,null,async()=>true)).status,204);
+ assert.equal((await gmailPush(call(Number.MAX_SAFE_INTEGER+1),e,sync,null,async()=>true)).status,400);
+ assert.equal(hits,2);
 });
 test("Gmail push JWT enforces RSA signature, exact audience and dedicated account",async()=>{
  const algorithm={name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:Uint8Array.of(1,0,1),hash:"SHA-256"};
