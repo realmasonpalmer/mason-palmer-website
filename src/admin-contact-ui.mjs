@@ -91,6 +91,35 @@ if(scroller){
  scroller.addEventListener("scroll",saveScroll,{passive:true});
  if(earlier)earlier.onclick=()=>{const before=scroller.scrollHeight,top=scroller.scrollTop;revealOlder(12);scroller.scrollTop=top+scroller.scrollHeight-before;saveScroll();};
 }
+if(scroller&&typeof window!=="undefined"&&typeof document.visibilityState==="string"){
+ let reading=false;
+ const refreshMail=async()=>{
+  if(reading||document.visibilityState!=="visible")return;
+  reading=true;
+  try{
+   const response=await fetch(route+"&activity=gmail",{cache:"no-store",redirect:"error",headers:{Accept:"application/json"}});
+   if(!response.ok)return;
+   const {items}=await response.json(),list=scroller.querySelector("ol");
+   if(!Array.isArray(items)||!list)return;
+   const existing=new Set(Array.from(list.querySelectorAll("[data-gmail-id]"),node=>node.dataset.gmailId));
+   const atBottom=scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<32;
+   for(const msg of items.filter(item=>!existing.has(item.id)).sort((a,b)=>a.at-b.at)){
+    const row=document.createElement("li"),meta=document.createElement("p"),detail=document.createElement("details"),title=document.createElement("summary"),body=document.createElement("p");
+    row.className="conversation-entry";row.dataset.threadEntry="";row.dataset.gmailId=msg.id;row.dataset.messageAt=msg.at;
+    meta.className="conversation-meta";meta.textContent="Email · Incoming · Received · "+msg.when;
+    title.textContent=msg.subject||"View full message";body.textContent=msg.body||"";
+    detail.append(title,body);row.append(meta,detail);
+    const next=Array.from(list.children).find(n=>Number(n.getAttribute("data-message-at"))>msg.at);
+    row.hidden=Boolean(next?.hidden); list.insertBefore(row,next||null);
+    existing.add(msg.id);
+   }
+   if(existing.size){list.hidden=false;scroller.querySelector("[data-thread-empty]")?.remove();}
+   if(atBottom)scroller.scrollTop=scroller.scrollHeight;
+  }catch{}finally{reading=false;}
+ };
+ window.setInterval(refreshMail,4000);
+ document.addEventListener("visibilitychange",refreshMail);
+}
 const recentAttempts=new WeakMap();
 const appendAccepted=payload=>{
  const activity=scroller||el("contact-activity");if(!activity)return;
@@ -100,7 +129,7 @@ const appendAccepted=payload=>{
  }
  activity.querySelector("[data-thread-empty]")?.remove();list.hidden=false;
  const item=document.createElement("li"),meta=document.createElement("p"),details=document.createElement("details"),summary=document.createElement("summary"),content=document.createElement("p");
- item.className="conversation-entry conversation-outbound";item.setAttribute?.("data-thread-entry","");
+ item.className="conversation-entry conversation-outbound";item.setAttribute?.("data-thread-entry","");item.setAttribute?.("data-message-at",String(Date.now()));
  meta.className="conversation-meta";meta.textContent=(payload.action==="sms"?"Text":"Email")+" · To contact · Accepted by provider · "+new Intl.DateTimeFormat("en-US",{dateStyle:"medium",timeStyle:"short",timeZone:"America/Los_Angeles"}).format(new Date())+" Pacific";
  const message=String(payload.body||"").trim();content.textContent=message;
  if(payload.action==="email"||message.length>220){summary.textContent=payload.subject||"View full message";details.append(summary,content);item.append(meta,details);}

@@ -1,3 +1,4 @@
+import {gmailPush,gmailPushPath} from "./src/gmail-push.mjs";
 import {gmailAdminPath,gmailOwnerPage,syncBusinessGmail} from "./src/admin-gmail-oauth.mjs";
 import {attachIncomingVoiceUi} from "./src/admin-incoming-ui.mjs";
 import {inboundVoicePaths,inboundVoiceMediaPath,inboundVoiceCallback,inboundVoiceMedia,inboundVoiceTokenPath,inboundVoiceReady,inboundVoiceLogPath,renderInboundVoiceLog} from "./src/admin-inbound-voice.mjs";
@@ -6,7 +7,7 @@ import {leadTableScript} from "./src/lead-table.mjs";
 import {INVITE_PLANS,invitePlan,validInviteSession,prepareInviteStripe} from "./src/invite-stripe.mjs";
 import {SHORT_PRICES,SHORT_CENTS,SHORT_TERMS,shortPlan,singlePlan,serviceMinutes,shortPackageId,enableShortPackageLedger} from "./src/short-booking.mjs";
 import {readInviteCash,manualVisitMinutes,inviteCashDue,inviteCashLabel} from "./src/invite-cash.mjs";
-import {ensureCommunicationSchema,contactLink,loadContact,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback,verifyTwilio,twilioIncomingToken,unassignedInboundSmsView} from "./src/admin-communications.mjs";
+import {ensureCommunicationSchema,contactLink,loadContact,incomingGmailActivity,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback,verifyTwilio,twilioIncomingToken,unassignedInboundSmsView} from "./src/admin-communications.mjs";
 import {contactScript,contactCss,voiceSdkUrl,voiceSdkIntegrity} from "./src/admin-contact-ui.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.mjs";
 import {OFFER_ID,DISCOUNT_CENTS,SHORT_OFFER_ID,SHORT_DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer,WELCOME_ID,WELCOME_CENTS,welcomeReady,welcomeEmail,welcomeMatch,knownOffer,requestWelcome} from "./src/first-visit-offer.mjs";
@@ -2574,6 +2575,7 @@ async function adminContact(req,env,u){
     const c=await loadContact(env.PRACTICE_DB,u.searchParams.get("kind"),u.searchParams.get("id"));
     if(!c)return req.method==="POST"?reply({error:"Contact not found."},404):practiceHtml("<h1>Contact not found</h1>",404);
     if(req.method==="POST")return await communicationAction(req,env,c,sendMail,LIVE_ORIGIN);
+    if(req.method==="GET"&&u.searchParams.get("activity")==="gmail")return await incomingGmailActivity(env.PRACTICE_DB,c,adminWhen);
     const {body,voice}=await contactView(env.PRACTICE_DB,env,c,u.searchParams.get("tab"),adminWhen,RESEND_SENDER,c.kind==="b2b"&&u.searchParams.get("draft")==="coffee"?coffeeDraft(c.name):null);
     const embedded=u.searchParams.get("panel")==="dialer"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
     const css=contactCss+(embedded?'main#admin-content{margin:0;padding:16px}main>p:first-child{display:none}main .profile-nav{margin:0 0 12px}main h1{font-size:1.7rem}main section{margin:12px 0}#dial-call,#dial-end,#dial-mute{min-height:44px}':"");
@@ -2695,6 +2697,7 @@ export default {
   },
   async fetch(req, env, ctx) {
     const u = new URL(req.url);
+    if(u.pathname===gmailPushPath)return gmailPush(req,env,syncBusinessGmail);
     if(["/api/booking/invite","/api/booking/promo"].includes(u.pathname)&&req.method==="POST"){
       if(!env.BOOKING_LOCK||u.origin!==LIVE_ORIGIN)return reply({error:"This invitation isn’t available."},404);
       return env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(req);

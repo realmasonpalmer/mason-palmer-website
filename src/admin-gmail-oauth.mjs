@@ -1,3 +1,4 @@
+import {gmailPushConfigured,renewGmailWatch} from "./gmail-push.mjs";
 import {createGmailReader,syncGmailPage,GmailProfileError} from "./gmail-sync.mjs";
 import {gmailCrmStore,readResendMessageId} from "./gmail-crm-store.mjs";
 
@@ -85,6 +86,7 @@ export async function gmailOwnerPage(req,e,render,fetcher=workerFetch){
    const status=!existing?"Not connected":existing.state==="ready"?"Connected":"Connected · Sync needs attention";
    return render('<h1>Gmail</h1><p><strong>'+status+'</strong> · hello@masonpalmer.co</p>'+note+
     '<p>Read-only inbox access. Resend still sends email. New matched replies appear in the contact’s conversation.</p>'+
+    (existing?'<form action="'+gmailAdminPath+'/sync" method="post"><button type="submit">Sync now</button></form>':"")+
     (!existing?'<form action="'+gmailAdminPath+'/connect" method="post"><button type="submit">Connect Gmail</button></form>':
     '<form action="'+gmailAdminPath+'/disconnect" method="post"><button type="submit">Disconnect Gmail</button></form>'));
   }
@@ -131,6 +133,11 @@ export async function gmailOwnerPage(req,e,render,fetcher=workerFetch){
    }catch{return retry("credential-db");}
    return back();
   }
+  if(path===gmailAdminPath+"/sync"){
+   if(!ownerPost(req))return fail(403);
+   const result=await syncBusinessGmail(e,fetcher);
+   return render('<h1>Gmail sync</h1><p>'+({ready:"Sync completed.",idle:"A sync is already running or Gmail is not connected."}[result.state]||"Sync needs attention.")+'</p><p><a href="'+gmailAdminPath+'">Back to Gmail</a></p>');
+  }
   if(path===gmailAdminPath+"/disconnect"){
    if(!ownerPost(req))return fail(403);
    const existing=await first(db,"DELETE FROM practice_gmail_connection WHERE id=1 RETURNING sealed_refresh");
@@ -143,12 +150,16 @@ export async function gmailOwnerPage(req,e,render,fetcher=workerFetch){
  }catch(error){return path.endsWith("/callback")?retry(error instanceof GmailConnectionError?error.message:"storage"):fail();}
  return fail(404);
 }
-export async function syncBusinessGmail(e,fetcher=workerFetch,now=Date.now()){
+export async function syncBusinessGmail(e,fetcher=workerFetch,now=Date.now(),{targetHistory=null}={}){
  if(!gmailConfigured(e))return {state:"off"};
  const db=e.PRACTICE_DB;
  const lease=now+240000;
  const row=await first(db,`SELECT generation,sealed_refresh,history_id FROM practice_gmail_connection WHERE id=1 AND lease_until<=?`,now);
- if(!row)return {state:"idle"};
+ if(!row){
+  if(targetHistory&&!await first(db,"SELECT id FROM practice_gmail_connection WHERE id=1"))return {state:"disconnected"};
+  return {state:"idle"};
+ }
+ if(targetHistory&&BigInt(targetHistory)<=BigInt(row.history_id))return {state:"ready"};
  const claimed=await run(db,"UPDATE practice_gmail_connection SET lease_until=? WHERE id=1 AND generation=? AND lease_until<=?",lease,row.generation,now);
  if(Number(claimed.meta?.changes)!==1)return {state:"idle"};
  let state="ready",checkpoint=row.history_id;
@@ -176,6 +187,16 @@ export async function syncBusinessGmail(e,fetcher=workerFetch,now=Date.now()){
    next=page.nextPage;
    if(i===4)state="backlog";
   }
+  if(!targetHistory&&gmailPushConfigured(e)){
+   try{
+    const watch=await first(db,"SELECT watch_expires_at FROM practice_gmail_connection WHERE id=1 AND generation=?",row.generation);
+    if(watch&&watch.watch_expires_at<now+3*86400000){
+     const expiration=await renewGmailWatch(data.access_token,e.GMAIL_PUSH_TOPIC,fetcher);
+     await run(db,"UPDATE practice_gmail_connection SET watch_expires_at=? WHERE id=1 AND generation=? AND lease_until=?",expiration,row.generation,lease);
+    }
+   }catch{console.error("Gmail push registration unavailable");}
+  }
+  if(targetHistory&&state==="ready"&&BigInt(checkpoint)<BigInt(targetHistory))state="backlog";
  }catch{state="retry";}
  await run(db,`UPDATE practice_gmail_connection SET history_id=?,last_sync_at=?,state=?,lease_until=0
    WHERE id=1 AND generation=? AND lease_until=?`,checkpoint,now,state,row.generation,lease);
