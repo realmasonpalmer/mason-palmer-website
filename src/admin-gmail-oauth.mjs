@@ -25,6 +25,10 @@ const diagnostics={
  "scope-mismatch":"Google did not return the requested read-only permission.",
  "refresh-missing":"Google did not issue a refresh credential.",
  "mailbox-check":"The connected account could not be verified as hello@masonpalmer.co.",
+ "state-storage":"The CRM could not validate the saved one-time authorization.",
+ "token-network":"The CRM could not reach Google’s authorization service.",
+ "encryption":"The CRM could not encrypt the Gmail connection.",
+ "credential-db":"The CRM database could not save the encrypted Gmail connection.",
  "storage":"The CRM could not save the connection."
 };
 class GmailConnectionError extends Error{}
@@ -45,7 +49,7 @@ async function open(e,stored){
 }
 async function token(e,params,fetcher){
  const body=new URLSearchParams({...params,client_id:e.GMAIL_OAUTH_CLIENT_ID,client_secret:e.GMAIL_OAUTH_CLIENT_SECRET});
- const r=await fetcher("https://oauth2.googleapis.com/token",{method:"POST",body,redirect:"error"});
+ const r=await fetcher("https://oauth2.googleapis.com/token",{method:"POST",body,redirect:"error"}).catch(()=>{throw new GmailConnectionError("token-network");});
  if(!r.ok){
   const reason=(await r.json().catch(()=>({})))?.error;
   throw new GmailConnectionError(reason==="invalid_client"?"client-credentials":reason==="invalid_grant"?"code-exchange":"token-service");
@@ -89,16 +93,27 @@ export async function gmailOwnerPage(req,e,render,fetcher=fetch){
    const state=url.searchParams.get("state"),code=url.searchParams.get("code");
    const browser=req.headers.get("Cookie")?.split(";").map(s=>s.trim()).find(s=>s.startsWith(cookie+"="))?.slice(cookie.length+1);
    if(!valid(state)||!valid(browser))return retry("browser-session");
-   const row=await first(db,`DELETE FROM practice_gmail_oauth_pending WHERE state_hash=? AND browser_hash=?
-     AND expires_at>? RETURNING verifier`,await sha(state),await sha(browser),Date.now());
-   if(!row)return retry("expired-request");
+   const stateHash=await sha(state),browserHash=await sha(browser),now=Date.now();
+   const key=[stateHash,browserHash,now];
+   // Check and claim without DELETE RETURNING, which can fail on remote D1.
+   let row;
+   try{
+    row=await first(db,"SELECT verifier FROM practice_gmail_oauth_pending WHERE state_hash=? AND browser_hash=? AND expires_at>?",...key);
+    if(!row)return retry("expired-request");
+    const claim=await run(db,"DELETE FROM practice_gmail_oauth_pending WHERE state_hash=? AND browser_hash=? AND expires_at>?",...key);
+    if(Number(claim.meta?.changes)!==1)return retry("expired-request");
+   }catch{return retry("state-storage");}
    if(!code||code.length>4096||url.searchParams.has("error"))return retry("consent-denied");
    const data=await token(e,{code,redirect_uri:callback,code_verifier:row.verifier,grant_type:"authorization_code"},fetcher);
    if(!data||typeof data.refresh_token!=="string"||data.refresh_token.length>4096)return retry("refresh-missing");
    const gmail=await createGmailReader(data.access_token,fetcher).catch(()=>null);
    if(!gmail)return retry("mailbox-check");
-   await run(db,`INSERT INTO practice_gmail_connection(id,generation,sealed_refresh,history_id)
-     VALUES(1,?,?,?) ON CONFLICT(id) DO NOTHING`,random(16),await seal(e,data.refresh_token),gmail.historyId);
+   const sealed=await seal(e,data.refresh_token).catch(()=>null);
+   if(!sealed)return retry("encryption");
+   try{
+    await run(db,`INSERT INTO practice_gmail_connection(id,generation,sealed_refresh,history_id)
+      VALUES(1,?,?,?) ON CONFLICT(id) DO NOTHING`,random(16),sealed,gmail.historyId);
+   }catch{return retry("credential-db");}
    return back();
   }
   if(path===gmailAdminPath+"/disconnect"){
