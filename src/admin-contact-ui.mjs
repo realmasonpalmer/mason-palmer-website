@@ -1,5 +1,6 @@
 export const contactCss=`
-#contact-email label,#contact-sms label,#contact-consent label{display:block}
+#contact-email label,#contact-sms label{display:block}
+#contact-sms .compose-consent{padding:.4rem .9rem;font-size:.85rem}
 #contact-email input,#contact-email textarea,#contact-sms textarea{display:block;width:min(100%,43rem);padding:.65rem;margin-top:.3rem;font:inherit;border:1px solid #bcb0a0;border-radius:6px}
 #contact-confirm{width:min(35rem,95vw);background:#fffdf8;border:1px solid #d4c6b8;border-radius:10px}
 #contact-confirm::backdrop{background:#29241f66}#contact-confirm p{overflow-wrap:anywhere}
@@ -74,15 +75,9 @@ dialog.addEventListener("cancel",event=>{if(el("contact-send").disabled)event.pr
 el("contact-send").onclick=async event=>{
  if(!draft||event.currentTarget.disabled)return;const button=event.currentTarget;
  button.disabled=true;el("contact-cancel").disabled=true;
- try{await request(draft.data);draft.form.reset();dialog.close();location.reload();}
+ try{if(draft.form.dataset.needsConsent)await request({id:crypto.randomUUID(),action:"consent",evidence:"Confirmed by staff before first text",confirmed:true});await request(draft.data);draft.form.reset();dialog.close();location.reload();}
  catch(error){dialog.close();note(error.message);}
  finally{button.disabled=false;el("contact-cancel").disabled=false;}
-};
-const consent=el("contact-consent");
-if(consent)consent.onsubmit=async event=>{
- event.preventDefault();const button=consent.querySelector("button");button.disabled=true;
- try{await request({id:crypto.randomUUID(),action:"consent",evidence:consent.elements.evidence.value,confirmed:consent.elements.confirm.checked});location.reload();}
- catch(error){note(error.message);}finally{button.disabled=false;}
 };
 const start=el("dial-call"), mute=el("dial-mute"), end=el("dial-end");
 if(!start)return;

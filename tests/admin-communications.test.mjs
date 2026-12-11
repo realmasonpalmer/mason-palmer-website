@@ -86,6 +86,7 @@ test("contact tabs isolate call, text, and an exact-sender email composer",async
  const text=await contactView(db,env,contact,"text",when,sender);
  assert.equal(text.voice,false);
  assert.match(text.body,/aria-current="page">Text/);
- assert.match(text.body,/Record permission to text/);
+ assert.match(text.body,/id="contact-sms"/);
+ assert.doesNotMatch(text.body,/Record permission to text/);
  assert.doesNotMatch(text.body,/id="dial-call"/);
 });
