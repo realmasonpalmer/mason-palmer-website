@@ -61,7 +61,11 @@ export async function gmailOwnerPage(req,e,render,fetcher=fetch){
    const target=new URL("https://accounts.google.com/o/oauth2/v2/auth");
    target.search=new URLSearchParams({response_type:"code",client_id:e.GMAIL_OAUTH_CLIENT_ID,redirect_uri:callback,scope,state,
     code_challenge:await sha(verifier),code_challenge_method:"S256",access_type:"offline",prompt:"consent",login_hint:mailbox,hd:"masonpalmer.co"}).toString();
-   return new Response(null,{status:303,headers:{...headers,Location:target.href,"Set-Cookie":cookie+"="+browser+"; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600"}});
+   // The admin form is restricted to same-origin form actions. End the POST
+   // with a same-site page, then make a normal navigation to Google's consent.
+   const nonce=random(18),href=target.href.replaceAll("&","&amp;");
+   return new Response('<!doctype html><meta charset="utf-8"><title>Continue to Google</title><h1>Continue to Google</h1><p><a rel="noreferrer" href="'+href+'">Continue to Google</a></p><script nonce="'+nonce+'">location.replace('+JSON.stringify(target.href)+');</script>',
+    {status:200,headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; script-src 'nonce-"+nonce+"'","Set-Cookie":cookie+"="+browser+"; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600"}});
   }
   if(path===gmailAdminPath+"/callback"&&req.method==="GET"){
    const state=url.searchParams.get("state"),code=url.searchParams.get("code");

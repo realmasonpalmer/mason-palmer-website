@@ -16,8 +16,12 @@ const render=html=>new Response(html);
 const post=(path,origin=org)=>new Request(url+path,{method:"POST",headers:{Origin:origin}});
 const begin=async e=>{
  const response=await gmailOwnerPage(post("/connect"),e,render);
- assert.equal(response.status,303);
- const location=new URL(response.headers.get("Location"));
+ assert.equal(response.status,200);
+ assert.equal(response.headers.get("Location"),null);
+ assert.match(response.headers.get("Content-Security-Policy"),/script-src 'nonce-/);
+ const html=await response.text();
+ const location=new URL(html.match(/href="([^"]+)"/)[1].replaceAll("&amp;","&"));
+ assert.match(html,/location.replace/);
  assert.equal(location.hostname,"accounts.google.com");
  assert.equal(location.searchParams.get("scope"),scope);
  assert.equal(location.searchParams.get("redirect_uri"),url+"/callback");
