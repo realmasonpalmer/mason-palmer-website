@@ -42,6 +42,7 @@ import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
 import { applySchedulingAction } from "./src/admin-scheduling.mjs";
 import { prepareAdminRefund, confirmAdminRefund } from "./src/admin-refunds.mjs";
+import { confirmationTabs, confirmationTab, confirmationTabUrl, confirmationTabsCss, confirmationTabsScript, clearConfirmationDraftScript } from "./src/admin-confirmation-tabs.mjs";
 import { listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmailTemplate, renderEmailTemplate, renderGiftCardConfirmationPreview } from "./src/admin-templates.mjs";
 const zone = "America/Los_Angeles";
 const calendar = "c_a46c051f3318a9c412dc4146b015d7b554b7957708f9e76133aa2635244e87a1@group.calendar.google.com";
@@ -1973,16 +1974,16 @@ async function adminAction(req,env,u){
       const draft=await previewEmailTemplate(templateId,{subject,body});
       const proof=await signAdminForm(req,{action:"template-save",templateId,subject,body});
       const messagePreview=templateId==="gift_card_confirmation"?renderGiftCardConfirmationPreview(draft):`<p><b>${esc(draft.subject)}</b></p><pre>${esc(draft.text)}</pre>`;
-      return practiceHtml(`<h2>Confirmation email preview</h2>${messagePreview}<p>${templateId==="gift_card_confirmation"?"Gift card checkout is not live. This copy is a draft.":"Saving updates future notices of this type."} Nothing will be sent now.</p>${ownerForm("template-save",proof,'<button>Save confirmation template</button>')} <a href="/admin/automations/confirmations">Back to Confirmations</a>`);
+      return practiceHtml(`<h2>Confirmation email preview</h2>${messagePreview}<p>${templateId==="gift_card_confirmation"?"Gift card checkout is not live. This copy is a draft.":"Saving updates future notices of this type."} Nothing will be sent now.</p>${ownerForm("template-save",proof,'<button>Save confirmation template</button>')} <a href="${confirmationTabUrl(templateId)}">Back to editor</a>`,200,"automations-confirmations");
     }
     if(scope==="template-reset"){
       if(f.get("restore")!=="yes") return ownerFailure("Confirm the reset before submitting.");
       await resetEmailTemplate(db,a.templateId||"booking_confirmation");
-      return practiceHtml('<p>Default template restored. No email was sent.</p><a href="/admin/automations/confirmations">Back to Confirmations</a>');
+      return practiceHtml(`<p>Default template restored. No email was sent.</p><a href="${confirmationTabUrl(a.templateId)}">Back to editor</a>`,200,"automations-confirmations","",{script:clearConfirmationDraftScript(a.templateId)});
     }
     if(scope==="template-save"){
       await saveEmailTemplate(db,a.templateId||"booking_confirmation",{subject:a.subject,body:a.body});
-      return practiceHtml('<p>Template saved. No email was sent.</p><a href="/admin/automations/confirmations">Back to Confirmations</a>');
+      return practiceHtml(`<p>Template saved. No email was sent.</p><a href="${confirmationTabUrl(a.templateId)}">Back to editor</a>`,200,"automations-confirmations","",{script:clearConfirmationDraftScript(a.templateId)});
     }
     if(scope==="confirm"){
       if(f.get("confirm")!=="yes") return ownerFailure("Confirm the action before submitting.");
@@ -2080,15 +2081,19 @@ async function adminAutomations(req, db, env, view) {
   if(view==="templates")return practiceHtml('<h1>Templates</h1><section><h2>No reusable templates yet</h2><p>The booking confirmation has its own editor in <a href="/admin/automations/confirmations">Confirmations</a>.</p></section>',200,active);
   let emailEditor="";
   if(editing){
-    const templates=await listEmailTemplates(db);
-    emailEditor=(await Promise.all(templates.map(async template=>{
+    const templates=await listEmailTemplates(db), current=confirmationTab(new URL(req.url).searchParams.get("template"));
+    const tabs=confirmationTabs.map(([id,label])=>{
+      const selected=id===current;
+      return `<a role="tab" id="confirmation-tab-${id}" data-template="${id}" href="${confirmationTabUrl(id)}" aria-controls="confirmation-panel-${id}" aria-selected="${selected}" tabindex="${selected?0:-1}">${label}</a>`;
+    }).join("");
+    emailEditor=`<nav class="confirmation-tabs" role="tablist" aria-label="Confirmation templates" data-confirmation-tabs>${tabs}</nav>`+(await Promise.all(templates.map(async template=>{
       const editor=ownerForm("template-preview",await signAdminForm(req,{action:"template-preview",templateId:template.id}),
         `<p class="muted">Placeholders: ${esc(template.placeholders.map(x=>"{{"+x+"}}").join(", "))}</p>
         <label>Subject <input name="subject" maxlength="160" required value="${esc(template.subject)}"></label>
         <p><label>Body<br><textarea rows="8" cols="60" maxlength="4000" name="body" required>${esc(template.body)}</textarea></label></p><button>Preview changes</button>`);
       const reset=!template.isDefault?ownerForm("template-reset",await signAdminForm(req,{action:"template-reset",templateId:template.id}),
         '<p><label><input type="checkbox" name="restore" value="yes" required> Restore the default wording</label> <button>Restore default</button></p>'):"";
-      return `<section class="confirmation-editor" aria-label="${esc(template.name)}"><h2>${esc(template.name)}</h2>${template.draftOnly?'<p class="muted">Draft only · No gift card messages send yet.</p>':""}${editor}${reset}</section>`;
+      return `<section class="confirmation-editor" id="confirmation-panel-${esc(template.id)}" role="tabpanel" aria-labelledby="confirmation-tab-${esc(template.id)}"${template.id===current?"":" hidden"}><h2>${esc(template.name)}</h2>${template.draftOnly?'<p class="muted">Draft only · No gift card messages send yet.</p>':""}<div data-confirmation-preview>${editor}</div>${reset}</section>`;
     }))).join("");
   }
   const table=(headers,rows,empty)=>rows?`<div class="table-scroll"><table><thead><tr>${headers.map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`:`<p>${empty}</p>`;
@@ -2109,7 +2114,7 @@ async function adminAutomations(req, db, env, view) {
       actionEmails=`<section><h2>Appointment and refund notices</h2>${table(["Created","Email","Status"],rows,"No appointment or refund notices recorded yet.")}</section>`;
     } catch { actionEmails="<p>Appointment and refund email history unavailable.</p>"; }
   }
-  return practiceHtml(`<h1>Confirmations</h1><p>Preview and edit each confirmation. Saving won’t send a message.</p><div class="confirmation-grid">${emailEditor||"<p>The confirmation editor is unavailable.</p>"}</div><section><h2>Booking confirmation history</h2><p class="muted">Accepted means Resend accepted the send, not verified inbox delivery.</p>${confirmations}</section>${actionEmails}`,200,active);
+  return practiceHtml(`<h1>Confirmations</h1><p>Choose an email to edit. Saving won’t send a message.</p>${emailEditor||"<p>The confirmation editor is unavailable.</p>"}<section><h2>Booking confirmation history</h2><p class="muted">Accepted means Resend accepted the send, not verified inbox delivery.</p>${confirmations}</section>${actionEmails}`,200,active,"",editing?{css:confirmationTabsCss,script:confirmationTabsScript}:{});
 }
 async function ledgerAdmin(req, db, env) {
   const editing=actionsEnabled(env);

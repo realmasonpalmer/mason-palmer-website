@@ -5,13 +5,15 @@ import {pipelineScript} from "../src/admin-lead-pipelines.mjs";
 import {nextTask,taskScript} from "../src/next-task.mjs";
 import {approvedProfile,approvedPost,kanbanCard} from "../src/kanban-inline.mjs";
 
-function fixture(leads){
- const elements=[],calls=[],handlers={};let focused;
+function fixture(leads,{view="kanban"}={}){
+ const elements=[],calls=[],handlers={};let focused,focusOptions;
+ const list=view==="list",scroller={scrollLeft:120,scrollTop:25};
+ const browser={scrollX:15,scrollY:545,open:(...args)=>calls.push(["external",...args]),scrollTo(x,y){this.scrollX=x;this.scrollY=y;}};
  const make=tag=>{
   const events={},attrs={},classes=new Set();
   const node={tag,attrs,dataset:{},children:[],hidden:false,open:false,classList:{add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v),toggle:(v,on)=>on?classes.add(v):classes.delete(v)},
    setAttribute(k,v){attrs[k]=v;},removeAttribute(k){delete attrs[k];},addEventListener(k,fn){events[k]=fn;},append(...x){this.children.push(...x);},
-   scrollIntoView(){},replaceChildren(){this.children=[];},showModal(){this.open=true;},close(){this.open=false;},focus(){focused=this;},
+   scrollIntoView(){},replaceChildren(){this.children=[];},showModal(){this.open=true;},close(){this.open=false;},focus(options){focused=this;focusOptions=options;},
    querySelector(s){if(s===".kanban-hide-contact")return find(this,e=>e.className==="kanban-hide-contact");if(s==="button")return find(this,e=>e.tag==="button");return null;},
    dispatch(k,ev={}){events[k]?.(ev);}
   };elements.push(node);return node;
@@ -19,25 +21,38 @@ function fixture(leads){
  const find=(e,p)=>e.children.flatMap(n=>[n,...walk(n)]).find(p);
  const walk=e=>e.children.flatMap(n=>[n,...walk(n)]);
  const cards=leads.map(x=>{
-  const slot=make("div"),toggle=make("button"),data=make("article"),booking=make("details");
+  const slot=make("div"),toggle=make("button"),data=make(list?"tr":"article"),booking=make("details");
+  const stage=make("form"),archive=make("form");
+  stage.cloneNode=()=>Object.assign(make("form"),{className:"stage-clone"});
+  archive.cloneNode=()=>Object.assign(make("form"),{className:"archive-clone"});
   booking.className="booking-fixture";
-  data.dataset.task=JSON.stringify(nextTask(x));data.hasAttribute=v=>v==="data-kanban-inline";
-  data.querySelector=k=>({"[data-kanban-actions]":slot,"[data-kanban-toggle]":toggle,"[data-kanban-content]":{content:{cloneNode:()=>({querySelector:s=>s.startsWith(".pipe-card-history")?booking:null})}}})[k]||null;
-  function click(k){const target=k==="action"?slot.children[0]:toggle;
-   handlers.click({target:{closest:q=>q==="[data-task]"?data:q===(k==="action"?"[data-kanban-next]":"[data-kanban-toggle]")?target:null},button:0});}
-  return {slot,toggle,click};
+  data.dataset.task=JSON.stringify(nextTask(x));data.hasAttribute=v=>!list&&v==="data-kanban-inline";
+  data.closest=s=>list&&s===".lead-table-wrap"?scroller:null;
+  data.querySelector=k=>({"[data-kanban-actions]":slot,"[data-kanban-toggle]":!list&&toggle,"[data-task-open]":list&&toggle,
+   ".pipe-move:not([data-lead-archive-form])":list&&stage,"[data-lead-archive-form]":list&&archive,
+   "[data-kanban-content]":!list&&{content:{cloneNode:()=>({querySelector:s=>s.startsWith(".pipe-card-history")?booking:null})}}})[k]||null;
+  function click(k){const action=k==="action", target=action?slot.children[0]:toggle;
+   const finder=action?"[data-kanban-next]":list?"[data-task-open]":"[data-kanban-toggle]";
+   handlers.click({target:{closest:q=>q==="[data-task]"?data:q===finder?target:null},button:0});}
+  function clickEmail(tab="email"){
+   const link=Object.assign(make("a"),{href:"https://masonpalmer.co/admin/contact?kind="+x.kind+"&id="+x.id+"&tab="+tab});
+   const event={target:{closest:q=>q==="[data-task]"?data:q.startsWith("a[href")?link:null},button:0,preventDefault(){this.prevented=true;},stopPropagation(){}};
+   handlers.click(event);
+   return {link,event};
+  }
+  return {slot,toggle,click,clickEmail};
  });
  const ctx={
-  document:{createElement:make,body:make("body"),querySelectorAll:()=>cards.map(({slot,toggle,click},i)=>({dataset:{task:JSON.stringify(nextTask(leads[i]))},querySelector:()=>slot})),addEventListener:(k,fn)=>{handlers[k]=fn;}},
+  document:{createElement:make,body:make("body"),querySelectorAll:()=>list?[]:cards.map(({slot,toggle,click},i)=>({dataset:{task:JSON.stringify(nextTask(leads[i]))},querySelector:()=>slot})),addEventListener:(k,fn)=>{handlers[k]=fn;}},
   navigator:{clipboard:{writeText:async v=>calls.push(["copy",v])}},
-  window:{open:(...args)=>calls.push(["external",...args])},
+  window:browser,
   location:{origin:"https://masonpalmer.co"},fetch:async(url,options)=>{calls.push([options?.method||"GET",url]);return {ok:false};},
   URL,URLSearchParams,setTimeout(){},clearTimeout(){},
  };
  vm.runInNewContext(taskScript,ctx);
  const box=()=>elements.find(x=>x.tag==="dialog");
  const elm=p=>find(box(),p);
- return {cards,calls,box,elm,focused:()=>focused};
+ return {cards,calls,box,elm,browser,scroller,focused:()=>focused,focusOptions:()=>focusOptions};
 }
 
 test("clicking a card opens one drawer without expanding the card; the next action is already visible",()=>{
@@ -132,4 +147,54 @@ test("opening a B2B card without a phone opens Email without dispatching",()=>{
  const src=new URL(t.elm(e=>e.tag==="iframe").src);
  assert.equal(src.searchParams.get("tab"),"email");
  assert.ok(t.calls.every(c=>c[0]==="GET"));
+});
+
+test("B2B List opens the Kanban conversation directly and folds secondary controls",()=>{
+ const t=fixture([{kind:"b2b",id:"biz",name:"Example Studio",stage:"new",email:"sample@example.test",communication:true}],{view:"list"});
+ t.cards[0].click();
+ assert.equal(t.box().open,true);
+ const right=t.elm(e=>e.classList.contains("lead-conversation-first"));
+ assert.equal(right.children[1].className,"lead-contact-pane");
+ const src=new URL(t.elm(e=>e.tag==="iframe").src);
+ assert.deepEqual([src.searchParams.get("layout"),src.searchParams.get("panel"),src.searchParams.get("tab"),src.searchParams.get("draft")],["full","dialer","email","coffee"]);
+ assert.equal(t.elm(e=>e.textContent==="Next action"),undefined);
+ assert.equal(t.elm(e=>e.textContent==="Hide contact tools"),undefined);
+ assert.equal(t.elm(e=>e.className==="lead-drawer-secondary").open,false);
+ assert.ok(t.elm(e=>e.textContent==="Contact and stage"));
+ assert.ok(t.elm(e=>e.className==="task-add"));
+ assert.ok(t.elm(e=>e.className==="stage-clone"));
+ assert.ok(t.elm(e=>e.className==="archive-clone"));
+ assert.ok(t.calls.every(c=>c[0]==="GET"));
+ t.scroller.scrollLeft=0;t.scroller.scrollTop=0;t.browser.scrollX=0;t.browser.scrollY=0;
+ let canceled=false;t.box().dispatch("cancel",{preventDefault(){canceled=true;}});
+ assert.equal(canceled,true);assert.equal(t.box().open,false);
+ assert.equal(t.focused(),t.cards[0].toggle);
+ assert.equal(t.focusOptions().preventScroll,true);
+ assert.deepEqual([t.scroller.scrollLeft,t.scroller.scrollTop,t.browser.scrollX,t.browser.scrollY],[120,25,15,545]);
+});
+
+test("B2C List defaults to Text, honors explicit Email, and returns focus to the triggering link",()=>{
+ const t=fixture([{kind:"b2c",id:"person",name:"Sample",stage:"checkout",phone:"5035550100",email:"sample@example.test",communication:true}],{view:"list"});
+ t.cards[0].click();
+ assert.match(t.elm(e=>e.tag==="iframe").src,/tab=text/);
+ t.elm(e=>e.attrs["aria-label"]==="Close lead drawer").onclick();
+ const {link,event}=t.cards[0].clickEmail();
+ assert.equal(event.prevented,true);
+ assert.match(t.elm(e=>e.tag==="iframe").src,/tab=email/);
+ t.elm(e=>e.attrs["aria-label"]==="Close lead drawer").onclick();
+ assert.equal(t.focused(),link);
+ assert.ok(t.calls.every(c=>c[0]==="GET"));
+});
+
+test("List keeps social and no-contact fallbacks out of the conversation-first drawer",()=>{
+ for(const sample of [
+  {kind:"b2c",id:"social",name:"Facebook sample",stage:"new",email:"sample@example.test",facebook:true,communication:true},
+  {kind:"b2b",id:"missing",name:"No contacts",stage:"new",communication:true},
+ ]){
+  const t=fixture([sample],{view:"list"});
+  t.cards[0].click();
+  assert.equal(t.box().attrs["aria-label"],"Next task");
+  assert.equal(t.elm(e=>e.className==="lead-drawer-secondary"),undefined);
+  assert.ok(t.elm(e=>e.className==="task-add"));
+ }
 });

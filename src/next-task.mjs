@@ -82,6 +82,14 @@ const dialog=()=>{
  d.addEventListener("cancel",ev=>{ev.preventDefault();exitDrawer();});return d;
 };
 const el=(tag,txt,cls)=>{const x=document.createElement(tag);if(txt)x.textContent=txt;if(cls)x.className=cls;return x;};
+const contactEditForm=t=>{
+ const add=el("form","","task-add");
+ add.innerHTML='<h3>Add phone or email</h3><label>Phone <input name="phone" type="tel" autocomplete="off"></label><label>Email <input name="email" type="email" autocomplete="off"></label><button>Save</button><span class="task-why" role="status"></span>';
+ add.onsubmit=ev=>{ev.preventDefault();const fd=new FormData(add),msg=add.querySelector("[role=status]");
+  fetch("/admin/api/lead-log",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({action:"contact",kind:t.kind,id:t.id,phone:fd.get("phone")||"",email:fd.get("email")||""})})
+   .then(r=>r.ok?(msg.textContent="Saved. Reloading…",setTimeout(()=>location.reload(),600)):r.json().then(x=>msg.textContent=x.error||"Not saved"),()=>msg.textContent="Not saved");};
+ return add;
+};
 ${kanbanPanelScript}
 document.addEventListener("click",ev=>{
  const card=ev.target.closest("[data-task]");
@@ -137,8 +145,8 @@ document.addEventListener("click",ev=>{
  const channelUrl=mode=>{const u=new URL(t.tools,location.origin);u.searchParams.set("tab",mode);return u.href;};
  const bar=el("div","","task-bar");bar.append(el("strong",t.name||"Lead"));
  const x=el("button","×");x.type="button";x.setAttribute("aria-label","Close");x.onclick=()=>exitDrawer();bar.append(x);d.append(bar);
- if(inKanban){
-  presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,pane,frame,note,action,contactLink});return;
+ if(inKanban||opensConversation(t)){
+  presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,pane,frame,note,action,contactLink,fromList:!inKanban});return;
  }
  d.append(el("p",[t.type,t.detail].filter(Boolean).join(" · "),"task-why"),el("h2",t.title),el("p",t.why,"task-why"));
  const logBox=el("div","","task-log");
@@ -177,11 +185,7 @@ document.addEventListener("click",ev=>{
   const a=el("a","Open email app");a.href="mailto:"+encodeURIComponent(t.email);contact.append(a);
  }
  d.append(contact);
- const add=el("form","","task-add");
- add.innerHTML='<h3>Add phone or email</h3><label>Phone <input name="phone" type="tel" autocomplete="off"></label><label>Email <input name="email" type="email" autocomplete="off"></label><button>Save</button><span class="task-why" role="status"></span>';
- add.onsubmit=ev=>{ev.preventDefault();const fd=new FormData(add),msg=add.querySelector("[role=status]");
-  fetch("/admin/api/lead-log",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({action:"contact",kind:t.kind,id:t.id,phone:fd.get("phone")||"",email:fd.get("email")||""})})
-   .then(r=>r.ok?(msg.textContent="Saved. Reloading…",setTimeout(()=>location.reload(),600)):r.json().then(x=>msg.textContent=x.error||"Not saved"),()=>msg.textContent="Not saved");};
+ const add=contactEditForm(t);
  const logs=el("p","","task-links");
  for(const [ch,lbl] of [["dm","Log DM"],["call","Log call"],["text","Log text"],["email","Log email"]]){const b=el("button",lbl);b.type="button";b.onclick=()=>send(ch,"Logged by hand");logs.append(b);}
  d.append(el("h3","Contact log"),logBox,logs,add);

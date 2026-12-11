@@ -37,7 +37,8 @@ export const kanbanInlineStyles=`
 .lead-drawer.kanban-details-dialog:has(.lead-conversation-first){overflow:hidden}
 .lead-conversation-first>.lead-contact-pane iframe{display:block;height:auto;min-height:15rem;border:0;border-radius:0}
 .lead-conversation-first>.lead-contact-pane iframe[hidden]{display:none}
-.kanban-lead-details details.kanban-booking summary{cursor:pointer;font-weight:650;min-height:34px}
+.kanban-lead-details details.kanban-booking summary,.lead-drawer-secondary>summary{cursor:pointer;font-weight:650;min-height:34px}
+.lead-drawer-secondary>summary{padding:.6rem 0;margin-top:.45rem;color:#625951}
 
 
 .lead-drawer.action-only{width:min(29rem,100vw);box-sizing:border-box}
@@ -92,6 +93,7 @@ export const kanbanPanelScript="const approvedProfile="+approvedProfile.toString
 const makeButton=(label,run,cls="")=>{const b=el("button",label,cls);b.type="button";b.onclick=run;return b;};
 const getCardTask=card=>{try{return JSON.parse(card.dataset.task);}catch{return null;}};
 const kanbanSocial=t=>t.kind==="instagram"||t.type==="Facebook";
+const opensConversation=t=>Boolean(t.tools&&["b2b","b2c"].includes(t.kind)&&!kanbanSocial(t));
 const mainAction=t=>t.kind==="record"?t.next||"View details":kanbanSocial(t)
  ? t.kind==="instagram"&&t.comments?.length&&["new","liked"].includes(t.stage)?"Review comments":t.draft||t.dmDraft?"Review DM":"View profile"
  : ["paid","won","client","booked"].includes(t.stage)?"Review booking":
@@ -100,7 +102,7 @@ for(const card of document.querySelectorAll?.("[data-kanban-inline]")||[]){
  const t=getCardTask(card),slot=card.querySelector("[data-kanban-actions]");
  if(t&&slot){const action=makeButton(mainAction(t),null,"kanban-primary");action.dataset.kanbanNext="";slot.append(action);}
 }
-function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,pane,frame,note,action,contactLink}){
+function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,pane,frame,note,action,contactLink,fromList}){
  d.className="task-dialog lead-drawer kanban-details-dialog";
  d.setAttribute("aria-label",t.name||"Lead details");
  x.setAttribute("aria-label","Close lead drawer");
@@ -133,7 +135,8 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
  }
 
  const layout=el("div","","kanban-drawer-layout"),right=el("div","","kanban-lead-details");
- const section=(title,cls="")=>{const s=el("section","",cls);s.append(el("h2",title));right.append(s);return s;};
+ const secondary=fromList?el("details","","lead-drawer-secondary"):null;
+ const section=(title,cls="")=>{const s=el("section","",cls);s.append(el("h2",title));(secondary||right).append(s);return s;};
  const network=t.kind==="instagram"||t.type==="Instagram"?"Instagram":"Facebook";
  const profileFor=site=>approvedProfile(t.profiles?.[site.toLowerCase()],site);
  const openSocialLink=(url,label)=>{const a=el("a",label);a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a;};
@@ -145,14 +148,16 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
   try{const p=navigator.clipboard?.writeText(value);if(p){p.then(()=>result(true),()=>result(fallback()));return;}}catch{}
   result(fallback());
  }
- const conversationFirst=Boolean(t.tools&&["b2b","b2c"].includes(t.kind)&&!kanbanSocial(t));
+ const conversationFirst=opensConversation(t);
  const details=card.querySelector("[data-kanban-content]")?.content.cloneNode(true);
  if(conversationFirst){right.classList.add("lead-conversation-first");pane.append(note,frame);right.append(bar,pane);}
  right.append(...(conversationFirst?[]:[bar]),el("p",[t.type,t.detail].filter(Boolean).join(" · "),"task-why"));
+ if(secondary){secondary.append(el("summary","Contact and stage"));right.append(secondary);}
  const next=conversationFirst?null:section("Next action");
  const contact=section("Contact details");
  if(t.phone)contact.append(el("p",t.phone));if(t.email)contact.append(el("p",t.email));
  if(!t.phone&&!t.email)contact.append(el("p","No phone or email saved.","task-why"));
+ if(fromList)contact.append(contactEditForm(t));
  const methods=el("div","","task-links"), launchers=el("div","","task-links contact-launchers");contact.append(launchers,methods);
  let contactOpen=(mode,href="",body="",focus=false)=>{if(t.tools){const back=pane.querySelector(".kanban-hide-contact");if(back)back.hidden=false; openContact(href||channelUrl(mode),body,focus);}};
  for(const [mode,label,valid] of [["call","Call",t.phone],["text","Text",t.phone],["email","Email",t.email]]){
@@ -197,7 +202,9 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
   if(!conversationFirst)summary?.remove();else leadHistory.classList.add("kanban-booking");
   leadHistory.querySelector('a[href^="/admin/contact?"]')?.remove();booking.append(leadHistory);
  }
- else booking.append(el("p",t.kind==="b2c"&&t.type==="B2C"?"No booking details saved.":"No booking linked to this lead.","task-why"));
+ else if(fromList&&t.history?.length){
+  const list=el("ul","","kanban-timeline");for(const item of t.history)list.append(el("li",item));booking.append(list);
+ }else booking.append(el("p",t.kind==="b2c"&&t.type==="B2C"?"No booking details saved.":"No booking linked to this lead.","task-why"));
  const activity=section("Activity"), activityFeed=el("div","Loading…","kanban-timeline");activity.append(activityFeed);
  const showActivity=data=>{
    activityFeed.replaceChildren();if(!data){activityFeed.textContent="Activity unavailable";return;}
@@ -221,8 +228,9 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
   }));
  }
  logs.append(logNote);activity.append(logs);
- const stage=details?.querySelector(".pipe-move:not([data-lead-archive-form])");
- const archive=details?.querySelector("[data-lead-archive-form]");
+ const stageSelector=".pipe-move:not([data-lead-archive-form])",archiveSelector="[data-lead-archive-form]";
+ const stage=fromList?card.querySelector(stageSelector)?.cloneNode(true):details?.querySelector(stageSelector);
+ const archive=fromList?card.querySelector(archiveSelector)?.cloneNode(true):details?.querySelector(archiveSelector);
  if(stage||archive){const controls=section("Stage");if(stage)controls.append(stage);if(archive)controls.append(archive);}
  const runNext=()=>{
   if(kanbanSocial(t)){
@@ -238,9 +246,18 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
  };
  next?.append(makeButton(mainAction(t),runNext,"kanban-primary"));
  layout.append(right);d.append(layout);
- const toggle=card.querySelector("[data-kanban-toggle]");
+ const toggle=card.querySelector(fromList?"[data-task-open]":"[data-kanban-toggle]");
+ const listScroller=fromList&&card.closest?.(".lead-table-wrap");
+ const savedTableScroll=listScroller?[listScroller.scrollLeft,listScroller.scrollTop]:null;
+ const savedPageScroll=fromList?[window.scrollX,window.scrollY]:null;
  toggle?.setAttribute("aria-current","true");
- exitDrawer=()=>{if(!closeFrame())return;d.close();toggle?.removeAttribute("aria-current");opener?.focus({preventScroll:true});};
+ exitDrawer=()=>{
+  if(!closeFrame())return;
+  d.close();toggle?.removeAttribute("aria-current");opener?.focus({preventScroll:true});
+  if(savedTableScroll){[listScroller.scrollLeft,listScroller.scrollTop]=savedTableScroll;}
+  if(savedPageScroll&&Number.isFinite(savedPageScroll[0])&&Number.isFinite(savedPageScroll[1])
+   &&(savedPageScroll[0]!==window.scrollX||savedPageScroll[1]!==window.scrollY))window.scrollTo(savedPageScroll[0],savedPageScroll[1]);
+ };
  d.showModal();
  if(conversationFirst){
   const coffee=t.links?.find(l=>l.label==="Review coffee invite");

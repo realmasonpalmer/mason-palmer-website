@@ -11,10 +11,10 @@ const dollars=(cents,currency)=>{
   try{return new Intl.NumberFormat("en-US",{style:"currency",currency:currency.toUpperCase()}).format(cents/100);}
   catch{return "Not recorded";}
 };
-const styles='<style>.payment-heading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem 1rem}.payment-heading p{margin:.25rem 0}.payment-heading>a{padding:.5rem .7rem;border:1px solid #d0c3b1;border-radius:8px;background:#fffdf8;text-decoration:none;font-weight:600}.payment-reference{font-size:.75rem}.payments-table th{white-space:nowrap}.payments-table td:nth-child(5){font-variant-numeric:tabular-nums;white-space:nowrap}</style>';
-const header=styles+'<header class="payment-heading"><div><h1>Payments</h1><p>See what clients paid through this site.</p></div>'+external(stripe,"Open Stripe")+'</header>';
+const styles='<style>.payment-heading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem 1rem}.payment-heading p{margin:.25rem 0}.payment-heading>a{padding:.5rem .7rem;border:1px solid #d0c3b1;border-radius:8px;background:#fffdf8;text-decoration:none;font-weight:600}#payments .payment-scope{margin:.8rem 0 0;color:#594a3c}#payments .payment-scope summary{width:fit-content;cursor:pointer;font-weight:600;padding:.45rem 0}#payments .payment-scope summary:focus-visible{outline:2px solid #755134;outline-offset:2px}#payments .payment-scope p{margin:.45rem 0}.payment-reference{font-size:.75rem}.payments-table th{white-space:nowrap}.payments-table td:nth-child(5){font-variant-numeric:tabular-nums;white-space:nowrap}</style>';
+const header=(description=true)=>styles+'<header class="payment-heading"><div><h1>Payments</h1>'+(description?'<p>See what clients paid through this site.</p>':"")+'</div>'+external(stripe,"Open Stripe")+'</header>';
 export function paymentsUnavailable(){
-  return header+'<section><h2>Payment records unavailable</h2><p>Try refreshing, or use Stripe to check a payment.</p></section>';
+  return header()+'<section><h2>Payment records unavailable</h2><p>Try refreshing, or use Stripe to check a payment.</p></section>';
 }
 
 export async function renderAdminPayments(db,{formatDate,planName}){
@@ -38,7 +38,8 @@ export async function renderAdminPayments(db,{formatDate,planName}){
     (SELECT 1 FROM practice_payments p WHERE p.stripe_intent_id=g.stripe_intent_id)`:"";
   const rows=await read(`SELECT * FROM (${bookings}${giftOnly}) ORDER BY datetime(recorded_at) DESC,stripe_intent_id DESC LIMIT ?`,pageLimit);
   const limits='<p class="muted">Latest '+pageLimit+' recorded checkouts at most. Appointment payments show the time checkout started; standalone gifts show the time they were recorded. Check Stripe for other purchases, later installments, or the current refund status.</p>';
-  if(!rows.length)return header+'<section id="payments"><h2>No website payments recorded yet</h2><p>Verified paid website checkouts will appear here when they are recorded. Complimentary visits and gift redemptions aren’t charges.</p>'+limits+'</section>';
+  if(!rows.length)return header(false)+'<section id="payments"><h2>No website payments yet</h2><p>Paid website checkouts will appear here.</p>'+
+    '<details class="payment-scope"><summary>What appears here</summary><p>Complimentary visits and gift redemptions aren’t charges.</p>'+limits+'</details></section>';
   const headers=["Recorded in Pacific time","Client","Purchase","Status","Amount collected","Links"];
   const body=rows.map(r=>{
     const client=r.client_id&&/^[a-z0-9_-]{1,128}$/i.test(r.client_id)?"/admin/clients/"+encodeURIComponent(r.client_id):"";
@@ -53,7 +54,7 @@ export async function renderAdminPayments(db,{formatDate,planName}){
       (refunded>0?'<br><small>Refunded: '+esc(dollars(refunded,r.currency))+'</small>':'')+'</td><td>'+local+external(provider,"View in Stripe")+
       (/^cs_[A-Za-z0-9_]{1,128}$/.test(r.stripe_session_id??"")?'<br><small class="muted payment-reference">'+esc(r.stripe_session_id)+'</small>':'')+'</td></tr>';
   }).join("");
-  return header+'<section id="payments"><h2>Recent checkout payments</h2>'+limits+
+  return header()+'<section id="payments"><h2>Recent checkout payments</h2>'+limits+
     '<div class="table-scroll payments-table" tabindex="0" aria-label="Recent checkout payments"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+esc(h)+'</th>').join("")+
     '</tr></thead><tbody>'+body+'</tbody></table></div></section>';
 }

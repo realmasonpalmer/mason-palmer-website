@@ -49,3 +49,41 @@ test("scripts with loosely written statuses land in the matching column",async()
  const lane=board.split('data-drop-stage="READY TO FILM"')[1].split("</section>")[0];
  assert.match(lane,/Loose status/);assert.match(lane,/Open script to film/);
 });
+
+test("Results offers a concrete empty state and keeps existing performance records",async()=>{
+ const empty=await page("?tab=results");
+ assert.match(empty,/No performance results yet/);
+ assert.match(empty,/Published scripts with tracked metrics will show here/);
+ assert.match(empty,/<a href="\/admin\/content\?tab=scripts">See scripts<\/a>/);
+ await api("/api/leads",{segment:"records",kind:"performance",action:"upsert",items:[{key:"perf-test",views:42,post_title:"Result <strong>"}]});
+ const filled=await page("?tab=results");
+ assert.doesNotMatch(filled,/No performance results yet/);
+ assert.match(filled,/Result &lt;strong&gt;/);
+ assert.match(filled,/<td>42<\/td>/);
+});
+
+test("Job log scans stored outcomes and keeps technical data behind per-run details",async()=>{
+ assert.match(await page("?tab=runs"),/No job runs yet/);
+ await api("/api/leads",{segment:"records",kind:"run",action:"upsert",items:[
+  {key:"run-42",job_id:42,run_date:"2026-12-11",status:"COMPLETE",started_at:"2026-12-11 20:33 UTC",finished_at:"2026-12-11 20:40 UTC",prerequisite_job:"3 COMPLETE",notes:"Private <strong>technical notes</strong>\nsecond line",records_processed:"5 scripts (S-06 to S-10)",retry_reason:"Operator review"},
+  {key:"run-43",job_name:"Collect hooks",status:"SKIPPED",notes:"This is a technical note, not an outcome"},
+  {key:"run-44",job_name:"Count",status:"COMPLETE",records_processed:0}
+ ]});
+ const html=await page("?tab=runs");
+ assert.match(html,/<span>Run<\/span><span>Status<\/span><span>Outcome<\/span>/);
+ const run=html.split("<b>Job 42</b>")[1].split("</li>")[0];
+ const [summary,details]=run.split("<details>");
+ assert.match(summary,/2026-12-11 20:33 UTC/);
+ assert.match(summary,/COMPLETE/);
+ assert.match(summary,/5 scripts \(S-06 to S-10\)/);
+ assert.doesNotMatch(summary,/2026-12-11 20:40 UTC|technical notes|Operator review|3 COMPLETE/);
+ assert.match(details,/<summary>View details/);
+ assert.match(details,/<dt>Finished at<\/dt><dd>2026-12-11 20:40 UTC<\/dd>/);
+ assert.match(details,/<dt>Prerequisite job<\/dt><dd>3 COMPLETE<\/dd>/);
+ assert.match(details,/Private &lt;strong&gt;technical notes&lt;\/strong&gt;\nsecond line/);
+ assert.match(details,/<dt>Retry reason<\/dt><dd>Operator review<\/dd>/);
+ const skipped=html.split("<b>Collect hooks</b>")[1].split("<details>")[0];
+ assert.match(skipped,/No outcome recorded/);
+ assert.doesNotMatch(skipped,/technical note/);
+ assert.match(html.split("<b>Count</b>")[1].split("<details>")[0],/Outcome: <\/span>0<\/span>/);
+});

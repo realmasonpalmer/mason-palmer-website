@@ -54,7 +54,12 @@ test("empty and unavailable states are distinct and unauthorized or write reques
   }
   assert.equal(queries.length,0);
   const available=await worker.fetch(request("/admin/payments/"),env);
-  assert.equal(available.status,200);assert.match(await available.text(),/No website payments recorded yet/);
+  assert.equal(available.status,200);
+  const empty=await available.text();
+  assert.match(empty,/<h2>No website payments yet<\/h2><p>Paid website checkouts will appear here\.<\/p>/);
+  assert.match(empty,/href="https:\/\/dashboard\.stripe\.com\/"[^>]*>Open Stripe<\/a>/);
+  assert.match(empty,/<details class="payment-scope"><summary>What appears here<\/summary>.*Complimentary visits.*later installments.*<\/details>/);
+  assert.doesNotMatch(empty,/<form|<details[^>]+ open|See what clients paid/);
   const unavailable=await worker.fetch(request("/admin/payments"),{...env,PRACTICE_DB:null});
   assert.equal(unavailable.status,503);assert.match(await unavailable.text(),/Payment records unavailable/);
 });

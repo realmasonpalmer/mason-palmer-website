@@ -75,6 +75,14 @@ test('authorized admin is private, searchable and escapes user fields',async t=>
  for(const title of ["Booking confirmation","Reschedule confirmation","Refund confirmation","Gift Card confirmation"])
    assert.ok(confirmationHtml.includes("<h2>"+title+"</h2>"));
  assert.equal((confirmationHtml.match(/Preview changes/g)||[]).length,4);
+ const panels=[...confirmationHtml.matchAll(/id="confirmation-panel-([^"]+)" role="tabpanel" aria-labelledby="confirmation-tab-[^"]+"( hidden)?>/g)];
+ assert.deepEqual(panels.map(([,id,hidden])=>[id,Boolean(hidden)]),[
+   ["booking_confirmation",false],["reschedule_confirmation",true],["refund_confirmation",true],["gift_card_confirmation",true]
+ ]);
+ assert.match(confirmationHtml,/role="tablist" aria-label="Confirmation templates"/);
+ const refundTab=await worker.fetch(new Request(origin+'/admin/automations/confirmations?template=refund_confirmation',{headers:own}),{...env,PRACTICE_ADMIN_ACTIONS:'enabled'});
+ assert.match(await refundTab.text(),/id="confirmation-panel-refund_confirmation" role="tabpanel" aria-labelledby="confirmation-tab-refund_confirmation">/);
+
  assert.match(confirmationHtml,/Example &lt;Name&gt;.*Accepted by Resend/);
  db.sql.exec(await readFile(new URL("../migrations/0019_admin_sequence_drafts.sql",import.meta.url),"utf8"));
  const sequenceUrl=origin+'/admin/automations/sequences';

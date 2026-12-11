@@ -67,7 +67,15 @@ const css=`<style>${pipelineStyles}
 
 .rec-table td{font-size:.84rem;max-width:22rem}.rec-text{white-space:pre-wrap;font-size:.84rem}
 .rec-card summary{cursor:pointer;font-weight:650;font-size:.85rem}.rec-card dt{font-weight:650;font-size:.75rem;margin-top:.5rem}.rec-card dd{margin:0}
-.rec-link input{width:100%;font-size:.75rem}.rec-link button{font-size:.75rem;padding:.26rem .4rem}</style>`;
+.rec-link input{width:100%;font-size:.75rem}.rec-link button{font-size:.75rem;padding:.26rem .4rem}
+ .rec-empty-action{padding:1rem;border:1px solid #e1d7ca;border-radius:12px;background:#fffcf7}
+.rec-empty-action h2{margin:0 0 .4rem;font-size:1.15rem}.rec-empty-action p{margin:0 0 .8rem;color:#60554b}
+.rec-empty-action a{display:inline-block;padding:.5rem .85rem;border-radius:7px;background:#312821;color:#fff;border:none;text-decoration:none;font-weight:650}
+.rec-runs{margin:0;padding:0;list-style:none}.rec-run,.rec-run-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.65fr) minmax(0,1.6fr) minmax(0,1fr);align-items:start;gap:.55rem 1rem;padding:.8rem .65rem;border-bottom:1px solid #e3dacd;overflow-wrap:anywhere}
+.rec-run-head{font-weight:650;color:#4c4035;font-size:.85rem}.rec-run{font-size:.87rem}
+.rec-run-time{display:block;color:#625951;margin-top:.15rem}.rec-run-outcome{white-space:pre-wrap}
+.rec-run summary{cursor:pointer;font-weight:650}.rec-run dl{margin:.5rem 0 0}.rec-run dt{font-weight:650;margin-top:.45rem}.rec-run dd{margin:0;white-space:pre-wrap}
+@media(max-width:760px){.rec-run-head{display:none}.rec-run{grid-template-columns:minmax(0,1fr) minmax(0,38%);gap:.45rem .75rem}.rec-run-outcome,.rec-run details{grid-column:1/-1}}</style>`;
 const label=name=>name.replace(/_/g," ").replace(/^./,c=>c.toUpperCase());
 function show(v){
  const s=String(v??"");
@@ -78,6 +86,29 @@ function table(rows,name,empty){
  if(!rows.length)return `<p class="pipe-empty">${e(empty)}</p>`;
  const cols=[...new Set(rows.flatMap(r=>Object.keys(r)))].filter(c=>!["key","created_at","updated_at"].includes(c));
  return `<div class="table-scroll" tabindex="0" aria-label="${e(name)}"><table class="rec-table"><thead><tr>${cols.map(c=>`<th scope="col">${e(label(c))}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td>${show(r[c])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+function resultsPage(rows){
+ if(rows.length)return table(rows,"Results","");
+ return '<section class="rec-empty-action" aria-label="Results empty state"><h2>No performance results yet</h2><p>Published scripts with tracked metrics will show here.</p><a href="/admin/content?tab=scripts">See scripts</a></section>';
+}
+const recorded=(...values)=>values.find(v=>v!=null&&String(v).trim()!=="");
+function shortOutcome(value){
+ if(value==null)return "No outcome recorded.";
+ const plain=String(value).replace(/\s+/g," ").trim();
+ return plain.length>160?plain.slice(0,157).replace(/\s+$/,"")+"…":plain;
+}
+function jobLog(rows){
+ if(!rows.length)return '<p class="pipe-empty">No job runs yet.</p>';
+ return '<section aria-label="Job log"><div class="rec-run-head" aria-hidden="true"><span>Run</span><span>Status</span><span>Outcome</span><span>Details</span></div><ul class="rec-runs">'+rows.map(r=>{
+  const job=recorded(r.job_name,r.job_label,r.job);
+  const id=recorded(r.job_id);
+  const title=job??(id!=null?'Job '+id:r.key);
+  const when=recorded(r.started_at,r.run_date,r.created_at);
+  const status=recorded(r.status)??"Not recorded";
+  const outcome=shortOutcome(recorded(r.outcome,r.result,r.summary,r.records_processed));
+  const details=Object.entries(r).filter(([,v])=>v!=null&&String(v).trim()!=="").map(([k,v])=>'<dt>'+e(label(k))+'</dt><dd>'+show(v)+'</dd>').join("");
+  return '<li class="rec-run"><div><span class="pipe-sr">Run: </span><b>'+e(title)+'</b>'+(when==null?'':'<span class="rec-run-time">'+e(when)+'</span>')+'</div><span><span class="pipe-sr">Status: </span>'+e(status)+'</span><span class="rec-run-outcome"><span class="pipe-sr">Outcome: </span>'+e(outcome)+'</span><details><summary>View details<span class="pipe-sr"> for '+e(title+(when==null?'':' '+when))+'</span></summary><dl>'+details+'</dl></details></li>';
+ }).join("")+'</ul></section>';
 }
 // Jobs write free-form statuses ("Ready to Film", "ready_to_film", "Route A (outside 14d window)"),
 // so match loosely instead of dropping everything not exactly right into the first column.
@@ -131,7 +162,10 @@ export async function contentPage(req,env,origin,render){
  const head=`${css}<h1>Content</h1>${nav}`;
  const type=tab[0]==="scripts"?"script":tab[2];
  const cfg=BOARDS[type];
- if(!cfg)return render(head+table(await load(db,tab[2]),tab[1],"Nothing saved yet."),200);
+ if(!cfg){
+  const rows=await load(db,tab[2]);
+  return render(head+(type==="performance"?resultsPage(rows):type==="run"?jobLog(rows):table(rows,tab[1],"Nothing saved yet.")),200);
+ }
  const rows=await load(db,type);
  const lanes=await Promise.all(cfg.stages.map(async([key,name])=>{
   const column=rows.filter(r=>stageOf(r,cfg)===key);
