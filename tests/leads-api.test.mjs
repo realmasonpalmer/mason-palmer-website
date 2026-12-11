@@ -6,7 +6,7 @@ import {leadsApi} from '../src/leads-api.mjs';
 const O='https://masonpalmer.co',key='a'.repeat(64);
 function d1(){
  const sql=new DatabaseSync(':memory:');
- for(const f of ['0013_checkout_leads','0018_public_booking_lead_gate','0021_lead_pipelines','0022_b2b_lead_import','0033_checkout_lead_social_urls','0034_business_lead_social_urls'])
+ for(const f of ['0013_checkout_leads','0018_public_booking_lead_gate','0021_lead_pipelines','0022_b2b_lead_import','0033_checkout_lead_social_urls','0036_facebook_lead_dm_draft','0034_business_lead_social_urls'])
   sql.exec(readFileSync(new URL('../migrations/'+f+'.sql',import.meta.url),'utf8'));
  sql.exec('CREATE TABLE purchases(id,stripe_session_id);CREATE TABLE practice_bookings(id,purchase_id);CREATE TABLE practice_payments(booking_id)');
  const stmt=(q,args=[])=>({bind:(...a)=>stmt(q,a),all:async()=>({results:sql.prepare(q).all(...args)}),first:async()=>sql.prepare(q).get(...args),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...args).changes)}})});

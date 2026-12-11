@@ -20,6 +20,6 @@ export async function checkoutLeads(db,gate=false,allActivity=false,limit=150){
  SELECT *, row_number() OVER(PARTITION BY CASE WHEN email='' THEN id ELSE email END,plan,starts_at${gate?",entry_cta":""} ORDER BY (status='Paid') DESC,
  (status='Checkout created') DESC, created_at DESC,id DESC) AS rk FROM latest
  )
- SELECT id,plan,starts_at,name,email,phone,created_at,status${gate?",entry_cta,entry_plan,instagram_url":""} FROM dedup ${allActivity?"":"WHERE rk=1"} ORDER BY created_at DESC,id DESC LIMIT ${Number(limit)||150}`).all();
+ SELECT id,plan,starts_at,name,email,phone,created_at,status${gate?",entry_cta,entry_plan,facebook_url,instagram_url,dm_draft":""} FROM dedup ${allActivity?"":"WHERE rk=1"} ORDER BY created_at DESC,id DESC LIMIT ${Number(limit)||150}`).all();
  return results;
 }

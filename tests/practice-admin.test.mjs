@@ -113,6 +113,7 @@ import {ensureInstagramTables} from '../src/instagram-leads.mjs';
 test('owner-only Leads page shows the selected payment variant without exposing contact information publicly',async t=>{
  const db=dbMock();
  db.sql.exec(await readFile(new URL("../migrations/0013_checkout_leads.sql",import.meta.url),"utf8"));
+ db.sql.exec(await readFile(new URL("../migrations/0036_facebook_lead_dm_draft.sql",import.meta.url),"utf8"));
  db.sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES(?,?,?,?,?,?)").run(
   'test-lead','6-2','2027-01-05T17:00:00Z','Casey <Example>','casey@example.invalid','+15035550109');
  db.sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone,created_at) VALUES(?,?,?,?,?,?,datetime('now','-31 days'))").run(
