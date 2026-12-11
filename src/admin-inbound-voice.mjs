@@ -139,9 +139,26 @@ export async function inboundVoiceMedia(req,e,fetcher=(...args)=>globalThis.fetc
  const h={Authorization:"Basic "+btoa(user+":"+secret)};
  const range=req.headers.get("Range");
  if(range&&/^bytes=\d{0,8}-\d{0,8}$/.test(range))h.Range=range;
- const source=await fetcher("https://api.twilio.com/2010-04-01/Accounts/"+e.TWILIO_ACCOUNT_SID+"/Recordings/"+record+".mp3",{method:req.method,headers:h,redirect:"error"});
+ const url="https://api.twilio.com/2010-04-01/Accounts/"+e.TWILIO_ACCOUNT_SID+"/Recordings/"+record+".mp3";
+ const method=req.method, problem=(code)=>Response.json({error:"Voicemail is temporarily unavailable.",code},{status:502,headers});
+ let source;
+ try{
+  source=await fetcher(url,{method,headers:h,redirect:"manual",signal:AbortSignal.timeout(8000)});
+ }catch{return problem("recording-network");}
+ if([301,302,303,307,308].includes(source.status)){
+  const location=source.headers.get("Location");
+  let media;try{media=location&&new URL(location,url);}catch{}
+  // Follow at most one redirect to a Twilio-operated HTTPS host. Never forward Basic credentials.
+  if(!media||media.protocol!=="https:"||media.port||media.username||media.password||
+     !(media.hostname==="twilio.com"||media.hostname.endsWith(".twilio.com")||media.hostname==="twiliocdn.com"||media.hostname.endsWith(".twiliocdn.com")))
+   return problem("recording-redirect");
+  try{source=await fetcher(media.href,{method,headers:h.Range?{Range:h.Range}:{},redirect:"manual",signal:AbortSignal.timeout(8000)});}
+  catch{return problem("recording-media-network");}
+ }
  if(source.status===404)return reply(404);
- if(![200,206].includes(source.status)||!/^audio\/(mpeg|mp3)(?:;|$)/i.test(source.headers.get("Content-Type")||""))return reply(502);
+ if(source.status===401||source.status===403)return problem("recording-provider-access");
+ if(![200,206].includes(source.status))return problem("recording-provider-response");
+ if(!/^audio\/(mpeg|mp3)(?:;|$)/i.test(source.headers.get("Content-Type")||""))return problem("recording-content-type");
  const responseHeaders=new Headers({...headers,"Content-Type":"audio/mpeg","Cross-Origin-Resource-Policy":"same-origin"});
  for(const n of ["Accept-Ranges","Content-Length","Content-Range"]){const v=source.headers.get(n);if(v)responseHeaders.set(n,v);}
  return new Response(req.method==="HEAD"?null:source.body,{status:source.status,headers:responseHeaders});

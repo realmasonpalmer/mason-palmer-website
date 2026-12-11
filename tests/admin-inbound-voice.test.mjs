@@ -81,7 +81,7 @@ test("voicemail playback is owner-only and sends Twilio media only through the a
  assert.equal((await worker.fetch(new Request(u),env,{})).status,403);
  let used=false;
  const r=await inboundVoiceMedia(new Request(u,{headers:{Range:"bytes=0-5"}}),env,async(url,init)=>{
-  used=true;assert.equal(url,"https://api.twilio.com/2010-04-01/Accounts/"+account+"/Recordings/"+recording+".mp3");assert.equal(init.redirect,"error");
+  used=true;assert.equal(url,"https://api.twilio.com/2010-04-01/Accounts/"+account+"/Recordings/"+recording+".mp3");assert.equal(init.redirect,"manual");
   assert.match(init.headers.Authorization,/^Basic /);assert.equal(init.headers.Range,"bytes=0-5");
   return new Response("sample",{status:206,headers:{"Content-Type":"audio/mpeg","Content-Range":"bytes 0-5/6"}});
  });
@@ -122,10 +122,29 @@ test("the default recording fetch keeps the Worker fetch receiver",async()=>{
  let called=false;
  try{
   globalThis.fetch=function(_url,init){
-   assert.equal(this,globalThis);assert.equal(init.redirect,"error");
+   assert.equal(this,globalThis);assert.equal(init.redirect,"manual");
    called=true;return Promise.resolve(new Response("sample",{headers:{"Content-Type":"audio/mpeg"}}));
   };
   const res=await inboundVoiceMedia(new Request(origin+"/admin/communications/voicemail?call="+call),env);
   assert.equal(called,true);assert.equal(res.status,200);assert.equal(await res.text(),"sample");
  }finally{globalThis.fetch=saved;}
+});
+
+test("recording media follows one trusted redirect without forwarding credentials",async()=>{
+ const {post,env}=await fixture();
+ await post("",start);await post("-result",{DialCallStatus:"no-answer"});
+ await post("-recording?call="+call,{RecordingSid:recording,RecordingDuration:"8",RecordingStatus:"completed"});
+ const req=new Request(origin+"/admin/communications/voicemail?call="+call,{headers:{Range:"bytes=0-5"}});
+ let requests=0;
+ const r=await inboundVoiceMedia(req,env,async(url,init)=>{
+  requests++;assert.equal(init.redirect,"manual");assert.equal(init.headers.Range,"bytes=0-5");
+  if(requests===1){assert.match(init.headers.Authorization,/^Basic /);return Response.redirect("https://media.twilio.com/recording?sign=opaque");}
+  assert.equal(url,"https://media.twilio.com/recording?sign=opaque");assert.equal(init.headers.Authorization,undefined);
+  return new Response("sample",{status:206,headers:{"Content-Type":"audio/mpeg","Content-Range":"bytes 0-5/6"}});
+ });
+ assert.equal(r.status,206);assert.equal(requests,2);
+ const refused=await inboundVoiceMedia(req,env,async()=>Response.redirect("https://twilio.com.example.net/recording"));
+ assert.equal(refused.status,502);assert.equal((await refused.json()).code,"recording-redirect");
+ const unauth=await inboundVoiceMedia(req,env,async()=>new Response(null,{status:401}));
+ assert.equal((await unauth.json()).code,"recording-provider-access");
 });
