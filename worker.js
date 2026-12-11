@@ -1,3 +1,4 @@
+import {adminResumeScript,clientResumeScript} from "./src/admin-resume.mjs";
 import {leadTableScript} from "./src/lead-table.mjs";
 import {INVITE_PLANS,invitePlan,validInviteSession,prepareInviteStripe} from "./src/invite-stripe.mjs";
 import {SHORT_PRICES,SHORT_CENTS,SHORT_TERMS,shortPlan,singlePlan,serviceMinutes,shortPackageId,enableShortPackageLedger} from "./src/short-booking.mjs";
@@ -1590,12 +1591,12 @@ const dialDrawerScript = `
 function practiceHtml(body, status = 200, active = "", datePicker = "", extra = {}) {
   const picker=body.includes('aria-label="Quick booking"');
   const dialer=!extra.embedded&&!extra.leadTools&&body.includes('href="/admin/contact?');
-  const nonce=picker||extra.script||dialer?crypto.randomUUID().replaceAll("-",""):"";
+  const nonce=!extra.embedded||picker||extra.script||dialer?crypto.randomUUID().replaceAll("-",""):"";
   const policy=extra.embedded?adminHeaders["Content-Security-Policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'"):adminHeaders["Content-Security-Policy"];
   const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer||extra.leadTools?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":""}`}:adminHeaders;
 
   const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["content","Content"],["referrals","Referrals"]].map(([key,label])=>
-    `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}>${label}</a>`).join("")+
+    `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}${key==="today"?' data-resume-calendar':""}>${label}</a>`).join("")+
     `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
      [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"]].map(([part,label])=>
      `<a href="/admin/automations/${part}"${active==="automations-"+part?' aria-current="page"':''}>${label}</a>`).join("")}</details>`;
@@ -1624,7 +1625,7 @@ ${quickBookingCalendarCss}
 .confirmation-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,25rem),1fr));gap:1rem}.confirmation-editor{margin:0;min-width:0}.confirmation-editor textarea,.confirmation-editor input:not([type=checkbox]){width:100%;font:inherit}.confirmation-editor textarea{resize:vertical}
 ${extra.css||""}${dialer?dialDrawerCss:""}
 </style>
-${extra.embedded?"":`<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong>${datePicker}<nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside>`}<main id="admin-content">${body}</main>${dialer?dialDrawerMarkup+`<script nonce="${nonce}">${dialDrawerScript}</script>`:""}${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}${extra.voice?`<script nonce="${nonce}" src="${voiceSdkUrl}" crossorigin="anonymous" integrity="${voiceSdkIntegrity}"></script>`:""}${extra.script?`<script nonce="${nonce}">${extra.script}</script>`:""}</html>`, { status, headers });
+${extra.embedded?"":`<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong>${datePicker}<nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside>`}<main id="admin-content">${body}</main>${dialer?dialDrawerMarkup+`<script nonce="${nonce}">${dialDrawerScript}</script>`:""}${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}${extra.voice?`<script nonce="${nonce}" src="${voiceSdkUrl}" crossorigin="anonymous" integrity="${voiceSdkIntegrity}"></script>`:""}${extra.script?`<script nonce="${nonce}">${extra.script}</script>`:""}${!extra.embedded?`<script nonce="${nonce}">${adminResumeScript}${active==="clients"?clientResumeScript:""}</script>`:""}</html>`, { status, headers });
 }
 function adminWhen(iso) {
   const date = new Date(iso);
@@ -2377,7 +2378,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     billing:renderBilling(payments,refunds)+paidPackages,
     activity:(comm?profileSection("Calls, texts, and emails",renderCommunications(commRows,adminWhen).replace("<h2>Communication activity</h2>","")):"")+renderActivity(scheduleHistory,emails),
   };
-  return practiceHtml(`<p><a href="/admin/clients">← All clients</a></p><h1 class="client-name">${esc(client.name)}</h1><p>${comm?contactLink("client",client.id,client.email,"email")+(comm.phone?" · "+contactLink("client",client.id,comm.phone):""):esc(client.email)}</p>${notice}
+  return practiceHtml(`<p><a href="/admin/clients" data-resume-clients>← All clients</a></p><h1 class="client-name">${esc(client.name)}</h1><p>${comm?contactLink("client",client.id,client.email,"email")+(comm.phone?" · "+contactLink("client",client.id,comm.phone):""):esc(client.email)}</p>${notice}
     <nav class="profile-nav" aria-label="Client record">${tabs}</nav>${content[tab]}`,200,"clients");
 }
 function demoClientProfile(req,bookingId){

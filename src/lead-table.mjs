@@ -39,10 +39,12 @@ export const leadTableScript=`(()=>{
   if(typeof saved?.[col]==="boolean")input.checked=saved[col];
   show(col,input.checked);
  }
+ const sortStorage="practice.allLeadsSort.v1";
+ const storeSort=()=>{try{if(sortKey)sessionStorage.setItem(sortStorage,JSON.stringify({column:sortKey,direction}));else sessionStorage.removeItem(sortStorage);}catch{}};
  const resetSort=()=>{
   sortKey="";direction=1;
   for(const button of buttons){button.parentElement.removeAttribute("aria-sort");button.lastElementChild.textContent="↕";}
-  body.append(...rows);
+  body.append(...rows);storeSort();
  };
  picker.addEventListener("change",ev=>{
   const input=ev.target;
@@ -54,8 +56,8 @@ export const leadTableScript=`(()=>{
  });
  document.addEventListener("click",ev=>{if(picker.open&&!picker.contains(ev.target))picker.open=false;});
  picker.addEventListener("keydown",ev=>{if(ev.key==="Escape"&&picker.open){picker.open=false;picker.querySelector("summary")?.focus();}});
- for(const button of buttons)button.addEventListener("click",()=>{
-  const col=button.dataset.leadSort;direction=sortKey===col?-direction:1;sortKey=col;
+ const applySort=(button,dir)=>{
+  const col=button.dataset.leadSort;direction=dir;sortKey=col;
   for(const other of buttons){
    if(other===button)other.parentElement.setAttribute("aria-sort",direction===1?"ascending":"descending");
    else other.parentElement.removeAttribute("aria-sort");
@@ -63,5 +65,16 @@ export const leadTableScript=`(()=>{
   }
   const values=new Map(rows.map(row=>[row,row.querySelector('[data-lead-col="'+col+'"]')?.dataset.sortValue||""]));
   body.append(...rows.slice().sort((a,b)=>compare(values.get(a),values.get(b),direction)));
- });
+ };
+ const restoreSort=()=>{
+  try{
+   const saved=JSON.parse(sessionStorage.getItem(sortStorage));
+   const match=buttons.find(b=>b.dataset.leadSort===saved?.column&&!b.parentElement.hidden);
+   if(match&&(saved.direction===1||saved.direction===-1))applySort(match,saved.direction);
+   else if(sortKey)resetSort();
+  }catch{}
+ };
+ for(const button of buttons)button.addEventListener("click",()=>{applySort(button,sortKey===button.dataset.leadSort?-direction:1);storeSort();});
+ restoreSort();
+ if(typeof window!=="undefined")window.addEventListener?.("pageshow",ev=>{if(ev.persisted)restoreSort();});
 })();`;

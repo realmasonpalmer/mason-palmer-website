@@ -64,7 +64,7 @@ export async function renderAdminClientDirectory(req,db,{escape,formatDate,commu
     <thead><tr>${["Name","Email","Phone","Visits","Last visit","Next visit"].map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead>
     <tbody>${clients.length?clients.map(x=>`<tr><th scope="row">${profileId.test(x.id)?`<a href="${path}/${encodeURIComponent(x.id)}">${escape(x.name||"Unnamed client")}</a>`:escape(x.name||"Unnamed client")}</th>
       <td>${communication?contactLink("client",x.id,x.email,"email"):escape(x.email||"—")}</td><td>${communication?contactLink("client",x.id,x.phone,"phone",formatPhone(x.phone)==="—"?x.phone:formatPhone(x.phone)):formatPhone(x.phone)}</td><td>${escape(x.visits)}</td><td>${localDate(x.last_visit)}</td><td>${localDate(x.next_visit)}</td></tr>`).join(""):`<tr><td colspan="6">${q?"No clients match that search.":"No clients are recorded yet."}</td></tr>`}</tbody></table></div>`;
-  return `<section class="client-section"><h1>Clients</h1>
+  return `<section class="client-section" data-client-directory-page="${escape(page)}"><h1>Clients</h1>
     <form action="${path}" method="post"><label for="client-query">Search by name or email</label>
     <input id="client-query" name="q" value="${escape(q)}" maxlength="100" type="search"><button>Search</button>${q?` <a href="${path}">Clear search</a>`:""}</form>
     <p class="muted">${escape(total)} ${total===1?"client":"clients"} · Visits count confirmed appointments, excluding cancellations.</p>

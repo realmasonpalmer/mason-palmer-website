@@ -222,6 +222,16 @@ if(finder){
  const items=Array.from(document.querySelectorAll("main [data-task]")).flatMap(el=>{
   try{return [{el,info:JSON.parse(el.dataset.task)}];}catch{return [];}
  });
+ const scope=document.querySelector('nav[aria-label="Lead type"] [aria-current="page"]')?.textContent.trim()||"All";
+ const navKey="practice.leadFilters.v1."+scope;
+ const restore=()=>{
+  try{
+   const saved=JSON.parse(sessionStorage.getItem(navKey));
+   q.value=typeof saved?.query==="string"?saved.query.slice(0,160):q.value;
+   if(typeof saved?.stage==="string"&&Array.from(stage.options).some(o=>o.value===saved.stage))stage.value=saved.stage;
+  }catch{}
+ };
+ const save=()=>{try{sessionStorage.setItem(navKey,JSON.stringify({query:q.value.slice(0,160),stage:stage.value}));}catch{}};
  const laneCounts=Array.from(document.querySelectorAll("main .pipe-board .pipe-lane")).flatMap(lane=>{
   const badge=lane.querySelector(".pipe-count");
   return badge?[{badge,cards:Array.from(lane.querySelectorAll("[data-lead-card]"))}]:[];
@@ -241,7 +251,11 @@ if(finder){
   for(const {badge,cards} of laneCounts)badge.textContent=String(cards.filter(card=>!card.hidden).length);
   count.textContent=shown===items.length?shown+" leads":shown+" of "+items.length+" leads";
  };
- finder.hidden=false;q.addEventListener("input",filter);stage.addEventListener("change",filter);filter();
+ finder.hidden=false;
+ const changed=()=>{save();filter();};
+ q.addEventListener("input",changed);stage.addEventListener("change",changed);
+ restore();filter();
+ if(typeof window!=="undefined")window.addEventListener?.("pageshow",ev=>{if(ev.persisted){restore();filter();}});
 }
 const leadList=document.querySelector(".table-scroll");
 if(leadList)leadList.addEventListener("click",ev=>{
