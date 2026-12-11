@@ -23,32 +23,17 @@ export const kanbanInlineStyles=`
 .kanban-inline .kanban-quiet{display:inline-flex;align-items:center;min-height:32px;margin:0 .55rem .15rem 0;padding:0;color:#654530;text-decoration:underline;text-underline-offset:3px;font:inherit;font-size:.82rem;background:none;border:0;cursor:pointer}
 .kanban-action-slot .kanban-primary{margin:.45rem 0 0}
 .lead-drawer.kanban-details-dialog{width:min(34rem,100vw);padding:0;box-sizing:border-box}
-.lead-drawer.kanban-details-dialog.with-social{width:min(72rem,100vw);overflow:hidden}
-.kanban-drawer-layout{display:grid;height:100%;grid-template-columns:minmax(0,1fr)}
-.kanban-drawer-layout.with-social{grid-template-columns:minmax(0,1fr) min(34rem,50vw)}
-.kanban-lead-details,.kanban-social-pane{min-width:0;min-height:0;overflow:auto;padding:0 1.25rem 1.25rem;box-sizing:border-box}
-.kanban-lead-details{grid-column:1}
-.kanban-drawer-layout.with-social .kanban-lead-details{grid-column:2;grid-row:1}
-.kanban-social-pane{grid-column:1;grid-row:1;background:#f8f4ec;border-right:1px solid #ded5c9}
-.kanban-social-pane[hidden]{display:none}
+
+.kanban-drawer-layout{height:100%}
+.kanban-lead-details{min-width:0;height:100%;overflow:auto;padding:0 1.25rem 1.25rem;box-sizing:border-box}
 @media(prefers-reduced-motion:no-preference){
  .kanban-details-dialog[open]{animation:kanban-lead-enter .17s ease-out}
- .kanban-social-pane:not([hidden]){animation:kanban-social-enter .17s ease-out}
 }
 @keyframes kanban-lead-enter{from{transform:translateX(1rem);opacity:.65}to{transform:none;opacity:1}}
-@keyframes kanban-social-enter{from{transform:translateX(1rem);opacity:0}to{transform:none;opacity:1}}
-.kanban-lead-details .task-bar,.kanban-social-pane .task-bar{position:sticky;top:0;z-index:1;background:#fffdf8;min-height:3.6rem}
-.kanban-social-pane .task-bar{background:#f8f4ec}
+.kanban-lead-details .task-bar{position:sticky;top:0;z-index:1;background:#fffdf8;min-height:3.6rem}
 .kanban-lead-details section{border-bottom:1px solid #ded5c9;padding:.6rem 0 .85rem}
 .kanban-lead-details section h2{margin:.4rem 0;font-size:1.05rem}
 .kanban-lead-details .task-links{margin:.5rem 0}
-.kanban-social-pane iframe{display:block;width:100%;min-height:28rem;border:1px solid #ded5c9;border-radius:10px;background:#fff;margin:.8rem 0}
-.kanban-profile-id{overflow-wrap:anywhere}
-@media(max-width:620px){
- .kanban-drawer-layout.with-social{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
- .kanban-drawer-layout.with-social .kanban-lead-details{grid-column:1;grid-row:2}
- .kanban-social-pane{border-right:0;border-bottom:1px solid #ded5c9}
-}
 
 .lead-drawer.action-only{width:min(29rem,100vw);box-sizing:border-box}
 .lead-drawer.action-only::backdrop{background:#2f261d25}
@@ -76,7 +61,7 @@ export function approvedProfile(value,network){
    if(!["www.instagram.com","instagram.com"].includes(host))return null;
    const h=u.pathname.match(/^\/([a-zA-Z0-9._]{1,30})\/?$/)?.[1];
    return h&&!/^(accounts|direct|explore|reels?|p|tv|stories|about|developer|privacy|legal|web|oauth)$/i.test(h)
-    ?{id:"@"+h,url:"https://www.instagram.com/"+h+"/",embed:"https://www.instagram.com/"+h+"/embed/"}:null;
+    ?{id:"@"+h,url:"https://www.instagram.com/"+h+"/"}:null;
   }
   if(!["www.facebook.com","facebook.com","m.facebook.com"].includes(host))return null;
   if(u.pathname==="/profile.php"&&/^\d+$/.test(u.searchParams.get("id")||"")){
@@ -95,7 +80,7 @@ export function approvedPost(value){
   const u=new URL(value);
   const m=u.pathname.match(/^\/(p|reel|tv)\/([a-zA-Z0-9_-]+)\/?$/);
   return u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&["www.instagram.com","instagram.com"].includes(u.hostname)&&m
-    ?{id:m[2],url:"https://www.instagram.com/"+m[1]+"/"+m[2]+"/",embed:"https://www.instagram.com/"+m[1]+"/"+m[2]+"/embed/"}:null;
+    ?{id:m[2],url:"https://www.instagram.com/"+m[1]+"/"+m[2]+"/"}:null;
  }catch{return null;}
 }
 export const kanbanPanelScript="const approvedProfile="+approvedProfile.toString()+";const approvedPost="+approvedPost.toString()+";"+String.raw`
@@ -114,31 +99,13 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
  d.className="task-dialog lead-drawer kanban-details-dialog";
  d.setAttribute("aria-label",t.name||"Lead details");
  x.setAttribute("aria-label","Close lead drawer");
- const layout=el("div","","kanban-drawer-layout"), right=el("div","","kanban-lead-details"), left=el("section","","kanban-social-pane");
- left.hidden=true;left.setAttribute("aria-label","Social profile panel");
+
+ const layout=el("div","","kanban-drawer-layout"),right=el("div","","kanban-lead-details");
  const section=(title,cls="")=>{const s=el("section","",cls);s.append(el("h2",title));right.append(s);return s;};
- const profileFocus={opener:null};
- function closeSocial(restore=true){
-  if(left.hidden)return false;
-  left.replaceChildren();left.hidden=true;layout.classList.remove("with-social");d.classList.remove("with-social");
-  if(restore)profileFocus.opener?.focus();return true;
- }
  const network=t.kind==="instagram"||t.type==="Instagram"?"Instagram":"Facebook";
- const showSocial=(site,trigger,post)=>{
-  profileFocus.opener=trigger;left.replaceChildren();left.hidden=false;layout.classList.add("with-social");d.classList.add("with-social");
-  const profile=post||approvedProfile(t.profiles?.[site.toLowerCase()],site);
-  const head=el("div","","task-bar"),close=makeButton("×",()=>closeSocial());close.setAttribute("aria-label","Close social panel");
-  head.append(el("strong",site+(post?" post":" profile")),close);left.append(head);
-  if(!profile){left.append(el("p","No exact "+site+" profile saved.","task-why"));close.focus();return;}
-  left.append(el("h3",profile.id,"kanban-profile-id"));
-  if(profile.embed){
-   const preview=el("iframe");preview.title=site+(post?" saved post preview":" saved profile preview");
-   preview.setAttribute("sandbox","allow-scripts allow-same-origin");preview.referrerPolicy="no-referrer";preview.src=profile.embed;left.append(preview);
-   left.append(el("p","Public preview only. "+site+" controls whether it can be shown here. DMs aren’t available in the preview.","task-why"));
-  }else left.append(el("p","Facebook doesn’t allow this profile to be opened inside the CRM.","task-why"));
-  left.append(makeButton("Copy "+(post?"post":"profile")+" link",function(){copyText(profile.url,this);}));
-  close.focus();
- };
+ const profileFor=site=>approvedProfile(t.profiles?.[site.toLowerCase()],site);
+ const openSocialLink=(url,label)=>{const a=el("a",label);a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a;};
+ const openSocial=url=>{if(url)window.open(url,"_blank","noopener,noreferrer");};
  function copyText(value,button,textarea){
   const label=button.textContent;
   const result=ok=>{button.textContent=ok?"Copied":"Copy manually";clearTimeout(button.copyTimer);button.copyTimer=setTimeout(()=>button.textContent=label,1500);};
@@ -159,8 +126,12 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
   else if(mode==="email"&&valid){const a=el("a","Email");a.href="mailto:"+encodeURIComponent(valid);methods.append(a);}
   else if(mode==="call"&&valid){const a=el("a","Call");a.href="tel:"+valid.replace(/[^+0-9]/g,"");methods.append(a);}
  }
- for(const site of ["Facebook","Instagram"])if(t.profiles?.[site.toLowerCase()]||kanbanSocial(t)&&network===site)
-  methods.append(makeButton(site,function(){showSocial(site,this);}));
+ for(const site of ["Facebook","Instagram"]){
+  const profile=profileFor(site);
+  if(profile)methods.append(openSocialLink(profile.url,site+" ↗"));
+  else if(t.profiles?.[site.toLowerCase()]||kanbanSocial(t)&&network===site)
+   contact.append(el("p","No exact "+site+" profile saved.","task-why"));
+ }
  if(t.tools){
   const back=makeButton("Hide contact tools",()=>{if(closeFrame())back.hidden=true;},"kanban-hide-contact");back.hidden=true;
   pane.append(note,frame,back);contact.append(pane);
@@ -169,8 +140,9 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
  function addDraft(title,value,site,post,readOnly){
   const wrap=el("div","","comment-pair");wrap.append(el("h3",title));
   const ta=el("textarea");ta.value=value;ta.rows=3;ta.setAttribute("aria-label",title);ta.readOnly=readOnly;
-  const b=makeButton(post?"Copy & show post":site&&title==="DM draft"?"Copy & show profile":title==="DM draft"?"Copy DM":"Copy comment",()=>{
-   copyText(ta.value,b,ta);if(site&&(post||title==="DM draft"))showSocial(site,b,post);
+  const target=post||(site&&title==="DM draft"?profileFor(site):null);
+  const b=makeButton(target?(post?"Copy & open post":"Copy & open "+site):title==="DM draft"?"Copy DM":title==="Message draft"?"Copy draft":"Copy comment",()=>{
+   copyText(ta.value,b,ta);openSocial(target?.url);
   },"primary");
   wrap.append(ta,b);outreach.append(wrap);
   return b;
@@ -214,7 +186,7 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
  const runNext=()=>{
   if(kanbanSocial(t)){
    if(mainAction(t)==="Review comments"&&commentButton)commentButton.focus();
-   else if(dmButton)dmButton.focus();else showSocial(network,next.querySelector("button"));
+   else if(dmButton)dmButton.focus();else if(profileFor(network))openSocial(profileFor(network).url);else{contact.tabIndex=-1;contact.focus();}
   }else if(mainAction(t)==="Review booking"){booking.tabIndex=-1;booking.focus();}
   else if(t.tools){
    const coffee=t.links?.find(l=>l.label==="Review coffee invite");
@@ -224,11 +196,10 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
   }
  };
  next.append(makeButton(mainAction(t),runNext,"kanban-primary"));
- layout.append(left,right);d.append(layout);
+ layout.append(right);d.append(layout);
  const toggle=card.querySelector("[data-kanban-toggle]");
  toggle?.setAttribute("aria-current","true");
- exitDrawer=()=>{if(!closeFrame())return;closeSocial(false);d.close();toggle?.removeAttribute("aria-current");opener?.focus();};
- socialEscape=()=>closeSocial();
+ exitDrawer=()=>{if(!closeFrame())return;d.close();toggle?.removeAttribute("aria-current");opener?.focus();};
  d.showModal();
  if(contactLink){
   const mode=new URL(contactLink.href,location.origin).searchParams.get("tab");

@@ -55,44 +55,37 @@ test("clicking a card opens one drawer without expanding the card; the next acti
  assert.equal(t.focused(),t.cards[0].toggle);
 });
 
-test("Instagram copy opens only the matching post on the left and preserves the right drawer",async()=>{
+test("Instagram copies the chosen comment and opens only its matching post in Chrome",async()=>{
  const t=fixture([{kind:"instagram",handle:"example",id:"example",name:"Example",stage:"liked",dm_draft:"DM draft",comments:[
   {comment:"Draft A",post:"https://www.instagram.com/p/CorrectA/"},
   {comment:"Draft B",post:"https://www.instagram.com/reel/CorrectB/"},
   {comment:"Draft C",post:"https://elsewhere.example/p/unsafe"}
  ]}]);
  t.cards[0].click("action");
- const second=t.elm(e=>e.textContent==="Comment 2"&&e.tag==="h3");
- assert.ok(second);
- const frame=()=>t.elm(e=>e.tag==="iframe"&&e.src);
- const left=t.elm(e=>e.className==="kanban-social-pane");
- const right=t.elm(e=>e.className==="kanban-lead-details");
- const drafts=t.elm(e=>e.children.some(c=>c===second));
- drafts.children.at(-1).onclick();
- assert.equal(left.hidden,false);
- assert.equal(frame().src,"https://www.instagram.com/reel/CorrectB/embed/");
- assert.equal(frame().attrs.sandbox,"allow-scripts allow-same-origin");
- assert.deepEqual(t.calls.filter(c=>c[0]!=="GET"),[["copy","Draft B"]]);
- t.elm(e=>e.attrs["aria-label"]==="Close social panel").onclick();
- assert.equal(left.hidden,true);assert.equal(t.box().open,true);assert.ok(right.children.length);
- assert.equal(t.focused(),drafts.children.at(-1));
- t.elm(e=>e.textContent==="Instagram"&&e.tag==="button").onclick();
- assert.equal(frame().src,"https://www.instagram.com/example/embed/");
- t.box().dispatch("cancel",{preventDefault(){}});
- assert.equal(left.hidden,true);assert.equal(t.box().open,true);
+ const draft=t.elm(e=>e.children.some(c=>c.textContent==="Comment 2"&&c.tag==="h3"));
+ assert.ok(draft);
+ draft.children.at(-1).onclick();
+ assert.deepEqual(t.calls.filter(c=>c[0]!=="GET"),[["copy","Draft B"],["external","https://www.instagram.com/reel/CorrectB/","_blank","noopener,noreferrer"]]);
+ assert.equal(t.box().open,true);
+ assert.equal(t.elm(e=>e.tag==="a"&&e.textContent==="Instagram ↗").href,"https://www.instagram.com/example/");
+ assert.equal(t.elm(e=>e.className==="kanban-social-pane"),undefined);
  t.elm(e=>e.attrs["aria-label"]==="Close lead drawer").onclick();
  assert.equal(t.focused(),t.cards[0].slot.children[0]);
 });
 
-test("Facebook uses only a saved profile; missing or unsupported profiles stay inside the panel",()=>{
+test("Facebook opens the exact saved profile and copy-only never opens a search",()=>{
  const sample={kind:"b2c",id:"abc",name:"Sample",stage:"new",facebook:true,dm_draft:"Fictional draft"};
  for(const url of ["https://www.facebook.com/saved.profile","https://www.facebook.com/search/people/?q=Sample",""]){
   const t=fixture([{...sample,facebook_url:url}]);t.cards[0].click();
-  t.elm(e=>e.textContent==="Copy & show profile").onclick();
-  const left=t.elm(e=>e.className==="kanban-social-pane");
-  assert.ok(left.children.some(c=>c.textContent===(url.includes("saved.profile")?"saved.profile":"No exact Facebook profile saved.")));
-  assert.equal(left.children.some(c=>c.tag==="iframe"||c.tag==="a"),false);
-  assert.deepEqual(t.calls.filter(c=>c[0]!=="GET"),[["copy","Fictional draft"]]);
+  const exact=url.includes("saved.profile");
+  t.elm(e=>e.textContent===(exact?"Copy & open Facebook":"Copy DM")).onclick();
+  const calls=[["copy","Fictional draft"]];
+  if(exact)calls.push(["external",url,"_blank","noopener,noreferrer"]);
+  assert.deepEqual(t.calls.filter(c=>c[0]!=="GET"),calls);
+  const link=t.elm(e=>e.tag==="a"&&e.textContent==="Facebook ↗");
+  if(exact){assert.equal(link.href,url);assert.equal(link.target,"_blank");}
+  else{assert.equal(link,undefined);assert.ok(t.elm(e=>e.textContent==="No exact Facebook profile saved."));}
+  assert.equal(t.box().open,true);
  }
 });
 test("profile and post inputs reject non-profile routes and external lookalikes",()=>{
