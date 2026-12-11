@@ -165,7 +165,7 @@ test("signed ordinary inbound SMS attaches only to the right conversation and re
  await post({MessageSid:"SM"+"3".repeat(32),Body:"START",OptOutType:"START"});
  await post({From:"+15035550109",MessageSid:"SM"+"5".repeat(32),Body:"Unmatched private content"});
  const receipts=env.sql.prepare("SELECT * FROM practice_inbound_sms_receipts ORDER BY sid").all();
- assert.deepEqual(receipts.map(x=>x.state),["assigned","shared","unmatched"]);
+ assert.deepEqual(receipts.map(x=>x.state),["assigned","shared","assigned"]);
  assert.equal(receipts[1].contact_id,null);
  assert.doesNotMatch(JSON.stringify(receipts),/Unmatched private content|Do not match shared number|15035550109/);
  await post({MessageSid:"SM"+"4".repeat(32),Body:"STOP",OptOutType:"STOP",To:"+15035550999"});
@@ -178,7 +178,8 @@ test("signed ordinary inbound SMS attaches only to the right conversation and re
 test("unassigned texts are visible only to the owner; their private bodies are never copied",async t=>{
  const env=await fixture(), path=org+"/admin/sms/unassigned";
  env.PRACTICE_TWILIO_INBOUND_SMS="enabled";env.PRACTICE_COMMUNICATIONS="enabled";
- await worker.fetch(hook(env,"inbound-sms",{To:env.TWILIO_FROM_NUMBER,MessagingServiceSid:mg,From:"+15035550109",Body:"Never displayed in CRM",MessageSid:"SM"+"6".repeat(32)}),env,{});
+ env.sql.exec("INSERT INTO practice_business_leads(id,name,company,phone) VALUES('business-unassigned','Other','Other','5035550102')");
+ await worker.fetch(hook(env,"inbound-sms",{To:env.TWILIO_FROM_NUMBER,MessagingServiceSid:mg,From:contact.phone,Body:"Never displayed in CRM",MessageSid:"SM"+"6".repeat(32)}),env,{});
  assert.equal((await worker.fetch(new Request(path),env,{})).status,403);
  const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048}),jwk={...publicKey.export({format:"jwk"}),kid:"sms-review"};
  env.ADMIN_ACCESS_ISSUER="https://fixture.cloudflareaccess.com";env.ADMIN_ACCESS_AUD="sms-review";
@@ -192,8 +193,8 @@ test("unassigned texts are visible only to the owner; their private bodies are n
  const res=await worker.fetch(verified,env,{});
  assert.equal(res.status,200);assert.match(res.headers.get("Cache-Control"),/private, no-store/);
  const html=await res.text();
- assert.match(html,/Number ending 0109/);assert.match(html,/No matching contact/);assert.match(html,new RegExp("SM"+"6".repeat(32)));
- assert.doesNotMatch(html,/Never displayed in CRM|15035550109/);
+ assert.match(html,/Number ending 0102/);assert.match(html,/Shared number/);assert.match(html,new RegExp("SM"+"6".repeat(32)));
+ assert.doesNotMatch(html,/Never displayed in CRM|15035550102/);
 });
 
 test("outbound delivery updates cannot duplicate or downgrade an existing final status",async()=>{
@@ -236,4 +237,16 @@ test("repeat checkout records share one incoming SMS without losing records or u
  await post("c","Leave genuinely ambiguous");
  assert.equal((await communicationHistory(env.PRACTICE_DB,contact)).length,1);
  assert.deepEqual(env.sql.prepare("SELECT state FROM practice_inbound_sms_receipts ORDER BY sid").all().map(r=>r.state),["assigned","shared"]);
+});
+
+test("new numbers create exactly one unnamed lead with all their inbound texts",async()=>{
+ const env=await fixture();env.PRACTICE_COMMUNICATIONS="enabled";env.PRACTICE_TWILIO_INBOUND_SMS="enabled";
+ const newPhone="+15035550109";
+ const post=(c,body)=>worker.fetch(hook(env,"inbound-sms",{To:env.TWILIO_FROM_NUMBER,MessagingServiceSid:mg,From:newPhone,Body:body,MessageSid:"SM"+c.repeat(32)}),env,{});
+ for(const [c,body] of [["e","First"],["f","Second"],["f","Second"]])assert.equal((await post(c,body)).status,200);
+ const leads=env.sql.prepare("SELECT id,name,email,phone FROM practice_checkout_leads WHERE phone=?").all(newPhone);
+ assert.equal(leads.length,1);assert.equal(leads[0].name,"Unnamed lead");assert.equal(leads[0].email,"");
+ assert.deepEqual((await communicationHistory(env.PRACTICE_DB,{...leads[0],kind:"b2c"})).map(x=>x.body).sort(),["First","Second"]);
+ const {body}=await contactView(env.PRACTICE_DB,env,{...leads[0],kind:"b2c"},"text",x=>x);
+ assert.doesNotMatch(body,/Unassigned texts/);
 });

@@ -238,12 +238,21 @@ export async function twilioCallback(req,e,origin){
   if(!sid(rawSid,"SM")||!body?.trim()||body.length>1600)return twiml("");
   const msg="SM"+rawSid.slice(2).toLowerCase();
   if(await first(db,"SELECT sid FROM practice_inbound_sms_receipts WHERE sid=?",msg))return twiml("");
-  const {contact,reason}=await inboundTextContact(db,phone);
+  let {contact,reason}=await inboundTextContact(db,phone);
   const now=Date.now();
+  const batch=[];
+  if(!contact&&reason==="unmatched"){
+   // The same previously unseen sender may text twice at once. A keyed,
+   // non-phone ID and atomic batch keep those messages on one lead.
+   const key=Array.from(await hmac("SHA-256",e.TWILIO_AUTH_TOKEN,"incoming-sms-lead:"+phone),v=>v.toString(16).padStart(2,"0")).join("");
+   contact={kind:"b2c",id:key.slice(0,8)+"-"+key.slice(8,12)+"-4"+key.slice(13,16)+"-8"+key.slice(17,20)+"-"+key.slice(20,32)};
+   batch.push(db.prepare(`INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone)
+    VALUES(?,'browse','','Unnamed lead','',?) ON CONFLICT(id) DO NOTHING`).bind(contact.id,phone));
+  }
   const receipt=db.prepare(`INSERT INTO practice_inbound_sms_receipts(sid,sender_suffix,received_at,state,kind,contact_id)
    VALUES(?,?,?,?,?,?) ON CONFLICT(sid) DO NOTHING`).bind(msg,phone.slice(-4),now,contact?"assigned":reason,contact?.kind??null,contact?.id??null);
-  if(!contact)await receipt.run(); // No message body or full sender number retained for unknown identity.
-  else await db.batch([receipt,db.prepare(`INSERT INTO practice_communications(id,kind,contact_id,channel,destination,body,status,provider_id,created_at)
+  if(!contact)await receipt.run(); // Shared numbers are never assigned to an arbitrary contact.
+  else await db.batch([...batch,receipt,db.prepare(`INSERT INTO practice_communications(id,kind,contact_id,channel,destination,body,status,provider_id,created_at)
    SELECT ?,kind,contact_id,'sms',?,?,'received',sid,received_at FROM practice_inbound_sms_receipts
    WHERE sid=? AND state='assigned' AND kind=? AND contact_id=? ON CONFLICT(id) DO NOTHING`).bind("inbound-"+msg,phone,body,msg,contact.kind,contact.id)]);
   return twiml("");
@@ -299,6 +308,6 @@ export async function contactView(db,e,c,mode,when,sender="",draft=null){
    '<div class="compose-actions"><button type="submit">'+(direct?'Send text':'Review text')+'</button></div></form>':
    '<p>'+(consent?.revoked_at?'This number opted out of texts.':'Texting isn’t connected yet.')+'</p>';
  const tabs=[["call","Call",""],["text","Text","&amp;tab=text"],["email","Email","&amp;tab=email"]].map(([key,title,suffix])=>'<a href="'+escape(url)+suffix+'"'+(tab===key?' aria-current="page"':'')+'>'+title+'</a>').join("");
- const body='<p><a href="'+escape(back)+'">← Back to record</a></p><h1>'+escape(c.name)+'</h1><nav class="profile-nav contact-tabs" aria-label="Contact methods">'+tabs+'</nav>'+renderConversation(await conversationEntries(db,c,e),when)+'<section class="contact-pane contact-pane-'+tab+'">'+(tab==="email"?compose:tab==="text"?text+(e.PRACTICE_TWILIO_INBOUND_SMS==="enabled"?'<p><a href="/admin/sms/unassigned" target="_blank" rel="noopener">Unassigned texts</a></p>':""):call)+'<p id="contact-status" role="status" aria-live="polite"></p><dialog id="contact-confirm"><h2>Review message</h2><p id="send-to"></p><p id="send-subject"></p><p id="send-body" style="white-space:pre-wrap"></p><button id="contact-send" type="button">Send</button> <button id="contact-cancel" type="button">Keep editing</button></dialog></section>';
+ const body='<p><a href="'+escape(back)+'">← Back to record</a></p><h1>'+escape(c.name)+'</h1><nav class="profile-nav contact-tabs" aria-label="Contact methods">'+tabs+'</nav>'+renderConversation(await conversationEntries(db,c,e),when)+'<section class="contact-pane contact-pane-'+tab+'">'+(tab==="email"?compose:tab==="text"?text:call)+'<p id="contact-status" role="status" aria-live="polite"></p><dialog id="contact-confirm"><h2>Review message</h2><p id="send-to"></p><p id="send-subject"></p><p id="send-body" style="white-space:pre-wrap"></p><button id="contact-send" type="button">Send</button> <button id="contact-cancel" type="button">Keep editing</button></dialog></section>';
  return {body,voice:tab==="call"&&voice,sms,email};
 }
