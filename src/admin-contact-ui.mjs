@@ -67,6 +67,13 @@ ${phoneSurfaceCss}
 
 @media(max-width:280px){.phone-controls{gap:.35rem}.phone-controls button{width:66px}.phone-avatar{width:56px;height:56px}}
 `;
+export const fullContactDrawerCss=`
+html,body{overflow:hidden}
+main#admin-content{padding:0;background:transparent;min-height:0}
+#admin-content>h1{display:none}
+#admin-content>.contact-tabs{position:static;margin:0 0 .7rem}
+#admin-content .conversation-scroll{max-height:none;min-height:0;overflow:visible;overscroll-behavior:auto}
+`;
 export const contactScript=`
 (() => {
 const el=id=>document.getElementById(id), status=el("contact-status"), dialog=el("contact-confirm");
@@ -86,8 +93,9 @@ const revealOlder=n=>{for(const row of hiddenEntries().slice(-n))row.hidden=fals
 if(scroller){
  let saved=null;try{saved=JSON.parse(sessionStorage.getItem(threadKey)||"null");}catch{}
  if(saved?.revealed>0)revealOlder(Math.min(88,saved.revealed));
+ const singleScroll=query.get("layout")==="full"&&window.parent!==window;
  const saveScroll=()=>{try{sessionStorage.setItem(threadKey,JSON.stringify({top:scroller.scrollTop,revealed:Math.max(0,scroller.querySelectorAll("[data-thread-entry]:not([hidden])").length-12)}));}catch{}};
- scroller.scrollTop=Number.isFinite(saved?.top)?saved.top:scroller.scrollHeight;
+ if(!singleScroll)scroller.scrollTop=Number.isFinite(saved?.top)?saved.top:scroller.scrollHeight;
  scroller.addEventListener("scroll",saveScroll,{passive:true});
  if(earlier)earlier.onclick=()=>{const before=scroller.scrollHeight,top=scroller.scrollTop;revealOlder(12);scroller.scrollTop=top+scroller.scrollHeight-before;saveScroll();};
 }

@@ -8,7 +8,8 @@ import {INVITE_PLANS,invitePlan,validInviteSession,prepareInviteStripe} from "./
 import {SHORT_PRICES,SHORT_CENTS,SHORT_TERMS,shortPlan,singlePlan,serviceMinutes,shortPackageId,enableShortPackageLedger} from "./src/short-booking.mjs";
 import {readInviteCash,manualVisitMinutes,inviteCashDue,inviteCashLabel} from "./src/invite-cash.mjs";
 import {ensureCommunicationSchema,contactLink,loadContact,incomingActivity,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback,verifyTwilio,twilioIncomingToken,unassignedInboundSmsView} from "./src/admin-communications.mjs";
-import {contactScript,contactCss,voiceSdkUrl,voiceSdkIntegrity} from "./src/admin-contact-ui.mjs";
+import {clientDrawerMarkup,clientDrawerCss,clientDrawerScript,clientProfileEmbedCss} from "./src/admin-client-drawer.mjs";
+import {contactScript,contactCss,fullContactDrawerCss,voiceSdkUrl,voiceSdkIntegrity} from "./src/admin-contact-ui.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.mjs";
 import {OFFER_ID,DISCOUNT_CENTS,SHORT_OFFER_ID,SHORT_DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer,WELCOME_ID,WELCOME_CENTS,welcomeReady,welcomeEmail,welcomeMatch,knownOffer,requestWelcome} from "./src/first-visit-offer.mjs";
 import {reconcileGiftRefunds,reserveGiftRedemption,finishGiftRedemption} from "./src/gift-card-ledger.mjs";
@@ -1598,7 +1599,7 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const dialer=!extra.embedded&&!extra.leadTools&&body.includes('href="/admin/contact?');
   const nonce=!extra.embedded||picker||extra.script||dialer?crypto.randomUUID().replaceAll("-",""):"";
   const policy=extra.embedded?adminHeaders["Content-Security-Policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'"):adminHeaders["Content-Security-Policy"];
-  const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer||extra.leadTools?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":extra.voicemail?"; media-src 'self'":""}`}:adminHeaders;
+  const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer||extra.leadTools?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":extra.voicemail?"; media-src 'self'":""}`}:{...adminHeaders,"Content-Security-Policy":policy};
 
   const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["content","Content"],["referrals","Referrals"]].map(([key,label])=>
     `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}${key==="today"?' data-resume-calendar':""}>${label}</a>`).join("")+
@@ -2350,10 +2351,11 @@ function renderIntake(req,client,visit,{base,storage,demo=false}){
     : `<p>${!storage?"Intake storage is not connected yet.":visit.schema_version?"This form version cannot be displayed here.":"Intake pending. No intake submitted for this appointment."}</p>`;
   return practiceHtml(`<p><a href="${back}">← Back to ${esc(label)}</a></p>
     ${demo?'<p class="muted">Demo record · Fictional data.</p>':""}
-    <h1>Client intake</h1><p>${esc(client.name)} · ${esc(profileTime(visit.starts_at))}</p><section aria-label="Answers for ${esc(heading)}"><h2>Visit answers</h2>${answers}</section>`,200,"clients");
+    <h1>Client intake</h1><p>${esc(client.name)} · ${esc(profileTime(visit.starts_at))}</p><section aria-label="Answers for ${esc(heading)}"><h2>Visit answers</h2>${answers}</section>`,200,"clients","",new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin"?{embedded:true,css:clientProfileEmbedCss}:{});
 }
 function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[]}){
   const tab=profileTab(req);
+  const embeddedClient=!demo&&new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
   const tabs=Object.entries(profileTabs).map(([key,label])=>`<a href="${profileUrl(base,key)}"${tab===key?' aria-current="page"':''}>${label}</a>`).join("");
   const notice=demo
     ? '<p class="muted">Demo record · Fictional data.</p>'
@@ -2383,6 +2385,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     billing:renderBilling(payments,refunds)+paidPackages,
     activity:(comm?profileSection("Calls, texts, and emails",renderCommunications(commRows,adminWhen).replace("<h2>Communication activity</h2>","")):"")+renderActivity(scheduleHistory,emails),
   };
+  if(embeddedClient)return practiceHtml(content[tab],200,"clients","",{embedded:true,css:clientProfileEmbedCss});
   return practiceHtml(`<p><a href="/admin/clients" data-resume-clients>← All clients</a></p><h1 class="client-name">${esc(client.name)}</h1><p>${comm?contactLink("client",client.id,client.email,"email")+(comm.phone?" · "+contactLink("client",client.id,comm.phone):""):esc(client.email)}</p>${notice}
     <nav class="profile-nav" aria-label="Client record">${tabs}</nav>${content[tab]}`,200,"clients");
 }
@@ -2581,7 +2584,7 @@ async function adminContact(req,env,u){
     const {body,voice}=await contactView(env.PRACTICE_DB,env,c,u.searchParams.get("tab"),adminWhen,RESEND_SENDER,c.kind==="b2b"&&u.searchParams.get("draft")==="coffee"?coffeeDraft(c.name):null);
     const embedded=u.searchParams.get("panel")==="dialer"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
     const css=contactCss+(embedded?'main#admin-content{margin:0;padding:16px}main>p:first-child{display:none}main .profile-nav{margin:0 0 12px}main h1{font-size:1.7rem}main section{margin:12px 0}#dial-call,#dial-end,#dial-mute{min-height:44px}':"");
-    return practiceHtml(body,200,c.kind==="client"?"clients":"leads-"+c.kind,"",{script:contactScript,css,voice,embedded,voicemail:true});
+    return practiceHtml(body,200,c.kind==="client"?"clients":"leads-"+c.kind,"",{script:contactScript,css:css+(embedded&&u.searchParams.get("layout")==="full"?fullContactDrawerCss:""),voice,embedded,voicemail:true});
   }catch{return req.method==="POST"?reply({error:"Communication could not be verified. Check Activity before retrying."},503):practiceHtml("<h1>Communication is temporarily unavailable</h1>",503);}
 }
 async function adminPage(req,env) {
@@ -2658,7 +2661,10 @@ async function adminPageVerified(req,env) {
     if(req.method==="POST"&&((req.headers.get("Origin")&&req.headers.get("Origin")!==LIVE_ORIGIN)||Number(req.headers.get("Content-Length")||0)>4096))
       return practiceHtml("<h1>Client search not available</h1>",400,"clients");
     if(!env.PRACTICE_DB)return practiceHtml("<h1>Clients</h1><p>Practice records are unavailable.</p>",503,"clients");
-    try{return practiceHtml(await renderAdminClientDirectory(req,env.PRACTICE_DB,{escape:esc,formatDate:adminWhen,communication:communicationsOn(env)}),200,"clients");}
+    try{
+      const communication=communicationsOn(env),directory=await renderAdminClientDirectory(req,env.PRACTICE_DB,{escape:esc,formatDate:adminWhen,communication});
+      return practiceHtml(directory+clientDrawerMarkup.replace('<dialog ','<dialog data-communications="'+(communication?"enabled":"disabled")+'" '),200,"clients","",{leadTools:true,css:clientDrawerCss,script:clientDrawerScript});
+    }
     catch{return practiceHtml("<h1>Clients</h1><p>The directory is temporarily unavailable.</p>",503,"clients");}
   }
   const automationPath=/^[/]admin[/]automations(?:[/](templates|confirmations|sequences))?[/]?$/.exec(path);

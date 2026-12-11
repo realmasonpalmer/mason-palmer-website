@@ -99,30 +99,40 @@ document.addEventListener("click",ev=>{
  d.className="task-dialog lead-drawer";d.setAttribute("aria-label","Next task");
  const pane=el("div","","lead-contact-pane"), frame=el("iframe"), note=el("p","","task-why");let frameOpen=false;
  const setContactOpen=open=>{d.classList.toggle("contact-tools-open",open);};
- const drafts=new Map();
+ const drafts=new Map();let fitObserver=null,fitContact=false;
  frame.title="Call, text, and email";frame.setAttribute("allow","microphone 'self'");frame.hidden=true;note.setAttribute("role","status");
  const active=()=>{const doc=frame.contentDocument;return doc?.getElementById("dial-end")?.matches(":enabled")?"Hang up before leaving the call.":(doc?.getElementById("contact-send")?.disabled||doc?.querySelector("[data-contact-sending]"))?"Wait for the message to finish sending.":"";};
  const saveDraft=()=>{const form=frameOpen&&frame.contentDocument?.querySelector("#contact-email,#contact-sms");
   if(form)drafts.set(form.id,{subject:form.elements.subject?.value||"",body:form.elements.body.value});};
- const closeFrame=()=>{const msg=frameOpen&&active();if(msg){note.textContent=msg;return false;}saveDraft();frameOpen=false;setContactOpen(false);frame.hidden=true;frame.removeAttribute("src");note.textContent="";return true;};
+ const closeFrame=()=>{const msg=frameOpen&&active();if(msg){note.textContent=msg;return false;}saveDraft();fitObserver?.disconnect();fitObserver=null;frameOpen=false;setContactOpen(false);frame.hidden=true;frame.removeAttribute("src");note.textContent="";return true;};
  exitDrawer=()=>{if(closeFrame()){d.close();opener?.focus();}};
- const openContact=(href,body,focusComposer=false)=>{
+ const openContact=(href,body,focusComposer=false,fit=fitContact)=>{
   if(!t.tools)return;
   const u=new URL(href,location.origin);
   if(u.origin!==location.origin||u.pathname!=="/admin/contact"||u.searchParams.get("kind")!==t.kind||u.searchParams.get("id")!==String(t.id))return;
   const msg=frameOpen&&active();if(msg){note.textContent=msg;return;}
   if(frameOpen){if(new URL(frame.src).searchParams.get("tab")===u.searchParams.get("tab")&&new URL(frame.src).searchParams.get("draft")===u.searchParams.get("draft"))return;saveDraft();}
+  fitContact=fit;fitObserver?.disconnect();fitObserver=null;
+  if(fitContact)u.searchParams.set("layout","full");
   u.searchParams.set("panel","dialer");frameOpen=true;setContactOpen(true);frame.hidden=false;note.textContent="";
   frame.onload=()=>{
    const doc=frame.contentDocument;if(!doc)return;
+   if(fitContact){
+    const content=doc.getElementById("admin-content");
+    if(content){
+     const measure=()=>{const h=Math.ceil(content.getBoundingClientRect().height)+2;if(h>0)frame.style.height=h+"px";};
+     if(typeof ResizeObserver!=="undefined"){fitObserver=new ResizeObserver(measure);fitObserver.observe(content);}
+     measure();
+    }
+   }
    const f=doc.querySelector("#contact-email,#contact-sms");
-   if(f){const saved=drafts.get(f.id);if(saved){if(f.elements.subject)f.elements.subject.value=saved.subject;f.elements.body.value=saved.body;}else if(body&&(!f.elements.body.value||f.dataset.sendDirect==="true"))f.elements.body.value=body.slice(0,f.elements.body.maxLength>0?f.elements.body.maxLength:5000);}
-   if(focusComposer&&f?.elements.body)f.elements.body.focus({preventScroll:true});
+   if(f){const saved=drafts.get(f.id);if(saved){if(f.elements.subject)f.elements.subject.value=saved.subject;f.elements.body.value=saved.body;drafts.delete(f.id);}else if(body&&(!f.elements.body.value||f.dataset.sendDirect==="true"))f.elements.body.value=body.slice(0,f.elements.body.maxLength>0?f.elements.body.maxLength:5000);}
+   if(focusComposer&&f?.elements.body)f.elements.body.focus({preventScroll:fitContact?false:true});
    doc.addEventListener("keydown",e=>{if(e.key==="Escape"&&!doc.querySelector("dialog[open]")){e.preventDefault();exitDrawer();}});
    doc.querySelector(".contact-tabs")?.addEventListener("click",e=>{const a=e.target.closest("a[href]");if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;e.preventDefault();if(a.getAttribute("aria-current")!=="page")openContact(a.href);});
   };
   frame.src=u.href;
-  pane.scrollIntoView({block:"nearest"});
+  if(!fitContact)pane.scrollIntoView({block:"nearest"});
  };
  const channelUrl=mode=>{const u=new URL(t.tools,location.origin);u.searchParams.set("tab",mode);return u.href;};
  const bar=el("div","","task-bar");bar.append(el("strong",t.name||"Lead"));

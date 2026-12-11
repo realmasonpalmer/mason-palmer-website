@@ -129,3 +129,25 @@ test("Calendar omits payment rows while the private Payments page keeps them",as
   assert.match(await payments.text(),/<h1>Payments<\/h1>[\s\S]*cs_a/);
   assert.equal((await worker.fetch(req("/admin/payments",null),env)).status,403);
 });
+test("profile and intake panels embed only on authenticated same-origin iframes",async t=>{
+ const env=await setup(t);
+ for(const [path,expected] of [
+  ["/admin/clients/a?tab=billing&panel=client","Billing"],
+  ["/admin/clients/a/intake/b1?from=appointments&panel=client","Client intake"],
+ ]){
+  const regular=await worker.fetch(req(path),env);
+  assert.match(regular.headers.get("Content-Security-Policy"),/frame-ancestors 'none'/);
+  const request=req(path);
+  request.headers.set("Sec-Fetch-Dest","iframe");
+  request.headers.set("Sec-Fetch-Site","same-origin");
+  const embedded=await worker.fetch(request,env);
+  assert.equal(embedded.status,200);
+  assert.match(embedded.headers.get("Content-Security-Policy"),/frame-ancestors 'self'/);
+  const html=await embedded.text();
+  assert.match(html,new RegExp(expected));
+  assert.doesNotMatch(html,/Skip to main content|Bryn Secret/);
+  const denied=req(path,null);
+  denied.headers.set("Sec-Fetch-Dest","iframe");denied.headers.set("Sec-Fetch-Site","same-origin");
+  assert.equal((await worker.fetch(denied,env)).status,403);
+ }
+});

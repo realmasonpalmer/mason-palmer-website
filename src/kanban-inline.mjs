@@ -34,6 +34,11 @@ export const kanbanInlineStyles=`
 .kanban-lead-details section{border-bottom:1px solid #ded5c9;padding:.6rem 0 .85rem}
 .kanban-lead-details section h2{margin:.4rem 0;font-size:1.05rem}
 .kanban-lead-details .task-links{margin:.5rem 0}
+.lead-drawer.kanban-details-dialog:has(.lead-conversation-first){overflow:hidden}
+.lead-conversation-first>.lead-contact-pane iframe{display:block;height:auto;min-height:15rem;border:0;border-radius:0}
+.lead-conversation-first>.lead-contact-pane iframe[hidden]{display:none}
+.kanban-lead-details details.kanban-booking summary{cursor:pointer;font-weight:650;min-height:34px}
+
 
 .lead-drawer.action-only{width:min(29rem,100vw);box-sizing:border-box}
 .lead-drawer.action-only::backdrop{background:#2f261d25}
@@ -123,7 +128,7 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
   layout.append(right);d.append(layout);
   const toggle=card.querySelector("[data-kanban-toggle]");
   toggle?.setAttribute("aria-current","true");
-  exitDrawer=()=>{d.close();toggle?.removeAttribute("aria-current");opener?.focus();};
+  exitDrawer=()=>{d.close();toggle?.removeAttribute("aria-current");opener?.focus({preventScroll:true});};
   d.showModal();x.focus();return;
  }
 
@@ -140,15 +145,18 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
   try{const p=navigator.clipboard?.writeText(value);if(p){p.then(()=>result(true),()=>result(fallback()));return;}}catch{}
   result(fallback());
  }
+ const conversationFirst=Boolean(t.tools&&["b2b","b2c"].includes(t.kind)&&!kanbanSocial(t));
  const details=card.querySelector("[data-kanban-content]")?.content.cloneNode(true);
- right.append(bar,el("p",[t.type,t.detail].filter(Boolean).join(" · "),"task-why"));
- const next=section("Next action");
+ if(conversationFirst){right.classList.add("lead-conversation-first");pane.append(note,frame);right.append(bar,pane);}
+ right.append(...(conversationFirst?[]:[bar]),el("p",[t.type,t.detail].filter(Boolean).join(" · "),"task-why"));
+ const next=conversationFirst?null:section("Next action");
  const contact=section("Contact details");
  if(t.phone)contact.append(el("p",t.phone));if(t.email)contact.append(el("p",t.email));
  if(!t.phone&&!t.email)contact.append(el("p","No phone or email saved.","task-why"));
  const methods=el("div","","task-links"), launchers=el("div","","task-links contact-launchers");contact.append(launchers,methods);
  let contactOpen=(mode,href="",body="",focus=false)=>{if(t.tools){const back=pane.querySelector(".kanban-hide-contact");if(back)back.hidden=false; openContact(href||channelUrl(mode),body,focus);}};
  for(const [mode,label,valid] of [["call","Call",t.phone],["text","Text",t.phone],["email","Email",t.email]]){
+  if(conversationFirst)continue;
   if(t.tools&&valid)launchers.append(makeButton(label,()=>contactOpen(mode)));
   else if(mode==="email"&&valid){const a=el("a","Email");a.href="mailto:"+encodeURIComponent(valid);methods.append(a);}
   else if(mode==="call"&&valid){const a=el("a","Call");a.href="tel:"+valid.replace(/[^+0-9]/g,"");methods.append(a);}
@@ -159,11 +167,11 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
   else if(t.profiles?.[site.toLowerCase()]||kanbanSocial(t)&&network===site)
    contact.append(el("p","No exact "+site+" profile saved.","task-why"));
  }
- if(t.tools){
+ if(t.tools&&!conversationFirst){
   const back=makeButton("Hide contact tools",()=>{if(closeFrame()){back.hidden=true;launchers.querySelector("button")?.focus();}},"kanban-hide-contact");back.hidden=true;
   pane.append(note,frame,back);contact.append(pane);
  }
- const outreach=t.draft||t.dmDraft||t.comments?.length?section("Drafts"):null;
+ const outreach=!conversationFirst&&(t.draft||t.dmDraft||t.comments?.length)?section("Drafts"):null;
  function addDraft(title,value,site,post,readOnly){
   const wrap=el("div","","comment-pair");wrap.append(el("h3",title));
   const ta=el("textarea");ta.value=value;ta.rows=3;ta.setAttribute("aria-label",title);ta.readOnly=readOnly;
@@ -184,7 +192,11 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
  }
  const leadHistory=details?.querySelector(".pipe-card-history,[data-kanban-booking]");
  const booking=section(t.kind==="b2c"&&t.type==="B2C"?"Booking":"Lead history");
- if(leadHistory){leadHistory.open=true;const summary=leadHistory.querySelector("summary");summary?.remove();leadHistory.querySelector('a[href^="/admin/contact?"]')?.remove();booking.append(leadHistory);}
+ if(leadHistory){
+  leadHistory.open=!conversationFirst;const summary=leadHistory.querySelector("summary");
+  if(!conversationFirst)summary?.remove();else leadHistory.classList.add("kanban-booking");
+  leadHistory.querySelector('a[href^="/admin/contact?"]')?.remove();booking.append(leadHistory);
+ }
  else booking.append(el("p",t.kind==="b2c"&&t.type==="B2C"?"No booking details saved.":"No booking linked to this lead.","task-why"));
  const activity=section("Activity"), activityFeed=el("div","Loading…","kanban-timeline");activity.append(activityFeed);
  const showActivity=data=>{
@@ -222,12 +234,21 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
    else if(t.email)contactOpen("email","",t.draft,true);else if(t.phone)contactOpen("call");
   }
  };
- next.append(makeButton(mainAction(t),runNext,"kanban-primary"));
+ next?.append(makeButton(mainAction(t),runNext,"kanban-primary"));
  layout.append(right);d.append(layout);
  const toggle=card.querySelector("[data-kanban-toggle]");
  toggle?.setAttribute("aria-current","true");
- exitDrawer=()=>{if(!closeFrame())return;d.close();toggle?.removeAttribute("aria-current");opener?.focus();};
+ exitDrawer=()=>{if(!closeFrame())return;d.close();toggle?.removeAttribute("aria-current");opener?.focus({preventScroll:true});};
  d.showModal();
+ if(conversationFirst){
+  const coffee=t.links?.find(l=>l.label==="Review coffee invite");
+  const leadAction=String(t.title||"");
+  const defaultMode=coffee?"email":/^Text\b/i.test(leadAction)&&t.phone?"text":/^Call\b/i.test(leadAction)&&t.phone?"call":t.email?"email":t.phone?"text":"call";
+  const mode=contactLink?(new URL(contactLink.href,location.origin).searchParams.get("tab")||"call"):defaultMode;
+  const draft=contactLink?.dataset.kanbanDraft||(!coffee&&mode!=="call"?t.draft:"");
+  openContact(contactLink?.href||coffee?.href||channelUrl(mode),draft,Boolean(action&&mode!=="call"),true);
+  x.focus({preventScroll:true});return;
+ }
  if(contactLink){
   const mode=new URL(contactLink.href,location.origin).searchParams.get("tab");
   contactOpen(mode,contactLink.href,contactLink.dataset.kanbanDraft);

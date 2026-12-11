@@ -111,15 +111,25 @@ test("drag still submits the server-signed form from a card template",()=>{
  assert.equal(form.hidden,true);
 });
 
-test("opening a conversation hides its duplicate launch controls and closing restores them",()=>{
+test("opening a B2C card loads the full conversation first, with Text already chosen",()=>{
  const t=fixture([{kind:"b2c",id:"abc",name:"Sample",stage:"checkout",phone:"5035550100",email:"person@example.test",communication:true}]);
  t.cards[0].click();
- const launch=t.elm(e=>e.className?.includes("contact-launchers"));
- assert.deepEqual(launch.children.map(b=>b.textContent),["Call","Text","Email"]);
- launch.children[1].onclick();
- assert.equal(t.box().classList.contains("contact-tools-open"),true);
- assert.match(t.elm(e=>e.tag==="iframe").src,/tab=text/);
- t.elm(e=>e.textContent==="Hide contact tools").onclick();
- assert.equal(t.box().classList.contains("contact-tools-open"),false);
- assert.equal(t.focused(),launch.children[0]);
+ const right=t.elm(e=>e.classList.contains("lead-conversation-first"));
+ assert.equal(right.children[1].className,"lead-contact-pane");
+ const src=new URL(t.elm(e=>e.tag==="iframe").src);
+ assert.equal(src.searchParams.get("tab"),"text");
+ assert.equal(src.searchParams.get("layout"),"full");
+ assert.equal(t.elm(e=>e.textContent==="Next action"),undefined);
+ assert.equal(t.elm(e=>e.textContent==="Drafts"),undefined);
+ assert.equal(t.elm(e=>e.className==="booking-fixture").open,false);
+ assert.ok(t.calls.every(c=>c[0]==="GET"));
+ t.elm(e=>e.attrs["aria-label"]==="Close lead drawer").onclick();
+ assert.equal(t.focused(),t.cards[0].toggle);
+});
+test("opening a B2B card without a phone opens Email without dispatching",()=>{
+ const t=fixture([{kind:"b2b",id:"biz",name:"Example Studio",stage:"new",email:"sample@example.test",communication:true}]);
+ t.cards[0].click();
+ const src=new URL(t.elm(e=>e.tag==="iframe").src);
+ assert.equal(src.searchParams.get("tab"),"email");
+ assert.ok(t.calls.every(c=>c[0]==="GET"));
 });
