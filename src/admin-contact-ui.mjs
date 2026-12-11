@@ -1,3 +1,17 @@
+export const phoneSurfaceCss=`
+/* A phone surface, not a second admin form. */
+.phone-surface{display:flex;flex-direction:column;align-items:center;gap:.45rem;position:relative;isolation:isolate;overflow:hidden;margin:0 0 14px;padding:clamp(1.4rem,7vw,2.35rem) .85rem 1.4rem;border:1px solid #47423d;border-radius:24px;background:radial-gradient(ellipse at 50% 8%,#4e463e 0%,#302c28 42%,#211f1d 100%);color:#fff7ee;text-align:center}
+.phone-surface h1{font:600 clamp(1.25rem,6vw,1.8rem)/1.2 system-ui;margin:.6rem 0 0;max-width:100%;overflow-wrap:anywhere}
+.phone-surface .phone-number{margin:0;color:#ded1c3;font-size:.92rem;letter-spacing:.045em;font-variant-numeric:tabular-nums}
+.phone-avatar{display:grid;place-items:center;width:68px;height:68px;border-radius:50%;background:#f6eadd22;border:1px solid #f6eadd37;font-size:1.4rem;font-weight:550;letter-spacing:.045em}
+.phone-surface #contact-status{color:#ead9c9;margin:.2rem 0 0;min-height:1.55em;font-size:.83rem}
+.phone-controls{display:flex;justify-content:center;align-items:flex-start;gap:clamp(.85rem,5vw,1.65rem);margin:.8rem 0 0}
+.phone-controls button{display:grid;justify-items:center;gap:.35rem;width:76px;border:0;background:none;color:#fff7ee;padding:0 0 .18rem;cursor:pointer;font:550 .8rem/1.3 system-ui}
+.phone-controls button:focus-visible{outline-color:#fff7ee;border-radius:12px}
+.phone-controls button[hidden]{display:none}
+.phone-action-icon{display:grid;place-items:center;width:55px;height:55px;border-radius:50%;background:#625b54;color:#fff7ee;border:1px solid transparent}
+.phone-action-icon svg{width:22px;height:22px}
+`;
 export const contactCss=`
 #contact-email label,#contact-sms label{display:block}
 #contact-email input,#contact-email textarea,#contact-sms textarea{display:block;width:min(100%,43rem);padding:.65rem;margin-top:.3rem;font:inherit;border:1px solid #bcb0a0;border-radius:6px}
@@ -23,18 +37,7 @@ export const contactCss=`
 .contact-pane:has(#contact-email,#contact-sms)>#contact-status:empty{margin:0}
 #admin-content:has(.phone-surface)>.contact-pane-call{background:none;border:0;padding:0;margin:0}
 
-/* A phone surface, not a second admin form. */
-.phone-surface{display:flex;flex-direction:column;align-items:center;gap:.45rem;position:relative;isolation:isolate;overflow:hidden;margin:0 0 14px;padding:clamp(1.4rem,7vw,2.35rem) .85rem 1.4rem;border:1px solid #47423d;border-radius:24px;background:radial-gradient(ellipse at 50% 8%,#4e463e 0%,#302c28 42%,#211f1d 100%);color:#fff7ee;text-align:center}
-.phone-surface h1{font:600 clamp(1.25rem,6vw,1.8rem)/1.2 system-ui;margin:.6rem 0 0;max-width:100%;overflow-wrap:anywhere}
-.phone-surface .phone-number{margin:0;color:#ded1c3;font-size:.92rem;letter-spacing:.045em;font-variant-numeric:tabular-nums}
-.phone-avatar{display:grid;place-items:center;width:68px;height:68px;border-radius:50%;background:#f6eadd22;border:1px solid #f6eadd37;font-size:1.4rem;font-weight:550;letter-spacing:.045em}
-.phone-surface #contact-status{color:#ead9c9;margin:.2rem 0 0;min-height:1.55em;font-size:.83rem}
-.phone-controls{display:flex;justify-content:center;align-items:flex-start;gap:clamp(.85rem,5vw,1.65rem);margin:.8rem 0 0}
-.phone-controls button{display:grid;justify-items:center;gap:.35rem;width:76px;border:0;background:none;color:#fff7ee;padding:0 0 .18rem;cursor:pointer;font:550 .8rem/1.3 system-ui}
-.phone-controls button:focus-visible{outline-color:#fff7ee;border-radius:12px}
-.phone-controls button[hidden]{display:none}
-.phone-action-icon{display:grid;place-items:center;width:55px;height:55px;border-radius:50%;background:#625b54;color:#fff7ee;border:1px solid transparent}
-.phone-action-icon svg{width:22px;height:22px}
+${phoneSurfaceCss}
 #dial-call .phone-action-icon{background:#158046;color:white}
 #dial-end .phone-action-icon{background:#c4333d;color:white}
 #dial-mute[aria-pressed="true"] .phone-action-icon{background:#fff7ee;color:#24211e}

@@ -1,14 +1,38 @@
 import {inboundVoiceTokenPath,inboundVoiceLogPath} from "./admin-inbound-voice.mjs";
-import {voiceSdkUrl,voiceSdkIntegrity} from "./admin-contact-ui.mjs";
+import {voiceSdkUrl,voiceSdkIntegrity,phoneSurfaceCss} from "./admin-contact-ui.mjs";
+const handset='<path d="M7 3h3l1.5 4-2 2a13 13 0 0 0 5.5 5.5l2-2 4 1.5v3c0 1.1-.9 2-2 2C11.3 19 5 12.7 5 5a2 2 0 0 1 2-2Z"/>';
+const hangup='<path d="M3 15v-3c0-4 18-4 18 0v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-2a13 13 0 0 0-8 0v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/>';
+const icon=path=>'<span class="phone-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false">'+path+'</svg></span>';
 const widget=`<style>
+${phoneSurfaceCss}
 #incoming-crm-controls{position:fixed;bottom:12px;right:12px;z-index:3;display:flex;gap:8px;align-items:center;border-radius:99px;background:#fffaf3;padding:3px 7px;box-shadow:0 1px 8px #29241f24} #incoming-crm-controls a{font-size:.8rem;padding:.5rem} #incoming-crm-toggle{color:#624a36;background:#fffaf3;border:1px solid #d9cbbd;border-radius:99px;padding:7px 12px;min-height:44px;cursor:pointer;font:inherit;font-size:.78rem;box-shadow:0 1px 8px #29241f24}
-#incoming-crm-drawer{position:fixed;inset:0 0 0 auto;margin:0;max-height:100dvh;height:100dvh;max-width:100vw;width:min(25rem,100vw);border:1px solid #403930;border-radius:14px 0 0 14px;background:#2d2722;color:#fff8ef;padding:2rem 1.3rem;box-shadow:-8px 0 35px #29241f66}
-#incoming-crm-drawer::backdrop{background:#29241f42}#incoming-crm-drawer h2{color:#fff8ef}#incoming-crm-drawer button{min-height:44px;border:0;border-radius:9px;cursor:pointer;margin:.35rem .25rem 0 0;padding:.6rem .86rem}#incoming-crm-drawer button[hidden]{display:none}
-#incoming-crm-answer{background:#126439;color:white}#incoming-crm-end{background:#a4313c;color:white}
-#incoming-crm-number{font-size:1.35rem;word-break:break-word}#incoming-crm-note{min-height:1.5em;color:#fff4e0}
+#incoming-crm-drawer{position:fixed;inset:0 0 0 auto;margin:0;box-sizing:border-box;max-height:100dvh;height:100dvh;max-width:100vw;width:min(27rem,100vw);border:1px solid #ded5ca;border-radius:14px 0 0 14px;background:#fffdf8;color:#292723;padding:1.15rem;box-shadow:-8px 0 35px #29241f32}
+#incoming-crm-drawer[open]{animation:incoming-slide .18s ease-out}
+@keyframes incoming-slide{from{transform:translateX(100%)}to{transform:translateX(0)}}
+@media(prefers-reduced-motion:reduce){#incoming-crm-drawer[open]{animation:none}}
+#incoming-crm-drawer::backdrop{background:#29241f42}
+#incoming-crm-drawer .phone-surface{padding:clamp(1.5rem,5vw,2.3rem) .8rem 1.5rem}
+#incoming-crm-title{color:inherit;font:600 clamp(1.2rem,5vw,1.55rem)/1.2 system-ui;margin:.6rem 0 0}
+#incoming-crm-number{font-size:clamp(.95rem,4vw,1.2rem);overflow-wrap:anywhere}
+#incoming-crm-note{min-height:1.35em;margin:0;color:#ead9c9;font-size:.85rem}
+#incoming-crm-note:empty{display:none}
+#incoming-crm-avatar svg{width:32px;height:32px}
+#incoming-crm-answer .phone-action-icon{background:#158046;color:white}
+#incoming-crm-end .phone-action-icon{background:#c4333d;color:white}
 </style>
 <div id="incoming-crm-controls"><a href="${inboundVoiceLogPath}">Call history</a><button id="incoming-crm-toggle" type="button" aria-pressed="false">Enable incoming calls</button></div>
-<dialog id="incoming-crm-drawer" aria-labelledby="incoming-crm-title"><h2 id="incoming-crm-title">Incoming call</h2><p id="incoming-crm-number"></p><p id="incoming-crm-note" role="status"></p><div><button id="incoming-crm-answer" type="button">Answer</button><button id="incoming-crm-end" type="button">Decline</button></div></dialog>`;
+<dialog id="incoming-crm-drawer" aria-labelledby="incoming-crm-title">
+ <div class="phone-surface">
+  <span class="phone-avatar" id="incoming-crm-avatar" aria-hidden="true">${icon(handset)}</span>
+  <h2 id="incoming-crm-title">Incoming call</h2>
+  <p class="phone-number" id="incoming-crm-number"></p>
+  <p id="incoming-crm-note" role="status"></p>
+  <div class="phone-controls">
+   <button id="incoming-crm-answer" type="button">${icon(handset)}<span>Answer</span></button>
+   <button id="incoming-crm-end" type="button">${icon(hangup)}<span id="incoming-crm-end-label">Decline</span></button>
+  </div>
+ </div>
+</dialog>`;
 const script=String.raw`
 (()=>{
 const E=id=>document.getElementById("incoming-crm-"+id);
@@ -30,14 +54,15 @@ const finish=current=>{
 const ringing=(incoming)=>{
  if(call){incoming.ignore();return;}
  approvedDisplay(incoming);call=incoming;accepted=false;trigger=document.activeElement;
- answer.hidden=false;answer.disabled=false;end.disabled=false;end.textContent="Decline";E("title").textContent="Incoming call";note.textContent="";
+ answer.hidden=false;answer.disabled=false;end.disabled=false;E("end-label").textContent="Decline";E("title").textContent="Incoming call";note.textContent="";
  for(const event of ["cancel","reject","disconnect","error"])incoming.on(event,()=>finish(incoming));
- incoming.on("accept",()=>{if(call!==incoming)return;accepted=true;answer.hidden=true;end.textContent="Hang up";end.disabled=false;E("title").textContent="Call connected";note.textContent="";});
+ incoming.on("accept",()=>{if(call!==incoming)return;accepted=true;answer.hidden=true;E("end-label").textContent="Hang up";end.disabled=false;E("title").textContent="Call connected";note.textContent="";});
  drawer.showModal();answer.focus();
 };
 function approvedDisplay(incoming){
  const from=String(incoming.parameters?.From||"");
- E("number").textContent=/^\+[1-9]\d{7,14}$/.test(from)?from:"Unknown caller";
+ const us=from.match(/^\+1(\d{3})(\d{3})(\d{4})$/);
+ E("number").textContent=us?"+1 ("+us[1]+") "+us[2]+"-"+us[3]:/^\+[1-9]\d{7,14}$/.test(from)?from:"Unknown caller";
 }
 answer.onclick=()=>{
  if(!call||accepted)return;

@@ -107,6 +107,8 @@ test("browser controls use a private token, preserve other admin content and exc
  assert.match(response.headers.get("Content-Security-Policy"),/wss:\/\/\*\.twilio\.com/);
  const html=await response.text();
  assert.match(html,/Existing CRM/);assert.match(html,/Incoming call/);assert.match(html,/Answer/);assert.match(html,/Decline/);
+ assert.match(html,/class="phone-surface"/); assert.match(html,/class="phone-controls"/);
+ assert.match(html,/id="incoming-crm-end-label">Decline/); assert.match(html,/incoming-slide/);
  const inline=[...html.matchAll(/<script nonce="abc123">(.*?)<\/script>/gs)];
  assert.equal(inline.length,1);assert.doesNotThrow(()=>new Function(inline[0][1]));
  assert.equal(await (await attachIncomingVoiceUi(new Request(origin+"/admin",{headers:{"Sec-Fetch-Dest":"iframe"}}),make())).text(),original);
