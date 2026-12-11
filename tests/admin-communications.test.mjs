@@ -217,3 +217,23 @@ test("one paid checkout and its linked client share the incoming message",async(
  assert.equal((await communicationHistory(env.PRACTICE_DB,contact))[0]?.body,"Shared transaction");
  assert.equal((await communicationHistory(env.PRACTICE_DB,{...contact,kind:"client",id:"c1"}))[0]?.body,"Shared transaction");
 });
+
+test("repeat checkout records share one incoming SMS without losing records or unrelated email matches",async()=>{
+ const env=await fixture();
+ env.PRACTICE_COMMUNICATIONS="enabled";
+ env.PRACTICE_TWILIO_INBOUND_SMS="enabled";
+ const add=env.sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES(?, 'browse', '', 'Fixture', ?, ?)");
+ add.run("repeat",contact.email.toUpperCase(),"503-555-0102");
+ const post=(char,Body)=>worker.fetch(hook(env,"inbound-sms",{From:contact.phone,To:env.TWILIO_FROM_NUMBER,MessagingServiceSid:mg,Body,MessageSid:"SM"+char.repeat(32)}),env,{});
+ assert.equal((await post("b","One group reply")).status,200);
+ assert.equal((await post("b","One group reply")).status,200);
+ for(const c of [contact,{...contact,id:"repeat"}]){
+  const items=await communicationHistory(env.PRACTICE_DB,c);
+  assert.equal(items.length,1);assert.equal(items[0].body,"One group reply");
+ }
+ assert.equal(env.sql.prepare("SELECT COUNT(*) n FROM practice_checkout_leads").get().n,2);
+ add.run("different","other@example.invalid","503-555-0102");
+ await post("c","Leave genuinely ambiguous");
+ assert.equal((await communicationHistory(env.PRACTICE_DB,contact)).length,1);
+ assert.deepEqual(env.sql.prepare("SELECT state FROM practice_inbound_sms_receipts ORDER BY sid").all().map(r=>r.state),["assigned","shared"]);
+});

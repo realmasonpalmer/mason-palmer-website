@@ -196,6 +196,12 @@ async function inboundTextContact(db,phone){
  const matches=[];
  for(const c of candidates)if((c.kind==="client"? (await loadContact(db,c.kind,c.id))?.phone : dialPhone(c.phone))===phone)matches.push(c);
  if(matches.length<2)return matches.length?{contact:matches[0]}:{reason:"unmatched"};
+ // Use the same exact email-and-phone grouping as the B2C board. Keep every
+ // source ID and activity record; store one reply under a stable group member.
+ const email=String(matches[0].email||"").toLowerCase();
+ if(emailOk(email)&&matches.every(m=>m.kind==="b2c"&&String(m.email||"").toLowerCase()===email)){
+  return {contact:[...matches].sort((a,b)=>a.id.localeCompare(b.id))[0]};
+ }
  const client=matches.find(m=>m.kind==="client");
  if(client&&emailOk(client.email)&&matches.every(m=>m===client||(m.kind==="b2c"&&m.linked_client===client.id&&m.email?.toLowerCase()===client.email.toLowerCase()))){
    // Lead history already supplies these linked messages to the client record.
