@@ -57,3 +57,30 @@ test("matched mail is persisted once and the Resend reply key resolves the origi
  assert.equal(await store.insertMatched(inbound),0);
  assert.equal(await store.hasMessage("in1"),true);
 });
+test("a shared address resolves only to the one record emailed there recently",async()=>{
+ const from="shared@example.test",client={kind:"client",id:"c1",email:from},lead={kind:"b2c",id:"l1",email:from,phone:null};
+ const envelope={from,replyIds:[],references:[],createdAt:1_000_000_000_000};
+ const base={byMessageIds:async()=>[],bySender:async()=>[client,lead]};
+ assert.equal(await resolveGmailContact(envelope,base),null);
+ assert.deepEqual(await resolveGmailContact(envelope,{...base,recentRecipients:async()=>[client]}),{kind:"client",id:"c1"});
+ assert.equal(await resolveGmailContact(envelope,{...base,recentRecipients:async()=>[client,lead]}),null);
+ assert.equal(await resolveGmailContact(envelope,{...base,recentRecipients:async()=>[{kind:"client",id:"stranger",email:from}]}),null);
+ assert.equal(await resolveGmailContact({...envelope,from:"other@example.test"},{...base,bySender:async()=>[],recentRecipients:async()=>[client]}),null);
+});
+test("recent recipients come only from accepted outbound email at that exact address",async()=>{
+ const {DatabaseSync}=await import("node:sqlite");
+ const {readFile}=await import("node:fs/promises");
+ const {gmailCrmStore}=await import("../src/gmail-crm-store.mjs");
+ const sql=new DatabaseSync(":memory:");
+ for(const f of ["0001_practice.sql","0013_checkout_leads.sql","0021_lead_pipelines.sql","0030_contact_activity.sql","0037_gmail_reply_index.sql"])
+  sql.exec(await readFile(new URL("../migrations/"+f,import.meta.url),"utf8"));
+ const db={prepare(q){const s=sql.prepare(q);return {bind(...v){return {first:async()=>s.get(...v),all:async()=>({results:s.all(...v)}),run:async()=>({meta:{changes:s.run(...v).changes}})};}};}};
+ const now=2_000_000_000_000,day=86400000,add=(id,kind,contact,dest,status,at)=>sql.prepare("INSERT INTO practice_communications(id,kind,contact_id,channel,destination,status,created_at) VALUES(?,?,?,'email',?,?,?)").run(id,kind,contact,dest,status,at);
+ add("a","client","c1","Shared@Example.test","accepted",now-day);
+ add("b","b2c","l1","shared@example.test","failed",now-day);
+ add("c","b2c","l2","shared@example.test","accepted",now-40*day);
+ add("d","b2c","l3","other@example.test","accepted",now-day);
+ add("e","b2c","l4","shared@example.test","accepted",now+day);
+ const rows=await gmailCrmStore(db).recentRecipients("shared@example.test",now);
+ assert.deepEqual(rows.map(r=>r.kind+":"+r.id),["client:c1"]);
+});

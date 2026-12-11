@@ -49,7 +49,7 @@ function uniqueContact(rows,from){
  }
  return null;
 }
-export async function resolveGmailContact(envelope,{byMessageIds,bySender}){
+export async function resolveGmailContact(envelope,{byMessageIds,bySender,recentRecipients}){
  const ids=[...new Set([...envelope.replyIds,...envelope.references])];
  if(ids.length){
   const hits=await byMessageIds(ids);
@@ -59,7 +59,12 @@ export async function resolveGmailContact(envelope,{byMessageIds,bySender}){
    return uniqueContact(hits,envelope.from);
   }
  }
- return uniqueContact(await bySender(envelope.from),envelope.from);
+ const rows=await bySender(envelope.from), direct=uniqueContact(rows,envelope.from);
+ if(direct||!rows?.length||!recentRecipients)return direct;
+ // Several records share this exact address: attach only if exactly one of them
+ // was emailed at that address recently. Otherwise the reply stays unmatched.
+ const known=new Set(rows.map(c=>c.kind+":"+c.id));
+ return uniqueContact((await recentRecipients(envelope.from,envelope.createdAt)).filter(c=>known.has(c.kind+":"+c.id)),envelope.from);
 }
 export function gmailPlainBody(payload){
  function plain(part,depth=0){

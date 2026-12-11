@@ -31,6 +31,12 @@ export function gmailCrmStore(db){
      FROM practice_gmail_outbound_id x JOIN practice_communications c ON c.id=x.communication_id
      WHERE c.channel='email' AND x.message_id IN (${safe.map(()=>"?").join(",")})`,...safe);
   },
+  async recentRecipients(from,before){
+   const at=Number.isSafeInteger(before)?before:Date.now();
+   return all(`SELECT DISTINCT kind,contact_id AS id,destination AS email FROM practice_communications
+     WHERE channel='email' AND status IN ('accepted','sent','delivered') AND lower(destination)=? AND created_at BETWEEN ? AND ? LIMIT 25`,
+     from,at-30*86400000,at);
+  },
   async hasMessage(id){return Boolean(await first("SELECT id FROM practice_communications WHERE id=?","gmail-"+id));},
   async insertMatched({contact,envelope,body},generation=null){
    const r=await run(`INSERT INTO practice_communications(id,kind,contact_id,channel,destination,subject,body,status,provider_id,created_at)
