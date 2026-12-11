@@ -86,9 +86,9 @@ export function approvedProfile(value,network){
 export function approvedPost(value){
  try{
   const u=new URL(value);
-  const m=u.pathname.match(/^\/(p|reel|tv)\/([a-zA-Z0-9_-]+)\/?$/);
+  const m=u.pathname.match(/^\/(?:(?:[a-zA-Z0-9._]{1,30})\/)?(p|reel|tv)\/([a-zA-Z0-9_-]+)\/?$/);
   return u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&["www.instagram.com","instagram.com"].includes(u.hostname)&&m
-    ?{id:m[2],url:"https://www.instagram.com/"+m[1]+"/"+m[2]+"/"}:null;
+    ?{id:m[2],url:"https://www.instagram.com"+u.pathname.replace(/\/$/,"")+"/"}:null;
  }catch{return null;}
 }
 export const kanbanPanelScript="const approvedProfile="+approvedProfile.toString()+";const approvedPost="+approvedPost.toString()+";"+socialDrawerScript+String.raw`

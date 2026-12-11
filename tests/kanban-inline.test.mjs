@@ -130,6 +130,9 @@ test("profile and post inputs reject non-profile routes and external lookalikes"
  assert.equal(approvedProfile("https://www.facebook.com/profile.php?id=42","Facebook")?.id,"Profile 42");
  assert.equal(approvedProfile("https://www.instagram.com/direct/","Instagram"),null);
  assert.equal(approvedPost("http://instagram.com/p/Example/"),null);
+ assert.equal(approvedPost("https://www.instagram.com/fictional.user/p/CorrectPost/?igsh=tracking")?.url,"https://www.instagram.com/fictional.user/p/CorrectPost/");
+ assert.equal(approvedPost("https://www.instagram.com/fictional.user/reel/CorrectReel/")?.id,"CorrectReel");
+ assert.equal(approvedPost("https://www.instagram.com/fictional.user/reels/CorrectReel/"),null);
  assert.match(kanbanCard({key:"a",name:"Example",content:"<form></form>"}),/<template data-kanban-content><form>/);
 });
 
