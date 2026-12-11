@@ -2,7 +2,7 @@ const endpoint="/admin/api/kanban-dashboard";
 export const kanbanDashboardPath=endpoint;
 export const kanbanDashboardMarkup=`<section data-kanban-dashboard aria-label="Booking and cash dashboard">
  <button type="button" class="kd-cash" data-kd-cash aria-haspopup="dialog" disabled><span>Cash this year</span><span class="kd-total"><strong data-kd-total>—</strong><span data-kd-goal></span></span></button>
- <progress class="kd-progress" aria-label="Annual cash goal progress" max="100" data-kd-progress></progress>
+ <progress class="kd-progress" aria-label="Annual cash goal progress" max="100" value="0" data-kd-progress></progress>
  <button type="button" class="kd-fill" data-kd-open aria-haspopup="dialog"><span><strong data-kd-cta>Checking openings…</strong><small data-kd-fine>This week</small></span><span class="kd-arrow" aria-hidden="true">→</span></button>
 </section>
 <dialog class="kd-drawer" data-kd-drawer aria-labelledby="kd-drawer-heading"><p class="kd-eyebrow" data-kd-eyebrow></p><h2 id="kd-drawer-heading" data-kd-heading></h2><button type="button" class="kd-close" data-kd-close aria-label="Close dashboard drawer">×</button><div data-kd-body></div></dialog>
@@ -176,7 +176,9 @@ function candidates(extra){
 function showSlotState(container,t){
  if(!active)return;
  const row=el("div",undefined,"kd-selected-slot");
- const txt=el("span",describe(active.start));row.append(txt,button("Clear opening",()=>{active=null;row.remove();}));
+ const txt=el("span",describe(active.start));row.append(txt,button("Clear opening",()=>{
+  active=null;const msg=el("p","Opening cleared. Reopen the lead for its usual draft.","kd-body-note");msg.setAttribute("role","status");row.replaceWith(msg);
+ }));
  if(!["Instagram","Facebook"].includes(t.type)){
   const status=el("p",undefined,"kd-body-note");status.setAttribute("role","status");
   const next=button("Next contact →",async()=>{next.disabled=true;try{

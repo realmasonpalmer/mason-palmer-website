@@ -198,6 +198,7 @@ function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
   const copy=makeButton(label,()=>{edited=true;copySocialDraft(ta,copy,destination,feedback);},"social-copy");
   const done=makeButton("Complete & Next →",async ()=>{
    if(pending||completed.has(item.id))return;
+   if(slotTask&&slot?.task(t)!==slotTask){feedback.textContent="That opening was cleared. Reopen the lead for its usual draft.";return;}
    pending=true;done.disabled=true;done.textContent="Completing…";feedback.textContent="";
    const audio=prepareCompletionSound();
    try{
