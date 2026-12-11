@@ -20,7 +20,7 @@ test("Gmail push JWT enforces RSA signature, exact audience and dedicated accoun
  const algorithm={name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:Uint8Array.of(1,0,1),hash:"SHA-256"};
  const key=await crypto.subtle.generateKey(algorithm,true,["sign","verify"]), b64=b=>Buffer.from(b).toString("base64url");
  const jwk={...await crypto.subtle.exportKey("jwk",key.publicKey),alg:"RS256",use:"sig",kid:"known"};
- const fetcher=async()=>Response.json({keys:[jwk]});
+ const fetcher=async(url,init)=>{assert.equal(url,"https://www.googleapis.com/oauth2/v3/certs");assert.equal(init.method,"GET");assert.equal(init.redirect,"manual");return Response.json({keys:[jwk]});};
  const now=Date.now(), t=Math.floor(now/1000);
  const sign=async(over={})=>{
   const claims={iss:"https://accounts.google.com",aud:url,email:e.GMAIL_PUSH_SERVICE_ACCOUNT,email_verified:true,sub:"1234",iat:t,exp:t+3600,...over};

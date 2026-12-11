@@ -9,16 +9,21 @@ export const gmailPushConfigured=e=>e.PRACTICE_GMAIL_PUSH==="enabled"&&topicPatt
  /^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(e.GMAIL_PUSH_SERVICE_ACCOUNT||"")&&cleanId(e.GMAIL_PUSH_SERVICE_ACCOUNT_ID);
 const b64=value=>Uint8Array.from(atob(value.replaceAll("-","+").replaceAll("_","/")),c=>c.charCodeAt(0));
 const decode=value=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(b64(value)));
+class PushVerificationError extends Error {}
 let keyCache=null;
 async function signingKey(kid,fetcher,now){
  const hit=keyCache?.until>now&&keyCache.keys.find(k=>k.kid===kid);
  if(hit)return hit;
  // While cached, avoid making network requests based on attacker-chosen key IDs.
  if(keyCache?.until>now)return null;
- const response=await fetcher(keysUrl,{redirect:"error",signal:AbortSignal.timeout(5000)});
- if(!response.ok)throw new Error("Google signing keys unavailable");
- const value=await response.json(), keys=(value.keys||[]).filter(k=>k.kty==="RSA"&&k.use==="sig"&&k.alg==="RS256");
- if(!keys.length)throw new Error("Google signing keys unavailable");
+ let response;
+ try{response=await fetcher(keysUrl,{method:"GET",headers:{Accept:"application/json"},redirect:"manual"});}
+ catch{throw new PushVerificationError("keys-network");}
+ if(!response.ok)throw new PushVerificationError("keys-http-"+response.status);
+ let value;
+ try{value=await response.json();}catch{throw new PushVerificationError("keys-json");}
+ const keys=Array.isArray(value?.keys)?value.keys.filter(k=>k?.kty==="RSA"&&k.use==="sig"&&k.alg==="RS256"&&typeof k.n==="string"&&typeof k.e==="string"):[];
+ if(!keys.length)throw new PushVerificationError("keys-empty");
  const seconds=Number(response.headers.get("Cache-Control")?.match(/max-age=(\d+)/i)?.[1]||60);
  keyCache={keys,until:now+Math.min(3600,Math.max(15,seconds))*1000};
  return keys.find(k=>k.kid===kid);
@@ -37,8 +42,11 @@ export async function verifyGmailPush(header,e,fetcher,now=Date.now()){
  !Number.isInteger(claims.iat)||!Number.isInteger(claims.exp)||claims.iat>t+60||claims.exp<=t||claims.exp-claims.iat>3700)return false;
  const jwk=await signingKey(jwt.kid,fetcher,now);
  if(!jwk)return false;
- const key=await crypto.subtle.importKey("jwk",jwk,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
- return crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,b64(s),new TextEncoder().encode(h+"."+p));
+ let key;
+ try{key=await crypto.subtle.importKey("jwk",{kty:"RSA",n:jwk.n,e:jwk.e},{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);}
+ catch{throw new PushVerificationError("keys-import");}
+ try{return await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,b64(s),new TextEncoder().encode(h+"."+p));}
+ catch{throw new PushVerificationError("signature-check");}
 }
 export async function gmailPush(req,e,sync,fetcher=(...args)=>globalThis.fetch(...args),verify=verifyGmailPush){
  const respond=(status,code)=>{
@@ -47,7 +55,7 @@ export async function gmailPush(req,e,sync,fetcher=(...args)=>globalThis.fetch(.
  };
  if(!gmailPushConfigured(e)||new URL(req.url).origin!=="https://masonpalmer.co")return respond(404);
  if(req.method!=="POST")return respond(405);
- try{if(!await verify(req.headers.get("Authorization"),e,fetcher))return respond(403,"token-rejected");}catch{return respond(503,"token-verification-unavailable");}
+ try{if(!await verify(req.headers.get("Authorization"),e,fetcher))return respond(403,"token-rejected");}catch(error){return respond(503,error instanceof PushVerificationError?error.message:"token-verification-unavailable");}
  let data;
  try{
   if(!req.body||Number(req.headers.get("Content-Length")||0)>8192)return respond(413);
