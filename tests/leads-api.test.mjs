@@ -51,3 +51,12 @@ test('Instagram-source leads go to the Instagram funnel, never B2C',async()=>{
  assert.ok(!(await call('/api/leads?segment=b2c&limit=500')).leads.some(x=>x.name==='Ina Gram'));
  assert.equal((await call('/api/leads',{segment:'b2c',action:'import',leads:[{first:'No',last:'Url',source:'admin-instagram'}]})).status,400);
 });
+test('facebook update saves a real profile link and rejects other hosts',async()=>{
+ await call('/api/leads',{segment:'facebook',action:'import',leads:[{first:'Link',last:'Tester'}]});
+ const ok=await call('/api/leads',{segment:'facebook',action:'update',updates:[{name:'Link Tester',facebook_url:'https://www.facebook.com/link.tester.1'}]});
+ assert.equal(ok.status,200);assert.equal(ok.updated.length,1);
+ const row=env.PRACTICE_DB.prepare('SELECT facebook_url FROM practice_checkout_leads WHERE lower(name)=?').bind('link tester');
+ assert.equal((await row.all()).results[0].facebook_url,'https://www.facebook.com/link.tester.1');
+ const bad=await call('/api/leads',{segment:'facebook',action:'update',updates:[{name:'Link Tester',facebook_url:'https://evil.example/x'}]});
+ assert.equal(bad.status,400);
+});

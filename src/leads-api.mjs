@@ -4,7 +4,7 @@
 // segment=facebook is the B2C records that came from Facebook.
 //   GET  /api/leads?segment=instagram&view=leads|handles|stats|queue
 //   POST /api/leads {segment, action:"import"|"move"|"update", leads|updates}
-// segment=facebook: import takes optional dm_draft; update takes {id|name, dm_draft?, notes?} (1-50).
+// segment=facebook: import takes optional dm_draft; update takes {id|name, dm_draft?, notes?, facebook_url?} (1-50).
 //   GET  /api/leads?segment=records&kind=script|hook|...[&status=&key=&limit=&offset=]
 //   POST /api/leads {segment:"records", kind, action:"upsert", items:[{key,...}]}
 import {importB2BLeads} from './b2b-lead-import.mjs';
@@ -13,6 +13,7 @@ import {pipelineRows,movePipelineLead,isFacebookLead,isInstagramLead,INSTAGRAM_S
 import {parseAdminLead} from './admin-social-leads.mjs';
 import {insertBookingLead} from './booking-lead-gate.mjs';
 import {recordsList,recordsUpsert} from './job-records.mjs';
+import {socialUrl} from './social-url.mjs';
 
 const json=(status,body,headers={})=>Response.json(body,{status,headers:{'Cache-Control':'no-store',...headers}});
 const enc=new TextEncoder();
@@ -61,6 +62,7 @@ async function updateFacebook(db,updates){
   if(id!=null&&(typeof id!=='string'||!id))return null;
   if(name!=null&&(typeof name!=='string'||!name.trim()))return null;
   for(const [k,v] of Object.entries(rest)){
+   if(k==='facebook_url'){const f=socialUrl(v,'facebook');if(!f)return null;fields[k]=f;continue;}
    if(!Object.hasOwn(FACEBOOK_TEXT,k))return null;
    const t=cleanText(v,FACEBOOK_TEXT[k]);if(t===null)return null;
    fields[k]=t;
@@ -68,7 +70,7 @@ async function updateFacebook(db,updates){
   return Object.keys(fields).length?{id,name:name?.trim(),fields}:null;
  });
  const bad=parsed.flatMap((x,i)=>x?[]:[i+1]);
- if(bad.length)return json(400,{error:'Each update needs id or name and only '+Object.keys(FACEBOOK_TEXT).join(', ')+' (dm_draft up to 600 chars, notes up to 1000)',rows:bad});
+ if(bad.length)return json(400,{error:'Each update needs id or name and only '+Object.keys(FACEBOOK_TEXT).concat('facebook_url').join(', ')+' (dm_draft up to 600 chars, notes up to 1000, facebook_url a facebook.com link)',rows:bad});
  const updated=[],missing=[],ambiguous=[];
  for(const u of parsed){
   const key=u.id??u.name;
