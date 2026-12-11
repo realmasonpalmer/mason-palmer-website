@@ -153,7 +153,8 @@ function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFr
  }
  const conversationFirst=opensConversation(t);
  const details=card.querySelector("[data-kanban-content]")?.content.cloneNode(true);
- if(conversationFirst){right.classList.add("lead-conversation-first");pane.append(note,frame);right.append(bar,pane);}
+ const slotDraft=typeof window!=="undefined"?window.crmSlotOutreach?.draft(t):"";
+ if(conversationFirst){right.classList.add("lead-conversation-first");pane.append(note,frame);right.append(bar);window.crmSlotOutreach?.selected(t,right);right.append(pane);}
  right.append(...(conversationFirst?[]:[bar]),el("p",[t.type,t.detail].filter(Boolean).join(" · "),"task-why"));
  if(secondary){secondary.append(el("summary","Contact and stage"));right.append(secondary);}
  const next=conversationFirst?null:section("Next action");
@@ -263,11 +264,11 @@ function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFr
  };
  d.showModal();
  if(conversationFirst){
-  const coffee=t.links?.find(l=>l.label==="Review coffee invite");
+  const coffee=!slotDraft&&t.links?.find(l=>l.label==="Review coffee invite");
   const leadAction=String(t.title||"");
-  const defaultMode=coffee?"email":/^Text\b/i.test(leadAction)&&t.phone?"text":/^Call\b/i.test(leadAction)&&t.phone?"call":t.email?"email":t.phone?"text":"call";
+  const defaultMode=slotDraft?(t.email?"email":"text"):coffee?"email":/^Text\b/i.test(leadAction)&&t.phone?"text":/^Call\b/i.test(leadAction)&&t.phone?"call":t.email?"email":t.phone?"text":"call";
   const mode=contactLink?(new URL(contactLink.href,location.origin).searchParams.get("tab")||"call"):defaultMode;
-  const draft=contactLink?.dataset.kanbanDraft||(!coffee&&mode!=="call"?t.draft:"");
+  const draft=contactLink?.dataset.kanbanDraft||(!coffee&&mode!=="call"?slotDraft||t.draft:"");
   openContact(contactLink?.href||coffee?.href||channelUrl(mode),draft,Boolean(action&&mode!=="call"),true);
   x.focus({preventScroll:true});return;
  }

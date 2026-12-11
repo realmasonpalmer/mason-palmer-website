@@ -1,3 +1,5 @@
+import {kanbanDashboardCss,kanbanDashboardMarkup,kanbanDashboardScript,kanbanDashboardPath} from "./src/admin-kanban-dashboard.mjs";
+import {readAnnualDashboardCash,readDashboardGifts,readDashboardWeek} from "./src/admin-dashboard-data.mjs";
 import {gmailPush,gmailPushPath} from "./src/gmail-push.mjs";
 import {gmailAdminPath,gmailOwnerPage,syncBusinessGmail} from "./src/admin-gmail-oauth.mjs";
 import {attachIncomingVoiceUi} from "./src/admin-incoming-ui.mjs";
@@ -1597,11 +1599,16 @@ const dialDrawerScript = `
 })();
 `;
 function practiceHtml(body, status = 200, active = "", datePicker = "", extra = {}) {
+  const leadBoard=active.startsWith("leads-")&&!extra.embedded&&/<div class="pipe-board[^"]*" data-crm-lead-board/.test(body);
+  if(leadBoard){
+    body=body.replace(/<div class="pipe-board[^"]*" data-crm-lead-board/,match=>kanbanDashboardMarkup+match);
+    extra={...extra,css:(extra.css||"")+kanbanDashboardCss,script:(extra.script||"")+"\n"+kanbanDashboardScript};
+  }
   const picker=body.includes('aria-label="Quick booking"');
   const dialer=!extra.embedded&&!extra.leadTools&&body.includes('href="/admin/contact?');
   const nonce=!extra.embedded||picker||extra.script||dialer?crypto.randomUUID().replaceAll("-",""):"";
   const policy=extra.embedded?adminHeaders["Content-Security-Policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'"):adminHeaders["Content-Security-Policy"];
-  const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer||extra.leadTools?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":extra.voicemail?"; media-src 'self'":""}`}:{...adminHeaders,"Content-Security-Policy":policy};
+  const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer||extra.leadTools||leadBoard?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":extra.voicemail?"; media-src 'self'":""}`}:{...adminHeaders,"Content-Security-Policy":policy};
 
   const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["content","Content"],["referrals","Referrals"]].map(([key,label])=>
     `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}${key==="today"?' data-resume-calendar':""}>${label}</a>`).join("")+
@@ -2602,8 +2609,57 @@ async function adminPage(req,env) {
   const response=await adminPageVerified(req,env);
   return communicationsOn(env)&&inboundVoiceReady(env)&&env.TWILIO_INBOUND_VOICE_MODE==="crm"?attachIncomingVoiceUi(req,response):response;
 }
+// Owner-only dashboard: read live Stripe/calendar state, never book or send.
+async function readKanbanDashboard(req,env) {
+ if(req.method!=="GET")return reply({error:"Method not allowed."},405);
+ if(!env.PRACTICE_DB)return reply({error:"Practice records unavailable."},503);
+ const query=new URL(req.url).searchParams, raw=query.get("offset")??"0", part=query.get("part")||"all";
+ if(!/^-?\d{1,2}$/.test(raw)||+raw< -12||+raw>12||!["all","cash","week","slot"].includes(part))return reply({error:"Invalid dashboard request."},400);
+ const now=Date.now();
+ const [cash,week]=await Promise.all([
+   !["cash","all"].includes(part)?null:readAnnualDashboardCash({
+     now,goalCents:env.PRACTICE_ANNUAL_REVENUE_GOAL_CENTS,
+     listStripe:path=>{if(!isLiveKey(env.STRIPE_SECRET_KEY))throw new Error("Live Stripe ledger required");return stripe(env,path);},
+     loadGifts:()=>readDashboardGifts(env.PRACTICE_DB)
+   }),
+   part==="cash"?null:readDashboardWeek({weekOffset:+raw,now,
+     loadAvailability:async({start,end})=>{
+       if(!checkoutConfig(env)?.priceIds.single)throw new Error("Online booking is unavailable");
+       const from=Math.max(start,now),stop=Math.min(end,now+BOOKING_HORIZON*86400000);
+       if(stop<=from)return {slots:[]};
+       const [calendarBusy,practiceBusy]=await Promise.all([
+         busyTimes(env,from,stop+BUFFER),
+         publicManualProtection(env,from,stop+BUFFER,{moves:true}),
+       ]);
+       const slots=[],busy=calendarBusy.concat(practiceBusy);
+       for(let t=Math.ceil(from/SLOT)*SLOT;t+LENGTH<=stop;t+=SLOT)if(onlineSlotOk(t,busy,now,BOOKING_HORIZON,LENGTH))slots.push(new Date(t).toISOString());
+       return {slots};
+     },
+     loadBooked:async({start,end})=>({booked:(await visibleCalendarAppointments(env.PRACTICE_DB,{from:start,to:end})).filter(x=>x.status==="confirmed")}),
+   }),
+ ]);
+ let rebooking=[];
+ if(part==="slot"&&week?.status==="ready"&&week.openings.length&&communicationsOn(env)&&resendReady(env.RESEND_API_KEY)){
+   try{
+     const iso=days=>new Date(now-days*86400000).toISOString();
+     const {results}=await env.PRACTICE_DB.prepare(`WITH visits AS (
+       SELECT client_id,starts_at FROM practice_bookings WHERE cancelled_at IS NULL AND calendar_status='confirmed'
+       UNION ALL SELECT client_id,starts_at FROM practice_manual_visits WHERE state='confirmed'
+     ), latest AS (SELECT client_id,MAX(starts_at) AS last_visit FROM visits GROUP BY client_id)
+     SELECT c.id,c.name,c.email FROM latest l JOIN clients c ON c.id=l.client_id
+     WHERE l.last_visit BETWEEN ? AND ? AND LENGTH(c.email)>4 AND NOT EXISTS
+       (SELECT 1 FROM practice_manual_visits v WHERE v.client_id=c.id AND v.state='pending' AND v.starts_at>=?)
+     ORDER BY l.last_visit DESC,c.id LIMIT 30`).bind(iso(120),iso(21),iso(0)).all();
+     rebooking=(results||[]).filter(r=>clientProfileId.test(r.id||"")&&/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(r.email||""))
+       .map(({id,name,email})=>({id,name,email,kind:"client",type:"Client",rebookingDue:true}));
+   }catch{console.error("Dashboard rebooking candidates unavailable");}
+ }
+ return reply({cash,week,rebooking});
+}
+
 async function adminPageVerified(req,env) {
   const path = new URL(req.url).pathname;
+  if(path===kanbanDashboardPath)return readKanbanDashboard(req,env);
   if(path===gmailAdminPath||path.startsWith(gmailAdminPath+"/"))return gmailOwnerPage(req,env,body=>practiceHtml(body,200,"",""));
   if(path==="/admin/contact")return adminContact(req,env,new URL(req.url));
   if(path==="/admin/sms/unassigned"){

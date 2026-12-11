@@ -92,6 +92,8 @@ function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
  const right=el("div","","kanban-lead-details social-lead-details"),wrap=el("div","","kanban-drawer-layout");
  const badge=stageNames[t.stage];if(badge)bar.append(el("span",badge,"social-stage"),x);
  right.append(bar,el("p",socialGroup(t),"social-network"));
+ const slot=typeof window!=="undefined"?window.crmSlotOutreach:null;
+ slot?.selected(t,right);
  const work=el("div","","social-work"),variants=el("details","","social-variants"),detail=el("details","","social-details");
  const feedback=el("p","","social-complete-note");feedback.setAttribute("role","status");
  right.append(work,feedback,variants,detail);wrap.append(right);d.append(wrap);
@@ -99,7 +101,8 @@ function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
  const container=card.closest?.(fromList?".lead-table-wrap":".pipe-board");
  const scroll=container?[container.scrollLeft,container.scrollTop]:null,page=[window.scrollX,window.scrollY];
  toggle?.setAttribute("aria-current","true");
- let pending=false;const drafts=new Map(),choices=socialLeadChoices(t);
+ let pending=false;const drafts=new Map();
+ const slotTask=slot?.task(t), choices=slotTask?[{id:slotTask,type:"dm",label:"Opening invite",text:slot.draft(t)}]:socialLeadChoices(t);
  let recorded=socialCache.get(socialKey(t))||null,completed=new Set(recorded?.completedTasks||[]);
  let selected=choices.find(c=>!completed.has(c.id))||null, edited=false;
  const soundOption=el("label","","social-sound-option"),soundToggle=el("input");
@@ -145,6 +148,20 @@ function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
   detail.hidden=detail.children.length<=1;
  }
  async function nextLead(){
+   const queue=slotTask&&slot?.queue(t);
+   if(queue){
+    for(const candidate of queue){
+     if(kanbanSocial(candidate)){
+      if(!candidate.socialAvailable)continue;
+      const data=socialCache.get(socialKey(candidate))||await socialGet(candidate);
+      if(!data)throw Error("Could not check next lead");
+      socialCache.set(socialKey(candidate),data);if(data.completedTasks?.includes(slotTask))continue;
+     }
+     if(!await slot.prepareNext(t,candidate))throw Error("Opening unavailable");
+     return {click:()=>slot.openCandidate(candidate)};
+    }
+    return null;
+   }
    const cards=[...(container||document).querySelectorAll("[data-task]")].filter(c=>!c.hidden&&!c.closest?.("[hidden]"));
    const i=cards.indexOf(card);if(i<0)return null;
    for(const other of cards.slice(i+1)){

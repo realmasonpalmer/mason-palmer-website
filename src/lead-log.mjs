@@ -8,6 +8,7 @@ const SOCIAL_TASKS=Object.freeze({
  dm:"DM completed",followup:"Follow-up DM completed",reply:"Reply completed",
  "comment-1":"Comment 1 completed","comment-2":"Comment 2 completed"
 });
+const SLOT_TASK=/^slot-(\d{13})$/;
 const ID=/^[A-Za-z0-9._-]{1,128}$/;
 const j=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store"}});
 const ready=new WeakMap();
@@ -28,7 +29,7 @@ export async function leadLog(db,kind,id){
    .map(r=>({channel:r.channel==="sms"?"text":r.channel,note:[r.subject,r.status].filter(Boolean).join(" · ")+" (sent from site)",at:iso(r.created_at)}));}catch{}
  }
  const {results:receipts=[]}=await db.prepare("SELECT task,at FROM practice_lead_social_receipts WHERE kind=? AND lead_id=? ORDER BY at,task").bind(kind,id).all();
- const manual=receipts.map(({task,at})=>({channel:task.startsWith("comment-")?"comment":"dm",note:SOCIAL_TASKS[task],at,task}));
+ const manual=receipts.map(({task,at})=>({channel:task.startsWith("comment-")?"comment":"dm",note:SOCIAL_TASKS[task]||(SLOT_TASK.test(task)?"Opening invite completed":""),at,task}));
  const log=[...touches,...site,...manual].sort((a,b)=>String(b.at).localeCompare(String(a.at)));
  const counts=Object.fromEntries(CHANNELS.map(c=>[c,log.filter(x=>x.channel===c).length]));
  return {counts,total:log.length,log,completedTasks:receipts.map(r=>r.task)};
@@ -46,7 +47,9 @@ export async function leadLogApi(req,env,origin){
  const kind=f.get("kind"),id=f.get("id")||"",channel=f.get("channel"),note=(f.get("note")||"").slice(0,200);
  if(f.get("action")==="social-complete"){
   const task=f.get("task");
-  if(!["b2c","instagram"].includes(kind)||!ID.test(id)||!Object.hasOwn(SOCIAL_TASKS,task))return j({error:"Bad social task"},400);
+  const slot=SLOT_TASK.exec(task||""), time=slot?Number(slot[1]):0;
+  const validSlot=time>Date.now()-3*60*60*1000&&time<Date.now()+90*86400000&&time%1800000===0;
+  if(!["b2c","instagram"].includes(kind)||!ID.test(id)||!Object.hasOwn(SOCIAL_TASKS,task)&&!validSlot)return j({error:"Bad social task"},400);
   if(kind==="instagram")await ensureInstagramTables(db);
   await ensure(db);
   const target=kind==="instagram"?"SELECT 1 FROM practice_instagram_leads WHERE handle=?":

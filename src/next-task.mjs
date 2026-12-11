@@ -134,7 +134,9 @@ document.addEventListener("click",ev=>{
     }
    }
    const f=doc.querySelector("#contact-email,#contact-sms");
-   if(f){const saved=drafts.get(f.id);if(saved){if(f.elements.subject)f.elements.subject.value=saved.subject;f.elements.body.value=saved.body;drafts.delete(f.id);}else if(body&&(!f.elements.body.value||f.dataset.sendDirect==="true"))f.elements.body.value=body.slice(0,f.elements.body.maxLength>0?f.elements.body.maxLength:5000);}
+   if(f){const saved=drafts.get(f.id);if(saved){if(f.elements.subject)f.elements.subject.value=saved.subject;f.elements.body.value=saved.body;drafts.delete(f.id);}else{const slot=typeof window!=="undefined"?window.crmSlotOutreach?.draft(t):"";
+    if(slot&&f.elements.subject)f.elements.subject.value="A massage opening";
+    if((slot||body)&&(slot||!f.elements.body.value||f.dataset.sendDirect==="true"))f.elements.body.value=(slot||body).slice(0,f.elements.body.maxLength>0?f.elements.body.maxLength:5000);}}
    if(focusComposer&&f?.elements.body)f.elements.body.focus({preventScroll:fitContact?false:true});
    doc.addEventListener("keydown",e=>{if(e.key==="Escape"&&!doc.querySelector("dialog[open]")){e.preventDefault();exitDrawer();}});
    doc.querySelector(".contact-tabs")?.addEventListener("click",e=>{const a=e.target.closest("a[href]");if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;e.preventDefault();if(a.getAttribute("aria-current")!=="page")openContact(a.href);});
