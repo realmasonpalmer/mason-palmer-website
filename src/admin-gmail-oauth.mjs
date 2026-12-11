@@ -15,6 +15,20 @@ const headers={"Cache-Control":"private, no-store","Referrer-Policy":"no-referre
 const valid=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{43}$/.test(value);
 const clear=cookie+"=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0";
 const back=(note="")=>new Response(null,{status:303,headers:{...headers,Location:gmailAdminPath+note,"Set-Cookie":clear}});
+const diagnostics={
+ "browser-session":"The browser did not return the one-time connection data.",
+ "expired-request":"The connection request expired or was already used.",
+ "consent-denied":"Google did not return an authorization code.",
+ "client-credentials":"Google rejected the OAuth client credentials.",
+ "code-exchange":"Google rejected the one-time authorization code.",
+ "token-service":"Google could not issue an access token.",
+ "scope-mismatch":"Google did not return the requested read-only permission.",
+ "refresh-missing":"Google did not issue a refresh credential.",
+ "mailbox-check":"The connected account could not be verified as hello@masonpalmer.co.",
+ "storage":"The CRM could not save the connection."
+};
+class GmailConnectionError extends Error{}
+const retry=code=>back("?result=retry&reason="+code);
 const fail=(status=503)=>new Response("Gmail inbox connection is not available.",{status,headers});
 export const gmailConfigured=e=>e.PRACTICE_GMAIL_READONLY==="enabled"&&!!e.PRACTICE_DB&&/^[A-Za-z0-9.-]+\.apps\.googleusercontent\.com$/.test(e.GMAIL_OAUTH_CLIENT_ID||"")&&typeof e.GMAIL_OAUTH_CLIENT_SECRET==="string"&&e.GMAIL_OAUTH_CLIENT_SECRET.length>=16;
 async function encryptionKey(e){
@@ -32,10 +46,13 @@ async function open(e,stored){
 async function token(e,params,fetcher){
  const body=new URLSearchParams({...params,client_id:e.GMAIL_OAUTH_CLIENT_ID,client_secret:e.GMAIL_OAUTH_CLIENT_SECRET});
  const r=await fetcher("https://oauth2.googleapis.com/token",{method:"POST",body,redirect:"error"});
- if(!r.ok)return null;
+ if(!r.ok){
+  const reason=(await r.json().catch(()=>({})))?.error;
+  throw new GmailConnectionError(reason==="invalid_client"?"client-credentials":reason==="invalid_grant"?"code-exchange":"token-service");
+ }
  const data=await r.json();
- if(typeof data.access_token!=="string"||data.access_token.length>4096||
-    (typeof data.scope==="string"&&data.scope.trim()!==scope))return null;
+ if(typeof data.access_token!=="string"||data.access_token.length>4096)throw new GmailConnectionError("token-service");
+ if(typeof data.scope==="string"&&data.scope.trim()!==scope)throw new GmailConnectionError("scope-mismatch");
  return data;
 }
 const ownerPost=req=>req.method==="POST"&&req.headers.get("Origin")===origin&&(!req.headers.get("Sec-Fetch-Site")||req.headers.get("Sec-Fetch-Site")==="same-origin");
@@ -45,7 +62,8 @@ export async function gmailOwnerPage(req,e,render,fetcher=fetch){
  try{
   if(path===gmailAdminPath&&req.method==="GET"){
    const existing=await first(db,"SELECT state,last_sync_at FROM practice_gmail_connection WHERE id=1");
-   const note=url.searchParams.get("result")==="retry"?'<p role="alert">Gmail wasn’t connected. Use the business inbox and try again.</p>':"";
+   const why=url.searchParams.get("reason");
+   const note=url.searchParams.get("result")==="retry"?'<p role="alert">Gmail wasn’t connected. '+(Object.hasOwn(diagnostics,why)?diagnostics[why]:"Try again with the business inbox.")+'</p>':"";
    const status=!existing?"Not connected":existing.state==="ready"?"Connected":"Connected · Sync needs attention";
    return render('<h1>Gmail</h1><p><strong>'+status+'</strong> · hello@masonpalmer.co</p>'+note+
     '<p>Read-only inbox access. Resend still sends email. New matched replies appear in the contact’s conversation.</p>'+
@@ -70,13 +88,15 @@ export async function gmailOwnerPage(req,e,render,fetcher=fetch){
   if(path===gmailAdminPath+"/callback"&&req.method==="GET"){
    const state=url.searchParams.get("state"),code=url.searchParams.get("code");
    const browser=req.headers.get("Cookie")?.split(";").map(s=>s.trim()).find(s=>s.startsWith(cookie+"="))?.slice(cookie.length+1);
-   if(!valid(state)||!valid(browser))return back("?result=retry");
+   if(!valid(state)||!valid(browser))return retry("browser-session");
    const row=await first(db,`DELETE FROM practice_gmail_oauth_pending WHERE state_hash=? AND browser_hash=?
      AND expires_at>? RETURNING verifier`,await sha(state),await sha(browser),Date.now());
-   if(!row||!code||code.length>4096||url.searchParams.has("error"))return back("?result=retry");
+   if(!row)return retry("expired-request");
+   if(!code||code.length>4096||url.searchParams.has("error"))return retry("consent-denied");
    const data=await token(e,{code,redirect_uri:callback,code_verifier:row.verifier,grant_type:"authorization_code"},fetcher);
-   if(!data||typeof data.refresh_token!=="string"||data.refresh_token.length>4096)return back("?result=retry");
-   const gmail=await createGmailReader(data.access_token,fetcher);
+   if(!data||typeof data.refresh_token!=="string"||data.refresh_token.length>4096)return retry("refresh-missing");
+   const gmail=await createGmailReader(data.access_token,fetcher).catch(()=>null);
+   if(!gmail)return retry("mailbox-check");
    await run(db,`INSERT INTO practice_gmail_connection(id,generation,sealed_refresh,history_id)
      VALUES(1,?,?,?) ON CONFLICT(id) DO NOTHING`,random(16),await seal(e,data.refresh_token),gmail.historyId);
    return back();
@@ -90,7 +110,7 @@ export async function gmailOwnerPage(req,e,render,fetcher=fetch){
    }catch{} // Local removal prevents any further sync even if Google is unavailable.
    return back();
   }
- }catch{return path.endsWith("/callback")?back("?result=retry"):fail();}
+ }catch(error){return path.endsWith("/callback")?retry(error instanceof GmailConnectionError?error.message:"storage"):fail();}
  return fail(404);
 }
 export async function syncBusinessGmail(e,fetcher=fetch,now=Date.now()){
