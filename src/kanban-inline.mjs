@@ -221,7 +221,9 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
   }));
  }
  logs.append(logNote);activity.append(logs);
- const stage=details?.querySelector(".pipe-move");if(stage)section("Stage").append(stage);
+ const stage=details?.querySelector(".pipe-move:not([data-lead-archive-form])");
+ const archive=details?.querySelector("[data-lead-archive-form]");
+ if(stage||archive){const controls=section("Stage");if(stage)controls.append(stage);if(archive)controls.append(archive);}
  const runNext=()=>{
   if(kanbanSocial(t)){
    if(mainAction(t)==="Review comments"&&commentButton)commentButton.focus();

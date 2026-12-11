@@ -1,3 +1,4 @@
+import {archiveLeadLink,leadArchiveBoard} from "./admin-lead-archive.mjs";
 import {kanbanCard} from "./kanban-inline.mjs";
 import {leadTableStyles} from "./lead-table.mjs";
 // Every lead type on one page. Each lead stays in its own table; this is a view.
@@ -50,7 +51,8 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
   return ok?new Response(null,{status:303,headers:{Location:allUrl(view),"Cache-Control":"no-store"}}):fail("That stage can’t be changed or the lead was updated. Reopen the view.",409);
  }
  if(!["GET","HEAD"].includes(req.method))return fail("Method not allowed.",405);
- const rows=await loadAll(db,{consumers,pretty});
+ const rawRows=await loadAll(db,{consumers,pretty});
+ const {rows,archive}=await leadArchiveBoard(req,db,rawRows,r=>({...r,source:r.type,stage:label(r.stage),back:allUrl(view)}));
  const move=async r=>{
   if(r.stage==="paid")return '<span class="pipe-tag">Paid</span>';
   const proof=await signAdminForm(req,{action:"lead-all-move",kind:r.kind,id:r.id,revision:r.revision??0});
@@ -90,7 +92,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
   };
   const lines=await Promise.all(rows.map(async r=>'<tr'+task(r)+'>'+(await Promise.all(columns.map(async ([k])=>{
    const [value,html]=field(r,k);
-   return '<td'+colAttr(k)+' data-sort-value="'+e(value)+'">'+(k==="stage"&&r.stage!=="paid"?'<details class="lead-stage-control"><summary>'+html+'</summary>'+await move(r)+'</details>':html||'<span aria-label="Not recorded">—</span>')+'</td>';
+   return '<td'+colAttr(k)+' data-sort-value="'+e(value)+'">'+(k==="stage"&&r.stage!=="paid"?'<details class="lead-stage-control"><summary>'+html+'</summary>'+await move(r)+(r.archiveMarkup||'')+'</details>':html||'<span aria-label="Not recorded">—</span>')+'</td>';
   }))).join("")+'</tr>'));
   const count=columns.length;
   const picker='<details class="lead-columns" data-lead-columns><summary>Columns</summary><div class="lead-columns-options"><strong>Show columns</strong>'+columns.map(([k,title])=>'<label><input type="checkbox" '+(k==="name"?"disabled":"data-lead-col-choice="+k)+(shown.has(k)?" checked":"")+'> '+e(title)+(k==="name"?" (always shown)":"")+'</label>').join("")+'</div></details>';
@@ -105,12 +107,12 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
     const extra=facts.length?'<details><summary>Contact details</summary><p class="pipe-contact">'+facts.map(e).join("<br>")+'</p></details>':"";
     const history=r.history?.length?'<details data-kanban-booking><summary>Booking details</summary><ul class="kanban-timeline">'+r.history.map(x=>'<li>'+e(x)+'</li>').join("")+'</ul></details>':"";
     const stage=key==="paid"?await move(r):'<details><summary>Move to…</summary>'+await move(r)+'</details>';
-    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(key==="paid"?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail,content:history+extra+stage})+'</article>';
+    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(key==="paid"?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail,content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
    }));
    return '<section class="pipe-lane" aria-label="'+e(title)+'"'+(key==="paid"||key==="engaged"?"":' data-drop-stage="'+key+'"')+'><h2>'+e(title)+' <span class="pipe-count">'+column.length+'</span></h2>'+(cards.join("")||'<p class="pipe-empty">No leads</p>')+'</section>';
   }));
-  body='<p class="pipe-help">Drag a card, or choose a stage and select Move. A card only drops into stages its lead type uses.</p><div class="pipe-board all-board" tabindex="0" aria-label="All leads Kanban board">'+lanes.join("")+'</div>';
+  body='<p class="pipe-help">Drag a card, or choose a stage and select Move. A card only drops into stages its lead type uses.</p><div class="pipe-board all-board" data-crm-lead-board tabindex="0" aria-label="All leads Kanban board">'+lanes.join("")+'</div>';
  }
  const views='<nav aria-label="Lead view" class="pipe-tabs">'+["list","kanban"].map(v=>'<a '+(v===view?'aria-current="page" ':"")+'href="'+allUrl(v)+'">'+(v==="list"?"List":"Kanban")+'</a>').join("")+'</nav>';
- return render('<style>'+pipelineStyles+'.all-board{grid-template-columns:repeat('+ALL_STAGES.length+',minmax(202px,1fr))}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+rows.length+' leads · every type</p></div></header><div class="pipe-toolbar">'+typeTabs("all",view)+views+'</div>'+leadFinder(ALL_STAGES)+body,200);
+ return render('<style>'+pipelineStyles+'.all-board{grid-template-columns:repeat('+ALL_STAGES.length+',minmax(202px,1fr))}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+rows.length+' leads · every type</p></div></header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+'</div>'+leadFinder(ALL_STAGES)+body,200);
 }

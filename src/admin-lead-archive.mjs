@@ -1,0 +1,99 @@
+import {safeAdminPost,signAdminForm,verifyAdminForm} from "./admin-action-forms.mjs";
+
+export const leadArchivePath="/admin/leads/archived";
+const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const keyPattern=/^[a-f0-9]{64}$/;
+const originKinds=new Set(["b2b","b2c","instagram"]);
+const sources=new Set(["B2B","B2C","Instagram","Facebook"]);
+const archivedTableMissing=err=>/no such table: (?:\w+\.)?practice_lead_archive\b/i.test(String(err));
+const maxPageSize=40;
+const listPath=n=>leadArchivePath+(n>1?"?page="+n:"");
+
+function safeReturn(path){
+ if(typeof path!=="string"||!/^\/admin\/leads(?:\/(?:facebook|instagram))?(?:\?(?:segment=b2[bc](?:&view=(?:list|kanban))?|view=(?:list|kanban)))?$/.test(path))return "/admin/leads";
+ return path;
+}
+function returnNotice(path){
+ const url=safeReturn(path);
+ return url+(url.includes("?")?"&":"?")+"archived=1";
+}
+
+// Align with groupConsumerLeads. Moving between exact checkout rows never
+// changes this key, and different persons sharing only one field stay distinct.
+async function identity({kind,id,email,phone}){
+ if(!originKinds.has(kind)||!id)return null;
+ const addr=String(email||"").trim().toLowerCase(),digits=String(phone||"").replace(/[^0-9]/g,"");
+ const dial=digits.length===10?"1"+digits:digits;
+ const value=kind==="b2c"&&addr&&dial.length>=7?[kind,"group",addr,dial]:[kind,"record",String(id)];
+ const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(value)));
+ return Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
+}
+function form(proof,label,mode){
+ const drop=mode==="archive"?' data-lead-archive-form':'';
+ return '<form class="pipe-move lead-archive-form" method="post" action="'+leadArchivePath+'"'+drop+'><input type="hidden" name="proof" value="'+e(proof)+'"><input type="hidden" name="mode" value="'+mode+'"><button type="submit">'+label+'</button></form>';
+}
+
+export async function leadArchiveBoard(req,db,rows,info){
+ const keyed=await Promise.all(rows.map(async row=>{const fields=info(row);return {row,fields,key:await identity(fields)};}));
+ const allKeys=[...new Set(keyed.map(item=>item.key).filter(Boolean))],archived=new Set();
+ try{
+  for(let i=0;i<Math.max(1,allKeys.length);i+=70){
+   const keys=allKeys.slice(i,i+70);
+   const q="SELECT archive_key FROM practice_lead_archive "+(keys.length?"WHERE archive_key IN ("+keys.map(()=>"?").join(",")+")":"LIMIT 0");
+   const {results=[]}=await db.prepare(q).bind(...keys).all();
+   for(const row of results)archived.add(row.archive_key);
+  }
+ }catch(err){
+  if(!archivedTableMissing(err))throw err;
+  // Until the additive migration is present, do not break existing lead views.
+  return {rows,archive:false};
+ }
+ const mapped=await Promise.all(keyed.map(async ({row,fields,key})=>{
+  // Paid client rows stay visible, even if an earlier lead was archived.
+  if(row.stage==="paid")return row;
+  if(archived.has(key))return null;
+  const token=key&&await signAdminForm(req,{action:"lead-archive",key,name:String(fields.name||"Unnamed lead").slice(0,120),source:fields.source,stage:String(fields.stage||"").slice(0,80),back:safeReturn(fields.back)});
+  return {...row,archiveMarkup:token?form(token,"Archive","archive"):""};
+ }));
+ return {rows:mapped.filter(Boolean),archive:true};
+}
+
+export function archiveLeadLink(enabled,req){
+ if(!enabled)return "";
+ const notice=req&&new URL(req.url).searchParams.get("archived")==="1"?'<p role="status">Lead archived. You can restore it from Archived leads.</p>':"";
+ return '<a class="lead-archive-link" href="'+leadArchivePath+'">Archived leads</a>'+notice;
+}
+
+export async function leadArchivePage(req,{db,origin,render}){
+ const u=new URL(req.url);
+ const back='<a href="/admin/leads">Back to leads</a>';
+ const fail=(msg,status)=>render('<h1>Archived leads</h1><p>'+e(msg)+'</p>'+back,status);
+ if(req.method==="POST"){
+  if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>8192)return fail("Form not available.",403);
+  const raw=await req.text();
+  if(raw.length>8192)return fail("Form is too long.",413);
+  const fields=new URLSearchParams(raw),mode=fields.get("mode");
+  if(mode!=="archive"&&mode!=="restore")return fail("Choose Archive or Restore.",400);
+  const proof=await verifyAdminForm(req,fields.get("proof"),"lead-"+mode);
+  if(!proof||!keyPattern.test(proof.key||""))return fail("This form expired. Reopen the lead and try again.",403);
+  if(mode==="archive"){
+   if(!sources.has(proof.source)||typeof proof.name!=="string"||typeof proof.stage!=="string")return fail("Lead could not be archived.",400);
+   await db.prepare("INSERT INTO practice_lead_archive (archive_key,lead_name,lead_source,stage_label,archived_at) VALUES(?,?,?,?,?) ON CONFLICT(archive_key) DO NOTHING").bind(proof.key,proof.name,proof.source,proof.stage,Date.now()).run();
+  }else{
+   if(!Number.isSafeInteger(proof.archivedAt))return fail("Lead could not be restored.",400);
+   await db.prepare("DELETE FROM practice_lead_archive WHERE archive_key=? AND archived_at=?").bind(proof.key,proof.archivedAt).run();
+  }
+  return new Response(null,{status:303,headers:{Location:mode==="archive"?returnNotice(proof.back):leadArchivePath,"Cache-Control":"no-store"}});
+ }
+ if(req.method!=="GET"&&req.method!=="HEAD")return fail("Method not allowed.",405);
+ const page=Math.max(1,Math.min(100000,Number.parseInt(u.searchParams.get("page"),10)||1));
+ const {results=[]}=await db.prepare("SELECT archive_key,lead_name,lead_source,stage_label,archived_at FROM practice_lead_archive ORDER BY archived_at DESC,archive_key LIMIT ? OFFSET ?").bind(maxPageSize+1,(page-1)*maxPageSize).all();
+ const lines=await Promise.all(results.slice(0,maxPageSize).map(async r=>{
+  const proof=await signAdminForm(req,{action:"lead-restore",key:r.archive_key,archivedAt:r.archived_at});
+  return '<tr><th scope="row">'+e(r.lead_name)+'</th><td>'+e(r.lead_source)+'</td><td>'+e(r.stage_label||"—")+'</td><td>'+form(proof,"Restore","restore")+'</td></tr>';
+ }));
+ const pages=(page>1?'<a href="'+listPath(page-1)+'">Previous</a> ':"")+(results.length>maxPageSize?'<a href="'+listPath(page+1)+'">Next</a>':"");
+ return render(back+'<h1>Archived leads</h1><p>These leads are hidden from List and Kanban. Restoring a lead does not change its stage or history.</p>'+
+  (lines.length?'<div class="table-scroll"><table><thead><tr><th>Lead</th><th>Source</th><th>Stage when archived</th><th>Action</th></tr></thead><tbody>'+lines.join("")+'</tbody></table></div>':'<p>'+(page===1?"No archived leads.":"No more archived leads.")+'</p>')+
+  (pages?'<nav aria-label="Archived lead pages">'+pages+'</nav>':""),200);
+}

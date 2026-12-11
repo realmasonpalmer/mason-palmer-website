@@ -1,3 +1,4 @@
+import {archiveLeadLink,leadArchiveBoard} from "./admin-lead-archive.mjs";
 import {kanbanCard} from "./kanban-inline.mjs";
 import {leadTableStyles} from "./lead-table.mjs";
 // Instagram B2C prospect list. Scheduled jobs research and draft; the owner
@@ -239,18 +240,19 @@ async function stageForm(req,r,view){
 const drafts=r=>(commentPairs(r).length?`<details><summary>Comment drafts</summary>${commentList(r)}</details>`:"")+(r.dm_draft?`<details><summary>DM draft</summary>${draft("DM",r.dm_draft)}</details>`:"");
 const igTask=(r,queueTask)=>taskAttr({...r,kind:"instagram",id:r.handle,name:r.display_name||"@"+r.handle,detail:[r.niche,"@"+r.handle].filter(Boolean).join(" · "),comments:commentPairs(r),queueTask});
 async function allLeads(req,db,view){
- const {results:rows=[]}=await db.prepare(`SELECT ${COLS} FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 500`).bind().all();
- const head=`${instagramCss}<h1>Instagram leads</h1>${tabs(view)}${leadFinder(IG_STAGES)}`;
+ const {results:raw=[]}=await db.prepare(`SELECT ${COLS} FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 500`).bind().all();
+ const {rows,archive}=await leadArchiveBoard(req,db,raw,r=>({kind:"instagram",id:r.handle,name:r.display_name||"@"+r.handle,source:"Instagram",stage:IG_STAGES.find(x=>x[0]===r.stage)?.[1],back:igUrl(view)}));
+ const head=`${instagramCss}<h1>Instagram leads</h1>${tabs(view)}${archiveLeadLink(archive,req)}${leadFinder(IG_STAGES)}`;
  if(view==="list"){
-  const lines=await Promise.all(rows.map(async r=>`<tr${igTask(r)}><td>${taskName("@"+r.handle)}</td><td>${e(r.display_name)}</td><td>${e(r.niche)}</td><td>${await stageForm(req,r,view)}</td><td>${drafts(r)}</td></tr>`));
+  const lines=await Promise.all(rows.map(async r=>`<tr${igTask(r)}><td>${taskName("@"+r.handle)}</td><td>${e(r.display_name)}</td><td>${e(r.niche)}</td><td>${await stageForm(req,r,view)}${r.archiveMarkup||""}</td><td>${drafts(r)}</td></tr>`));
   return head+`<style>${leadTableStyles}</style><div class="table-scroll lead-table-wrap" tabindex="0" aria-label="Instagram lead list"><table><thead><tr>${["Profile","Name","Niche","Stage","Draft"].map(t=>`<th scope="col">${t}</th>`).join("")}</tr></thead><tbody>${lines.join("")||'<tr><td colspan="5">No Instagram leads yet.</td></tr>'}</tbody></table></div>`;
  }
  const lanes=await Promise.all(IG_STAGES.map(async([key,label])=>{
   const column=rows.filter(r=>r.stage===key);
-  const cards=await Promise.all(column.map(async r=>'<article class="pipe-card" data-lead-card data-kanban-inline'+igTask(r)+' draggable="true">'+kanbanCard({key:"instagram-"+r.handle,name:r.display_name||"@"+r.handle,detail:[r.display_name?"@"+r.handle:"",r.niche].filter(Boolean).join(" · "),content:'<details><summary>Move to…</summary>'+await stageForm(req,r,view)+'</details>'})+'</article>'));
+  const cards=await Promise.all(column.map(async r=>'<article class="pipe-card" data-lead-card data-kanban-inline'+igTask(r)+' draggable="true">'+kanbanCard({key:"instagram-"+r.handle,name:r.display_name||"@"+r.handle,detail:[r.display_name?"@"+r.handle:"",r.niche].filter(Boolean).join(" · "),content:'<details><summary>Move to…</summary>'+await stageForm(req,r,view)+'</details>'+(r.archiveMarkup||'')})+'</article>'));
   return `<section class="pipe-lane" aria-label="${e(label)}" data-drop-stage="${key}"><h2>${e(label)} <span class="pipe-count">${column.length}</span></h2>${cards.join("")||'<p class="pipe-empty">No leads</p>'}</section>`;
  }));
- return head+`<p class="pipe-help">Open a card for its next step, or drag it to another stage.</p><div class="pipe-board ig-board" tabindex="0" aria-label="Instagram Kanban board">${lanes.join("")}</div>`;
+ return head+`<p class="pipe-help">Open a card for its next step, or drag it to another stage.</p><div class="pipe-board ig-board" data-crm-lead-board tabindex="0" aria-label="Instagram Kanban board">${lanes.join("")}</div>`;
 }
 
 export async function setInstagramStage(db,handle,stage){

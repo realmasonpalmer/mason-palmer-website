@@ -22,8 +22,9 @@ import { instagramPage, instagramApi, addInstagramLeads } from "./src/instagram-
 import { leadsApi } from "./src/leads-api.mjs";
 import { contentPage } from "./src/job-records.mjs";
 import { leadLogApi } from "./src/lead-log.mjs";
-import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES } from "./src/admin-lead-pipelines.mjs";
+import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
 import {allLeadsPage} from "./src/admin-all-leads.mjs";
+import {archiveLeadLink,leadArchiveBoard,leadArchivePage,leadArchivePath} from "./src/admin-lead-archive.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
 import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src/admin-sequence-editor.mjs";
 import {sequenceId,parseSequenceDraft,listSequenceDrafts,loadSequenceDraft,saveSequenceDraft} from "./src/admin-sequence-drafts.mjs";
@@ -2492,8 +2493,12 @@ async function pipelinePage(req,env,u){
    if(segment==="b2b"&&communicationsOn(env)){
      try{await ensureCommunicationSchema(db);const sent=await coffeeStatuses(db);rows=rows.map(r=>({...r,coffee:sent.get(r.id)||""}));}catch{}
    }
+   if(segment==="b2c")rows=groupConsumerLeads(rows).filter(row=>!row.activity.some(isInstagramLead)&&row.activity.some(isFacebookLead)===facebook);
+   const stageNames={new:"New",engaged:"Engaged",contacted:"Contacted",conversation:"In conversation",checkout:"Checkout started",paid:"Paid",won:"Won",closed:"Not moving forward"};
+   const board=await leadArchiveBoard(req,db,rows,r=>({...r,kind:segment,source:label,stage:stageNames[r.stage],back:home}));
+   rows=board.rows;
    const auth=new Map(await Promise.all(rows.filter(r=>r.stage!=="paid").map(async r=>[r.id,await signAdminForm(req,{action:"lead-pipeline-move",segment,view,id:r.id,revision:r.revision})])));
-   return practiceHtml(renderPipelines({segment,view,rows,auth,pretty:pipelinePretty,communication:communicationsOn(env),channel:facebook?"facebook":""}),200,active,"",{script:pipelineScript+(facebook?"\n"+draftCopyScript:""),leadTools:communicationsOn(env)});
+   return practiceHtml(renderPipelines({segment,view,rows,auth,pretty:pipelinePretty,communication:communicationsOn(env),channel:facebook?"facebook":"",archiveLink:archiveLeadLink(board.archive,req),prepared:true}),200,active,"",{script:pipelineScript+(facebook?"\n"+draftCopyScript:""),leadTools:communicationsOn(env)});
  }catch{console.error("Lead pipelines unavailable");return page("Lead records are temporarily unavailable.",503);}
 }
 
@@ -2626,6 +2631,11 @@ async function adminPageVerified(req,env) {
   if(path==="/admin/content"||path==="/admin/content/"){
     try{return await contentPage(req,env,LIVE_ORIGIN,(body,status=200,extra={})=>practiceHtml(body,status,"content","",extra));}
     catch{console.error("Content unavailable");return practiceHtml("<h1>Content</h1><p>Temporarily unavailable. Try again.</p>",503,"content");}
+  }
+  if(path===leadArchivePath||path===leadArchivePath+"/"){
+    if(!pipelinesOn(env))return practiceHtml("<h1>Archived leads</h1><p>Lead pipelines are unavailable.</p>",503,"leads-all");
+    try{return await leadArchivePage(req,{db:env.PRACTICE_DB,origin:LIVE_ORIGIN,render:(body,status)=>practiceHtml(body,status,"leads-all")});}
+    catch{console.error("Archived leads unavailable");return practiceHtml("<h1>Archived leads</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-all");}
   }
   if(path==="/admin/leads/facebook/messages"){
     if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"leads-facebook");

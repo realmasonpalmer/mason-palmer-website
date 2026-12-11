@@ -134,15 +134,15 @@ export function typeTabs(current,view){
  return '<nav aria-label="Lead type" class="pipe-tabs">'+tabs.map(([key,label,url])=>'<a '+(key===current?'aria-current="page" ':"")+'href="'+url+'">'+label+'</a>').join("")+'</nav>';
 }
 const hidden=(name,value)=>'<input type="hidden" name="'+e(name)+'" value="'+e(value)+'">';
-export function renderPipelines({segment,view,rows,auth,pretty,notice="",communication=false,channel=""}){
+export function renderPipelines({segment,view,rows,auth,pretty,notice="",communication=false,channel="",archiveLink="",prepared=false}){
  const facebook=channel==="facebook";
  // Group first so one person is only ever on one board.
- if(segment==="b2c")rows=groupConsumerLeads(rows).filter(row=>!row.activity.some(isInstagramLead)&&row.activity.some(isFacebookLead)===facebook);
+ if(segment==="b2c"&&!prepared)rows=groupConsumerLeads(rows).filter(row=>!row.activity.some(isInstagramLead)&&row.activity.some(isFacebookLead)===facebook);
  const here=facebook?facebookUrl(view):leadUrl(segment,view);
  const stages=segment==="b2c"&&!facebook?STAGES.b2c.filter(x=>x[0]!=="engaged"):STAGES[segment], noun=facebook?"Facebook":segment==="b2b"?"business":"consumer", count=rows.length;
  const views='<nav aria-label="Lead view" class="pipe-tabs"><a '+(view==="list"?'aria-current="page" ':"")+'href="'+(facebook?facebookUrl("list"):leadUrl(segment))+'">List</a><a '+(view==="kanban"?'aria-current="page" ':"")+'href="'+(facebook?facebookUrl():leadUrl(segment,"kanban"))+'">Kanban</a>'+'</nav>';
  const choice=typeTabs(facebook?"facebook":segment,view);
- const controls=choice+views;
+ const controls=choice+views+archiveLink;
  const move=row=>{
    const token=auth.get(row.id);if(!token||row.stage==="paid")return '<span class="pipe-tag" aria-label="Stage">'+e(stages.find(x=>x[0]===row.stage)?.[1]||"Paid")+'</span>';
    return '<form class="pipe-move" action="'+here+'" method="post">'+hidden("proof",token)+'<label><span class="pipe-sr">Stage for '+e(row.name)+'</span><select name="stage">'+(row.stage==="engaged"?'<option value="" selected disabled>Engaged</option>':"")+stages.filter(x=>!derived(x[0])).map(([key,label])=>'<option value="'+e(key)+'"'+(row.stage===key?" selected":"")+'>'+e(label)+'</option>').join("")+'</select></label><button type="submit">Move</button></form>';
@@ -164,17 +164,17 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
   const fields=[row.email,row.phone].filter(Boolean);
   const basics=fields.length||b2b&&row.website?'<details><summary>Contact details</summary><p class="pipe-contact">'+fields.map(v=>e(v)).join("<br>")+'</p>'+(b2b?site(row):"")+'</details>':"";
   const stage=row.stage!=="paid"?'<details><summary>Move to…</summary>'+move(row)+'</details>':move(row);
-  return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...row,name})+(row.stage!=="paid"?' draggable="true"':"")+'>'+kanbanCard({key:segment+"-"+row.id,name,detail,content:context+basics+stage})+'</article>';
+  return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...row,name})+(row.stage!=="paid"?' draggable="true"':"")+'>'+kanbanCard({key:segment+"-"+row.id,name,detail,content:context+basics+stage+(row.archiveMarkup||"")})+'</article>';
  };
  const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:facebook?["Client name","Email","Phone number","DM draft","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
  const listRow=row=>{
-   if(b2b)return '<tr'+task(row)+'><td>'+taskName(row.name)+(communication?'<br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+'</td></tr>';
+   if(b2b)return '<tr'+task(row)+'><td>'+taskName(row.name)+(communication?'<br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+(row.archiveMarkup||'')+'</td></tr>';
    const id="lead-activity-"+e(row.id);
-   return '<tr class="pipe-lead-row" data-pipe-expand'+task(row)+'><td>'+taskName(row.name)+'<button class="pipe-expand" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><small>'+e(countLabel(row))+'</small></button></td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+(facebook?'<td>'+dmDraftCard(leadDmDraft(row),row)+'</td>':"")+'<td>'+move(row)+'</td></tr>'
+   return '<tr class="pipe-lead-row" data-pipe-expand'+task(row)+'><td>'+taskName(row.name)+'<button class="pipe-expand" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><small>'+e(countLabel(row))+'</small></button></td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+(facebook?'<td>'+dmDraftCard(leadDmDraft(row),row)+'</td>':"")+'<td>'+move(row)+(row.archiveMarkup||'')+'</td></tr>'
     +'<tr class="pipe-activity-row" id="'+id+'" hidden><td colspan="'+titles.length+'">'+history(row)+'</td></tr>';
  };
  const list='<div class="table-scroll lead-table-wrap" tabindex="0" aria-label="'+noun+' lead list"><table><thead><tr>'+titles.map(t=>'<th scope="col">'+t+'</th>').join("")+'</tr></thead><tbody>'+(rows.length?rows.map(listRow).join(""):'<tr><td colspan="'+titles.length+'">No '+noun+' leads yet.</td></tr>')+'</tbody></table></div>';
- const board='<div class="pipe-board" tabindex="0" aria-label="'+noun+' Kanban board">'+stages.map(([key,label])=>{
+ const board='<div class="pipe-board" data-crm-lead-board tabindex="0" aria-label="'+noun+' Kanban board">'+stages.map(([key,label])=>{
    const column=rows.filter(r=>r.stage===key);
    return '<section class="pipe-lane" aria-label="'+e(label)+'"'+(derived(key)?"":' data-drop-stage="'+key+'"')+'><h2>'+e(label)+' <span class="pipe-count">'+column.length+'</span></h2>'+(column.length?column.map(card).join(""):'<p class="pipe-empty">No leads</p>')+'</section>';
  }).join("")+'</div>';
@@ -277,20 +277,26 @@ function moveCard(c,stage){
  if(!select||select.value===stage||!Array.from(select.options||[]).some(o=>o.value===stage))return;
  select.value=stage;if(!form.isConnected){form.hidden=true;c.append(form);}form.requestSubmit();
 }
-// Trash bin: appears at the bottom of the screen while a card is dragged. Dropping
-// on it moves the card to the board's own end-of-pipeline stage (Not moving forward,
-// Rejected, Archived...), through the same signed form as the "Move to" menu.
+// CRM leads use a distinct archive form. Content cards keep their existing end stages.
 const ARCHIVE_STAGES=["closed","ARCHIVED","REJECTED","not_now"];
 const bin=document.createElement("div");
 bin.className="pipe-trash";bin.hidden=true;bin.setAttribute("data-trash","");bin.setAttribute("role","button");bin.setAttribute("aria-label","Archive card: drop here");
 bin.innerHTML='<span aria-hidden="true">\u{1F5D1}</span><span data-trash-label>Drop here to archive</span>';
 document.body.append(bin);
 const archiveStage=c=>{const o=Array.from(stageForm(c)?.querySelector("select")?.options||[]);return ARCHIVE_STAGES.find(v=>o.some(x=>x.value===v))||"";};
+const leadBoard=board.hasAttribute?.("data-crm-lead-board");
+const leadArchiveForm=c=>c?.querySelector("[data-kanban-content]")?.content.querySelector("[data-lead-archive-form]")?.cloneNode(true);
+const canArchive=c=>leadBoard?Boolean(leadArchiveForm(c)):Boolean(archiveStage(c));
+function archiveCard(c){
+ if(!leadBoard){const stage=archiveStage(c);if(stage)moveCard(c,stage);return;}
+ const form=leadArchiveForm(c);if(!form)return;
+ form.hidden=true;c.append(form);form.requestSubmit();
+}
 const hideBin=()=>{bin.hidden=true;bin.removeAttribute("data-over");};
-bin.addEventListener("dragover",ev=>{if(!card||!archiveStage(card))return;ev.preventDefault();ev.dataTransfer.dropEffect="move";bin.dataset.over="yes";});
+bin.addEventListener("dragover",ev=>{if(!card||!canArchive(card))return;ev.preventDefault();ev.dataTransfer.dropEffect="move";bin.dataset.over="yes";});
 bin.addEventListener("dragleave",()=>bin.removeAttribute("data-over"));
-bin.addEventListener("drop",ev=>{const stage=archiveStage(card);if(!card||!stage)return;ev.preventDefault();moveCard(card,stage);card=null;hideBin();clear();});
-board.addEventListener("dragstart",ev=>{card=ev.target.closest("article[data-lead-card][draggable=true]");if(card){ev.dataTransfer.setData("text/plain","lead");ev.dataTransfer.effectAllowed="move";if(archiveStage(card))bin.hidden=false;}});
+bin.addEventListener("drop",ev=>{if(!card||!canArchive(card))return;ev.preventDefault();archiveCard(card);card=null;hideBin();clear();});
+board.addEventListener("dragstart",ev=>{card=ev.target.closest("article[data-lead-card][draggable=true]");if(card){ev.dataTransfer.setData("text/plain","lead");ev.dataTransfer.effectAllowed="move";if(canArchive(card))bin.hidden=false;}});
 board.addEventListener("dragend",()=>{card=null;clear();hideBin();});
 board.addEventListener("dragover",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();clear();lane.dataset.over="yes";ev.dataTransfer.dropEffect="move";});
 board.addEventListener("drop",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();moveCard(card,lane.dataset.dropStage);card=null;clear();});
