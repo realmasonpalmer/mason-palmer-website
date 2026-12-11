@@ -34,8 +34,15 @@ test("inbound route requires its independent opt-in, explicit CRM mode and brows
  assert.equal((await post("",{...start,To:"+15035550188"})).status,403);
  assert.equal(find(sql,call),undefined);
  const twiml=await (await post("",start)).text();
- assert.match(twiml,/<Dial[^>]*><Client>mason_crm_owner_inbound<\/Client>/);assert.doesNotMatch(twiml,/<Record|record=|<Number>/);
+ assert.match(twiml,/<Dial[^>]*><Client><Identity>mason_crm_owner_inbound<\/Identity><Parameter name="crmCallerName" value="Fixture"\/><\/Client>/);assert.doesNotMatch(twiml,/<Record|record=|<Number>/);
  await post("",start);assert.equal(sql.prepare("SELECT COUNT(*) n FROM practice_inbound_calls").get().n,1);
+});
+test("matched caller names are XML escaped and never taken from webhook input",async()=>{
+ const {post,sql}=await fixture();
+ sql.prepare("UPDATE practice_checkout_leads SET name=? WHERE id='fixture'").run('Sam & "Jo" <CRM>');
+ const matched=await (await post("",{...start,CallerName:"Untrusted input"})).text();
+ assert.match(matched,/value="Sam &amp; &quot;Jo&quot; &lt;CRM&gt;"/);
+ assert.doesNotMatch(matched,/Untrusted input/);
 });
 test("answered calls show duration, missed calls record voicemail only, duplicate recording callbacks do not overwrite",async()=>{
  const {post,env,sql}=await fixture();
@@ -63,7 +70,7 @@ test("answered calls show duration, missed calls record voicemail only, duplicat
 test("caller hangup is missed, a shared number remains unassigned, and unknown routing never defaults to voicemail",async()=>{
  const {post,env,sql}=await fixture();
  sql.exec("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES('other','browse','','Other','other@example.test','5035550102')");
- await post("",start);assert.equal(find(sql,call).contact_id,null);
+ const unknown=await (await post("",start)).text();assert.doesNotMatch(unknown,/crmCallerName/);assert.match(unknown,/<Client>mason_crm_owner_inbound<\/Client>/);assert.equal(find(sql,call).contact_id,null);
  await post("-status",{CallStatus:"completed",CallDuration:"0"});assert.equal(find(sql,call).status,"missed");
  assert.deepEqual(await inboundVoiceHistory(env.PRACTICE_DB,{id:"fixture",kind:"b2c"},true),[]);
  const next="CA"+"e".repeat(32);
@@ -160,4 +167,30 @@ test("recording media follows one trusted redirect without forwarding credential
  assert.equal(refused.status,502);assert.equal((await refused.json()).code,"recording-redirect");
  const unauth=await inboundVoiceMedia(req,env,async()=>new Response(null,{status:401}));
  assert.equal((await unauth.json()).code,"recording-provider-access");
+});
+
+test("incoming drawer features the name, retains the number and resets for unknown calls",async()=>{
+ const {attachIncomingVoiceUi}=await import("../src/admin-incoming-ui.mjs");
+ const {runInNewContext}=await import("node:vm");
+ const page=await attachIncomingVoiceUi(new Request(origin+"/admin"),new Response("<html></html>",{headers:{"Content-Type":"text/html","Content-Security-Policy":"script-src 'nonce-abc123'"}}));
+ const code=(await page.text()).match(/<script nonce="abc123">([\s\S]*?)<\/script>/)[1];
+ const els=new Map(),events={};
+ const make=()=>({addEventListener(){},setAttribute(){},focus(){},showModal(){this.open=true;},close(){this.open=false;}});
+ const el=id=>{if(!els.has(id))els.set(id,make());return els.get(id);};
+ runInNewContext(code,{document:{getElementById:id=>el(id.replace("incoming-crm-",""))},window:{addEventListener(){}},Twilio:{Device:class{on(name,cb){events[name]=cb;}async register(){}}},fetch:async()=>({ok:true,json:async()=>({token:"test"})})});
+ await el("toggle").onclick();
+ await new Promise(resolve=>setImmediate(resolve));
+ const callEvents={};
+ const incoming=name=>({parameters:{From:start.From},customParameters:new Map(name?[["crmCallerName",name]]:[]),on(event,cb){callEvents[event]=cb;}});
+ events.incoming(incoming("Mason Palmer"));
+ assert.equal(el("title").textContent,"Mason Palmer");
+ assert.equal(el("number").textContent,"+1 (503) 555-0102");
+ assert.equal(el("state").textContent,"Incoming call");
+ callEvents.accept();
+ assert.equal(el("title").textContent,"Mason Palmer");
+ assert.equal(el("state").textContent,"Call connected");
+ callEvents.disconnect();
+ events.incoming(incoming(null));
+ assert.equal(el("title").textContent,"Incoming call");
+ assert.equal(el("state").hidden,true);
 });

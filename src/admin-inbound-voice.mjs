@@ -17,6 +17,8 @@ const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nos
 const reply=(status)=>new Response(null,{status,headers});
 const xml=(body)=>new Response('<?xml version="1.0" encoding="UTF-8"?><Response>'+body+'</Response>',{headers:{...headers,"Content-Type":"application/xml"}});
 const hangup=()=>xml("<Hangup/>");
+const callerDisplayName=value=>Array.from(String(value??"").replace(/[\x00-\x1f\x7f]/g," ").trim()).slice(0,80).join("");
+const xmlAttribute=value=>value.replaceAll("&","&amp;").replaceAll('"',"&quot;").replaceAll("<","&lt;").replaceAll(">","&gt;");
 const seconds=(s,max)=>/^\d{1,5}$/.test(s||"")&&Number(s)<=max?Number(s):null;
 const normalizePhone=raw=>{
  const str=String(raw??"").trim();
@@ -70,14 +72,17 @@ export async function inboundVoiceCallback(req,e,origin,{verifyTwilio,loadContac
   // Keep unrecognized callers unassigned; never guess which contact should see the record.
   const contact=await inboundContact(db,caller,loadContact).catch(()=>null);
   const row=await first(db,`INSERT INTO practice_inbound_calls(call_sid,caller_phone,kind,contact_id,created_at)
-    VALUES(?,?,?,?,?) ON CONFLICT(call_sid) DO UPDATE SET call_sid=excluded.call_sid RETURNING status`,call,caller,contact?.kind??null,contact?.id??null,Date.now());
+    VALUES(?,?,?,?,?) ON CONFLICT(call_sid) DO UPDATE SET call_sid=excluded.call_sid RETURNING status,kind,contact_id`,call,caller,contact?.kind??null,contact?.id??null,Date.now());
   if(row?.status!=="ringing")return hangup();
   if(e.TWILIO_INBOUND_VOICE_MODE==="voicemail"){
    const opened=await first(db,"UPDATE practice_inbound_calls SET status='missed',voicemail_attempt=1 WHERE call_sid=? AND voicemail_attempt=0 RETURNING call_sid",call);
    return opened?voicemail(origin,call):hangup();
   }
+  const matched=row.kind&&row.contact_id?await loadContact(db,row.kind,row.contact_id).catch(()=>null):null;
+  const display=matched&&normalizePhone(matched.phone)===caller?callerDisplayName(matched.name):"";
+  const client=display?'<Identity>'+inboundOwnerIdentity+'</Identity><Parameter name="crmCallerName" value="'+xmlAttribute(display)+'"/>':inboundOwnerIdentity;
   return xml('<Dial answerOnBridge="true" timeout="24" timeLimit="1800" action="'+origin+RESULT+
-    '" method="POST"><Client>'+inboundOwnerIdentity+'</Client></Dial>');
+    '" method="POST"><Client>'+client+'</Client></Dial>');
  }
  if(pathname===STATUS){
   // Twilio number-level callback covers the caller hanging up during ringing.

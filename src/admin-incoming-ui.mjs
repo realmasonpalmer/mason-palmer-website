@@ -12,7 +12,8 @@ ${phoneSurfaceCss}
 @media(prefers-reduced-motion:reduce){#incoming-crm-drawer[open]{animation:none}}
 #incoming-crm-drawer::backdrop{background:#29241f42}
 #incoming-crm-drawer .phone-surface{padding:clamp(1.5rem,5vw,2.3rem) .8rem 1.5rem}
-#incoming-crm-title{color:inherit;font:600 clamp(1.2rem,5vw,1.55rem)/1.2 system-ui;margin:.6rem 0 0}
+#incoming-crm-title{color:inherit;font:600 clamp(1.2rem,5vw,1.55rem)/1.2 system-ui;margin:.6rem 0 0;overflow-wrap:anywhere}
+#incoming-crm-state{margin:.4rem 0 0;font-size:.82rem;color:#ead9c9}
 #incoming-crm-number{font-size:clamp(.95rem,4vw,1.2rem);overflow-wrap:anywhere}
 #incoming-crm-note{min-height:1.35em;margin:0;color:#ead9c9;font-size:.85rem}
 #incoming-crm-note:empty{display:none}
@@ -25,6 +26,7 @@ ${phoneSurfaceCss}
  <div class="phone-surface">
   <span class="phone-avatar" id="incoming-crm-avatar" aria-hidden="true">${icon(handset)}</span>
   <h2 id="incoming-crm-title">Incoming call</h2>
+  <p id="incoming-crm-state" role="status" hidden></p>
   <p class="phone-number" id="incoming-crm-number"></p>
   <p id="incoming-crm-note" role="status"></p>
   <div class="phone-controls">
@@ -53,16 +55,25 @@ const finish=current=>{
 };
 const ringing=(incoming)=>{
  if(call){incoming.ignore();return;}
- approvedDisplay(incoming);call=incoming;accepted=false;trigger=document.activeElement;
- answer.hidden=false;answer.disabled=false;end.disabled=false;E("end-label").textContent="Decline";E("title").textContent="Incoming call";note.textContent="";
+ const hasName=approvedDisplay(incoming);call=incoming;accepted=false;trigger=document.activeElement;
+ answer.hidden=false;answer.disabled=false;end.disabled=false;E("end-label").textContent="Decline";showState("Incoming call",hasName);note.textContent="";
  for(const event of ["cancel","reject","disconnect","error"])incoming.on(event,()=>finish(incoming));
- incoming.on("accept",()=>{if(call!==incoming)return;accepted=true;answer.hidden=true;E("end-label").textContent="Hang up";end.disabled=false;E("title").textContent="Call connected";note.textContent="";});
+ incoming.on("accept",()=>{if(call!==incoming)return;accepted=true;answer.hidden=true;E("end-label").textContent="Hang up";end.disabled=false;showState("Call connected",hasName);note.textContent="";});
  drawer.showModal();answer.focus();
 };
+function showState(label,hasName){
+ const state=E("state");
+ state.hidden=!hasName;
+ state.textContent=hasName?label:"";
+ if(!hasName)E("title").textContent=label;
+}
 function approvedDisplay(incoming){
+ const name=Array.from(String(incoming.customParameters?.get("crmCallerName")||"").trim()).slice(0,80).join("");
+ E("title").textContent=name||"Incoming call";
  const from=String(incoming.parameters?.From||"");
  const us=from.match(/^\+1(\d{3})(\d{3})(\d{4})$/);
  E("number").textContent=us?"+1 ("+us[1]+") "+us[2]+"-"+us[3]:/^\+[1-9]\d{7,14}$/.test(from)?from:"Unknown caller";
+ return Boolean(name);
 }
 answer.onclick=()=>{
  if(!call||accepted)return;
