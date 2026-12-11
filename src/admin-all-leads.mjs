@@ -22,7 +22,7 @@ const MOVES={
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 export const allUrl=(view="kanban")=>"/admin/leads"+(view==="list"?"?view=list":"");
 
-async function loadAll(db,{consumers}){
+async function loadAll(db,{consumers,pretty}){
  const b2b=await pipelineRows(db,"b2b",await businessLeads(db,1000));
  const b2c=groupConsumerLeads(await pipelineRows(db,"b2c",consumers)).filter(r=>!r.activity.some(isInstagramLead));
  await ensureInstagramTables(db);
@@ -30,12 +30,12 @@ async function loadAll(db,{consumers}){
  return [
   ...b2b.map(r=>({kind:"b2b",type:"B2B",id:r.id,revision:r.revision,name:r.name,detail:r.company,company:r.company,email:r.email,phone:r.phone,facebook_url:r.facebook_url,instagram_url:r.instagram_url,stage:r.stage,added:r.created_at})),
   ...b2c.map(r=>({kind:"b2c",type:r.activity.some(isFacebookLead)?"Facebook":r.activity.some(x=>String(x.entry_cta||"").startsWith("admin-instagram"))?"Instagram":"B2C",
-    id:r.id,revision:r.revision,name:r.name,detail:"",email:r.email,phone:r.phone,facebook_url:leadFacebookProfile(r),instagram_url:r.instagram_url,dm_draft:leadDmDraft(r),history:r.activity?.slice(0,12).map(a=>[a.status,a.created_at].filter(Boolean).join(" · ")),stage:r.stage,added:r.created_at})),
+    id:r.id,revision:r.revision,name:r.name,detail:[pretty?.product(r)||r.plan,r.status].filter(Boolean).join(" · "),email:r.email,phone:r.phone,facebook_url:leadFacebookProfile(r),instagram_url:r.instagram_url,dm_draft:leadDmDraft(r),history:r.activity?.slice(0,12).map(a=>[pretty?.product(a)||a.plan,a.status,a.starts_at&&pretty?.time(a),pretty?.source(a)].filter(Boolean).join(" · ")),stage:r.stage,added:r.created_at})),
   ...ig.map(r=>({kind:"instagram",type:"Instagram",id:r.handle,name:r.display_name||"@"+r.handle,handle:r.handle,comments:commentPairs(r),phone:r.phone,email:r.email,dm_draft:r.dm_draft,followup_draft:r.followup_draft,reply_draft:r.reply_draft,their_reply:r.their_reply,detail:r.niche,niche:r.niche,stage:r.stage==="not_now"?"closed":r.stage,added:r.created_at})),
  ].sort((a,b)=>String(b.added).localeCompare(String(a.added)));
 }
 
-export async function allLeadsPage(req,{db,origin,consumers,communication,render}){
+export async function allLeadsPage(req,{db,origin,consumers,pretty,communication,render}){
  const view=new URL(req.url).searchParams.get("view")==="list"?"list":"kanban";
  const fail=(msg,status)=>render('<h1>All leads</h1><p>'+e(msg)+'</p><a href="'+allUrl(view)+'">Back to all leads</a>',status);
  if(req.method==="POST"){
@@ -49,7 +49,7 @@ export async function allLeadsPage(req,{db,origin,consumers,communication,render
   return ok?new Response(null,{status:303,headers:{Location:allUrl(view),"Cache-Control":"no-store"}}):fail("That stage can’t be changed or the lead was updated. Reopen the view.",409);
  }
  if(!["GET","HEAD"].includes(req.method))return fail("Method not allowed.",405);
- const rows=await loadAll(db,{consumers});
+ const rows=await loadAll(db,{consumers,pretty});
  const move=async r=>{
   if(r.stage==="paid")return '<span class="pipe-tag">Paid</span>';
   const proof=await signAdminForm(req,{action:"lead-all-move",kind:r.kind,id:r.id,revision:r.revision??0});
@@ -102,7 +102,7 @@ export async function allLeadsPage(req,{db,origin,consumers,communication,render
     const detail=[r.type,name===r.company?"General business contact":r.detail].filter(Boolean).join(" · ");
     const facts=[r.email,r.phone].filter(Boolean);
     const extra=facts.length?'<details><summary>Contact details</summary><p class="pipe-contact">'+facts.map(e).join("<br>")+'</p></details>':"";
-    const history=r.history?.length?'<details><summary>Booking details</summary><ul class="kanban-timeline">'+r.history.map(x=>'<li>'+e(x)+'</li>').join("")+'</ul></details>':"";
+    const history=r.history?.length?'<details data-kanban-booking><summary>Booking details</summary><ul class="kanban-timeline">'+r.history.map(x=>'<li>'+e(x)+'</li>').join("")+'</ul></details>':"";
     const stage=key==="paid"?await move(r):'<details><summary>Move to…</summary>'+await move(r)+'</details>';
     return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(key==="paid"?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail,content:history+extra+stage})+'</article>';
    }));

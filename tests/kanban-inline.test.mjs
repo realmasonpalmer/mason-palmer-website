@@ -1,29 +1,118 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import {pipelineScript} from "../src/admin-lead-pipelines.mjs";
 import {nextTask,taskScript} from "../src/next-task.mjs";
-test("Instagram expands one card and only copies the selected draft to its exact post",async()=>{
- const calls=[],elements=[];let handler;
- const el=tag=>({tag,dataset:{},children:[],attrs:{},setAttribute(k,v){this.attrs[k]=v;},addEventListener(){},append(...x){this.children.push(...x);},replaceChildren(){this.children=[];},showModal(){this.open=true;},close(){this.open=false;},focus(){},get childElementCount(){return this.children.length;}});
- const ctx={document:{createElement:tag=>{const n=el(tag);elements.push(n);return n;},body:el("body"),addEventListener:(event,fn)=>{handler=fn;}},navigator:{clipboard:{writeText:async v=>calls.push(["copy",v])}},window:{open:u=>calls.push(["open",u])},fetch:async(...a)=>{calls.push(["fetch",...a]);return {ok:false};},URL,URLSearchParams,setTimeout(){}};
- vm.runInNewContext(taskScript,ctx);
- const controls=t=>{
-  const toggle=el("button"),content=el("div"),actions=el("div");
-  content.hidden=true;
-  const card={hasAttribute:k=>k==="data-kanban-inline",dataset:{task:JSON.stringify(t)},querySelector:k=>({"[data-kanban-toggle]":toggle,"[data-kanban-content]":content,"[data-kanban-actions]":actions}[k])};
-  return {toggle,content,actions,click(){handler({target:{closest:k=>k==="[data-task]"?card:k==="[data-kanban-toggle]"?toggle:null}});}};
+import {approvedProfile,approvedPost,kanbanCard} from "../src/kanban-inline.mjs";
+
+function fixture(leads){
+ const elements=[],calls=[],handlers={};let focused;
+ const make=tag=>{
+  const events={},attrs={},classes=new Set();
+  const node={tag,attrs,dataset:{},children:[],hidden:false,open:false,classList:{add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)},
+   setAttribute(k,v){attrs[k]=v;},removeAttribute(k){delete attrs[k];},addEventListener(k,fn){events[k]=fn;},append(...x){this.children.push(...x);},
+   replaceChildren(){this.children=[];},showModal(){this.open=true;},close(){this.open=false;},focus(){focused=this;},
+   querySelector(s){if(s===".kanban-hide-contact")return find(this,e=>e.className==="kanban-hide-contact");if(s==="button")return find(this,e=>e.tag==="button");return null;},
+   dispatch(k,ev={}){events[k]?.(ev);}
+  };elements.push(node);return node;
  };
- const data={kind:"instagram",handle:"example",id:"example",name:"Example",stage:"liked",comments:[
+ const find=(e,p)=>e.children.flatMap(n=>[n,...walk(n)]).find(p);
+ const walk=e=>e.children.flatMap(n=>[n,...walk(n)]);
+ const cards=leads.map(x=>{
+  const slot=make("div"),toggle=make("button"),data=make("article"),booking=make("details");
+  booking.className="booking-fixture";
+  data.dataset.task=JSON.stringify(nextTask(x));data.hasAttribute=v=>v==="data-kanban-inline";
+  data.querySelector=k=>({"[data-kanban-actions]":slot,"[data-kanban-toggle]":toggle,"[data-kanban-content]":{content:{cloneNode:()=>({querySelector:s=>s.startsWith(".pipe-card-history")?booking:null})}}})[k]||null;
+  function click(k){const target=k==="action"?slot.children[0]:toggle;
+   handlers.click({target:{closest:q=>q==="[data-task]"?data:q===(k==="action"?"[data-kanban-next]":"[data-kanban-toggle]")?target:null},button:0});}
+  return {slot,toggle,click};
+ });
+ const ctx={
+  document:{createElement:make,body:make("body"),querySelectorAll:()=>cards.map(({slot,toggle,click},i)=>({dataset:{task:JSON.stringify(nextTask(leads[i]))},querySelector:()=>slot})),addEventListener:(k,fn)=>{handlers[k]=fn;}},
+  navigator:{clipboard:{writeText:async v=>calls.push(["copy",v])}},
+  window:{open:(...args)=>calls.push(["external",...args])},
+  location:{origin:"https://masonpalmer.co"},fetch:async(url,options)=>{calls.push([options?.method||"GET",url]);return {ok:false};},
+  URL,URLSearchParams,setTimeout(){},clearTimeout(){},
+ };
+ vm.runInNewContext(taskScript,ctx);
+ const box=()=>elements.find(x=>x.tag==="dialog");
+ const elm=p=>find(box(),p);
+ return {cards,calls,box,elm,focused:()=>focused};
+}
+
+test("clicking a card opens one drawer without expanding the card; the next action is already visible",()=>{
+ const t=fixture([{kind:"b2c",id:"abc",name:"Sample",stage:"checkout",phone:"5035550100",communication:true}]);
+ assert.equal(t.cards[0].slot.children[0].className,"kanban-primary");
+ assert.equal(t.cards[0].slot.children[0].textContent,"Text them to finish booking");
+ t.cards[0].click();
+ assert.equal(t.box().open,true);
+ assert.ok(t.elm(e=>e.textContent==="Booking"));
+ assert.ok(t.elm(e=>e.textContent==="Contact details"));
+ assert.equal(t.cards[0].toggle.attrs["aria-expanded"],undefined);
+ assert.equal(t.cards[0].toggle.attrs["aria-current"],"true");
+ t.elm(e=>e.attrs["aria-label"]==="Close lead drawer").onclick();
+ assert.equal(t.box().open,false);
+ assert.equal(t.focused(),t.cards[0].toggle);
+});
+
+test("Instagram copy opens only the matching post on the left and preserves the right drawer",async()=>{
+ const t=fixture([{kind:"instagram",handle:"example",id:"example",name:"Example",stage:"liked",dm_draft:"DM draft",comments:[
   {comment:"Draft A",post:"https://www.instagram.com/p/CorrectA/"},
   {comment:"Draft B",post:"https://www.instagram.com/reel/CorrectB/"},
   {comment:"Draft C",post:"https://elsewhere.example/p/unsafe"}
- ]};
- const a=controls(nextTask(data)),b=controls(nextTask({...data,handle:"exampletwo",id:"exampletwo"}));
- a.click();assert.equal(a.content.hidden,false);b.click();assert.equal(a.content.hidden,true);a.click();assert.equal(b.content.hidden,true);
- a.actions.children.find(x=>x.textContent==="Review comments").onclick();
- assert.deepEqual(calls,[]);
- elements.find(x=>x.textContent==="Copy & open post 2").onclick();
- assert.deepEqual(calls,[["copy","Draft B"],["open","https://www.instagram.com/reel/CorrectB/"]]);
- assert.equal(elements.filter(x=>x.tag==="a").some(x=>String(x.href).includes("elsewhere")),false);
- elements.find(x=>x.textContent==="×").onclick();assert.equal(a.content.hidden,false);
+ ]}]);
+ t.cards[0].click("action");
+ const second=t.elm(e=>e.textContent==="Comment 2"&&e.tag==="h3");
+ assert.ok(second);
+ const frame=()=>t.elm(e=>e.tag==="iframe"&&e.src);
+ const left=t.elm(e=>e.className==="kanban-social-pane");
+ const right=t.elm(e=>e.className==="kanban-lead-details");
+ const drafts=t.elm(e=>e.children.some(c=>c===second));
+ drafts.children.at(-1).onclick();
+ assert.equal(left.hidden,false);
+ assert.equal(frame().src,"https://www.instagram.com/reel/CorrectB/embed/");
+ assert.equal(frame().attrs.sandbox,"allow-scripts allow-same-origin");
+ assert.deepEqual(t.calls.filter(c=>c[0]!=="GET"),[["copy","Draft B"]]);
+ t.elm(e=>e.attrs["aria-label"]==="Close social panel").onclick();
+ assert.equal(left.hidden,true);assert.equal(t.box().open,true);assert.ok(right.children.length);
+ assert.equal(t.focused(),drafts.children.at(-1));
+ t.elm(e=>e.textContent==="Instagram"&&e.tag==="button").onclick();
+ assert.equal(frame().src,"https://www.instagram.com/example/embed/");
+ t.box().dispatch("cancel",{preventDefault(){}});
+ assert.equal(left.hidden,true);assert.equal(t.box().open,true);
+ t.elm(e=>e.attrs["aria-label"]==="Close lead drawer").onclick();
+ assert.equal(t.focused(),t.cards[0].slot.children[0]);
+});
+
+test("Facebook uses only a saved profile; missing or unsupported profiles stay inside the panel",()=>{
+ const sample={kind:"b2c",id:"abc",name:"Sample",stage:"new",facebook:true,dm_draft:"Fictional draft"};
+ for(const url of ["https://www.facebook.com/saved.profile","https://www.facebook.com/search/people/?q=Sample",""]){
+  const t=fixture([{...sample,facebook_url:url}]);t.cards[0].click();
+  t.elm(e=>e.textContent==="Copy & show profile").onclick();
+  const left=t.elm(e=>e.className==="kanban-social-pane");
+  assert.ok(left.children.some(c=>c.textContent===(url.includes("saved.profile")?"saved.profile":"No exact Facebook profile saved.")));
+  assert.equal(left.children.some(c=>c.tag==="iframe"||c.tag==="a"),false);
+  assert.deepEqual(t.calls.filter(c=>c[0]!=="GET"),[["copy","Fictional draft"]]);
+ }
+});
+test("profile and post inputs reject non-profile routes and external lookalikes",()=>{
+ assert.equal(approvedProfile("https://instagram.com.evil.example/alice","Instagram"),null);
+ assert.equal(approvedProfile("https://www.facebook.com/search/people/?q=alice","Facebook"),null);
+ assert.equal(approvedProfile("https://www.facebook.com/profile.php?id=42","Facebook")?.id,"Profile 42");
+ assert.equal(approvedProfile("https://www.instagram.com/direct/","Instagram"),null);
+ assert.equal(approvedPost("http://instagram.com/p/Example/"),null);
+ assert.match(kanbanCard({key:"a",name:"Example",content:"<form></form>"}),/<template data-kanban-content><form>/);
+});
+
+test("drag still submits the server-signed form from a card template",()=>{
+ const boardHandlers={},submissions=[];
+ const select={value:"new",options:[{value:"new"},{value:"contacted"}]};
+ const form={isConnected:false,querySelector:()=>select,requestSubmit(){submissions.push(select.value);}};
+ const card={querySelector:key=>key==="[data-kanban-content]"?{content:{querySelector:()=>({cloneNode:()=>form})}}:null,append(f){f.isConnected=true;}};
+ const board={addEventListener:(event,fn)=>{boardHandlers[event]=fn;},querySelectorAll:()=>[]};
+ vm.runInNewContext(pipelineScript,{document:{addEventListener(){},querySelector:q=>q===".pipe-board"?board:null},URL,URLSearchParams});
+ boardHandlers.dragstart({target:{closest:()=>card},dataTransfer:{setData(){}}});
+ boardHandlers.drop({target:{closest:()=>({dataset:{dropStage:"contacted"}})},preventDefault(){}});
+ assert.deepEqual(submissions,["contacted"]);
+ assert.equal(form.hidden,true);
 });

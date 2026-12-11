@@ -36,7 +36,7 @@ export function nextTask(lead){
   :igProfile?{label:"Call on Instagram",href:igProfile,note:"via Instagram"}
   :fbProfile?{label:"Call on Facebook",href:fbProfile,note:"via Facebook"}:null;
  const tools=lead.communication&&!ig?(dialPhone(phone)||email?contactUrl(kind,id,!dialPhone(phone)):""):"";
- const task=(title,why,draft="",done="")=>({kind:ig?"instagram":kind,id,name,stage:lead.filterStage||stage,type:lead.type||(ig?"Instagram":lead.facebook?"Facebook":kind==="b2b"?"B2B":"B2C"),email,phone,tools,detail:lead.detail||lead.company||lead.niche||"",history:lead.history||[],comments:lead.comments||[],dmDraft:lead.dm_draft||"",title,why,draft,done,links,target,call,note:title});
+ const task=(title,why,draft="",done="")=>({kind:ig?"instagram":kind,id,name,stage:lead.filterStage||stage,type:lead.type||(ig?"Instagram":lead.facebook?"Facebook":kind==="b2b"?"B2B":"B2C"),email,phone,tools,detail:lead.detail||lead.company||lead.niche||"",history:lead.history||[],comments:lead.comments||[],dmDraft:lead.dm_draft||"",profiles:{facebook:fbUrl,instagram:igProfile},title,why,draft,done,links,target,call,note:title});
 
  if(ig&&lead.queueTask==="like")return task("Like and follow","Open the profile, like two recent posts and follow the account. Mark Done on the Today card afterward.");
  if(ig&&lead.queueTask==="comment")return task("Leave a comment","Follow the numbered steps on the Today card. Mark Done only after posting.");
@@ -73,29 +73,29 @@ export const taskName=label=>'<button type="button" class="lead-name" data-task-
 export const taskScript=`
 (() => {
 if(typeof document.addEventListener!=="function")return;
-let d=null, exitDrawer=()=>{};
+let d=null, exitDrawer=()=>{}, socialEscape=()=>false;
 const dialog=()=>{
  if(d)return d;
  d=document.createElement("dialog");d.className="task-dialog lead-drawer";d.setAttribute("aria-label","Next task");
  document.body.append(d);
  d.addEventListener("click",ev=>{if(ev.target===d)exitDrawer();});
- d.addEventListener("cancel",ev=>{ev.preventDefault();exitDrawer();});return d;
+ d.addEventListener("cancel",ev=>{ev.preventDefault();if(!socialEscape())exitDrawer();});return d;
 };
 const el=(tag,txt,cls)=>{const x=document.createElement(tag);if(txt)x.textContent=txt;if(cls)x.className=cls;return x;};
 ${kanbanPanelScript}
 document.addEventListener("click",ev=>{
  const card=ev.target.closest("[data-task]");
  const contactLink=ev.target.closest('a[href^="/admin/contact?"]');
- if(card?.hasAttribute?.("data-kanban-inline")&&!contactLink){
-  let t;try{t=JSON.parse(card.dataset.task);}catch{return;}
-  if(expandableClick(ev,card,t))return;
- }
- if(!card||(!contactLink&&!ev.target.closest("[data-task-open]")&&ev.target.closest("a,button,select,input,textarea,label,form,summary,[data-pipe-expand],details[open]")))return;
+ const inKanban=card?.hasAttribute?.("data-kanban-inline");
+ const action=inKanban&&ev.target.closest("[data-kanban-next]");
+ const cardToggle=inKanban&&ev.target.closest("[data-kanban-toggle]");
+ if(!card||(!contactLink&&!cardToggle&&!action&&!ev.target.closest("[data-task-open]")&&ev.target.closest("a,button,select,input,textarea,label,form,summary,[data-pipe-expand],details[open]")))return;
  if(contactLink&&(ev.metaKey||ev.ctrlKey||ev.altKey||ev.shiftKey||ev.button!==0))return;
  let t;try{t=JSON.parse(card.dataset.task);}catch{return;}
  if(contactLink&&!t.tools)return;
  if(contactLink){ev.preventDefault();ev.stopPropagation();}
- const opener=contactLink||ev.target.closest("[data-task-open]")||card.querySelector("[data-task-open]");
+ const opener=contactLink||action||cardToggle||ev.target.closest("[data-task-open]")||card.querySelector(inKanban?"[data-kanban-toggle]":"[data-task-open]");
+ socialEscape=()=>false;
  dialog().replaceChildren();
  d.className="task-dialog lead-drawer";d.setAttribute("aria-label","Next task");
  const pane=el("div","","lead-contact-pane"), frame=el("iframe"), note=el("p","","task-why");let frameOpen=false;
@@ -117,7 +117,7 @@ document.addEventListener("click",ev=>{
    const doc=frame.contentDocument;if(!doc)return;
    const f=doc.querySelector("#contact-email,#contact-sms");
    if(f){const saved=drafts.get(f.id);if(saved){if(f.elements.subject)f.elements.subject.value=saved.subject;f.elements.body.value=saved.body;}else if(body&&!f.elements.body.value)f.elements.body.value=body.slice(0,f.elements.body.maxLength>0?f.elements.body.maxLength:5000);}
-   doc.addEventListener("keydown",e=>{if(e.key==="Escape"&&!doc.querySelector("dialog[open]")){e.preventDefault();exitDrawer();}});
+   doc.addEventListener("keydown",e=>{if(e.key==="Escape"&&!doc.querySelector("dialog[open]")){e.preventDefault();if(!socialEscape())exitDrawer();}});
    doc.querySelector(".contact-tabs")?.addEventListener("click",e=>{const a=e.target.closest("a[href]");if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;e.preventDefault();if(a.getAttribute("aria-current")!=="page")openContact(a.href);});
   };
   frame.src=u.href;
@@ -126,12 +126,8 @@ document.addEventListener("click",ev=>{
  const channelUrl=mode=>{const u=new URL(t.tools,location.origin);u.searchParams.set("tab",mode);return u.href;};
  const bar=el("div","","task-bar");bar.append(el("strong",t.name||"Lead"));
  const x=el("button","×");x.type="button";x.setAttribute("aria-label","Close");x.onclick=()=>exitDrawer();bar.append(x);d.append(bar);
- if(contactLink&&card.hasAttribute?.("data-kanban-inline")){
-  const mode=new URL(contactLink.href,location.origin).searchParams.get("tab");
-  d.classList.add("action-only");if(mode==="email")d.classList.add("action-email");
-  d.setAttribute("aria-label",mode==="email"?"Email composer":"Contact tools");
-  pane.append(note,frame);d.append(pane);d.showModal();
-  openContact(contactLink.href,contactLink.dataset.kanbanDraft);return;
+ if(inKanban){
+  presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,pane,frame,note,action,contactLink});return;
  }
  d.append(el("p",[t.type,t.detail].filter(Boolean).join(" · "),"task-why"),el("h2",t.title),el("p",t.why,"task-why"));
  const logBox=el("div","","task-log");

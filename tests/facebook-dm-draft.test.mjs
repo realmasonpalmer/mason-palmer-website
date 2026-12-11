@@ -65,7 +65,7 @@ test('update rejects unknown fields, bad keys and oversize batches',async()=>{
  assert.equal(await bad(Array.from({length:50},(_,i)=>({id:'i'+i,notes:'x'}))),200);
  assert.equal((await call('/api/leads',{segment:'b2c',action:'update',updates:[{id:'a',notes:'x'}]})).status,400);
 });
-test('/facebook list and kanban copy and open the saved profile',async()=>{
+test('/facebook list keeps its shortcut; Kanban retains the exact profile for its drawer',async()=>{
  const {db,call}=setup();
  await call('/api/leads',{segment:'facebook',action:'import',leads:[{first:'Fay',last:'Book',dm_draft:'Hi <Fay>',facebook_url:'https://www.facebook.com/profile.php?id=12345'}]});
  const rows=await pipelineRows(db,'b2c',await checkoutLeads(db,true,true));
@@ -73,7 +73,7 @@ test('/facebook list and kanban copy and open the saved profile',async()=>{
  const pretty={product:()=>'',source:()=>'',time:()=>'',activity:()=>''};
  for(const view of ['kanban','list']){
   const html=renderPipelines({segment:'b2c',view,rows,auth:new Map(),pretty,channel:'facebook'});
-  assert.match(html,/Hi &lt;Fay&gt;/);if(view==="list"){assert.match(html,/DM draft/);assert.match(html,/data-copy-draft data-draft-url="https:\/\/www\.facebook\.com\/profile\.php\?id=12345">Copy &amp; open profile</);}else{assert.match(html,/<article[^>]+data-kanban-inline/);assert.match(html,/profile\.php\?id=12345/);assert.match(html,/data-kanban-content[^>]* hidden/);}
+  assert.match(html,/Hi &lt;Fay&gt;/);if(view==="list"){assert.match(html,/DM draft/);assert.match(html,/data-copy-draft data-draft-url="https:\/\/www\.facebook\.com\/profile\.php\?id=12345">Copy &amp; open profile</);}else{assert.match(html,/<article[^>]+data-kanban-inline/);assert.match(html,/profile\.php\?id=12345/);assert.match(html,/<template data-kanban-content>/);}
  }
  assert.equal(dmDraftCard(''),'');
 });

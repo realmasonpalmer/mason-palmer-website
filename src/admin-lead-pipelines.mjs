@@ -272,6 +272,6 @@ function clear(){board.querySelectorAll("[data-over]").forEach(x=>x.removeAttrib
 board.addEventListener("dragstart",ev=>{card=ev.target.closest("article[data-lead-card][draggable=true]");if(card){ev.dataTransfer.setData("text/plain","lead");ev.dataTransfer.effectAllowed="move";}});
 board.addEventListener("dragend",()=>{card=null;clear();});
 board.addEventListener("dragover",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();clear();lane.dataset.over="yes";ev.dataTransfer.dropEffect="move";});
-board.addEventListener("drop",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();const form=card.querySelector("form"), select=form?.querySelector("select");if(select&&select.value!==lane.dataset.dropStage&&(!select.options||Array.from(select.options).some(o=>o.value===lane.dataset.dropStage))){select.value=lane.dataset.dropStage;form.requestSubmit();}card=null;clear();});
+board.addEventListener("drop",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();const form=card.querySelector("[data-kanban-content]")?.content.querySelector("form")?.cloneNode(true)||card.querySelector("form"), select=form?.querySelector("select");if(select&&select.value!==lane.dataset.dropStage&&(!select.options||Array.from(select.options).some(o=>o.value===lane.dataset.dropStage))){select.value=lane.dataset.dropStage;if(!form.isConnected){form.hidden=true;card.append(form);}form.requestSubmit();}card=null;clear();});
 })();
 `;
