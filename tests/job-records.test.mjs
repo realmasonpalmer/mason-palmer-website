@@ -43,3 +43,9 @@ test("Content tab shows scripts safely, moves them and lists other tabs",async()
  await api("/api/leads",{segment:"records",kind:"outreach",action:"upsert",items:[{key:"Fay Book",status:"Sent"}]});
  assert.match(await (await messagesPage(new Request(origin+"/admin/leads/facebook/messages",{headers}),env,render)).text(),/Sent/);
 });
+test("scripts with loosely written statuses land in the matching column",async()=>{
+ await api("/api/leads",{segment:"records",kind:"script",action:"upsert",items:[{key:"S-LOOSE",title:"Loose status",status:"ready_to_film"}]});
+ const board=await page("");
+ const lane=board.split('data-drop-stage="READY TO FILM"')[1].split("</section>")[0];
+ assert.match(lane,/Loose status/);assert.match(lane,/Open script to film/);
+});

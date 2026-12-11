@@ -4,9 +4,10 @@
 // /admin/leads/facebook/messages. Owner pages sit behind adminIdentity.
 import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
 import {pipelineStyles,pipelineScript,typeTabs,facebookUrl} from "./admin-lead-pipelines.mjs";
+import {kanbanCard} from "./kanban-inline.mjs";
 
 export const KINDS=Object.freeze(["script","hook","video","creator","performance","run","brief","config","outreach","engaged","volume"]);
-export const SCRIPT_STAGES=[["DRAFT","Draft"],["NEEDS REVISION","Needs revision"],["READY TO FILM","Ready to film"],["FILMED","Filmed"],["PUBLISHED","Published"]];
+export const SCRIPT_STAGES=[["DRAFT","Draft"],["NEEDS REVISION","Needs revision"],["READY TO FILM","Ready to film"],["FILMED","Filmed"],["PUBLISHED","Published"],["ARCHIVED","Archived"]];
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const json=(status,body)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
 
@@ -61,9 +62,9 @@ export async function recordsUpsert(db,{kind,action,items}){
 }
 
 // ---------- owner pages ----------
-const TABS=[["scripts","Scripts"],["hooks","Hooks","hook"],["videos","Videos","video"],["creators","Creators","creator"],["results","Results","performance"],["runs","Job log","run"],["brief","Brief","brief"],["settings","Settings","config"]];
+const TABS=[["scripts","Scripts","script"],["hooks","Hooks","hook"],["videos","Videos","video"],["creators","Creators","creator"],["results","Results","performance"],["runs","Job log","run"],["brief","Brief","brief"],["settings","Settings","config"]];
 const css=`<style>${pipelineStyles}
-.rec-board{grid-template-columns:repeat(${SCRIPT_STAGES.length},minmax(230px,1fr))}
+
 .rec-table td{font-size:.84rem;max-width:22rem}.rec-text{white-space:pre-wrap;font-size:.84rem}
 .rec-card summary{cursor:pointer;font-weight:650;font-size:.85rem}.rec-card dt{font-weight:650;font-size:.75rem;margin-top:.5rem}.rec-card dd{margin:0}
 .rec-link input{width:100%;font-size:.75rem}.rec-link button{font-size:.75rem;padding:.26rem .4rem}</style>`;
@@ -78,15 +79,35 @@ function table(rows,name,empty){
  const cols=[...new Set(rows.flatMap(r=>Object.keys(r)))].filter(c=>!["key","created_at","updated_at"].includes(c));
  return `<div class="table-scroll" tabindex="0" aria-label="${e(name)}"><table class="rec-table"><thead><tr>${cols.map(c=>`<th scope="col">${e(label(c))}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td>${show(r[c])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
-const stageOf=r=>SCRIPT_STAGES.some(([k])=>k===r.status)?r.status:"DRAFT";
-const MAIN=["title","spoken_hook","on_screen_hook","status","key","created_at","updated_at","published_url"];
-async function scriptCard(req,r){
- const proof=await signAdminForm(req,{action:"record-script",key:r.key});
+// Jobs write free-form statuses ("Ready to Film", "ready_to_film", "Route A (outside 14d window)"),
+// so match loosely instead of dropping everything not exactly right into the first column.
+const ALIASES={"READY":"READY TO FILM","APPROVED":"READY TO FILM","TO FILM":"READY TO FILM","REVISION":"NEEDS REVISION","NEEDS REVISIONS":"NEEDS REVISION","REVISE":"NEEDS REVISION","REVISIONS":"NEEDS REVISION","FILMING":"FILMED","SHOT":"FILMED","POSTED":"PUBLISHED","LIVE":"PUBLISHED"};
+const BOARDS={
+ script:{label:"Script",field:"status",stages:SCRIPT_STAGES,title:r=>r.title||r.video_title||r.key,detail:r=>r.spoken_hook,lead:[["Spoken hook","spoken_hook"],["On-screen hook","on_screen_hook"]],hide:["title","video_title","spoken_hook","on_screen_hook","status","published_url"],url:"published_url",next:{"DRAFT":"Review script","NEEDS REVISION":"Review script","READY TO FILM":"Open script to film","FILMED":"Add posted link","PUBLISHED":"Open script","ARCHIVED":"Open script"},empty:"No scripts",help:"Drag a card, or choose a status and select Move."},
+ hook:{label:"Hook",field:"status",stages:[["NEW","New"],["SHORTLISTED","Shortlisted"],["USED","Used in a script"],["REJECTED","Rejected"]],title:r=>r.adapted_hook||r.original_on_screen_hook||r.original_spoken_hook||r.key,detail:r=>[r.creator,r.platform,r.total_score&&"score "+r.total_score].filter(Boolean).join(" · "),lead:[["Adapted hook","adapted_hook"],["Original on-screen hook","original_on_screen_hook"],["Original spoken hook","original_spoken_hook"]],hide:["adapted_hook","original_on_screen_hook","original_spoken_hook","status","source_url"],url:"source_url",urlLabel:"Source video",next:"Review hook",empty:"No hooks",help:"Drag a hook to change its status."},
+ video:{label:"Video",field:"qualification_status",stages:[["ROUTE A","Route A"],["ROUTE B","Route B"],["ROUTE C","Route C"],["REJECTED","Rejected"]],title:r=>r.video_title||r.key,detail:r=>[r.creator_handle,r.views&&Number(r.views).toLocaleString("en-US")+" views",r.outlier_ratio&&r.outlier_ratio+"x median"].filter(Boolean).join(" · "),lead:[["Title","video_title"],["Rejection reason","rejection_reason"]],hide:["video_title","qualification_status","direct_video_url"],url:"direct_video_url",urlLabel:"Open video",next:"Review video",empty:"No videos",help:"Drag a video to change its route."},
+ creator:{label:"Creator",field:"priority",stages:[["HIGH","High priority"],["MEDIUM","Medium priority"],["LOW","Low priority"],["ARCHIVED","Archived"]],title:r=>r.creator_name||r.handle||r.key,detail:r=>[r.handle,r.niche].filter(Boolean).join(" · "),lead:[["Notes","notes"]],hide:["creator_name","priority","profile_url","notes"],url:"profile_url",urlLabel:"Open profile",next:"Review creator",empty:"No creators",help:"Drag a creator to change their priority."}
+};
+const stageOf=(r,cfg=BOARDS.script)=>{
+ const raw=String(r[cfg.field]??"").toUpperCase().replace(/[_\-\s]+/g," ").trim();
+ const norm=ALIASES[raw]||raw;
+ const hit=cfg.stages.find(([k])=>k===norm||norm.startsWith(k+" "));
+ return hit?hit[0]:cfg.stages[0][0];
+};
+async function recordCard(req,r,type){
+ const cfg=BOARDS[type];
+ const proof=await signAdminForm(req,{action:"record-script",key:r.key,rec:type});
  const hidden=`<input type="hidden" name="proof" value="${e(proof)}">`;
- const details=Object.entries(r).filter(([k,v])=>!MAIN.includes(k)&&v!=="").map(([k,v])=>`<dt>${e(label(k))}</dt><dd class="rec-text">${show(v)}</dd>`).join("");
- return `<article class="pipe-card rec-card" data-lead-card draggable="true"><h3>${e(r.title||r.key)}</h3><p class="pipe-detail">${e(r.spoken_hook||"")}</p><details><summary>Full script</summary><dl>${details}</dl></details>
-<form method="post" action="/admin/content" class="pipe-move">${hidden}<label><span class="pipe-sr">Status for ${e(r.title||r.key)}</span><select name="stage">${SCRIPT_STAGES.map(([k,l])=>`<option value="${k}"${k===stageOf(r)?" selected":""}>${l}</option>`).join("")}</select></label><button>Move</button></form>
-${["FILMED","PUBLISHED"].includes(stageOf(r))?`<form method="post" action="/admin/content" class="rec-link">${hidden}<label>Posted video link<input type="url" name="published_url" value="${e(r.published_url||"")}" placeholder="https://"></label><button>Save link</button></form>`:""}</article>`;
+ const stage=stageOf(r,cfg);
+ const used=new Set(["key","created_at","updated_at",...cfg.hide]);
+ const sections=[...cfg.lead.map(([l,k])=>[l,r[k]]),...Object.entries(r).filter(([k,v])=>!used.has(k)&&v!=="").map(([k,v])=>[label(k),v])]
+  .map(([k,v])=>[k,String(v??"")]).filter(([,v])=>v);
+ const link=/^https:\/\/[^\s]+$/.test(r[cfg.url]||"")?r[cfg.url]:"";
+ const next=typeof cfg.next==="string"?cfg.next:cfg.next[stage];
+ const task={kind:"record",record:type,id:r.key,name:cfg.title(r),detail:cfg.detail(r)||"",stage,next,url:link,urlLabel:cfg.urlLabel||"",sections};
+ const linkForm=type==="script"&&["FILMED","PUBLISHED"].includes(stage)?`<form method="post" action="/admin/content" class="rec-link" data-script-link>${hidden}<label>Posted video link<input type="url" name="published_url" value="${e(r.published_url||"")}" placeholder="https://"></label><button>Save link</button></form>`:"";
+ const move=`<details><summary>Move to…</summary><form method="post" action="/admin/content" class="pipe-move">${hidden}<label><span class="pipe-sr">${e(cfg.field.replace(/_/g," "))} for ${e(cfg.title(r))}</span><select name="stage">${cfg.stages.map(([k,l])=>`<option value="${k}"${k===stage?" selected":""}>${l}</option>`).join("")}</select></label><button>Move</button></form></details>`;
+ return `<article class="pipe-card rec-card" data-lead-card data-kanban-inline data-task="${e(JSON.stringify(task))}" draggable="true">${kanbanCard({key:type+"-"+r.key,name:cfg.title(r),detail:cfg.detail(r)||"",content:move+linkForm})}</article>`;
 }
 export async function contentPage(req,env,origin,render){
  const db=env.PRACTICE_DB;
@@ -97,24 +118,27 @@ export async function contentPage(req,env,origin,render){
   if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>8000)return render("<h1>Content</h1><p>Form not available.</p>",403);
   const f=new URLSearchParams(await req.text());
   const p=await verifyAdminForm(req,f.get("proof"),"record-script");
+  const type=BOARDS[p?.rec]?p.rec:"script",cfg=BOARDS[type];
   const stage=f.get("stage"),link=f.get("published_url");
-  const fields=stage!==null&&SCRIPT_STAGES.some(([k])=>k===stage)?{status:stage}:link!==null&&(link===""||/^https:\/\/[^\s]{1,500}$/.test(link))?{published_url:link}:null;
+  const fields=stage!==null&&cfg.stages.some(([k])=>k===stage)?{[cfg.field]:stage}:type==="script"&&link!==null&&(link===""||/^https:\/\/[^\s]{1,500}$/.test(link))?{published_url:link}:null;
   if(!p||!fields)return render('<h1>Content</h1><p>This form expired or was incomplete. <a href="/admin/content">Reload</a>.</p>',403);
-  await save(db,"script",{key:p.key,fields});
-  return new Response(null,{status:303,headers:{Location:"/admin/content","Cache-Control":"no-store"}});
+  await save(db,type,{key:p.key,fields});
+  return new Response(null,{status:303,headers:{Location:"/admin/content"+(type==="script"?"":"?tab="+TABS.find(t=>t[2]===type)[0]),"Cache-Control":"no-store"}});
  }
  if(!["GET","HEAD"].includes(req.method))return render("<h1>Method not allowed</h1>",405);
  const tab=TABS.find(([k])=>k===u.searchParams.get("tab"))||TABS[0];
  const nav=`<div class="pipe-toolbar"><nav class="pipe-tabs" aria-label="Content section">${TABS.map(([k,l])=>`<a ${k===tab[0]?'aria-current="page" ':""}href="/admin/content?tab=${k}">${l}</a>`).join("")}</nav></div>`;
  const head=`${css}<h1>Content</h1>${nav}`;
- if(tab[0]!=="scripts")return render(head+table(await load(db,tab[2]),tab[1],"Nothing saved yet."),200);
- const rows=await load(db,"script");
- const lanes=await Promise.all(SCRIPT_STAGES.map(async([key,name])=>{
-  const column=rows.filter(r=>stageOf(r)===key);
-  const cards=await Promise.all(column.map(r=>scriptCard(req,r)));
-  return `<section class="pipe-lane" aria-label="${name}" data-drop-stage="${key}"><h2>${name} <span class="pipe-count">${column.length}</span></h2>${cards.join("")||'<p class="pipe-empty">No scripts</p>'}</section>`;
+ const type=tab[0]==="scripts"?"script":tab[2];
+ const cfg=BOARDS[type];
+ if(!cfg)return render(head+table(await load(db,tab[2]),tab[1],"Nothing saved yet."),200);
+ const rows=await load(db,type);
+ const lanes=await Promise.all(cfg.stages.map(async([key,name])=>{
+  const column=rows.filter(r=>stageOf(r,cfg)===key);
+  const cards=await Promise.all(column.map(r=>recordCard(req,r,type)));
+  return `<section class="pipe-lane" aria-label="${e(name)}" data-drop-stage="${e(key)}"><h2>${e(name)} <span class="pipe-count">${column.length}</span></h2>${cards.join("")||`<p class="pipe-empty">${e(cfg.empty)}</p>`}</section>`;
  }));
- return render(`${head}<p class="pipe-help">Drag a card, or choose a status and select Move.</p><div class="pipe-board rec-board" tabindex="0" aria-label="Script board">${lanes.join("")}</div>`,200,{script:pipelineScript});
+ return render(`${head}<p class="pipe-help">${e(cfg.help)}</p><div class="pipe-board rec-board" style="grid-template-columns:repeat(${cfg.stages.length},minmax(230px,1fr))" tabindex="0" aria-label="${e(cfg.label)} board">${lanes.join("")}</div>`,200,{script:pipelineScript});
 }
 export async function messagesPage(req,env,render){
  const db=env.PRACTICE_DB;

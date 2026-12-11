@@ -87,7 +87,7 @@ export const kanbanPanelScript="const approvedProfile="+approvedProfile.toString
 const makeButton=(label,run,cls="")=>{const b=el("button",label,cls);b.type="button";b.onclick=run;return b;};
 const getCardTask=card=>{try{return JSON.parse(card.dataset.task);}catch{return null;}};
 const kanbanSocial=t=>t.kind==="instagram"||t.type==="Facebook";
-const mainAction=t=>kanbanSocial(t)
+const mainAction=t=>t.kind==="record"?t.next||"View details":kanbanSocial(t)
  ? t.kind==="instagram"&&t.comments?.length&&["new","liked"].includes(t.stage)?"Review comments":t.draft||t.dmDraft?"Review DM":"View profile"
  : ["paid","won","client","booked"].includes(t.stage)?"Review booking":
  t.links?.some(l=>l.label==="Review coffee invite")?"Review coffee invite":t.title==="No task"?"View details":t.title||"View details";
@@ -99,6 +99,33 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
  d.className="task-dialog lead-drawer kanban-details-dialog";
  d.setAttribute("aria-label",t.name||"Lead details");
  x.setAttribute("aria-label","Close lead drawer");
+
+ if(t.kind==="record"){
+  const layout=el("div","","kanban-drawer-layout"),right=el("div","","kanban-lead-details");
+  right.append(bar);if(t.detail)right.append(el("p",t.detail,"task-why"));
+  const copyBox=(title,value)=>{
+   const part=el("section","","comment-pair");part.append(el("h3",title));
+   const ta=el("textarea");ta.rows=Math.min(12,Math.max(2,Math.ceil(value.length/50)));ta.value=value;ta.readOnly=true;ta.setAttribute("aria-label",title);
+   const row=el("div","","task-links"),copy=el("button","Copy","primary");copy.type="button";
+   copy.onclick=()=>{
+    const done=ok=>{copy.textContent=ok?"Copied":"Copy manually";setTimeout(()=>{copy.textContent="Copy";},1500);};
+    const fallback=()=>{ta.focus();ta.select();try{return document.execCommand("copy");}catch{return false;}};
+    let r;try{r=navigator.clipboard?.writeText(value);}catch{}
+    if(r)r.then(()=>done(true),()=>done(fallback()));else done(fallback());
+   };
+   row.append(copy);part.append(ta,row);right.append(part);
+  };
+  if(t.url){const a=el("a",t.urlLabel||(t.record==="script"?"Open posted video":"Open"),"kanban-primary");a.href=t.url;a.target="_blank";a.rel="noopener noreferrer";right.append(a);}
+  for(const [title,value] of t.sections||[])copyBox(title,value);
+  if(!(t.sections||[]).length)right.append(el("p","Nothing else saved.","task-why"));
+  const forms=card.querySelector("[data-kanban-content]")?.content.cloneNode(true);
+  if(forms){const more=el("section");more.append(el("h2","Move or update"),forms);right.append(more);}
+  layout.append(right);d.append(layout);
+  const toggle=card.querySelector("[data-kanban-toggle]");
+  toggle?.setAttribute("aria-current","true");
+  exitDrawer=()=>{d.close();toggle?.removeAttribute("aria-current");opener?.focus();};
+  d.showModal();x.focus();return;
+ }
 
  const layout=el("div","","kanban-drawer-layout"),right=el("div","","kanban-lead-details");
  const section=(title,cls="")=>{const s=el("section","",cls);s.append(el("h2",title));right.append(s);return s;};
