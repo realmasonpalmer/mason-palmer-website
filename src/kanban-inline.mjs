@@ -120,7 +120,7 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
  if(t.phone)contact.append(el("p",t.phone));if(t.email)contact.append(el("p",t.email));
  if(!t.phone&&!t.email)contact.append(el("p","No phone or email saved.","task-why"));
  const methods=el("div","","task-links");contact.append(methods);
- let contactOpen=(mode,href="",body="")=>{if(t.tools){const back=pane.querySelector(".kanban-hide-contact");if(back)back.hidden=false; openContact(href||channelUrl(mode),body);}};
+ let contactOpen=(mode,href="",body="",focus=false)=>{if(t.tools){const back=pane.querySelector(".kanban-hide-contact");if(back)back.hidden=false; openContact(href||channelUrl(mode),body,focus);}};
  for(const [mode,label,valid] of [["call","Call",t.phone],["text","Text",t.phone],["email","Email",t.email]]){
   if(t.tools&&valid)methods.append(makeButton(label,()=>contactOpen(mode)));
   else if(mode==="email"&&valid){const a=el("a","Email");a.href="mailto:"+encodeURIComponent(valid);methods.append(a);}
@@ -190,9 +190,9 @@ function presentKanban(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,
   }else if(mainAction(t)==="Review booking"){booking.tabIndex=-1;booking.focus();}
   else if(t.tools){
    const coffee=t.links?.find(l=>l.label==="Review coffee invite");
-   if(coffee)contactOpen("email",coffee.href);else if(/call/i.test(t.title)&&!/^Text/.test(t.title)&&t.phone)contactOpen("call");
-   else if(/text/i.test(t.title)&&t.phone)contactOpen("text","",t.draft);
-   else if(t.email)contactOpen("email","",t.draft);else if(t.phone)contactOpen("call");
+   if(coffee)contactOpen("email",coffee.href,"",true);else if(/call/i.test(t.title)&&!/^Text/.test(t.title)&&t.phone)contactOpen("call");
+   else if(/text/i.test(t.title)&&t.phone)contactOpen("text","",t.draft,true);
+   else if(t.email)contactOpen("email","",t.draft,true);else if(t.phone)contactOpen("call");
   }
  };
  next.append(makeButton(mainAction(t),runNext,"kanban-primary"));

@@ -85,15 +85,41 @@ export async function verifyTwilio(req,form,secret){
  let diff=0;for(let i=0;i<expected.length;i++)diff|=supplied.charCodeAt(i)^expected.charCodeAt(i);
  return diff===0;
 }
-export async function communicationHistory(db,c){
- if(c.kind==="b2c")return all(db,`SELECT * FROM practice_communications WHERE kind='b2c' AND (contact_id=? OR contact_id IN (SELECT id FROM practice_checkout_leads WHERE lower(email)=lower(?) AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,'+',''),'(',''),')',''),' ',''),'-','') IN (?,?))) ORDER BY created_at DESC LIMIT 40`,c.id,c.email||"",c.phone?.slice(1)||"",c.phone?.slice(2)||"");
- if(c.kind==="client"&&c.phone&&c.email)return all(db,`SELECT * FROM practice_communications WHERE (kind='client' AND contact_id=?) OR (kind='b2c' AND contact_id IN (SELECT id FROM practice_checkout_leads WHERE lower(email)=lower(?) AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,'+',''),'(',''),')',''),' ',''),'-','') IN (?,?))) ORDER BY created_at DESC LIMIT 40`,c.id,c.email,c.phone.slice(1),c.phone.slice(2));
- return all(db,"SELECT * FROM practice_communications WHERE kind=? AND contact_id=? ORDER BY created_at DESC LIMIT 40",c.kind,c.id);
+export async function communicationHistory(db,c,cap=40){
+ const limit=Math.max(1,Math.min(100,Number(cap)||40));
+ if(c.kind==="b2c"&&c.email&&c.phone)return all(db,`SELECT * FROM practice_communications WHERE kind='b2c' AND (contact_id=? OR contact_id IN (SELECT id FROM practice_checkout_leads WHERE lower(email)=lower(?) AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,'+',''),'(',''),')',''),' ',''),'-','') IN (?,?))) ORDER BY created_at DESC,id DESC LIMIT ?`,c.id,c.email,c.phone.slice(1),c.phone.slice(2),limit);
+ if(c.kind==="client"&&c.phone&&c.email)return all(db,`SELECT * FROM practice_communications WHERE (kind='client' AND contact_id=?) OR (kind='b2c' AND contact_id IN (SELECT id FROM practice_checkout_leads WHERE lower(email)=lower(?) AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,'+',''),'(',''),')',''),' ',''),'-','') IN (?,?))) ORDER BY created_at DESC,id DESC LIMIT ?`,c.id,c.email,c.phone.slice(1),c.phone.slice(2),limit);
+ return all(db,"SELECT * FROM practice_communications WHERE kind=? AND contact_id=? ORDER BY created_at DESC,id DESC LIMIT ?",c.kind,c.id,limit);
 }
 const labels={draft:"Draft",queued:"Queued",dispatching:"Sending",accepted:"Accepted by provider",sent:"Sent",delivered:"Delivered",undelivered:"Not delivered",failed:"Failed",initiated:"Started",ringing:"Ringing","in-progress":"Connected",completed:"Completed",busy:"Busy","no-answer":"No answer",canceled:"Canceled",review:"Needs verification"};
 export function renderCommunications(rows,when){
  const label={call:"Call",sms:"Text",email:"Email"};
  return '<h2>Communication activity</h2>'+(rows.length?'<ol class="record-list">'+rows.map(r=>'<li><strong>'+label[r.channel]+'</strong> · '+escape(labels[r.status]||r.status)+' · '+escape(when(new Date(r.created_at).toISOString()))+(r.duration_seconds!=null?' · '+r.duration_seconds+' sec':'')+(r.body?'<details><summary>'+escape(r.subject||"View message")+'</summary><p style="white-space:pre-wrap">'+escape(r.body)+'</p></details>':"")+'</li>').join("")+'</ol>':'<p>No communication activity yet.</p>');
+}
+// Merge activity recorded for the same owner-authorized contact. Never guess across contacts.
+export async function conversationEntries(db,c){
+ const entries=(await communicationHistory(db,c,100)).map(row=>({...row,direction:"outbound"}));
+ if(c.kind==="b2b"||c.kind==="b2c"){
+  if(await first(db,"SELECT name FROM sqlite_schema WHERE type='table' AND name='practice_lead_touches'")){
+   const touches=await all(db,"SELECT id,channel,note,at FROM practice_lead_touches WHERE kind=? AND lead_id=? ORDER BY at DESC,id DESC LIMIT 100",c.kind,c.id);
+   for(const r of touches){const at=Date.parse(r.at);if(!Number.isNaN(at))entries.push({id:"manual-"+r.id,channel:r.channel,created_at:at,body:r.note,status:"Logged manually",direction:"manual"});}
+  }
+ }
+ return entries.sort((a,b)=>Number(a.created_at)-Number(b.created_at)||String(a.id).localeCompare(String(b.id))).slice(-100);
+}
+export function renderConversation(entries,when){
+ const channel={call:"Call",sms:"Text",text:"Text",email:"Email",dm:"Social DM"};
+ return '<section id="contact-activity" class="conversation" aria-labelledby="conversation-title"><header><h2 id="conversation-title">Communication activity</h2><span>All channels</span></header>'+
+  (entries.length>12?'<button type="button" data-thread-older aria-controls="conversation-scroll">Show older messages</button>':"")+
+  '<div id="conversation-scroll" class="conversation-scroll'+(entries.length?'':' conversation-empty')+'" tabindex="0" role="log" aria-live="polite">'+
+  '<ol class="conversation-list"'+(!entries.length?' hidden':'')+'>'+entries.map((r,i)=>{
+   const label=channel[r.channel]||"Activity", state=labels[r.status]||r.status, direction=r.direction==="outbound"?(r.channel==="call"?"Outgoing":"To contact"):"";
+   const stamp=new Date(r.created_at);const time=Number.isNaN(stamp.getTime())?"":when(stamp.toISOString());
+   const meta=[label,direction,state,time].filter(Boolean).map(escape).join(" · ");
+   const body=String(r.body||"");
+   const content=body?(r.channel==="email"||body.length>220?'<details><summary>'+escape(r.subject||"View full message")+'</summary><p>'+escape(body)+'</p></details>':'<p>'+escape(body)+'</p>'):"";
+   return '<li class="conversation-entry'+(r.direction==="outbound"?' conversation-outbound':'')+'" data-thread-entry'+(i<entries.length-12?' hidden':'')+'><p class="conversation-meta">'+meta+(r.duration_seconds!=null?' · '+escape(r.duration_seconds)+' sec':'')+'</p>'+content+'</li>';
+  }).join("")+'</ol>'+(!entries.length?'<p data-thread-empty>No communication activity yet.</p>':"")+'</div></section>';
 }
 export async function communicationAction(req,e,c,sendMail,origin){
  const db=e.PRACTICE_DB, n=Number(req.headers.get("Content-Length")||0);
@@ -193,6 +219,7 @@ export async function contactView(db,e,c,mode,when,sender="",draft=null){
  const tab=mode==="email"?"email":mode==="text"?"text":"call";
  const direct=c.kind==="b2c", firstName=String(c.name||"").trim().split(/\s+/)[0];
  const emailDraft=draft||(direct?{subject:"A note from Mason Palmer",body:(firstName?"Hi "+firstName+",":"Hi,")+"\n\nI wanted to check in and see if you have any questions about booking a massage. Happy to help.\n\nMason"}:null);
+ const textDraft=direct?(firstName?"Hi "+firstName+", ":"Hi, ")+"it’s Mason. Just checking in to see if you have any questions about booking a massage. Happy to help.":"";
  const directAttrs=direct?' data-send-direct="true"':'';
  const compose=email?'<form id="contact-email" data-recipient="'+escape(c.email)+'"'+directAttrs+'>'+
    (sender?'<div class="compose-row"><span>From</span><div>'+escape(sender)+'</div></div>':"")+
@@ -202,10 +229,10 @@ export async function contactView(db,e,c,mode,when,sender="",draft=null){
    '<div class="compose-actions"><button type="submit">'+(direct?'Send email':'Review email')+'</button></div></form>':"<p>Email sending is unavailable for this contact.</p>";
  const call='<p>'+escape(c.phone||"No callable number")+'</p><p><button id="dial-call" type="button"'+(voice?'':' disabled')+'>Call</button> <button id="dial-mute" type="button" aria-pressed="false" disabled>Mute</button> <button id="dial-end" type="button" disabled>Hang up</button></p>'+
    (!voice?'<p>Browser calling isn’t connected yet.</p>':"");
- const text=sms&&!consent?.revoked_at?'<form id="contact-sms" data-recipient="'+escape(c.phone)+'"'+directAttrs+'><div class="compose-row"><span>To</span><div class="compose-recipient">'+escape(c.phone)+'</div></div><label class="compose-message"><span>Message</span><textarea name="body" required maxlength="480" rows="6" placeholder="Write your text"></textarea></label>'+
+ const text=sms&&!consent?.revoked_at?'<form id="contact-sms" data-recipient="'+escape(c.phone)+'"'+directAttrs+'><div class="compose-row"><span>To</span><div class="compose-recipient">'+escape(c.phone)+'</div></div><label class="compose-message"><span>Message</span><textarea name="body" required maxlength="480" rows="6" placeholder="Write your text">'+escape(textDraft)+'</textarea></label>'+
    '<div class="compose-actions"><button type="submit">'+(direct?'Send text':'Review text')+'</button></div></form>':
    '<p>'+(consent?.revoked_at?'This number opted out of texts.':'Texting isn’t connected yet.')+'</p>';
  const tabs=[["call","Call",""],["text","Text","&amp;tab=text"],["email","Email","&amp;tab=email"]].map(([key,title,suffix])=>'<a href="'+escape(url)+suffix+'"'+(tab===key?' aria-current="page"':'')+'>'+title+'</a>').join("");
- const body='<p><a href="'+escape(back)+'">← Back to record</a></p><h1>'+escape(c.name)+'</h1><nav class="profile-nav contact-tabs" aria-label="Contact methods">'+tabs+'</nav><section class="contact-pane contact-pane-'+tab+'">'+(tab==="email"?compose:tab==="text"?text:call)+'<p id="contact-status" role="status" aria-live="polite"></p><dialog id="contact-confirm"><h2>Review message</h2><p id="send-to"></p><p id="send-subject"></p><p id="send-body" style="white-space:pre-wrap"></p><button id="contact-send" type="button">Send</button> <button id="contact-cancel" type="button">Keep editing</button></dialog></section><section id="contact-activity">'+renderCommunications(await communicationHistory(db,c),when)+'</section>';
+ const body='<p><a href="'+escape(back)+'">← Back to record</a></p><h1>'+escape(c.name)+'</h1><nav class="profile-nav contact-tabs" aria-label="Contact methods">'+tabs+'</nav>'+renderConversation(await conversationEntries(db,c),when)+'<section class="contact-pane contact-pane-'+tab+'">'+(tab==="email"?compose:tab==="text"?text:call)+'<p id="contact-status" role="status" aria-live="polite"></p><dialog id="contact-confirm"><h2>Review message</h2><p id="send-to"></p><p id="send-subject"></p><p id="send-body" style="white-space:pre-wrap"></p><button id="contact-send" type="button">Send</button> <button id="contact-cancel" type="button">Keep editing</button></dialog></section>';
  return {body,voice:tab==="call"&&voice,sms,email};
 }

@@ -105,7 +105,7 @@ document.addEventListener("click",ev=>{
   if(form)drafts.set(form.id,{subject:form.elements.subject?.value||"",body:form.elements.body.value});};
  const closeFrame=()=>{const msg=frameOpen&&active();if(msg){note.textContent=msg;return false;}saveDraft();frameOpen=false;frame.hidden=true;frame.removeAttribute("src");note.textContent="";return true;};
  exitDrawer=()=>{if(closeFrame()){d.close();opener?.focus();}};
- const openContact=(href,body)=>{
+ const openContact=(href,body,focusComposer=false)=>{
   if(!t.tools)return;
   const u=new URL(href,location.origin);
   if(u.origin!==location.origin||u.pathname!=="/admin/contact"||u.searchParams.get("kind")!==t.kind||u.searchParams.get("id")!==String(t.id))return;
@@ -116,6 +116,7 @@ document.addEventListener("click",ev=>{
    const doc=frame.contentDocument;if(!doc)return;
    const f=doc.querySelector("#contact-email,#contact-sms");
    if(f){const saved=drafts.get(f.id);if(saved){if(f.elements.subject)f.elements.subject.value=saved.subject;f.elements.body.value=saved.body;}else if(body&&(!f.elements.body.value||f.dataset.sendDirect==="true"))f.elements.body.value=body.slice(0,f.elements.body.maxLength>0?f.elements.body.maxLength:5000);}
+   if(focusComposer&&f?.elements.body)f.elements.body.focus({preventScroll:true});
    doc.addEventListener("keydown",e=>{if(e.key==="Escape"&&!doc.querySelector("dialog[open]")){e.preventDefault();exitDrawer();}});
    doc.querySelector(".contact-tabs")?.addEventListener("click",e=>{const a=e.target.closest("a[href]");if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;e.preventDefault();if(a.getAttribute("aria-current")!=="page")openContact(a.href);});
   };

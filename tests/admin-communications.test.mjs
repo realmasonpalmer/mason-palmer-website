@@ -103,3 +103,40 @@ test("B2C email and SMS use Send directly and email has an editable starter",asy
  const b2b=(await contactView(env.PRACTICE_DB,env,{...contact,kind:"b2b"},"email",x=>x)).body;
  assert.doesNotMatch(b2b,/data-send-direct/);assert.match(b2b,/>Review email</);
 });
+
+test("shared thread orders email, call and manually logged outreach and keeps them above the composer",async()=>{
+ const env=await fixture(),db=env.PRACTICE_DB,now=Date.now();
+ await db.prepare("CREATE TABLE practice_lead_touches (id INTEGER PRIMARY KEY, kind TEXT, lead_id TEXT, channel TEXT, note TEXT, at TEXT)").bind().run();
+ const add=db.prepare("INSERT INTO practice_communications(id,kind,contact_id,channel,destination,subject,body,status,created_at) VALUES(?,?,?,?,?,?,?,?,?)");
+ await add.bind("new-email","b2c",contact.id,"email",contact.email,"Newest note","<script>alert(1)</script>","accepted",now).run();
+ await add.bind("earlier-call","b2c",contact.id,"call",contact.phone,null,null,"completed",now-10000).run();
+ await db.prepare("INSERT INTO practice_lead_touches VALUES(?,?,?,?,?,?)").bind(1,"b2c",contact.id,"dm","Logged in Facebook",new Date(now-5000).toISOString()).run();
+ for(const tab of ["email","text","call"]){
+  const {body}=await contactView(db,env,contact,tab,x=>x);
+  const i=body.indexOf('id="contact-activity"');
+  assert.ok(i>=0&&i<body.indexOf('class="contact-pane '));
+  assert.ok(body.indexOf("Completed")<body.indexOf("Logged in Facebook"));
+  assert.ok(body.indexOf("Logged in Facebook")<body.indexOf("Newest note"));
+  assert.match(body,/&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(body,/<script>alert\(1\)/);
+  if(tab==="text")assert.match(body,/Hi Fixture, it’s Mason/);
+ }
+});
+
+test("contacts with missing identity fields never inherit someone else’s log",async()=>{
+ const env=await fixture(),db=env.PRACTICE_DB;
+ await db.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES(?, 'browse', '', ?, '', '')").bind("different-empty","Another contact").run();
+ await db.prepare("INSERT INTO practice_communications(id,kind,contact_id,channel,destination,body,status,created_at) VALUES(?,?,?,?,?,?,?,?)").bind("unmatched","b2c","different-empty","sms","+15035550132","Not this contact","sent",Date.now()).run();
+ assert.deepEqual(await communicationHistory(db,{...contact,email:null,phone:null}),[]);
+});
+
+test("the shared thread shows the newest twelve and exposes an older-history control",async()=>{
+ const env=await fixture(),db=env.PRACTICE_DB;
+ const add=db.prepare("INSERT INTO practice_communications(id,kind,contact_id,channel,destination,body,status,created_at) VALUES(?,?,?,?,?,?,?,?)");
+ for(let i=1;i<=18;i++)await add.bind("event-"+i,"b2c",contact.id,"sms",contact.phone,"Message "+i,"delivered",Date.now()+i).run();
+ const {body}=await contactView(db,env,contact,"text",x=>x);
+ assert.match(body,/Show older messages/);
+ assert.equal((body.match(/data-thread-entry hidden/g)||[]).length,6);
+ assert.equal((body.match(/data-thread-entry/g)||[]).length,18);
+ assert.ok(body.indexOf(">Message 1<")<body.indexOf(">Message 18<"));
+});

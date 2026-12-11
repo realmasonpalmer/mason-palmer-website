@@ -44,6 +44,24 @@ export const contactCss=`
 #admin-content:has(.phone-surface)>section:nth-last-child(2):not(:has(form)){padding:10px 12px;background:none;border:0;color:#655a50;font-size:.84rem}
 #admin-content:has(.phone-surface)>section:nth-last-child(2):not(:has(form))>p{margin:0}
 #admin-content:has(.phone-surface)>section:last-child h2{font:650 .95rem/1.35 system-ui;margin:0 0 .65rem}
+/* One shared thread; the selected tab changes the composer. */
+#admin-content>.contact-tabs{position:sticky;top:0;z-index:2}
+#admin-content>.conversation{margin:0 0 .8rem;padding:.65rem;border:1px solid #e5dace;border-radius:12px;background:#fcf9f2}
+.conversation>header{display:flex;align-items:baseline;justify-content:space-between;gap:.35rem}
+.conversation>header h2{font-size:.98rem;margin:0}
+.conversation>header span{color:#6a5c4d;font-size:.75rem}
+.conversation [data-thread-older]{margin:.35rem 0;border:0;background:none;color:#735237;text-decoration:underline;cursor:pointer;padding:.35rem;font:inherit;font-size:.8rem}
+.conversation-scroll{max-height:min(39vh,29rem);min-height:3.5rem;overflow:auto;overscroll-behavior:contain;padding:.25rem 0 .1rem}
+.conversation-list{margin:0;padding:0;list-style:none;display:grid;gap:.5rem}
+.conversation-entry{max-width:92%;min-width:0;justify-self:start;border:1px solid #e7dfd3;border-radius:12px;background:#f5eee4;padding:.45rem .65rem;overflow-wrap:anywhere}
+.conversation-entry.conversation-outbound{justify-self:end;background:#eee4d7}
+.conversation-entry p{margin:.3rem 0 0;white-space:pre-wrap;font-size:.86rem}
+.conversation-entry .conversation-meta{margin:0;color:#5f5042;font-size:.74rem}
+.conversation-entry summary{margin-top:.25rem;cursor:pointer;font-size:.85rem;font-weight:650}
+.conversation-scroll [data-thread-empty]{margin:.5rem .15rem;color:#6a5c4d;font-size:.86rem}
+.conversation-entry[hidden],.conversation-list[hidden],.conversation [data-thread-older][hidden]{display:none}
+#contact-email .compose-message textarea,#contact-sms .compose-message textarea{min-height:5.3rem}
+
 @media(max-width:280px){.phone-controls{gap:.35rem}.phone-controls button{width:66px}.phone-avatar{width:56px;height:56px}}
 `;
 export const contactScript=`
@@ -58,17 +76,33 @@ const request=async payload=>{
   return result;
 };
 let draft=null;
+const scroller=el("conversation-scroll"), earlier=document.querySelector?.("[data-thread-older]");
+const threadKey="crm-conversation:"+route;
+const hiddenEntries=()=>Array.from(scroller?.querySelectorAll("[data-thread-entry][hidden]")||[]);
+const revealOlder=n=>{for(const row of hiddenEntries().slice(-n))row.hidden=false;if(earlier)earlier.hidden=!hiddenEntries().length;};
+if(scroller){
+ let saved=null;try{saved=JSON.parse(sessionStorage.getItem(threadKey)||"null");}catch{}
+ if(saved?.revealed>0)revealOlder(Math.min(88,saved.revealed));
+ const saveScroll=()=>{try{sessionStorage.setItem(threadKey,JSON.stringify({top:scroller.scrollTop,revealed:Math.max(0,scroller.querySelectorAll("[data-thread-entry]:not([hidden])").length-12)}));}catch{}};
+ scroller.scrollTop=Number.isFinite(saved?.top)?saved.top:scroller.scrollHeight;
+ scroller.addEventListener("scroll",saveScroll,{passive:true});
+ if(earlier)earlier.onclick=()=>{const before=scroller.scrollHeight,top=scroller.scrollTop;revealOlder(12);scroller.scrollTop=top+scroller.scrollHeight-before;saveScroll();};
+}
 const recentAttempts=new WeakMap();
 const appendAccepted=payload=>{
- const activity=el("contact-activity");if(!activity)return;
+ const activity=scroller||el("contact-activity");if(!activity)return;
  let list=activity.querySelector("ol");
  if(!list){
-  activity.querySelector("p")?.remove();list=document.createElement("ol");list.className="record-list";activity.append(list);
+  list=document.createElement("ol");list.className="conversation-list";activity.append(list);
  }
- const item=document.createElement("li"),title=document.createElement("strong"),details=document.createElement("details"),summary=document.createElement("summary"),content=document.createElement("p");
- title.textContent=payload.action==="sms"?"Text":"Email";
- summary.textContent=payload.subject||"View message";content.textContent=String(payload.body||"").trim();content.style.whiteSpace="pre-wrap";
- details.append(summary,content);item.append(title," · Accepted by provider · "+new Intl.DateTimeFormat("en-US",{dateStyle:"medium",timeStyle:"short",timeZone:"America/Los_Angeles"}).format(new Date())+" Pacific",details);list.prepend(item);
+ activity.querySelector("[data-thread-empty]")?.remove();list.hidden=false;
+ const item=document.createElement("li"),meta=document.createElement("p"),details=document.createElement("details"),summary=document.createElement("summary"),content=document.createElement("p");
+ item.className="conversation-entry conversation-outbound";item.setAttribute?.("data-thread-entry","");
+ meta.className="conversation-meta";meta.textContent=(payload.action==="sms"?"Text":"Email")+" · To contact · Accepted by provider · "+new Intl.DateTimeFormat("en-US",{dateStyle:"medium",timeStyle:"short",timeZone:"America/Los_Angeles"}).format(new Date())+" Pacific";
+ const message=String(payload.body||"").trim();content.textContent=message;
+ if(payload.action==="email"||message.length>220){summary.textContent=payload.subject||"View full message";details.append(summary,content);item.append(meta,details);}
+ else item.append(meta,content);
+ list.append(item);activity.scrollTop=activity.scrollHeight;
 };
 const sendDirect=async(form,button,payload)=>{
  if(form.dataset.contactSending)return;
@@ -129,7 +163,7 @@ if(onPhone){
  number.classList.add("phone-number");controlRow.classList.add("phone-controls");
  const destination=(number.textContent||"").trim().match(/^\\+1(\\d{3})(\\d{3})(\\d{4})$/);
  if(destination)number.textContent="+1 ("+destination[1]+") "+destination[2]+"-"+destination[3];
- surface.append(avatar,person,number,status,controlRow);
+ surface.append(avatar,number,status,controlRow);
  const handset='<path d="M7 3h3l1.5 4-2 2a13 13 0 0 0 5.5 5.5l2-2 4 1.5v3c0 1.1-.9 2-2 2C11.3 19 5 12.7 5 5a2 2 0 0 1 2-2Z"/>';
  const paths=[handset,'<rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 10.5a7 7 0 0 0 14 0M12 17.5v4M9 21.5h6"/>','<path d="M3 15v-3c0-4 18-4 18 0v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-2a13 13 0 0 0-8 0v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/>'];
  [start,mute,end].forEach((button,i)=>{
