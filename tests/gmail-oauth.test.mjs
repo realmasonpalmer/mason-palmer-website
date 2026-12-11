@@ -39,7 +39,7 @@ test("connection is browser-bound, single-use, exact account and encrypted; disc
  const e=await fixture(), request=await begin(e);let calls=0;
  const fake=async (u,o)=>{
   calls++;const s=String(u);
-  if(s.endsWith("/token")){assert.ok(o.body.get("code_verifier"));return Response.json({access_token:"access-fixture",refresh_token:"refresh-fixture",scope});}
+  if(s.endsWith("/token")){assert.ok(new URLSearchParams(o.body).get("code_verifier"));return Response.json({access_token:"access-fixture",refresh_token:"refresh-fixture",scope});}
   if(s.endsWith("/revoke")){assert.equal(o.body.get("token"),"refresh-fixture");return new Response(null);}
   return Response.json({emailAddress:"hello@masonpalmer.co",historyId:"300"});
  };
@@ -62,4 +62,19 @@ test("a different Gmail account cannot be connected",async()=>{
  const fake=async u=>String(u).endsWith("/token")?Response.json({access_token:"access",refresh_token:"refresh",scope}):Response.json({emailAddress:"personal@example.test",historyId:"300"});
  assert.match((await gmailOwnerPage(req,e,render,fake)).headers.get("Location"),/retry/);
  assert.equal(e.sql.prepare("SELECT count(*) n FROM practice_gmail_connection").get().n,0);
+});
+
+test("production token fetch retains the Worker receiver and rejects credential redirects",async t=>{
+ const e=await fixture(), req=await begin(e);
+ let number=0;
+ t.mock.method(globalThis,"fetch",async function (url,init){
+  number++;
+  assert.equal(this,globalThis);assert.equal(url,"https://oauth2.googleapis.com/token");
+  assert.equal(init.headers["Content-Type"],"application/x-www-form-urlencoded");
+  assert.equal(init.redirect,"manual");
+  assert.equal(new URLSearchParams(init.body).get("grant_type"),"authorization_code");
+  return new Response(null,{status:307,headers:{Location:"https://example.test"}});
+ });
+ assert.match((await gmailOwnerPage(req,e,render)).headers.get("Location"),/token-redirect/);
+ assert.equal(number,1);
 });

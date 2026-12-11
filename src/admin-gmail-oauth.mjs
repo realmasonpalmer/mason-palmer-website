@@ -11,6 +11,7 @@ const random=(n=32)=>base64(crypto.getRandomValues(new Uint8Array(n)));
 const sha=async value=>base64(await crypto.subtle.digest("SHA-256",enc.encode(value)));
 const first=(db,q,...p)=>db.prepare(q).bind(...p).first();
 const run=(db,q,...p)=>db.prepare(q).bind(...p).run();
+const workerFetch=(input,init)=>globalThis.fetch(input,init);
 const headers={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
 const valid=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{43}$/.test(value);
 const clear=cookie+"=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0";
@@ -27,6 +28,7 @@ const diagnostics={
  "mailbox-check":"The connected account could not be verified as hello@masonpalmer.co.",
  "state-storage":"The CRM could not validate the saved one-time authorization.",
  "token-network":"The CRM could not reach Google’s authorization service.",
+ "token-redirect":"Google’s token service returned an unexpected redirect.",
  "encryption":"The CRM could not encrypt the Gmail connection.",
  "credential-db":"The CRM database could not save the encrypted Gmail connection.",
  "storage":"The CRM could not save the connection."
@@ -49,7 +51,13 @@ async function open(e,stored){
 }
 async function token(e,params,fetcher){
  const body=new URLSearchParams({...params,client_id:e.GMAIL_OAUTH_CLIENT_ID,client_secret:e.GMAIL_OAUTH_CLIENT_SECRET});
- const r=await fetcher("https://oauth2.googleapis.com/token",{method:"POST",body,redirect:"error"}).catch(()=>{throw new GmailConnectionError("token-network");});
+ let r;
+ try{
+  r=await fetcher("https://oauth2.googleapis.com/token",{
+   method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:body.toString(),redirect:"manual"
+  });
+ }catch{throw new GmailConnectionError("token-network");}
+ if(r.status>=300&&r.status<400)throw new GmailConnectionError("token-redirect");
  if(!r.ok){
   const reason=(await r.json().catch(()=>({})))?.error;
   throw new GmailConnectionError(reason==="invalid_client"?"client-credentials":reason==="invalid_grant"?"code-exchange":"token-service");
@@ -60,7 +68,7 @@ async function token(e,params,fetcher){
  return data;
 }
 const ownerPost=req=>req.method==="POST"&&req.headers.get("Origin")===origin&&(!req.headers.get("Sec-Fetch-Site")||req.headers.get("Sec-Fetch-Site")==="same-origin");
-export async function gmailOwnerPage(req,e,render,fetcher=fetch){
+export async function gmailOwnerPage(req,e,render,fetcher=workerFetch){
  const url=new URL(req.url),path=url.pathname,db=e.PRACTICE_DB;
  if(!gmailConfigured(e))return fail(404);
  try{
@@ -128,7 +136,7 @@ export async function gmailOwnerPage(req,e,render,fetcher=fetch){
  }catch(error){return path.endsWith("/callback")?retry(error instanceof GmailConnectionError?error.message:"storage"):fail();}
  return fail(404);
 }
-export async function syncBusinessGmail(e,fetcher=fetch,now=Date.now()){
+export async function syncBusinessGmail(e,fetcher=workerFetch,now=Date.now()){
  if(!gmailConfigured(e))return {state:"off"};
  const db=e.PRACTICE_DB;
  const row=await first(db,`UPDATE practice_gmail_connection SET lease_until=? WHERE id=1 AND lease_until<=?
