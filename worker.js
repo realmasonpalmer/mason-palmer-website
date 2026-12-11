@@ -1,9 +1,11 @@
+import {attachIncomingVoiceUi} from "./src/admin-incoming-ui.mjs";
+import {inboundVoicePaths,inboundVoiceMediaPath,inboundVoiceCallback,inboundVoiceMedia,inboundVoiceTokenPath,inboundVoiceReady,inboundVoiceLogPath,renderInboundVoiceLog} from "./src/admin-inbound-voice.mjs";
 import {adminResumeScript,clientResumeScript} from "./src/admin-resume.mjs";
 import {leadTableScript} from "./src/lead-table.mjs";
 import {INVITE_PLANS,invitePlan,validInviteSession,prepareInviteStripe} from "./src/invite-stripe.mjs";
 import {SHORT_PRICES,SHORT_CENTS,SHORT_TERMS,shortPlan,singlePlan,serviceMinutes,shortPackageId,enableShortPackageLedger} from "./src/short-booking.mjs";
 import {readInviteCash,manualVisitMinutes,inviteCashDue,inviteCashLabel} from "./src/invite-cash.mjs";
-import {ensureCommunicationSchema,contactLink,loadContact,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback,unassignedInboundSmsView} from "./src/admin-communications.mjs";
+import {ensureCommunicationSchema,contactLink,loadContact,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback,verifyTwilio,twilioIncomingToken,unassignedInboundSmsView} from "./src/admin-communications.mjs";
 import {contactScript,contactCss,voiceSdkUrl,voiceSdkIntegrity} from "./src/admin-contact-ui.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.mjs";
 import {OFFER_ID,DISCOUNT_CENTS,SHORT_OFFER_ID,SHORT_DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer,WELCOME_ID,WELCOME_CENTS,welcomeReady,welcomeEmail,welcomeMatch,knownOffer,requestWelcome} from "./src/first-visit-offer.mjs";
@@ -1593,7 +1595,7 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const dialer=!extra.embedded&&!extra.leadTools&&body.includes('href="/admin/contact?');
   const nonce=!extra.embedded||picker||extra.script||dialer?crypto.randomUUID().replaceAll("-",""):"";
   const policy=extra.embedded?adminHeaders["Content-Security-Policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'"):adminHeaders["Content-Security-Policy"];
-  const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer||extra.leadTools?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":""}`}:adminHeaders;
+  const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer||extra.leadTools?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":extra.voicemail?"; media-src 'self'":""}`}:adminHeaders;
 
   const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["content","Content"],["referrals","Referrals"]].map(([key,label])=>
     `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}${key==="today"?' data-resume-calendar':""}>${label}</a>`).join("")+
@@ -2574,11 +2576,15 @@ async function adminContact(req,env,u){
     const {body,voice}=await contactView(env.PRACTICE_DB,env,c,u.searchParams.get("tab"),adminWhen,RESEND_SENDER,c.kind==="b2b"&&u.searchParams.get("draft")==="coffee"?coffeeDraft(c.name):null);
     const embedded=u.searchParams.get("panel")==="dialer"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
     const css=contactCss+(embedded?'main#admin-content{margin:0;padding:16px}main>p:first-child{display:none}main .profile-nav{margin:0 0 12px}main h1{font-size:1.7rem}main section{margin:12px 0}#dial-call,#dial-end,#dial-mute{min-height:44px}':"");
-    return practiceHtml(body,200,c.kind==="client"?"clients":"leads-"+c.kind,"",{script:contactScript,css,voice,embedded});
+    return practiceHtml(body,200,c.kind==="client"?"clients":"leads-"+c.kind,"",{script:contactScript,css,voice,embedded,voicemail:true});
   }catch{return req.method==="POST"?reply({error:"Communication could not be verified. Check Activity before retrying."},503):practiceHtml("<h1>Communication is temporarily unavailable</h1>",503);}
 }
 async function adminPage(req,env) {
   if (new URL(req.url).origin !== LIVE_ORIGIN || !await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
+  const response=await adminPageVerified(req,env);
+  return communicationsOn(env)&&inboundVoiceReady(env)&&env.TWILIO_INBOUND_VOICE_MODE==="crm"?attachIncomingVoiceUi(req,response):response;
+}
+async function adminPageVerified(req,env) {
   const path = new URL(req.url).pathname;
   if(path==="/admin/contact")return adminContact(req,env,new URL(req.url));
   if(path==="/admin/sms/unassigned"){
@@ -2586,6 +2592,22 @@ async function adminPage(req,env) {
     if(!["GET","HEAD"].includes(req.method))return reply({error:"Method not allowed."},405);
     try{return practiceHtml(await unassignedInboundSmsView(env.PRACTICE_DB,adminWhen),200,"leads");}
     catch{return practiceHtml("<h1>Unassigned texts</h1><p>Temporarily unavailable.</p>",503,"leads");}
+  }
+  if(path===inboundVoiceTokenPath){
+    if(!communicationsOn(env)||!inboundVoiceReady(env)||env.TWILIO_INBOUND_VOICE_MODE!=="crm")return reply({error:"Not found."},404);
+    if(req.method!=="POST")return reply({error:"Method not allowed."},405);
+    if(req.headers.get("Origin")!==LIVE_ORIGIN||["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")))return reply({error:"Forbidden."},403);
+    return Response.json({token:await twilioIncomingToken(env)},{headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
+  }
+  if(path===inboundVoiceLogPath){
+    if(!communicationsOn(env)||!inboundVoiceReady(env))return reply({error:"Not found."},404);
+    if(req.method!=="GET")return reply({error:"Method not allowed."},405);
+    try{return practiceHtml(await renderInboundVoiceLog(env.PRACTICE_DB,adminWhen,esc),200,"","",{voicemail:true});}
+    catch{return practiceHtml("<h1>Incoming call history is temporarily unavailable</h1>",503);}
+  }
+  if(path===inboundVoiceMediaPath){
+    if(!communicationsOn(env))return reply({error:"Not found."},404);
+    try{return await inboundVoiceMedia(req,env);}catch{return reply({error:"Voicemail is temporarily unavailable."},502);}
   }
   if(path==="/admin/referrals"||path==="/admin/referrals/")return referralsAdmin(req,env);
   if(path==="/admin/api/lead-log"){
@@ -2706,7 +2728,10 @@ export default {
     }
     if(u.pathname.startsWith("/api/twilio/")){
       if(!communicationsOn(env))return reply({error:"Not found."},404);
-      try{return await twilioCallback(req,env,LIVE_ORIGIN);}
+      try{
+        if(inboundVoicePaths.has(u.pathname))return await inboundVoiceCallback(req,env,LIVE_ORIGIN,{verifyTwilio,loadContact});
+        return await twilioCallback(req,env,LIVE_ORIGIN);
+      }
       catch{return reply({error:"Callback temporarily unavailable."},503);}
     }
     if (u.pathname === "/admin" || u.pathname.startsWith("/admin/")) return adminPage(req, env);

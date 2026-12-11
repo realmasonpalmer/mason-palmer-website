@@ -1,3 +1,4 @@
+import {inboundVoiceHistory,inboundVoiceReady,inboundOwnerIdentity} from "./admin-inbound-voice.mjs";
 const ROOT="/admin/contact";
 const schema=[
  `CREATE TABLE IF NOT EXISTS practice_communications (
@@ -76,6 +77,14 @@ export async function twilioToken(e,id,now=Math.floor(Date.now()/1000)){
    grants:{identity:"practice_"+id.replaceAll("-",""),voice:{outgoing:{application_sid:e.TWILIO_VOICE_APP_SID}}}});
  return payload+"."+url64(await hmac("SHA-256",e.TWILIO_API_KEY_SECRET,payload));
 }
+export async function twilioIncomingToken(e,now=Math.floor(Date.now()/1000)){
+ const encode=x=>url64(enc.encode(JSON.stringify(x)));
+ const payload=encode({typ:"JWT",alg:"HS256",cty:"twilio-fpa;v=1"})+"."+encode({
+  iss:e.TWILIO_API_KEY_SID,sub:e.TWILIO_ACCOUNT_SID,jti:e.TWILIO_API_KEY_SID+"-"+crypto.randomUUID(),iat:now,nbf:now,exp:now+900,
+  grants:{identity:inboundOwnerIdentity,voice:{incoming:{allow:true}}}
+ });
+ return payload+"."+url64(await hmac("SHA-256",e.TWILIO_API_KEY_SECRET,payload));
+}
 export async function verifyTwilio(req,form,secret){
  const supplied=req.headers.get("X-Twilio-Signature");
  if(!secret||!supplied)return false;
@@ -97,8 +106,9 @@ export function renderCommunications(rows,when){
  return '<h2>Communication activity</h2>'+(rows.length?'<ol class="record-list">'+rows.map(r=>'<li><strong>'+label[r.channel]+'</strong> · '+escape(labels[r.status]||r.status)+' · '+escape(when(new Date(r.created_at).toISOString()))+(r.duration_seconds!=null?' · '+r.duration_seconds+' sec':'')+(r.body?'<details><summary>'+escape(r.subject||"View message")+'</summary><p style="white-space:pre-wrap">'+escape(r.body)+'</p></details>':"")+'</li>').join("")+'</ol>':'<p>No communication activity yet.</p>');
 }
 // Merge activity recorded for the same owner-authorized contact. Never guess across contacts.
-export async function conversationEntries(db,c){
+export async function conversationEntries(db,c,env=null){
  const entries=(await communicationHistory(db,c,100)).map(row=>({...row,direction:row.status==="received"?"inbound":"outbound"}));
+ if(env&&inboundVoiceReady(env))entries.push(...await inboundVoiceHistory(db,c,true).catch(()=>[]));
  if(c.kind==="b2b"||c.kind==="b2c"){
   if(await first(db,"SELECT name FROM sqlite_schema WHERE type='table' AND name='practice_lead_touches'")){
    const touches=await all(db,"SELECT id,channel,note,at FROM practice_lead_touches WHERE kind=? AND lead_id=? ORDER BY at DESC,id DESC LIMIT 100",c.kind,c.id);
@@ -117,8 +127,9 @@ export function renderConversation(entries,when){
    const stamp=new Date(r.created_at);const time=Number.isNaN(stamp.getTime())?"":when(stamp.toISOString());
    const meta=[label,direction,state,time].filter(Boolean).map(escape).join(" · ");
    const body=String(r.body||"");
+   const playback=/^\/admin\/communications\/voicemail\?call=CA[0-9a-f]{32}$/i.test(r.voicemail_url||"")?'<audio controls preload="none" aria-label="Play voicemail" src="'+escape(r.voicemail_url)+'"></audio>':"";
    const content=body?(r.channel==="email"||body.length>220?'<details><summary>'+escape(r.subject||"View full message")+'</summary><p>'+escape(body)+'</p></details>':'<p>'+escape(body)+'</p>'):"";
-   return '<li class="conversation-entry'+(r.direction==="outbound"?' conversation-outbound':'')+'" data-thread-entry'+(i<entries.length-12?' hidden':'')+'><p class="conversation-meta">'+meta+(r.duration_seconds!=null?' · '+escape(r.duration_seconds)+' sec':'')+'</p>'+content+'</li>';
+   return '<li class="conversation-entry'+(r.direction==="outbound"?' conversation-outbound':'')+'" data-thread-entry'+(i<entries.length-12?' hidden':'')+'><p class="conversation-meta">'+meta+(r.duration_seconds!=null?' · '+escape(r.duration_seconds)+' sec':'')+'</p>'+content+playback+'</li>';
   }).join("")+'</ol>'+(!entries.length?'<p data-thread-empty>No communication activity yet.</p>':"")+'</div></section>';
 }
 export async function communicationAction(req,e,c,sendMail,origin){
@@ -282,6 +293,6 @@ export async function contactView(db,e,c,mode,when,sender="",draft=null){
    '<div class="compose-actions"><button type="submit">'+(direct?'Send text':'Review text')+'</button></div></form>':
    '<p>'+(consent?.revoked_at?'This number opted out of texts.':'Texting isn’t connected yet.')+'</p>';
  const tabs=[["call","Call",""],["text","Text","&amp;tab=text"],["email","Email","&amp;tab=email"]].map(([key,title,suffix])=>'<a href="'+escape(url)+suffix+'"'+(tab===key?' aria-current="page"':'')+'>'+title+'</a>').join("");
- const body='<p><a href="'+escape(back)+'">← Back to record</a></p><h1>'+escape(c.name)+'</h1><nav class="profile-nav contact-tabs" aria-label="Contact methods">'+tabs+'</nav>'+renderConversation(await conversationEntries(db,c),when)+'<section class="contact-pane contact-pane-'+tab+'">'+(tab==="email"?compose:tab==="text"?text+(e.PRACTICE_TWILIO_INBOUND_SMS==="enabled"?'<p><a href="/admin/sms/unassigned" target="_blank" rel="noopener">Unassigned texts</a></p>':""):call)+'<p id="contact-status" role="status" aria-live="polite"></p><dialog id="contact-confirm"><h2>Review message</h2><p id="send-to"></p><p id="send-subject"></p><p id="send-body" style="white-space:pre-wrap"></p><button id="contact-send" type="button">Send</button> <button id="contact-cancel" type="button">Keep editing</button></dialog></section>';
+ const body='<p><a href="'+escape(back)+'">← Back to record</a></p><h1>'+escape(c.name)+'</h1><nav class="profile-nav contact-tabs" aria-label="Contact methods">'+tabs+'</nav>'+renderConversation(await conversationEntries(db,c,e),when)+'<section class="contact-pane contact-pane-'+tab+'">'+(tab==="email"?compose:tab==="text"?text+(e.PRACTICE_TWILIO_INBOUND_SMS==="enabled"?'<p><a href="/admin/sms/unassigned" target="_blank" rel="noopener">Unassigned texts</a></p>':""):call)+'<p id="contact-status" role="status" aria-live="polite"></p><dialog id="contact-confirm"><h2>Review message</h2><p id="send-to"></p><p id="send-subject"></p><p id="send-body" style="white-space:pre-wrap"></p><button id="contact-send" type="button">Send</button> <button id="contact-cancel" type="button">Keep editing</button></dialog></section>';
  return {body,voice:tab==="call"&&voice,sms,email};
 }

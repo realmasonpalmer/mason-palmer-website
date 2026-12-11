@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {createHmac} from "node:crypto";
+import {readFile} from "node:fs/promises";
+import {DatabaseSync} from "node:sqlite";
+import worker from "../worker.js";
+import {contactView,loadContact,twilioIncomingToken} from "../src/admin-communications.mjs";
+import {inboundVoiceHistory,inboundVoiceMedia} from "../src/admin-inbound-voice.mjs";
+const origin="https://masonpalmer.co", account="AC"+"a".repeat(32), call="CA"+"b".repeat(32), recording="RE"+"c".repeat(32);
+const start={Direction:"inbound",From:"+15035550102",To:"+15035550101"};
+const find=(sql,id)=>sql.prepare("SELECT * FROM practice_inbound_calls WHERE call_sid=?").get(id);
+async function fixture(){
+ const sql=new DatabaseSync(":memory:");
+ for(const f of ["0001_practice.sql","0004_single_booking_admin.sql","0009_booking_sms_consent.sql","0013_checkout_leads.sql","0015_admin_quick_booking.sql","0021_lead_pipelines.sql","0027_admin_visit_phone.sql","0030_contact_activity.sql","0039_inbound_voice.sql"]){
+  sql.exec(await readFile(new URL("../migrations/"+f,import.meta.url),"utf8"));
+ }
+ sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES(?, 'browse', '', ?, ?, ?)").run("fixture","Fixture","sample@example.test","(503) 555-0102");
+ const db={prepare(q){const p=sql.prepare(q);return {bind(...v){return {first:async()=>p.get(...v),all:async()=>({results:p.all(...v)}),run:async()=>({meta:{changes:Number(p.run(...v).changes)}})}}}}};
+ const env={PRACTICE_DB:db,PRACTICE_COMMUNICATIONS:"enabled",PRACTICE_TWILIO_INBOUND_VOICE:"enabled",TWILIO_ACCOUNT_SID:account,TWILIO_AUTH_TOKEN:"dummy-token",TWILIO_FROM_NUMBER:start.To,TWILIO_INBOUND_VOICE_MODE:"crm",TWILIO_API_KEY_SID:"SK"+"d".repeat(32),TWILIO_API_KEY_SECRET:"sdk-test"};
+ const post=(path,values={},overrideSignature=false)=>{
+  const u=origin+"/api/twilio/inbound-voice"+path,p={AccountSid:account,CallSid:call,...values};
+  const signed=createHmac("sha1",env.TWILIO_AUTH_TOKEN).update(u+Object.keys(p).sort().map(k=>k+p[k]).join("")).digest("base64");
+  return worker.fetch(new Request(u,{method:"POST",headers:{"X-Twilio-Signature":overrideSignature?"wrong":signed},body:new URLSearchParams(p)}),env,{});
+ };
+ return {env,sql,post};
+}
+test("inbound route requires its independent opt-in, explicit CRM mode and browser credentials, valid signature and correct business number",async()=>{
+ const {post,env,sql}=await fixture();
+ env.PRACTICE_TWILIO_INBOUND_VOICE="disabled";assert.equal((await post("",start)).status,404);
+ env.PRACTICE_TWILIO_INBOUND_VOICE="enabled";delete env.TWILIO_INBOUND_VOICE_MODE;assert.equal((await post("",start)).status,404);
+ env.TWILIO_INBOUND_VOICE_MODE="forward";assert.equal((await post("",start)).status,404);
+ env.TWILIO_INBOUND_VOICE_MODE="crm"; assert.equal((await post("",start,true)).status,403);
+ assert.equal((await post("",{...start,AccountSid:"AC"+"d".repeat(32)})).status,403);
+ assert.equal((await post("",{...start,To:"+15035550188"})).status,403);
+ assert.equal(find(sql,call),undefined);
+ const twiml=await (await post("",start)).text();
+ assert.match(twiml,/<Dial[^>]*><Client>mason_crm_owner_inbound<\/Client>/);assert.doesNotMatch(twiml,/<Record|record=|<Number>/);
+ await post("",start);assert.equal(sql.prepare("SELECT COUNT(*) n FROM practice_inbound_calls").get().n,1);
+});
+test("answered calls show duration, missed calls record voicemail only, duplicate recording callbacks do not overwrite",async()=>{
+ const {post,env,sql}=await fixture();
+ await post("",start);assert.equal(find(sql,call).contact_id,"fixture");
+ assert.doesNotMatch(await (await post("-result",{DialCallStatus:"completed",DialCallDuration:"38"})).text(),/<Record/);
+ const result=await inboundVoiceHistory(env.PRACTICE_DB,{id:"fixture",kind:"b2c"},true);assert.equal(result[0].duration_seconds,38);
+ assert.equal(result[0].status,"Answered");
+ const rejected=await post("-recording?call="+call,{RecordingSid:recording,RecordingDuration:"12",RecordingStatus:"completed"});assert.equal(rejected.status,204);assert.equal(find(sql,call).recording_sid,null);
+ const miss="CA"+"d".repeat(32);
+ await post("",{...start,CallSid:miss});
+ const fallback=await (await post("-result",{CallSid:miss,DialCallStatus:"busy"})).text();
+ assert.match(fallback,/<Record[^>]*recordingStatusCallback=/);
+ assert.doesNotMatch(await (await post("-result",{CallSid:miss,DialCallStatus:"busy"})).text(),/<Record/);
+ const callback={CallSid:miss,RecordingSid:recording,RecordingDuration:"12",RecordingStatus:"completed",RecordingSource:"RecordVerb"};
+ assert.equal((await post("-recording?call="+call,callback)).status,403);
+ await post("-recording?call="+miss,{...callback,RecordingSource:"DialVerb"});
+ assert.equal(find(sql,miss).recording_sid,null);
+ await post("-recording?call="+miss,callback);
+ await post("-recording?call="+miss,{...callback,RecordingSid:"RE"+"e".repeat(32)});
+ assert.equal(find(sql,miss).recording_sid,recording);
+ const c=await loadContact(env.PRACTICE_DB,"b2c","fixture");
+ const {body}=await contactView(env.PRACTICE_DB,env,c,"text",x=>x);
+ assert.match(body,/Incoming · Missed call/);assert.match(body,/Play voicemail/);assert.doesNotMatch(body,/api\.twilio\.com/);
+});
+test("caller hangup is missed, a shared number remains unassigned, and unknown routing never defaults to voicemail",async()=>{
+ const {post,env,sql}=await fixture();
+ sql.exec("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES('other','browse','','Other','other@example.test','5035550102')");
+ await post("",start);assert.equal(find(sql,call).contact_id,null);
+ await post("-status",{CallStatus:"completed",CallDuration:"0"});assert.equal(find(sql,call).status,"missed");
+ assert.deepEqual(await inboundVoiceHistory(env.PRACTICE_DB,{id:"fixture",kind:"b2c"},true),[]);
+ const next="CA"+"e".repeat(32);
+ delete env.TWILIO_INBOUND_VOICE_MODE;
+ assert.equal((await post("",{...start,CallSid:next})).status,404);
+ env.TWILIO_INBOUND_VOICE_MODE="voicemail";
+ assert.match(await (await post("",{...start,CallSid:next})).text(),/<Record/);
+ assert.equal(find(sql,next).voicemail_attempt,1);
+});
+test("voicemail playback is owner-only and sends Twilio media only through the authenticated server proxy",async()=>{
+ const {post,env}=await fixture();
+ await post("",start);await post("-result",{DialCallStatus:"no-answer"});
+ await post("-recording?call="+call,{RecordingSid:recording,RecordingDuration:"8",RecordingStatus:"completed"});
+ const u=origin+"/admin/communications/voicemail?call="+call;
+ assert.equal((await worker.fetch(new Request(u),env,{})).status,403);
+ let used=false;
+ const r=await inboundVoiceMedia(new Request(u,{headers:{Range:"bytes=0-5"}}),env,async(url,init)=>{
+  used=true;assert.equal(url,"https://api.twilio.com/2010-04-01/Accounts/"+account+"/Recordings/"+recording+".mp3");assert.equal(init.redirect,"error");
+  assert.match(init.headers.Authorization,/^Basic /);assert.equal(init.headers.Range,"bytes=0-5");
+  return new Response("sample",{status:206,headers:{"Content-Type":"audio/mpeg","Content-Range":"bytes 0-5/6"}});
+ });
+ assert.equal(used,true);assert.equal(r.status,206);assert.equal(r.headers.get("Cache-Control"),"private, no-store");assert.equal(await r.text(),"sample");
+ const invalid=await inboundVoiceMedia(new Request(u.replace(call,recording)),env,()=>assert.fail("A recording ID isn't a valid caller resource"));
+ assert.equal(invalid.status,404);
+});
+
+test("the owner registration token grants stable incoming identity, no outbound authority",async()=>{
+ const {env}=await fixture();
+ const grant=await twilioIncomingToken(env,10);
+ const claims=JSON.parse(Buffer.from(grant.split(".")[1],"base64url"));
+ assert.deepEqual(claims.grants,{identity:"mason_crm_owner_inbound",voice:{incoming:{allow:true}}});
+ assert.equal(claims.exp,910);
+ const r=await worker.fetch(new Request(origin+"/admin/communications/incoming-token",{method:"POST",headers:{Origin:origin}}),env,{});
+ assert.equal(r.status,403);
+});
+test("browser controls use a private token, preserve other admin content and exclude embedded dialogs",async()=>{
+ const {attachIncomingVoiceUi}=await import("../src/admin-incoming-ui.mjs");
+ const original='<html><main>Existing CRM</main></html>';
+ const make=()=>new Response(original,{headers:{"Content-Type":"text/html","Content-Security-Policy":"script-src 'nonce-abc123'; connect-src 'self'"}});
+ const response=await attachIncomingVoiceUi(new Request(origin+"/admin"),make());
+ assert.match(response.headers.get("Content-Security-Policy"),/wss:\/\/\*\.twilio\.com/);
+ const html=await response.text();
+ assert.match(html,/Existing CRM/);assert.match(html,/Incoming call/);assert.match(html,/Answer/);assert.match(html,/Decline/);
+ const inline=[...html.matchAll(/<script nonce="abc123">(.*?)<\/script>/gs)];
+ assert.equal(inline.length,1);assert.doesNotThrow(()=>new Function(inline[0][1]));
+ assert.equal(await (await attachIncomingVoiceUi(new Request(origin+"/admin",{headers:{"Sec-Fetch-Dest":"iframe"}}),make())).text(),original);
+});
