@@ -68,3 +68,11 @@ test('warm leads skip like and comment and lead the DM list',async()=>{
  assert.equal(q.like.length,0);
  assert.equal(parseLead({handle:'a',warm:'yes'},true),null);
 });
+
+test('comment drafts come from fields first, then from notes',async()=>{
+ const {commentPairs}=await import('../src/instagram-leads.mjs');
+ const notes='Post link: https://www.instagram.com/p/a1/ (Dec 1). Comment draft: Nice class | Post link: https://evil.example/p/2 (Dec 2). Comment draft: no';
+ assert.deepEqual(commentPairs({notes}),[{comment:'Nice class',post:'https://www.instagram.com/p/a1/'}]);
+ assert.deepEqual(commentPairs({comment_1:'Hi',comment_1_post:'',notes}),[{comment:'Hi',post:''}]);
+ assert.deepEqual(commentPairs({notes:'called Tuesday'}),[]);
+});

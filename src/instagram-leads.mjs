@@ -177,27 +177,44 @@ async function moveForm(req,handle,stage,label,extra=""){
  return `<form method="post" action="/admin/leads/instagram" class="ig-act"><input type="hidden" name="proof" value="${e(proof)}">${extra}<button>${e(label)}</button></form>`;
 }
 const draft=(label,val)=>val?`<div class="ig-draft"><small>${e(label)}</small><textarea readonly rows="3">${e(val)}</textarea><button type="button" data-copy>Copy</button></div>`:"";
+const DONE_LABEL={like:"Done: followed + liked",comment:"Done: commented",dm:"Done: DM sent",followup:"Done"};
+// Comment drafts with their posts. Some jobs saved them in notes as
+// "Post link: <url> (<date>). Comment draft: <text> | ...", so read those too.
+export function commentPairs(r){
+ const saved=[[r.comment_1,r.comment_1_post],[r.comment_2,r.comment_2_post]].filter(x=>x[0]).map(([comment,post])=>({comment,post:post||""}));
+ if(saved.length)return saved;
+ return String(r.notes||"").split(" | ").flatMap(part=>{
+  const m=/^\s*Post link:\s*(\S+)[^|]*?Comment draft:\s*([\s\S]+)$/.exec(part);
+  const post=m&&postUrl(m[1]);
+  return post?[{comment:m[2].trim(),post}]:[];
+ }).slice(0,2);
+}
+const out=(href,label)=>`<a href="${e(href)}" target="_blank" rel="noopener">${e(label)}</a>`;
+const commentList=r=>commentPairs(r).map((c,i)=>`<div>${c.post?`<p>${out(c.post,"Open post "+(i+1))}</p>`:""}${draft("Comment "+(i+1),c.comment)}</div>`).join("");
+// One numbered path per card, in the order to click.
+function steps(r,kind){
+ const pairs=commentPairs(r);
+ const list=[`<strong>${out(igLink(r.handle),"Open profile")}</strong> and follow.`];
+ pairs.forEach(c=>list.push(`<strong>${c.post?out(c.post,"Open post"):"Open a recent post"}</strong>, like it, then paste this comment.${draft("Comment",c.comment)}`));
+ if(!pairs.length)list.push("Like two recent posts. No comment draft yet.");
+ if(kind==="dm")list.push(`<strong>Send the DM.</strong>${draft("DM",r.dm_draft)}`);
+ return `<ol class="ig-steps">${list.map(x=>`<li>${x}</li>`).join("")}</ol>`;
+}
 async function card(req,r,kind){
  const parts=[`<article class="ig-card"${igTask(r,kind)}><h3>${taskName("@"+r.handle)}${r.display_name?` <small>${e(r.display_name)}</small>`:""} <small>· ${e(r.niche||"")} · score ${e(r.score)}</small></h3>`];
  if(r.warm)parts.push(`<p><strong>Warm: ${e(r.source||"engaged with your posts")}</strong></p>`);
  if(r.angle)parts.push(`<p>${e(r.angle)}</p>`);
- if(kind==="like"){
-  for(const p of [r.comment_1_post,r.comment_2_post].filter(Boolean))parts.push(`<p><a href="${e(p)}" target="_blank" rel="noopener">Open post to like</a></p>`);
-  parts.push(`<p><small>Like 2 recent posts and follow.</small></p>`);
- }
- if(kind==="comment"){
-  if(r.comment_1_post)parts.push(`<p><a href="${e(r.comment_1_post)}" target="_blank" rel="noopener">Open post</a></p>`);
-  parts.push(draft("Comment",r.comment_1));
-  if(r.comment_2)parts.push(`<details><summary>Backup comment</summary>${r.comment_2_post?`<p><a href="${e(r.comment_2_post)}" target="_blank" rel="noopener">Open post</a></p>`:""}${draft("Comment",r.comment_2)}</details>`);
- }
- if(kind==="dm")parts.push(draft("DM",r.dm_draft));
+ const warmDm=kind==="dm"&&r.warm&&r.stage==="new";
+ if(kind==="like"||kind==="comment"||warmDm)parts.push(steps(r,kind));
+ else if(kind==="dm")parts.push(draft("DM",r.dm_draft));
  if(kind==="followup")parts.push(draft("Follow-up",r.followup_draft));
  if(kind==="reply"){
   if(r.their_reply)parts.push(`<p><small>They said:</small> ${e(r.their_reply)}</p>`);
   parts.push(r.reply_draft?draft("Your reply",r.reply_draft):`<p><small>Reply draft arrives with the 5 PM job.</small></p>`);
  }
  const btns=[];
- if(NEXT[kind])btns.push(await moveForm(req,r.handle,NEXT[kind],"Done"));
+ if(NEXT[kind])btns.push(await moveForm(req,r.handle,NEXT[kind],DONE_LABEL[kind]));
+ if(kind==="like"&&commentPairs(r).length)btns.push(await moveForm(req,r.handle,"commented","Done: followed + commented"));
  if(kind==="dm"||kind==="followup"||kind==="comment")btns.push(await moveForm(req,r.handle,"replied","They replied",`<input name="their_reply" maxlength="1000" placeholder="Paste their reply (optional)">`));
  if(kind==="reply")btns.push(await moveForm(req,r.handle,"replied","Save new reply",`<input name="their_reply" maxlength="1000" placeholder="Paste their latest reply">`));
  btns.push(await moveForm(req,r.handle,"booked","Booked"));
@@ -206,7 +223,7 @@ async function card(req,r,kind){
  return parts.join("");
 }
 export const instagramScript=`document.addEventListener("click",ev=>{const b=ev.target.closest("[data-copy]");if(!b)return;const t=b.parentElement.querySelector("textarea");navigator.clipboard.writeText(t.value).then(()=>{b.textContent="Copied";setTimeout(()=>b.textContent="Copy",1500);},()=>{t.select();});});`;
-export const instagramCss=`<style>.ig-card{border:1px solid #ded7ca;border-radius:10px;padding:12px 14px;margin:10px 0;background:#fff}.ig-card h3{margin:0 0 6px;font-size:1.05rem}.ig-draft textarea{width:100%;font:inherit;padding:8px;border:1px solid #ded7ca;border-radius:6px}.ig-draft button{margin-top:4px}.ig-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.ig-act{display:flex;gap:6px}.ig-act input[name=their_reply]{min-width:12rem}.ig-stats{display:flex;flex-wrap:wrap;gap:12px}.ig-stats span{background:#f2ece2;border-radius:6px;padding:4px 10px}</style>`;
+export const instagramCss=`<style>.ig-card{border:1px solid #ded7ca;border-radius:10px;padding:12px 14px;margin:10px 0;background:#fff}.ig-card h3{margin:0 0 6px;font-size:1.05rem}.ig-draft textarea{width:100%;font:inherit;padding:8px;border:1px solid #ded7ca;border-radius:6px}.ig-draft button{margin-top:4px}.ig-steps{padding-left:1.3rem;margin:8px 0}.ig-steps li{margin:0 0 12px}.ig-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.ig-act{display:flex;gap:6px}.ig-act input[name=their_reply]{min-width:12rem}.ig-stats{display:flex;flex-wrap:wrap;gap:12px}.ig-stats span{background:#f2ece2;border-radius:6px;padding:4px 10px}</style>`;
 
 const IG_VIEWS=[["today","Today"],["list","List"],["kanban","Kanban"]];
 const igView=v=>v==="list"||v==="kanban"?v:"today";
@@ -217,17 +234,18 @@ async function stageForm(req,r,view){
  const proof=await signAdminForm(req,{action:"ig-stage",handle:r.handle});
  return `<form method="post" action="${igUrl(view)}" class="pipe-move"><input type="hidden" name="proof" value="${e(proof)}"><label><span class="pipe-sr">Stage for @${e(r.handle)}</span><select name="stage">${IG_STAGES.map(([k,l])=>`<option value="${k}"${k===r.stage?" selected":""}>${e(l)}</option>`).join("")}</select></label><button>Move</button></form>`;
 }
+const drafts=r=>(commentPairs(r).length?`<details><summary>Comment drafts</summary>${commentList(r)}</details>`:"")+(r.dm_draft?`<details><summary>DM draft</summary>${draft("DM",r.dm_draft)}</details>`:"");
 const igTask=(r,queueTask)=>taskAttr({...r,kind:"instagram",id:r.handle,name:r.display_name||"@"+r.handle,detail:[r.niche,"@"+r.handle].filter(Boolean).join(" · "),queueTask});
 async function allLeads(req,db,view){
  const {results:rows=[]}=await db.prepare(`SELECT ${COLS} FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 500`).bind().all();
  const head=`${instagramCss}<h1>Instagram leads</h1>${tabs(view)}${leadFinder(IG_STAGES)}`;
  if(view==="list"){
-  const lines=await Promise.all(rows.map(async r=>`<tr${igTask(r)}><td>${taskName("@"+r.handle)}</td><td>${e(r.display_name)}</td><td>${e(r.niche)}</td><td>${e(r.score)}</td><td>${r.warm?"Warm":""}</td><td>${await stageForm(req,r,view)}</td><td>${r.dm_draft?`<details><summary>DM draft</summary>${draft("DM",r.dm_draft)}</details>`:""}</td></tr>`));
+  const lines=await Promise.all(rows.map(async r=>`<tr${igTask(r)}><td>${taskName("@"+r.handle)}</td><td>${e(r.display_name)}</td><td>${e(r.niche)}</td><td>${e(r.score)}</td><td>${r.warm?"Warm":""}</td><td>${await stageForm(req,r,view)}</td><td>${drafts(r)}</td></tr>`));
   return head+`<div class="table-scroll" tabindex="0" aria-label="Instagram lead list"><table><thead><tr>${["Profile","Name","Niche","Score","Warm","Stage","Draft"].map(t=>`<th scope="col">${t}</th>`).join("")}</tr></thead><tbody>${lines.join("")||'<tr><td colspan="7">No Instagram leads yet.</td></tr>'}</tbody></table></div>`;
  }
  const lanes=await Promise.all(IG_STAGES.map(async([key,label])=>{
   const column=rows.filter(r=>r.stage===key);
-  const cards=await Promise.all(column.map(async r=>`<article class="pipe-card" data-lead-card${igTask(r)} draggable="true"><h3>${taskName("@"+r.handle)}</h3><p class="pipe-detail">${e([r.display_name,r.niche,"score "+r.score,r.warm?"warm":""].filter(Boolean).join(" · "))}</p>${r.dm_draft?`<details><summary>DM draft</summary>${draft("DM",r.dm_draft)}</details>`:""}${await stageForm(req,r,view)}</article>`));
+  const cards=await Promise.all(column.map(async r=>`<article class="pipe-card" data-lead-card${igTask(r)} draggable="true"><h3>${taskName("@"+r.handle)}</h3><p class="pipe-detail">${e([r.display_name,r.niche,"score "+r.score,r.warm?"warm":""].filter(Boolean).join(" · "))}</p>${drafts(r)}${await stageForm(req,r,view)}</article>`));
   return `<section class="pipe-lane" aria-label="${e(label)}" data-drop-stage="${key}"><h2>${e(label)} <span class="pipe-count">${column.length}</span></h2>${cards.join("")||'<p class="pipe-empty">No leads</p>'}</section>`;
  }));
  return head+`<p class="pipe-help">Drag a card, or choose a stage and select Move.</p><div class="pipe-board ig-board" tabindex="0" aria-label="Instagram Kanban board">${lanes.join("")}</div>`;
@@ -274,9 +292,9 @@ export async function instagramPage(req,env,origin,render){
  let body=`${instagramCss}<h1>Instagram leads</h1>${tabs("today")}<p>Today (${e(q.today)}): like ${q.doneToday.like}/${IG_CAPS.like} · comment ${q.doneToday.comment}/${IG_CAPS.comment} · DM ${q.doneToday.dm}/${IG_CAPS.dm} · follow-up ${q.doneToday.followup}/${IG_CAPS.followup}. Open each profile on your phone, do the action yourself, then tap Done.</p>
 <div class="ig-stats">${IG_STAGES.map(([k,l])=>`<span>${e(l)}: ${count[k]||0}</span>`).join("")}</div>`;
  body+=await section("Replies to answer","reply",q.replies,"Send the reply, then mark Booked or Not now.");
- body+=await section("1. Like and follow","like",q.like,"Like 2 recent posts and follow. Day 1.");
- body+=await section("2. Comment","comment",q.comment,"One real comment. Day 2.");
- body+=await section("3. DM","dm",q.dm,"Warm leads (liked your posts) first. Tweak a word so it sounds like you, then send.");
+ body+=await section("1. Like and follow","like",q.like,"Follow the numbered steps. Day 1.");
+ body+=await section("2. Comment","comment",q.comment,"Open the post, paste the comment. Day 2.");
+ body+=await section("3. DM","dm",q.dm,"Warm leads first: follow, comment, then DM. Tweak a word so it sounds like you.");
  body+=await section("4. Follow up","followup",q.followup,"One nudge, 3+ days after the DM.");
  return render(body,200,{script:instagramScript+"\n"+pipelineScript});
 }

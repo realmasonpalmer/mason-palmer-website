@@ -38,7 +38,7 @@ export function nextTask(lead){
  const task=(title,why,draft="",done="")=>({kind:ig?"instagram":kind,id,name,stage:lead.filterStage||stage,type:lead.type||(ig?"Instagram":lead.facebook?"Facebook":kind==="b2b"?"B2B":"B2C"),email,phone,tools,detail:lead.detail||lead.company||lead.niche||"",history:lead.history||[],title,why,draft,done,links,target,call,note:title});
 
  if(ig&&lead.queueTask==="like")return task("Like and follow","Open the profile, like two recent posts and follow the account. Mark Done on the Today card afterward.");
- if(ig&&lead.queueTask==="comment")return task("Leave a comment","Review the post and draft on the Today card. Mark Done only after posting.");
+ if(ig&&lead.queueTask==="comment")return task("Leave a comment","Follow the numbered steps on the Today card. Mark Done only after posting.");
  if(stage==="closed"||stage==="not_now")return task("No task","They said no or went quiet. Leave them for 30 days.");
  if(DONE.includes(stage))return task("Thank them and ask for a referral","They booked. Ask who else needs a massage.",
   `Thanks again ${first(name)}! If you know anyone who'd love a massage, I give $25 for every 60 minute and $50 for every 90 minute session referred.`);
