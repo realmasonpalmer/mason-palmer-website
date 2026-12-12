@@ -1,4 +1,4 @@
-import {sequencePipelines, sequencePreviewClientSource} from "./admin-sequence-drafts.mjs";
+import {sequencePipelines, sequencePreviewClientSource, sequenceTriggerLimit} from "./admin-sequence-drafts.mjs";
 
 const path = "/admin/automations/sequences";
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({
@@ -12,6 +12,9 @@ const triggers = {
 const types={email:"Email",wait:"Wait",sms:"Text",call:"Call task"};
 const nameOf=draft=>draft?.name||"Untitled sequence";
 function triggerOf(row){
+  const branches=Array.isArray(row.triggers)?row.triggers:[row];
+  if(branches.length>1)return branches.length+" triggers";
+  row=branches[0]??{};
   const key=row.trigger||row.trigger_key, p=sequencePipelines[row.pipeline], stage=p?.stages.find(([key])=>key===row.stage)?.[1];
   return key==="lead_stage_entered"&&p&&stage?p.label+" → "+stage:triggers[key]||"—";
 }
@@ -78,8 +81,15 @@ export const sequenceEditorCss = `
 .seq-workspace{display:grid;grid-template-columns:minmax(0,1fr);align-items:stretch;min-height:32rem}
 .seq-workspace:has(.seq-panel:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(18rem,24rem)}
 .seq-canvas{padding:1.1rem 1.5rem 2rem;min-width:0}.seq-workflow-copy h2,.seq-card-kicker{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:#6d5842;font-weight:720;margin:0}
-.seq-workflow-copy p{color:#65594d;margin:.35rem 0 1rem}.seq-flow{width:min(100%,29rem);margin:auto}
-.seq-flow-list{list-style:none;margin:0;padding:0}.seq-node{position:relative}.seq-card{display:block;width:100%;text-align:left;padding:.63rem 3rem .63rem .83rem;min-height:63px;border:1px solid #d8cbb9;background:#fffdfa;color:#292622;border-radius:10px}
+.seq-workflow-copy p{color:#65594d;margin:.35rem 0 1rem}.seq-flow{width:min(100%,35rem);margin:auto}
+.seq-start{background:#f8efe3;border:1px solid #ded5c7;border-radius:12px;padding:.67rem}
+.seq-start>p{margin:0 0 .45rem .2rem}.seq-branches{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr));gap:.5rem}
+.seq-branches .seq-card{padding:.59rem .74rem;min-height:55px}
+.seq-branches .seq-trigger-add{border-style:dashed;background:transparent;color:#624b35;font-weight:650;text-align:center}
+.seq-branches .seq-trigger-add:hover{background:#fffdfa;border-color:#a67640}.seq-trigger-remove{margin:.26rem 0}
+.seq-fan-in{font-size:.75rem;text-align:center;position:relative;padding:.65rem 0 0;color:#685a4c;margin:0}
+.seq-fan-in::before{content:"";position:absolute;left:50%;top:0;height:.55rem;border-left:1px solid #d8cbb9}
+.seq-flow-list{width:min(100%,29rem);list-style:none;margin:0 auto;padding:0}.seq-node{position:relative}.seq-card{display:block;width:100%;text-align:left;padding:.63rem 3rem .63rem .83rem;min-height:63px;border:1px solid #d8cbb9;background:#fffdfa;color:#292622;border-radius:10px}
 .seq-card:hover,.seq-card[aria-expanded=true]{background:#fbf4e9;border-color:#a67640}.seq-card strong,.seq-card small,.seq-card-kicker{display:block}.seq-card strong{font-size:1rem;line-height:1.25;margin:.1rem 0 .08rem;overflow-wrap:anywhere}
 .seq-card small{color:#65594d;font-size:.81rem;line-height:1.35;overflow-wrap:anywhere}.seq-flow-add{display:grid;place-items:center;position:relative;min-height:37px}
 .seq-flow-add:before{content:"";position:absolute;inset:0 auto;border-left:1px solid #d8cbb9;pointer-events:none}.seq-flow-add button{position:relative;border-radius:99px;width:36px;min-height:36px;padding:0;background:#fffdfa;border:1px solid #d8cbb9;color:#5f4a32;font-weight:650;font-size:1.12rem;line-height:1}
@@ -102,7 +112,7 @@ export const sequenceEditorCss = `
 @media(max-width:670px){.seq-editor-top,.seq-list .seq-head{padding-inline:1rem}.seq-editor-heading{align-items:flex-start;flex-direction:column}.seq-identity{width:100%}.seq-actions{width:100%}.seq-actions>*{flex:1}.seq-workspace:has(.seq-panel:not([hidden])){grid-template-columns:1fr}.seq-panel{grid-row:1;border-left:0;border-bottom:1px solid #ded5c7}.seq-workspace:has(.seq-panel:not([hidden])) .seq-canvas{grid-row:2}.seq-status:not(:empty){margin-inline:1rem}}
 `;
 
-function initSequenceEditor(triggers,types,pipelines,buildSequencePreview){
+function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTriggers){
   const form=document.getElementById("sequence-editor");
   if(!form)return;
   const q=id=>document.getElementById("sequence-"+id), payload=form.elements.namedItem("draft");
@@ -112,13 +122,34 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview){
   const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
   const button=(text,fn,cls)=>{const n=node("button",text,cls);n.type="button";n.addEventListener("click",fn);return n;};
   const steps=data.steps.map(s=>({...s})), waits={minutes:43200,hours:720,days:30};
-  let state=null,changed=false,previewCase="eligible",menu=null,previousOpen=null;
+  const branches=Array.isArray(data.triggers)?data.triggers.map(b=>({...b})):
+    data.trigger?[{trigger:data.trigger,...(data.trigger==="lead_stage_entered"?{pipeline:data.pipeline,stage:data.stage}:{})}]:[];
+  if(!branches.length)branches.push({trigger:""});
+  let state=null,changed=false,previewCase="eligible",previewBranch=0,menu=null,previousOpen=null;
   const say=msg=>{status.textContent=msg;};
   const touch=()=>{changed=true;say("Unsaved changes");};
-  const triggerText=()=>triggers[data.trigger]||"Choose a trigger";
-  const stageText=()=>{
-    const p=pipelines[data.pipeline];return p?.label&&p.stages.find(([k])=>k===data.stage)?p.label+" → "+p.stages.find(([k])=>k===data.stage)[1]:"Choose a pipeline and stage";
+  const triggerText=b=>triggers[b?.trigger]||"Choose a trigger";
+  const stageText=b=>{
+    const p=pipelines[b?.pipeline],stage=p?.stages.find(([k])=>k===b?.stage)?.[1];
+    return p?.label&&stage?p.label+" → "+stage:"Choose a pipeline and stage";
   };
+  const validBranch=b=>Object.hasOwn(triggers,b?.trigger)&&
+    (b.trigger!=="lead_stage_entered"||pipelines[b.pipeline]?.stages.some(([k])=>k===b.stage));
+  const branchKey=i=>i===0?"trigger":"trigger-"+i;
+  const editBranch=i=>open({mode:"trigger",key:branchKey(i),index:i});
+  function removeBranch(i){
+    const removed=branches.splice(i,1)[0];if(!removed)return;
+    if(!branches.length)branches.push({trigger:""});
+    previewBranch=previewBranch>i?previewBranch-1:Math.min(previewBranch,branches.length-1);
+    state=null;panel.hidden=true;touch();renderFlow();
+    focus(locate(branchKey(Math.min(i,branches.length-1))));say("Trigger removed from this draft.");
+    const undo=button("Undo",()=>{
+      if(branches.length===1&&!branches[0].trigger)branches[0]=removed;
+      else if(branches.length<maxTriggers)branches.splice(i,0,removed);
+      touch();renderFlow();focus(locate(branchKey(i)));say("Trigger restored.");
+    },"seq-secondary");
+    status.append(document.createTextNode(" "),undo);
+  }
   const waitLabel=s=>s.amount?"Wait "+s.amount+" "+(s.amount===1?String(s.unit).replace(/s$/,""):s.unit):"Set a wait";
   function short(s,max=75){const t=String(s||"").replace(/\s+/g," ").trim();return t.length>max?t.slice(0,max-1)+"…":t;}
   function caption(s){
@@ -174,11 +205,27 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview){
   }
   function renderFlow(){
     flow.replaceChildren();menu=null;
-    const trigger=node("button",null,"seq-card");trigger.type="button";trigger.dataset.sequenceOpen="trigger";
-    trigger.setAttribute("aria-expanded",String(state?.key==="trigger"));
-    trigger.append(node("span","Start","seq-card-kicker"),node("strong",triggerText()));
-    if(data.trigger==="lead_stage_entered")trigger.append(node("small",stageText()));
-    trigger.addEventListener("click",()=>open({mode:"trigger",key:"trigger"}));flow.append(trigger);
+    const start=node("div",null,"seq-start");start.setAttribute("role","group");start.setAttribute("aria-label","Start triggers");
+    start.append(node("p","Start","seq-card-kicker"));
+    const incoming=node("div",null,"seq-branches");
+    branches.forEach((branch,i)=>{
+      const key=branchKey(i),trigger=button(null,()=>editBranch(i),"seq-card");
+      trigger.dataset.sequenceOpen=key;trigger.setAttribute("aria-expanded",String(state?.key===key));
+      trigger.setAttribute("aria-controls","sequence-panel");
+      if(branches.length>1)trigger.append(node("span","Trigger "+(i+1),"seq-card-kicker"));
+      trigger.append(node("strong",triggerText(branch)));
+      if(branch.trigger==="lead_stage_entered")trigger.append(node("small",stageText(branch)));
+      incoming.append(trigger);
+    });
+    if(validBranch(branches[0])&&branches.length<maxTriggers){
+      const addTrigger=button("Add a trigger",()=>{
+        if(branches.length>=maxTriggers)return;
+        branches.push({trigger:""});touch();editBranch(branches.length-1);
+      },"seq-card seq-trigger-add");
+      addTrigger.dataset.sequenceOpen="add-trigger";incoming.append(addTrigger);
+    }
+    start.append(incoming);flow.append(start);
+    if(branches.length>1)flow.append(node("p","Any trigger → One workflow","seq-fan-in"));
     const list=node("ol",null,"seq-flow-list");list.setAttribute("aria-label","Sequence steps");
     steps.forEach((s,i)=>{
       const item=node("li");item.append(makeInsert(i));
@@ -220,22 +267,26 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview){
   function renderPanel(){
     content.replaceChildren();if(!state)return;
     if(state.mode==="trigger"){
-      title.textContent="Edit trigger";
-      content.append(node("p",data.trigger==="lead_stage_entered"?"Enroll when a lead enters the stage.":"Choose what starts the sequence."));
+      const i=state.index??0,b=branches[i];
+      if(!b)return closePanel();
+      title.textContent=branches.length>1?"Edit trigger "+(i+1):"Edit trigger";
+      content.append(node("p",b.trigger==="lead_stage_entered"?"Start when a lead enters this stage.":"Choose one event that starts the workflow."));
       const fields=node("div",null,"seq-fields");
-      fields.append(field("Trigger",select([["","Choose a trigger"],...Object.entries(triggers)],data.trigger,t=>{
-        data.trigger=t;
-        if(t!=="lead_stage_entered"){delete data.pipeline;delete data.stage;}
-        else if(!pipelines[data.pipeline]){data.pipeline="";data.stage="";}
+      fields.append(field("Trigger",select([["","Choose a trigger"],...Object.entries(triggers)],b.trigger,t=>{
+        b.trigger=t;
+        if(t!=="lead_stage_entered"){delete b.pipeline;delete b.stage;}
+        else if(!pipelines[b.pipeline]){b.pipeline="";b.stage="";}
         touch();renderFlow();renderPanel();focus(content.querySelector("select"));
       })));
-      if(data.trigger==="lead_stage_entered"){
-        fields.append(field("Pipeline",select([["","Choose a pipeline"],...Object.entries(pipelines).map(([k,p])=>[k,p.label])],data.pipeline,p=>{
-          data.pipeline=p;data.stage="";touch();renderFlow();renderPanel();focus(content.querySelectorAll("select")[1]);
+      if(b.trigger==="lead_stage_entered"){
+        fields.append(field("Pipeline",select([["","Choose a pipeline"],...Object.entries(pipelines).map(([k,p])=>[k,p.label])],b.pipeline,p=>{
+          b.pipeline=p;b.stage="";touch();renderFlow();renderPanel();focus(content.querySelectorAll("select")[1]);
         })));
-        if(pipelines[data.pipeline])fields.append(field("Stage",select([["","Choose a stage"],...pipelines[data.pipeline].stages],data.stage,s=>{data.stage=s;touch();renderFlow();})));
+        if(pipelines[b.pipeline])fields.append(field("Stage",select([["","Choose a stage"],...pipelines[b.pipeline].stages],b.stage,s=>{b.stage=s;touch();renderFlow();})));
       }
-      content.append(fields);appendPolicy();
+      content.append(fields);
+      if(branches.length>1)content.append(button("Remove trigger",()=>removeBranch(i),"seq-secondary seq-trigger-remove"));
+      appendPolicy();
     }else if(state.mode==="add"){
       title.textContent="Add a step";
       const options=node("div",null,"seq-card-options"),i=state.index;
@@ -268,9 +319,16 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview){
   }
   function renderPreview(){
     title.textContent="Preview run";
-    const example=buildSequencePreview({...data,steps}), block=node("div",null,"seq-preview");
+    const branch=branches[previewBranch]||branches[0];
+    const example=buildSequencePreview({triggers:[branch],steps}), block=node("div",null,"seq-preview");
     block.append(node("p",example.contact.name+" · Fictional contact"));
-    const scenario=select([["eligible","Eligible contact"],["optout","Not opted in to texts"],["unknown","Missing contact details"],["otherstage","No longer in the stage"],["reply","Replies after first step"],["booking","Books after first step"],["archive","Archived after first step"]],previewCase,value=>{previewCase=value;renderPanel();focus(content.querySelector("select"));});
+    if(branches.length>1){
+      const labels=branches.map((b,i)=>[String(i),b.trigger==="lead_stage_entered"?stageText(b):triggerText(b)]);
+      block.append(field("Sample trigger",select(labels,String(previewBranch),choice=>{
+        previewBranch=Number(choice);if(previewCase==="otherstage"&&branches[previewBranch]?.trigger!=="lead_stage_entered")previewCase="eligible";renderPanel();focus(content.querySelector("select"));
+      })));
+    }
+    const scenario=select([["eligible","Eligible contact"],["optout","Not opted in to texts"],["unknown","Missing contact details"],...(branch.trigger==="lead_stage_entered"?[["otherstage","No longer in the stage"]]:[]),["reply","Replies after first step"],["booking","Books after first step"],["archive","Archived after first step"]],previewCase,value=>{previewCase=value;renderPanel();focus(content.querySelectorAll("select")[branches.length>1?1:0]);});
     block.append(field("Sample scenario",scenario));
     const ol=node("ol",null,"seq-timeline"),fmt=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
     const start=Date.parse("2027-06-07T17:00:00Z"); // Monday, 10 am Pacific, for every fictional run.
@@ -279,10 +337,11 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview){
       const moment=new Date(start+offset*60000),time=node("time",fmt.format(moment)+" PT");time.dateTime=moment.toISOString();
       item.append(time,node("strong",label),node("p",description));ol.append(item);
     }
-    add(triggerText(),data.trigger==="lead_stage_entered"?stageText():data.trigger?"Sample trigger occurs.":"This preview needs a trigger.",0,data.trigger?"run":"skipped");
+    const ok=validBranch(branch);
+    add(triggerText(branch),branch.trigger==="lead_stage_entered"?stageText(branch):branch.trigger?"Sample trigger occurs.":"This preview needs a trigger.",0,ok?"run":"skipped");
     for(const [i,s] of example.timeline.entries()){
       const after=i>0,stopped=after&&["reply","booking","archive"].includes(previewCase);
-      const reason=!data.trigger?"No trigger selected.":previewCase==="otherstage"&&data.trigger==="lead_stage_entered"?"Contact is no longer in this stage.":stopped?({reply:"Contact replied.",booking:"Contact booked.",archive:"Contact was archived."})[previewCase]:
+      const reason=!ok?"This trigger is incomplete.":previewCase==="otherstage"&&branch.trigger==="lead_stage_entered"?"Contact is no longer in this stage.":stopped?({reply:"Contact replied.",booking:"Contact booked.",archive:"Contact was archived."})[previewCase]:
         previewCase==="optout"&&s.type==="sms"?"No text opt-in.":
         previewCase==="unknown"&&s.type!=="wait"?"Required contact detail is missing.":
         s.type==="email"&&(!s.subject||!s.body)?"Subject or message is empty.":s.type==="sms"&&!s.body?"Message is empty.":"";
@@ -306,11 +365,17 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview){
     const reject=(msg,fn)=>{event.preventDefault();fn();say(msg);};
     const cleanName=name.value.trim();
     if(!cleanName)return reject("Enter a sequence name.",()=>focus(name));
-    if(!Object.hasOwn(triggers,data.trigger))return reject("Choose what starts this sequence.",()=>open({mode:"trigger",key:"trigger"}));
-    if(data.trigger==="lead_stage_entered"&&!pipelines[data.pipeline]?.stages.some(([k])=>k===data.stage))return reject("Choose a pipeline and stage.",()=>open({mode:"trigger",key:"trigger"}));
+    const invalid=branches.findIndex(b=>!validBranch(b));
+    if(invalid>=0)return reject(branches[invalid].trigger==="lead_stage_entered"?"Choose a pipeline and stage.":"Choose what starts this trigger.",()=>editBranch(invalid));
+    const seen=new Set();
+    for(const [i,b] of branches.entries()){
+      const k=JSON.stringify([b.trigger,b.pipeline||"",b.stage||""]);
+      if(seen.has(k))return reject("That trigger already exists. Choose another or remove this one.",()=>editBranch(i));
+      seen.add(k);
+    }
     const bad=steps.findIndex(s=>s.type==="wait"&&(!Number.isInteger(s.amount)||s.amount<1||s.amount>waits[s.unit])||s.type==="call"&&s.dueHours!=null&&(!Number.isInteger(s.dueHours)||s.dueHours<1||s.dueHours>720));
     if(bad>=0)return reject("Check the time on step "+(bad+1)+".",()=>chooseStep(bad));
-    const out=JSON.stringify({...data,name:cleanName,steps});
+    const out=JSON.stringify({id:data.id,revision:data.revision,name:cleanName,triggers:branches,steps});
     if(new TextEncoder().encode(out).byteLength>30_000)return reject("This draft is too long. Shorten a message before saving.",()=>{});
     payload.value=out;changed=false;save.disabled=true;save.textContent="Saving…";
   });
@@ -319,7 +384,4 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview){
   renderFlow();q("workspace").hidden=false;save.disabled=false;previewButton.disabled=false;
 }
 
-// Pass dependencies into the serialized function. Wrangler can rename
-// module bindings when bundling them with unrelated modules.
-export const sequenceEditorScript="(()=>{const __name=(value)=>value;("+initSequenceEditor.toString()+")("+
-  JSON.stringify(triggers)+","+JSON.stringify(types)+","+JSON.stringify(sequencePipelines)+","+sequencePreviewClientSource+");})();";
+export const sequenceEditorScript="(()=>{const __name=(value)=>value;("+initSequenceEditor.toString()+")("+[JSON.stringify(triggers),JSON.stringify(types),JSON.stringify(sequencePipelines),sequencePreviewClientSource,sequenceTriggerLimit].join(",")+");})();";

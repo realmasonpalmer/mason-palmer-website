@@ -34,7 +34,7 @@ test("inline script compiles without sending, network access or unsafe DOM write
  vm.runInNewContext(sequenceEditorScript,{document:{getElementById:()=>null}});
 });
 
-function fakeEditor(initial=draft){
+function fakeEditor(initial=draft,source=sequenceEditorScript){
  let focused;
  class Element {
   constructor(tag){this.tagName=tag;this.children=[];this.listeners={};this.dataset={};this.value="";this.textContent="";this.hidden=true;}
@@ -59,7 +59,7 @@ function fakeEditor(initial=draft){
  hidden.value=JSON.stringify(initial);fields.name.value=initial.name;
  form.elements={namedItem:key=>key==="draft"?hidden:null};
  const document={createElement:element,createTextNode:text=>element("#text"),getElementById:id=>id==="sequence-editor"?form:fields[id.slice(9)]};
- vm.runInNewContext(sequenceEditorScript,{document,window:{addEventListener(){}},TextEncoder});
+ vm.runInNewContext(source,{document,window:{addEventListener(){}},TextEncoder});
  return {field:fields,form,hidden,focused:()=>focused,open:key=>fields.flow.querySelector('[data-sequence-open="'+key+'"]'),panel:()=>fields["panel-content"]};
 }
 const click=(el)=>el.fire("click");
@@ -70,6 +70,7 @@ test("new draft starts empty and requires name then trigger before saving",()=>{
  const x=fakeEditor({...draft,name:"",trigger:"",steps:[]});
  assert.equal(x.field.workspace.hidden,false);
  assert.equal(x.open("trigger").querySelector("strong").textContent,"Choose a trigger");
+ assert.equal(x.open("add-trigger"),null);
  assert.equal(x.form.fire("submit"),true);assert.equal(x.focused(),x.field.name);
  x.field.name.value="Booking follow-up";
  assert.equal(x.form.fire("submit"),true);
@@ -85,7 +86,7 @@ test("new draft starts empty and requires name then trigger before saving",()=>{
  choose(stage,"checkout");
  assert.equal(x.open("trigger").querySelector("small").textContent,"B2C → Checkout started");
  assert.equal(x.form.fire("submit"),false);
- assert.equal(JSON.parse(x.hidden.value).stage,"checkout");assert.equal(x.field.save.disabled,true);
+ assert.equal(JSON.parse(x.hidden.value).triggers[0].stage,"checkout");assert.equal(x.field.save.disabled,true);
 });
 
 test("inline insert, move, duplicate, remove/undo, one editor, and keyboard focus keep the signed draft identity",()=>{
@@ -123,7 +124,53 @@ test("fictional preview simulates opted-out, replies, and later delivery in Paci
  x.form.fire("keydown",{key:"Escape"});assert.equal(x.focused(),x.field.preview);
 });
 
-test("browser serialization supports Wrangler's function-name helper",()=>{
- const withHelper=sequenceEditorScript.replace("const triggers=",'const named=__name(()=>3,"named");if(named()!==3)throw Error("helper");const triggers=');
- vm.runInNewContext(withHelper,{document:{getElementById:()=>null}});
+test("two triggers share one action lane, select a single preview trigger, save, and remove with undo",()=>{
+ const x=fakeEditor();
+ assert.equal(x.open("add-trigger").textContent,"Add a trigger");
+ click(x.open("add-trigger"));
+ assert.equal(x.open("trigger-1").querySelector("strong").textContent,"Choose a trigger");
+ choose(x.panel().querySelector("select"),"lead_stage_entered");
+ choose(x.panel().querySelectorAll("select")[1],"b2c");
+ choose(x.panel().querySelectorAll("select")[2],"checkout");
+ assert.equal(x.open("trigger-1").querySelector("small").textContent,"B2C → Checkout started");
+ assert.equal(x.open("step-1"),null);
+ click(x.field.preview);
+ choose(x.panel().querySelector("select"),"1");
+ assert.equal(x.panel().querySelector("ol").children[0].querySelector("p").textContent,"B2C → Checkout started");
+ assert.equal(x.panel().querySelector("ol").children.length,2);
+ click(x.open("trigger-1"));
+ click(named(x.panel(),"Remove trigger"));
+ assert.equal(x.open("trigger-1"),null);
+ click(named(x.field.status,"Undo"));
+ assert.equal(x.open("trigger-1").querySelector("small").textContent,"B2C → Checkout started");
+ assert.equal(x.form.fire("submit"),false);
+ const out=JSON.parse(x.hidden.value);
+ assert.deepEqual(out.triggers,[{trigger:"lead_created"},{trigger:"lead_stage_entered",pipeline:"b2c",stage:"checkout"}]);
+ assert.equal(Object.hasOwn(out,"trigger"),false);
+ assert.deepEqual(out.steps,draft.steps);
+ assert.match(renderSequenceList({drafts:[out]}),/2 triggers/);
+});
+
+test("incomplete or duplicate branches stop save and land on the branch editor",()=>{
+ const x=fakeEditor();
+ click(x.open("add-trigger"));
+ assert.equal(x.form.fire("submit"),true);
+ assert.match(x.field.status.textContent,/Choose what starts/);
+ choose(x.panel().querySelector("select"),"lead_created");
+ assert.equal(x.form.fire("submit"),true);
+ assert.match(x.field.status.textContent,/already exists/);
+ assert.equal(x.field["panel-title"].textContent,"Edit trigger 2");
+ assert.equal(x.open("trigger-1")["aria-expanded"],"true");
+ assert.deepEqual(JSON.parse(x.hidden.value),draft);
+});
+
+test("browser serialization supports bundler function and variable renaming",()=>{
+ const withHelper=sequenceEditorScript.replace("const __name=(value)=>value;","const __name=(value)=>value;__name(()=>3,'sample');")
+  .replace(/function initSequenceEditor\(triggers,types,pipelines,buildSequencePreview,maxTriggers\)/,"function seqInit(triggers,types,pipelines,buildSequencePreview,maxTriggers)")
+  .replace(/(?<!\.)\btriggers\b/g,"triggers2").replace(/\btypes\b/g,"types2")
+  .replace(/\bpipelines\b/g,"pipelines2").replace(/\bbuildSequencePreview\b/g,"previewFn");
+ const editor=fakeEditor(draft,withHelper);assert.equal(editor.field.workspace.hidden,false);
+ assert.equal(editor.open("trigger").querySelector("strong").textContent,"Lead created");
+ assert.match(sequenceEditorScript,/function initSequenceEditor\(triggers,types,pipelines,buildSequencePreview,maxTriggers\)/);
+ assert.doesNotMatch(sequenceEditorScript,/const triggers=/);
 });

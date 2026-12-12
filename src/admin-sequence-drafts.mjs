@@ -7,20 +7,50 @@ export const sequencePipelines=Object.freeze(Object.fromEntries([
   ["b2b","B2B"],["b2c","B2C"],["facebook","Facebook"],["instagram","Instagram"],
 ].map(([key,label])=>[key,Object.freeze({label,stages:stageChoices(key==="instagram"?IG_STAGES:pipelineStages(key))})])));
 export const sequenceId=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const triggers=new Set(["booking_confirmed","appointment_rescheduled","appointment_canceled","appointment_completed","lead_created",stageTrigger]);
+const triggerTypes=new Set(["booking_confirmed","appointment_rescheduled","appointment_canceled","appointment_completed","lead_created",stageTrigger]);
+export const sequenceTriggerLimit=8;
+const taggedOr="or:v1:";
 const maxDelay={minutes:43200,hours:720,days:30};
 const run=async(db,sql,...vals)=>db.prepare(sql).bind(...vals).run();
 const clean=(v,n)=>typeof v==="string"&&v.trim().length<=n?v.trim():null;
+function normalizeTrigger(candidate,{legacy=false}={}){
+  if(!candidate||typeof candidate!=="object"||Array.isArray(candidate)||!triggerTypes.has(candidate.trigger))return null;
+  const {trigger,pipeline,stage}=candidate;
+  if(trigger===stageTrigger){
+    if(typeof pipeline!=="string"||!Object.hasOwn(sequencePipelines,pipeline)||
+      !sequencePipelines[pipeline].stages.some(([key])=>key===stage))return null;
+    return {trigger,pipeline,stage};
+  }
+  if(!legacy&&(Object.hasOwn(candidate,"pipeline")||Object.hasOwn(candidate,"stage")))return null;
+  return {trigger};
+}
+function encodeSequenceTrigger(branch){
+  return branch.trigger===stageTrigger?`${stageTrigger}:${branch.pipeline}:${branch.stage}`:branch.trigger;
+}
+function normalizeTriggers(branches,opts){
+  if(!Array.isArray(branches)||branches.length===0||branches.length>sequenceTriggerLimit)return null;
+  const result=[], seen=new Set();
+  for(const branch of branches){
+    const checked=normalizeTrigger(branch,opts);
+    if(!checked)return null;
+    const key=encodeSequenceTrigger(checked);
+    if(seen.has(key))return null;
+    seen.add(key);
+    result.push(checked);
+  }
+  return result;
+}
 export function parseSequenceDraft(raw){
   if(typeof raw!=="string"||raw.length>30000||new TextEncoder().encode(raw).byteLength>30000)return null;
   let source;try{source=JSON.parse(raw);}catch{return null;}
-  if(!source||typeof source!=="object"||!sequenceId.test(source.id||"")||
-    !Number.isSafeInteger(source.revision)||source.revision<0||!triggers.has(source.trigger)||
+  if(!source||typeof source!=="object"||typeof source.id!=="string"||!sequenceId.test(source.id)||
+    !Number.isSafeInteger(source.revision)||source.revision<0||
     !Array.isArray(source.steps)||source.steps.length>16)return null;
   const name=clean(source.name,100);if(!name)return null;
-  const when=source.trigger===stageTrigger?{pipeline:source.pipeline,stage:source.stage}:{};
-  if(source.trigger===stageTrigger&&(typeof when.pipeline!=="string"||
-    !Object.hasOwn(sequencePipelines,when.pipeline)||!sequencePipelines[when.pipeline].stages.some(([key])=>key===when.stage)))return null;
+  const multi=Object.hasOwn(source,"triggers");
+  if(multi&&["trigger","pipeline","stage"].some(key=>Object.hasOwn(source,key)))return null;
+  const triggers=multi?normalizeTriggers(source.triggers):normalizeTriggers([source],{legacy:true});
+  if(!triggers)return null;
   const steps=[];
   for(const step of source.steps){
     if(step?.type==="wait"&&typeof step.unit==="string"&&Object.hasOwn(maxDelay,step.unit)&&Number.isSafeInteger(step.amount)&&step.amount>0&&step.amount<=maxDelay[step.unit]){
@@ -43,37 +73,47 @@ export function parseSequenceDraft(raw){
     }
     return null;
   }
-  return {id:source.id,revision:source.revision,name,trigger:source.trigger,...when,steps};
+  return {id:source.id,revision:source.revision,name,triggers,steps};
 }
 function decodeSequenceTrigger(key){
   const tag=/^lead_stage_entered:([a-z0-9_]+):([a-z0-9_]+)$/.exec(key);
   return tag?{trigger:stageTrigger,pipeline:tag[1],stage:tag[2]}:{trigger:key};
 }
+function decodeSequenceTriggers(key){
+  if(typeof key!=="string"||key.length>1024)return null;
+  if(!key.startsWith(taggedOr))return normalizeTriggers([decodeSequenceTrigger(key)]);
+  let stored;try{stored=JSON.parse(key.slice(taggedOr.length));}catch{return null;}
+  if(!Array.isArray(stored)||stored.length<2||stored.length>sequenceTriggerLimit||stored.some(x=>typeof x!=="string"))return null;
+  return normalizeTriggers(stored.map(decodeSequenceTrigger));
+}
 export async function listSequenceDrafts(db){
   const result=await run(db,`SELECT id,name,revision,updated_at,trigger_key,
     CASE WHEN json_valid(steps_json) THEN json_array_length(steps_json) ELSE NULL END AS step_count
     FROM practice_sequence_drafts ORDER BY updated_at DESC,id DESC LIMIT 100`);
-  return (result.results||[]).map(({trigger_key,step_count,...row})=>({
-    ...row,...decodeSequenceTrigger(trigger_key),stepCount:Number.isSafeInteger(step_count)?step_count:null,
-  }));
+  return (result.results||[]).map(({trigger_key,step_count,...row})=>{
+    const triggers=decodeSequenceTriggers(trigger_key)||[];
+    return {...row,triggers,triggerCount:triggers.length,stepCount:Number.isSafeInteger(step_count)?step_count:null};
+  });
 }
 export async function loadSequenceDraft(db,id){
-  if(!sequenceId.test(id||""))return null;
+  if(typeof id!=="string"||!sequenceId.test(id))return null;
   const row=(await run(db,"SELECT id,name,trigger_key,steps_json,revision FROM practice_sequence_drafts WHERE id=?",id)).results?.[0];
   if(!row)return null;
-  // The existing draft table allows a free-text trigger key, so scoped
-  // triggers do not require a migration or a rewrite of legacy step arrays.
-  if(row.trigger_key===stageTrigger)return null;
+  const triggers=decodeSequenceTriggers(row.trigger_key);
+  if(!triggers)return null;
   try{
     return parseSequenceDraft(JSON.stringify({id:row.id,name:row.name,
-      ...decodeSequenceTrigger(row.trigger_key),
+      triggers,
       steps:JSON.parse(row.steps_json),revision:row.revision}));
   }catch{return null;}
 }
 export async function saveSequenceDraft(db,input){
   let d;try{d=parseSequenceDraft(JSON.stringify(input));}catch{return false;}
   if(!d)return false;
-  const key=d.trigger===stageTrigger?`${stageTrigger}:${d.pipeline}:${d.stage}`:d.trigger;
+  // A single-branch draft keeps its previous on-disk shape. Multiple
+  // disjunctive branches use a versioned tag in the same free-text column.
+  const keys=d.triggers.map(encodeSequenceTrigger);
+  const key=keys.length===1?keys[0]:taggedOr+JSON.stringify(keys);
   const values=[d.name,key,JSON.stringify(d.steps)];
   const result=d.revision===0 ? await run(db,
     "INSERT INTO practice_sequence_drafts(id,name,trigger_key,steps_json) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING",d.id,...values)

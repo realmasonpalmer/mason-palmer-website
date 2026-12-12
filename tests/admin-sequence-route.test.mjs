@@ -48,4 +48,15 @@ test("private Sequences route lists first, saves stage + call drafts, and has no
  const stale=await req("",init);assert.equal(stale.status,409);
  assert.match(await stale.text(),/creates a new copy/);
  assert.equal(sql.prepare("SELECT COUNT(*) AS total FROM practice_sequence_drafts").get().total,1);
+ const proof2=await signAdminForm(new Request(path,{headers}),{action:"sequence-save",id,revision:1});
+ const {trigger,pipeline,stage,...common}=draft;
+ const triggers=[{trigger,pipeline,stage},{trigger:"lead_stage_entered",pipeline:"b2b",stage:"contacted"},{trigger:"booking_confirmed"}];
+ const edited=await req("",{...init,body:new URLSearchParams({proof:proof2,draft:JSON.stringify({...common,revision:1,triggers})})});
+ assert.equal(edited.status,303);
+ assert.match(await (await req()).text(),/3 triggers/);
+ const reopened=await (await req("?id="+id)).text();
+ assert.match(reopened,/&quot;triggers&quot;:/);
+ assert.match(reopened,/&quot;booking_confirmed&quot;/);
+ assert.equal(sql.prepare("SELECT revision FROM practice_sequence_drafts WHERE id=?").get(id)?.revision,2);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS total FROM practice_sequence_drafts").get().total,1);
 });
