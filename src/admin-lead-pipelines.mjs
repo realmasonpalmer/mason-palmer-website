@@ -8,6 +8,10 @@ const STAGES={
  b2b:[["new","New"],["contacted","Contacted"],["conversation","In conversation"],["won","Won"],["closed","Not moving forward"]],
  b2c:[["new","New"],["engaged","Engaged"],["contacted","Contacted"],["checkout","Checkout started"],["paid","Paid"],["closed","Not moving forward"]],
 };
+// Concrete boards share the stage catalog with draft sequence triggers.
+export const pipelineStages = segment => segment==="b2b" ? STAGES.b2b
+ : segment==="b2c" ? STAGES.b2c.filter(([key])=>key!=="engaged")
+ : segment==="facebook" ? STAGES.b2c : [];
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 export const segmentOf=x=>x==="b2b"?"b2b":"b2c";
 export const viewOf=x=>x==="kanban"?"kanban":"list";
@@ -138,7 +142,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  // Group first so one person is only ever on one board.
  if(segment==="b2c"&&!prepared)rows=groupConsumerLeads(rows).filter(row=>!row.activity.some(isInstagramLead)&&row.activity.some(isFacebookLead)===facebook);
  const here=facebook?facebookUrl(view):leadUrl(segment,view);
- const stages=segment==="b2c"&&!facebook?STAGES.b2c.filter(x=>x[0]!=="engaged"):STAGES[segment], noun=facebook?"Facebook":segment==="b2b"?"business":"consumer", count=rows.length;
+ const stages=pipelineStages(facebook?"facebook":segment), noun=facebook?"Facebook":segment==="b2b"?"business":"consumer", count=rows.length;
  const views='<nav aria-label="Lead view" class="pipe-tabs"><a '+(view==="list"?'aria-current="page" ':"")+'href="'+(facebook?facebookUrl("list"):leadUrl(segment))+'">List</a><a '+(view==="kanban"?'aria-current="page" ':"")+'href="'+(facebook?facebookUrl():leadUrl(segment,"kanban"))+'">Kanban</a>'+'</nav>';
  const choice=typeTabs(facebook?"facebook":segment,view);
  const controls=choice+views+archiveLink;

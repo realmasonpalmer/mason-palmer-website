@@ -1,236 +1,322 @@
+import {sequencePipelines, sequencePreviewClientSource} from "./admin-sequence-drafts.mjs";
+
 const path = "/admin/automations/sequences";
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({
   "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;",
 })[c]);
-
-export function renderSequenceEditor({drafts=[], draft, proof, notice}={}) {
-  const list = drafts.map(row => {
-    const current = row.id===draft?.id ? ' aria-current="page"' : "";
-    return `<li><a href="${path}?id=${esc(encodeURIComponent(row.id))}"${current}>${esc(row.name || "Untitled sequence")}</a></li>`;
-  }).join("");
-  return `<section class="seq-page">
-  <header class="seq-head"><div><p class="seq-eyebrow">Automations</p><h1>Sequences</h1><p>Build a follow-up as a draft. Nothing is sent from this editor.</p></div><a class="seq-link" href="${path}">New sequence</a></header>
-  ${notice ? `<p role="status" class="seq-notice">${esc(notice)}</p>` : ""}
-  <div class="seq-layout">
-    <nav class="seq-saved" aria-label="Saved sequences"><h2>Saved drafts</h2>${list ? `<ul>${list}</ul>` : "<p>No drafts yet.</p>"}</nav>
-    <form class="seq-form" id="sequence-editor" method="post" action="${path}">
-      <input type="hidden" name="proof" value="${esc(proof)}">
-      <input type="hidden" name="draft" value="${esc(JSON.stringify(draft ?? null))}">
-      <div class="seq-editor-head"><h2>Sequence builder</h2><span class="seq-badge">Draft</span></div>
-      <noscript><p>Enable JavaScript to edit this sequence.</p></noscript>
-      <div class="seq-controls" hidden>
-        <label>Sequence name<input id="sequence-name" required maxlength="100" autocomplete="off"></label>
-        <div class="seq-trigger">
-          <p class="seq-eyebrow">Trigger</p>
-          <label>Start when<select id="sequence-trigger">
-            <option value="booking_confirmed">Booking confirmed</option>
-            <option value="appointment_rescheduled">Appointment rescheduled</option>
-            <option value="appointment_canceled">Appointment canceled</option>
-            <option value="appointment_completed">Appointment completed</option>
-            <option value="lead_created">Lead created</option>
-          </select></label>
-        </div>
-        <ol id="sequence-steps" class="seq-steps" aria-label="Sequence steps"></ol>
-        <div class="seq-add">
-          <label>Add a step<select id="sequence-step-type"><option value="wait">Wait</option><option value="email">Send email</option><option value="sms">Send SMS</option></select></label>
-          <button id="sequence-add-step" type="button">Add step</button>
-          <span aria-live="polite" id="sequence-update" class="seq-update"></span>
-        </div>
-        <details class="seq-preview"><summary>Preview sequence</summary><p id="sequence-preview-trigger"></p><ol id="sequence-preview-steps"></ol></details>
-        <div class="seq-save"><button type="submit">Save draft</button><span id="sequence-dirty" aria-live="polite"></span></div>
-      </div>
-    </form>
-  </div>
-</section>`;
+const triggers = {
+  booking_confirmed:"Booking confirmed",appointment_rescheduled:"Appointment rescheduled",
+  appointment_canceled:"Appointment canceled",appointment_completed:"Appointment completed",
+  lead_created:"Lead created",lead_stage_entered:"Enters a stage",
+};
+const types={email:"Email",wait:"Wait",sms:"Text",call:"Call task"};
+const nameOf=draft=>draft?.name||"Untitled sequence";
+function triggerOf(row){
+  const key=row.trigger||row.trigger_key, p=sequencePipelines[row.pipeline], stage=p?.stages.find(([key])=>key===row.stage)?.[1];
+  return key==="lead_stage_entered"&&p&&stage?p.label+" → "+stage:triggers[key]||"—";
 }
+const noticeOf=notice=>notice?`<p role="status" class="seq-notice">${esc(notice)}</p>`:"";
+
+export function renderSequenceList({drafts=[],notice}={}){
+  return `<section class="seq-page seq-list">
+  <header class="seq-head"><h1>Sequences</h1><a class="seq-primary" href="${path}?new=1">New sequence</a></header>
+  ${noticeOf(notice)}
+  ${drafts.length?`<div class="seq-table-wrap"><table aria-label="Saved sequence drafts"><thead><tr><th scope="col">Name</th><th scope="col">Trigger</th><th scope="col">Steps</th><th scope="col">Status</th></tr></thead><tbody>
+    ${drafts.map(row=>`<tr><th scope="row"><a href="${path}?id=${esc(encodeURIComponent(row.id))}">${esc(nameOf(row))}</a></th><td>${esc(triggerOf(row))}</td><td>${Number.isSafeInteger(row.stepCount)?row.stepCount:Number.isSafeInteger(row.step_count)?row.step_count:Array.isArray(row.steps)?row.steps.length:"—"}</td><td><span class="seq-badge">Draft</span></td></tr>`).join("")}
+  </tbody></table></div>`:`<p class="seq-empty">Build your first follow-up.</p>`}
+  </section>`;
+}
+
+export function renderSequenceEditor({drafts=[],draft,proof,notice}={}){
+  if(!draft)return renderSequenceList({drafts,notice});
+  return `<section class="seq-page seq-builder">
+   <form id="sequence-editor" method="post" action="${path}">
+    <input type="hidden" name="proof" value="${esc(proof)}">
+    <input type="hidden" name="draft" value="${esc(JSON.stringify(draft))}">
+    <header class="seq-editor-top">
+     <a class="seq-back" href="${path}">‹ Sequences</a>
+     <div class="seq-head seq-editor-heading">
+      <div class="seq-identity"><h1><label class="seq-visually-hidden" for="sequence-name">Sequence name</label><input id="sequence-name" value="${esc(draft.name||"")}" placeholder="Sequence name" maxlength="100" autocomplete="off" required></h1><span class="seq-badge">Draft</span></div>
+      <div class="seq-actions"><button type="button" id="sequence-preview" class="seq-secondary" disabled>Preview run</button><button type="submit" id="sequence-save" class="seq-primary" disabled>Save draft</button></div>
+     </div>
+    </header>
+    ${noticeOf(notice)}
+    <p id="sequence-status" class="seq-status" role="status" aria-live="polite"></p>
+    <noscript><p>Enable JavaScript to edit this sequence.</p></noscript>
+    <div class="seq-workspace" id="sequence-workspace" hidden>
+     <div class="seq-canvas"><div class="seq-workflow-copy"><h2>Workflow</h2><p>One step at a time.</p></div><div id="sequence-flow" class="seq-flow"></div></div>
+     <aside class="seq-panel" id="sequence-panel" aria-labelledby="sequence-panel-title" hidden>
+      <header class="seq-panel-head"><h2 id="sequence-panel-title" tabindex="-1"></h2><button type="button" id="sequence-close" class="seq-icon" aria-label="Close editor">×</button></header>
+      <div id="sequence-panel-content"></div>
+     </aside>
+    </div>
+   </form>
+  </section>`;
+}
+
 export const sequenceEditorCss = `
-.seq-page { max-width:1000px; margin:0 auto; }
-.seq-page [hidden] { display:none !important; }
-.seq-head,.seq-editor-head,.seq-save,.seq-add,.seq-step-head,.seq-step-actions { display:flex; align-items:center; gap:.65rem; flex-wrap:wrap; }
-.seq-head,.seq-editor-head,.seq-step-head { justify-content:space-between; }
-.seq-head h1,.seq-editor-head h2,.seq-saved h2 { margin:0; }
-.seq-head p { margin:.35rem 0; }
-.seq-layout { display:grid; grid-template-columns:minmax(155px,1fr) minmax(0,3fr); align-items:start; gap:1rem; margin-top:1rem; }
-.seq-saved,.seq-form,.seq-trigger,.seq-step,.seq-preview,.seq-notice { background:#fffaf4; border:1px solid #ded5ca; border-radius:12px; padding:1rem; }
-.seq-saved ul,.seq-steps { list-style:none; margin:0; padding:0; }
-.seq-saved a { display:block; padding:.55rem; color:inherit; overflow-wrap:anywhere; }
-.seq-saved a[aria-current] { background:#eee4d9; border-radius:7px; font-weight:600; }
-.seq-form label { display:grid; gap:.25rem; margin:.55rem 0; font-weight:600; }
-.seq-form input:not([type=hidden]),.seq-form select,.seq-form textarea { box-sizing:border-box;width:100%;max-width:100%;min-height:2.35rem;font:inherit; }
-.seq-form textarea { min-height:5rem; resize:vertical; }
-.seq-trigger,.seq-preview,.seq-save { margin-top:1rem; }
-.seq-steps:not(:empty) .seq-step { margin-top:1.1rem; position:relative; }
-.seq-step::before { content:""; position:absolute; height:1.1rem; border-left:1px solid #a28c79; left:1.2rem; bottom:100%; }
-.seq-step-head h3 { font-size:1rem; margin:0; }
-.seq-step-actions button { padding:.3rem .5rem; font-size:.88rem; }
-.seq-add { margin-top:.5rem; align-items:end; }
-.seq-add label { margin:0; min-width:130px; }
-.seq-step-wait { display:grid; grid-template-columns:1fr 1fr; gap:.75rem; }
-.seq-eyebrow,.seq-badge { color:#6d503c; font-size:.75rem; font-weight:700; letter-spacing:.05em; text-transform:uppercase; }
-.seq-badge { border:1px solid #c3a88f; border-radius:1rem; padding:.25rem .6rem; }
-.seq-link { color:inherit; white-space:nowrap; }
-.seq-preview summary { cursor:pointer; font-weight:700; }
-.seq-preview p,.seq-preview li { white-space:pre-wrap; overflow-wrap:anywhere; }
-.seq-update,#sequence-dirty { font-size:.9rem; }
-@media (max-width:640px) { .seq-layout { grid-template-columns:1fr; } .seq-form { padding:.75rem; } }
+.seq-page,.seq-page *{box-sizing:border-box}
+.seq-page{background:#fdfaf4;border:1px solid #ded5c7;border-radius:16px;padding:0;max-width:1370px;margin:0 auto;color:#292622;overflow:hidden}
+.seq-page [hidden]{display:none!important}
+.seq-page button,.seq-page input,.seq-page textarea,.seq-page select{font:inherit}
+.seq-page button{cursor:pointer}.seq-page button:disabled{cursor:default;opacity:.55}
+.seq-head,.seq-identity,.seq-actions,.seq-panel-head{display:flex;align-items:center;gap:.75rem}.seq-head,.seq-panel-head{justify-content:space-between}
+.seq-head h1{line-height:1.2;font-size:clamp(1.55rem,3.7vw,2.15rem);margin:0;min-width:0}
+.seq-list .seq-head{padding:1.45rem 1.6rem}
+.seq-primary,.seq-secondary{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:.53rem .95rem;border-radius:9px;font-weight:650!important;line-height:1.2;text-decoration:none;white-space:nowrap;border:1px solid #bbaa94}
+.seq-primary{background:#292622;color:#fffdfa;border-color:#292622}.seq-primary:hover:not(:disabled){background:#403933;border-color:#403933}
+.seq-secondary{background:#fffdfa;color:#322c26}.seq-secondary:hover:not(:disabled){background:#f5eee3}
+.seq-list .seq-empty{margin:0;border-top:1px solid #ded5c7;padding:1.6rem;color:#65594d}
+.seq-table-wrap{overflow-x:auto;padding:0 1.6rem 1.6rem}.seq-table-wrap table{min-width:34rem}
+.seq-table-wrap a,.seq-back{color:#574937;text-underline-offset:.2em}.seq-back{display:inline-flex;align-items:center;min-height:40px;text-decoration:none;font-weight:620;font-size:.91rem}
+.seq-editor-top{border-bottom:1px solid #ded5c7;padding:.55rem 1.5rem 1rem}
+.seq-identity{flex:1;min-width:0}.seq-identity h1{width:min(100%,27rem)}
+.seq-identity input{border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;width:100%;padding:.27rem .37rem;margin-left:-.38rem;font-size:inherit;font-weight:720;min-height:44px}
+.seq-identity input:hover{border-color:#d5c3ac}.seq-identity input:focus{background:#fffdfa;border-color:#9c7950}
+.seq-badge{color:#5f4b36;font-size:.76rem;font-weight:650;border-radius:8px;background:#ebdecb;padding:.3rem .57rem;white-space:nowrap}
+.seq-notice,.seq-status:not(:empty){margin:.75rem 1.5rem;background:#f1e9dd;padding:.55rem .8rem;border-radius:8px;color:#544431;font-size:.89rem}.seq-status:empty{margin:0}
+.seq-workspace{display:grid;grid-template-columns:minmax(0,1fr);align-items:stretch;min-height:32rem}
+.seq-workspace:has(.seq-panel:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(18rem,24rem)}
+.seq-canvas{padding:1.1rem 1.5rem 2rem;min-width:0}.seq-workflow-copy h2,.seq-card-kicker{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:#6d5842;font-weight:720;margin:0}
+.seq-workflow-copy p{color:#65594d;margin:.35rem 0 1rem}.seq-flow{width:min(100%,29rem);margin:auto}
+.seq-flow-list{list-style:none;margin:0;padding:0}.seq-node{position:relative}.seq-card{display:block;width:100%;text-align:left;padding:.63rem 3rem .63rem .83rem;min-height:63px;border:1px solid #d8cbb9;background:#fffdfa;color:#292622;border-radius:10px}
+.seq-card:hover,.seq-card[aria-expanded=true]{background:#fbf4e9;border-color:#a67640}.seq-card strong,.seq-card small,.seq-card-kicker{display:block}.seq-card strong{font-size:1rem;line-height:1.25;margin:.1rem 0 .08rem;overflow-wrap:anywhere}
+.seq-card small{color:#65594d;font-size:.81rem;line-height:1.35;overflow-wrap:anywhere}.seq-flow-add{display:grid;place-items:center;position:relative;min-height:37px}
+.seq-flow-add:before{content:"";position:absolute;inset:0 auto;border-left:1px solid #d8cbb9;pointer-events:none}.seq-flow-add button{position:relative;border-radius:99px;width:36px;min-height:36px;padding:0;background:#fffdfa;border:1px solid #d8cbb9;color:#5f4a32;font-weight:650;font-size:1.12rem;line-height:1}
+.seq-flow-add button:hover{background:#f2e7d7}.seq-menu{position:absolute;right:.24rem;top:.28rem;z-index:1}
+.seq-menu summary{cursor:pointer;min-width:40px;min-height:40px;display:grid;place-items:center;font-size:1.12rem;list-style:none;color:#584a3b;border-radius:7px}
+.seq-menu summary::-webkit-details-marker{display:none}.seq-menu summary:hover,.seq-menu[open] summary{background:#f0e7d9}
+.seq-menu ul{position:absolute;right:0;min-width:9rem;background:#fffdfa;list-style:none;margin:0;padding:.27rem;border-radius:9px;border:1px solid #d8cbb9}
+.seq-menu button{display:block;width:100%;border:0;text-align:left;background:transparent;color:#292622;padding:.36rem .5rem;min-height:38px;white-space:nowrap}.seq-menu button:hover:not(:disabled){background:#f2e7d7}
+.seq-panel{border-left:1px solid #ded5c7;padding:1.1rem 1.35rem 1.5rem;min-width:0;background:#fdfaf4}
+.seq-panel-head h2{margin:0;font-size:1.31rem}.seq-panel-head{margin:0 0 .45rem}.seq-icon{min-width:44px;min-height:44px;border:0;border-radius:8px;background:transparent;color:#685542;font-size:1.3rem!important;padding:.3rem}
+.seq-icon:hover{background:#f1e9dc}.seq-panel p{font-size:.87rem;color:#635748;margin:.24rem 0 .9rem;overflow-wrap:anywhere}
+.seq-fields label{display:grid;gap:.3rem;font-weight:630;font-size:.84rem;margin:.65rem 0;color:#5c4d3d}
+.seq-fields :is(input,select,textarea),.seq-preview select{display:block;width:100%;min-height:44px;background:#fffdfa;border:1px solid #cfbca4;border-radius:8px;padding:.5rem .63rem;color:#292622}
+.seq-fields textarea{min-height:7rem;resize:vertical;line-height:1.4}.seq-fields .seq-split{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}.seq-panel-copy{border-top:1px solid #ded5c7;padding-top:.85rem;margin-top:1.15rem}
+.seq-panel-copy strong{font-size:.93rem}.seq-card-options{display:grid;gap:.55rem}.seq-card-options button{display:block;width:100%;text-align:left}.seq-draft-note{background:#f1e8db;border-radius:8px;padding:.62rem .74rem!important;margin-top:1.15rem!important;color:#624b35!important}
+.seq-timeline{padding:0;list-style:none}.seq-timeline li{padding:.65rem .42rem .6rem .7rem;margin:0 0 .45rem;border-left:2px solid #977754;background:#faf3e7;border-radius:0 7px 7px 0}
+.seq-timeline li[data-state="skipped"],.seq-timeline li[data-state="stopped"]{border-left-color:#b1a79a;background:#f5f1e9}.seq-timeline li p{margin:.22rem 0 0;white-space:pre-wrap}.seq-timeline time{display:block;color:#685849;font-size:.75rem}.seq-timeline strong{font-size:.88rem}
+.seq-visually-hidden{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;clip:rect(0,0,0,0);overflow:hidden;white-space:nowrap}
+@media(max-width:880px){.seq-workspace:has(.seq-panel:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(15rem,19rem)}.seq-panel,.seq-canvas{padding-inline:1rem}}
+@media(max-width:670px){.seq-editor-top,.seq-list .seq-head{padding-inline:1rem}.seq-editor-heading{align-items:flex-start;flex-direction:column}.seq-identity{width:100%}.seq-actions{width:100%}.seq-actions>*{flex:1}.seq-workspace:has(.seq-panel:not([hidden])){grid-template-columns:1fr}.seq-panel{grid-row:1;border-left:0;border-bottom:1px solid #ded5c7}.seq-workspace:has(.seq-panel:not([hidden])) .seq-canvas{grid-row:2}.seq-status:not(:empty){margin-inline:1rem}}
 `;
 
-function initSequenceEditor() {
-  "use strict";
-  const form = document.getElementById("sequence-editor");
-  if (!form) return;
-  const draft = form.elements.namedItem("draft");
-  let data;
-  try { data = JSON.parse(draft.value); } catch { return; }
-  if (!data || !Array.isArray(data.steps)) return;
-  const el = id => document.getElementById("sequence-"+id);
-  const name = el("name"), trigger = el("trigger"), list = el("steps"), type = el("step-type");
-  const add = el("add-step"), update = el("update"), preview = el("preview-steps"), dirty = el("dirty");
-  const limits = {steps:16,subject:160,email:2500,sms:480,wait:{minutes:43200,hours:720,days:30}};
-  const titles = {wait:"Wait",email:"Send email",sms:"Send SMS"};
-  name.value = data.name || "";
-  trigger.value = data.trigger || "booking_confirmed";
-  if (!trigger.value) trigger.selectedIndex=0;
-  const steps = data.steps.filter(x=>x && ["wait","email","sms"].includes(x.type)).map(x=>({...x}));
-  let changed = false;
-  const node = (tag,text,css) => {
-    const n=document.createElement(tag);
-    if (text != null) n.textContent=text;
-    if(css) n.className=css;
-    return n;
+function initSequenceEditor(){
+  const form=document.getElementById("sequence-editor");
+  if(!form)return;
+  const q=id=>document.getElementById("sequence-"+id), payload=form.elements.namedItem("draft");
+  let data;try{data=JSON.parse(payload.value);}catch{return;}
+  if(!data||!Array.isArray(data.steps))return;
+  const name=q("name"),flow=q("flow"),panel=q("panel"),title=q("panel-title"),content=q("panel-content"),status=q("status"),save=q("save"),previewButton=q("preview");
+  const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
+  const button=(text,fn,cls)=>{const n=node("button",text,cls);n.type="button";n.addEventListener("click",fn);return n;};
+  const steps=data.steps.map(s=>({...s})), waits={minutes:43200,hours:720,days:30};
+  let state=null,changed=false,previewCase="eligible",menu=null,previousOpen=null;
+  const say=msg=>{status.textContent=msg;};
+  const touch=()=>{changed=true;say("Unsaved changes");};
+  const triggerText=()=>triggers[data.trigger]||"Choose a trigger";
+  const stageText=()=>{
+    const p=pipelines[data.pipeline];return p?.label&&p.stages.find(([k])=>k===data.stage)?p.label+" → "+p.stages.find(([k])=>k===data.stage)[1]:"Choose a pipeline and stage";
   };
-  const field = (text,control) => {
-    const label=node("label",text);
-    label.append(control);
-    return label;
-  };
-  function renderPreview() {
-    el("preview-trigger").textContent="Starts when: "+trigger.selectedOptions[0]?.text;
-    preview.replaceChildren();
-    for (const step of steps) {
-      let line;
-      if (step.type==="wait") {
-        const unit = Number(step.amount) === 1 ? step.unit.replace(/s$/,"") : step.unit;
-        line = "Wait "+(step.amount || "…")+" "+unit;
-      } else if(step.type==="email") {
-        line = "Email: "+(step.subject || "No subject yet")+"\n"+(step.body || "No body yet");
-      } else {
-        line = "SMS: "+(step.body || "No text yet");
-      }
-      preview.append(node("li",line));
+  const waitLabel=s=>s.amount?"Wait "+s.amount+" "+(s.amount===1?String(s.unit).replace(/s$/,""):s.unit):"Set a wait";
+  function short(s,max=75){const t=String(s||"").replace(/\s+/g," ").trim();return t.length>max?t.slice(0,max-1)+"…":t;}
+  function caption(s){
+    if(s.type==="wait")return [waitLabel(s),"Then continue if they haven’t replied or booked."];
+    if(s.type==="email")return ["Send email",s.subject?"Subject: "+short(s.subject):"Add a subject and message."];
+    if(s.type==="sms")return ["Send a follow-up text",s.body?short(s.body):"Only if the contact opted in."];
+    return ["Create a call task",s.note?short(s.note):"Manual task. No automatic dialing."];
+  }
+  const locate=key=>flow.querySelector('[data-sequence-open="'+key+'"]');
+  const focus=target=>target?.focus({preventScroll:true});
+  function closePanel(){
+    const key=state?.key||previousOpen;
+    state=null;panel.hidden=true;renderFlow();focus(key==="preview"?previewButton:locate(key)||locate("trigger"));
+  }
+  function open(opts,focusFirst=true){
+    state=opts;previousOpen=opts.key;renderFlow();renderPanel();
+    panel.hidden=false;
+    if(focusFirst){
+      focus(title);
+      if(window.matchMedia&&window.matchMedia("(max-width: 670px)").matches)panel.scrollIntoView({block:"start",behavior:"instant"});
     }
-    if(!steps.length) preview.append(node("li","Add a step to preview it here."));
   }
-  function change() {
-    changed = true;
-    dirty.textContent = "Unsaved changes";
-    renderPreview();
+  function chooseStep(i){open({mode:"step",index:i,key:"step-"+i});}
+  function addAt(i){open({mode:"add",index:i,key:"add-"+i});}
+  const retain=()=>{if(state){renderPanel();panel.hidden=false;}else panel.hidden=true;};
+  function changedOrder(indices,focusIndex,message){
+    touch();
+    if(state?.mode==="step"){
+      const i=indices(state.index);state=i==null?null:{...state,index:i,key:"step-"+i};
+    }else if(state?.mode==="add")state=null;
+    renderFlow();retain();focus(locate(focusIndex)||locate("trigger"));say(message);
   }
-  function control(step,key,tag="input",settings={}) {
-    const n=node(tag);
-    if(tag==="select") for(const unit of settings.options) {
-      const o=node("option",unit);
-      o.value=unit;
-      n.append(o);
-    }
-    if (tag==="input" && key==="amount") { n.type="number"; n.min="1"; n.max=limits.wait[step.unit]; n.step="1"; }
-    if(settings.maxLength) n.maxLength=settings.maxLength;
-    n.required=key==="amount" || key==="unit";
-    n.value=step[key] ?? "";
-    const input=()=>{
-      step[key]=key==="amount" ? n.valueAsNumber : n.value;
-      change();
-    };
-    n.addEventListener(tag==="select"?"change":"input",input);
-    return n;
+  function move(i,j){[steps[i],steps[j]]=[steps[j],steps[i]];changedOrder(n=>n===i?j:n===j?i:n,"step-"+j,"Moved to step "+(j+1)+".");}
+  function duplicate(i){
+    if(steps.length>=16)return;
+    steps.splice(i+1,0,{...steps[i]});changedOrder(n=>n<=i?n:n+1,"step-"+(i+1),"Step duplicated.");
   }
-  function button(label, aria, disabled, click) {
-    const n = node("button",label);
-    n.type="button";
-    n.disabled=disabled;
-    n.setAttribute("aria-label",aria);
-    n.addEventListener("click",click);
-    return n;
+  function remove(i){
+    const removed=steps.splice(i,1)[0];if(!removed)return;
+    changedOrder(n=>n===i?null:n<i?n:n-1,steps.length?"step-"+Math.min(i,steps.length-1):"add-0","Step removed from this draft.");
+    const undo=button("Undo",()=>{
+      if(steps.length>=16)return;
+      steps.splice(i,0,removed);
+      changedOrder(n=>n<i?n:n+1,"step-"+i,"Step restored.");
+    },"seq-secondary");
+    status.append(document.createTextNode(" "),undo);
   }
-  function renderSteps() {
-    list.replaceChildren();
+  function makeInsert(i){
+    const wrap=node("div",null,"seq-flow-add"),b=button("+",()=>addAt(i));
+    b.dataset.sequenceOpen="add-"+i;b.disabled=steps.length>=16;
+    b.setAttribute("aria-label",i===steps.length?"Add step at end":"Insert before step "+(i+1));
+    b.setAttribute("aria-expanded",String(state?.key===b.dataset.sequenceOpen));wrap.append(b);return wrap;
+  }
+  function renderFlow(){
+    flow.replaceChildren();menu=null;
+    const trigger=node("button",null,"seq-card");trigger.type="button";trigger.dataset.sequenceOpen="trigger";
+    trigger.setAttribute("aria-expanded",String(state?.key==="trigger"));
+    trigger.append(node("span","Start","seq-card-kicker"),node("strong",triggerText()));
+    if(data.trigger==="lead_stage_entered")trigger.append(node("small",stageText()));
+    trigger.addEventListener("click",()=>open({mode:"trigger",key:"trigger"}));flow.append(trigger);
+    const list=node("ol",null,"seq-flow-list");list.setAttribute("aria-label","Sequence steps");
     steps.forEach((s,i)=>{
-      const item=node("li",null,"seq-step");
-      item.tabIndex=-1;
-      const head=node("div",null,"seq-step-head"), label="Step "+(i+1)+": "+titles[s.type];
-      head.append(node("h3",label));
-      const actions=node("div",null,"seq-step-actions");
-      const move=to=>{
-        [steps[i],steps[to]]=[steps[to],steps[i]];
-        change();
-        renderSteps();
-        list.children[to]?.focus();
-        update.textContent="Moved to step "+(to+1)+".";
-      };
-      actions.append(button("↑","Move step "+(i+1)+" up",i===0,()=>move(i-1)),
-        button("↓","Move step "+(i+1)+" down",i===steps.length-1,()=>move(i+1)),
-        button("Delete","Delete step "+(i+1),false,()=>{
-          steps.splice(i,1);
-          change();
-          renderSteps();
-          (list.children[Math.min(i,steps.length-1)] || add).focus();
-          update.textContent=label+" deleted.";
-        }));
-      head.append(actions);
-      item.append(head);
-      if(s.type==="wait"){
-        const fields=node("div",null,"seq-step-wait");
-        const amount=control(s,"amount"), unit=control(s,"unit","select",{options:["minutes","hours","days"]});
-        unit.addEventListener("change",()=>{ amount.max=limits.wait[s.unit]; });
-        fields.append(field("Amount",amount),field("Unit",unit));
-        item.append(fields);
-      } else if(s.type==="email"){
-        item.append(field("Subject",control(s,"subject","input",{maxLength:limits.subject})),
-          field("Email body",control(s,"body","textarea",{maxLength:limits.email})));
-      } else {
-        item.append(field("Text message",control(s,"body","textarea",{maxLength:limits.sms})));
+      const item=node("li");item.append(makeInsert(i));
+      const tile=node("div",null,"seq-node"),b=button(null,()=>chooseStep(i),"seq-card");
+      b.dataset.sequenceOpen="step-"+i;b.setAttribute("aria-expanded",String(state?.key===b.dataset.sequenceOpen));
+      const [headline,sub]=caption(s);
+      b.append(node("span",String(i+1).padStart(2,"0")+" · "+types[s.type],"seq-card-kicker"),node("strong",headline),node("small",sub));
+      const details=node("details",null,"seq-menu"),summary=node("summary","⋯");
+      summary.setAttribute("aria-label","Actions for step "+(i+1));details.append(summary);
+      details.addEventListener("toggle",()=>{if(details.open){if(menu&&menu!==details)menu.open=false;menu=details;}else if(menu===details)menu=null;});
+      const options=node("ul");
+      for(const [label,disabled,fn] of [["Move up",i===0,()=>move(i,i-1)],["Move down",i===steps.length-1,()=>move(i,i+1)],
+        ["Duplicate",steps.length>=16,()=>duplicate(i)],["Remove",false,()=>remove(i)]]){
+        const opt=node("li"),action=button(label,fn);action.disabled=disabled;opt.append(action);options.append(opt);
       }
-      list.append(item);
+      details.append(options);tile.append(b,details);item.append(tile);list.append(item);
     });
-    add.disabled=steps.length>=limits.steps;
-    if (add.disabled) update.textContent="Maximum "+limits.steps+" steps.";
-    renderPreview();
+    flow.append(list,makeInsert(steps.length));
   }
-  add.addEventListener("click",()=>{
-    if (steps.length>=limits.steps) return;
-    const kind=type.value;
-    const step=kind==="wait"?{type:"wait",amount:1,unit:"days"}:kind==="email"?{type:"email",subject:"",body:""}:{type:"sms",body:""};
-    steps.push(step);
-    change();
-    renderSteps();
-    list.lastElementChild?.focus();
-    if (!add.disabled) update.textContent=titles[kind]+" added.";
+  function field(label,n){const wrap=node("label",label);wrap.append(n);return wrap;}
+  function select(options,value,change){
+    const n=node("select");
+    for(const [k,label] of options){const opt=node("option",label);opt.value=k;n.append(opt);}
+    n.value=value;n.addEventListener("change",()=>change(n.value));return n;
+  }
+  function input({value,max,type,rows,min,onInput}){
+    const n=node(rows?"textarea":"input");
+    if(type)n.type=type;if(rows)n.rows=rows;if(type==="number"){n.min=min||1;n.max=max;n.step="1";}else if(max)n.maxLength=max;
+    n.value=value??"";n.addEventListener("input",()=>onInput(type==="number"?(n.value===""?null:n.valueAsNumber):n.value));return n;
+  }
+  function updateCard(i){
+    const target=locate("step-"+i);
+    if(target){const [headline,sub]=caption(steps[i]);target.querySelector("strong").textContent=headline;target.querySelector("small").textContent=sub;}
+  }
+  function appendPolicy(){
+    const policy=node("div",null,"seq-panel-copy");policy.append(node("strong","Enrollment"),node("p","New entries only · Once per lead"),
+      node("strong","Stops on reply, booking or archive"),node("p","Pending outreach is skipped."));content.append(policy);
+  }
+  function renderPanel(){
+    content.replaceChildren();if(!state)return;
+    if(state.mode==="trigger"){
+      title.textContent="Edit trigger";
+      content.append(node("p",data.trigger==="lead_stage_entered"?"Enroll when a lead enters the stage.":"Choose what starts the sequence."));
+      const fields=node("div",null,"seq-fields");
+      fields.append(field("Trigger",select([["","Choose a trigger"],...Object.entries(triggers)],data.trigger,t=>{
+        data.trigger=t;
+        if(t!=="lead_stage_entered"){delete data.pipeline;delete data.stage;}
+        else if(!pipelines[data.pipeline]){data.pipeline="";data.stage="";}
+        touch();renderFlow();renderPanel();focus(content.querySelector("select"));
+      })));
+      if(data.trigger==="lead_stage_entered"){
+        fields.append(field("Pipeline",select([["","Choose a pipeline"],...Object.entries(pipelines).map(([k,p])=>[k,p.label])],data.pipeline,p=>{
+          data.pipeline=p;data.stage="";touch();renderFlow();renderPanel();focus(content.querySelectorAll("select")[1]);
+        })));
+        if(pipelines[data.pipeline])fields.append(field("Stage",select([["","Choose a stage"],...pipelines[data.pipeline].stages],data.stage,s=>{data.stage=s;touch();renderFlow();})));
+      }
+      content.append(fields);appendPolicy();
+    }else if(state.mode==="add"){
+      title.textContent="Add a step";
+      const options=node("div",null,"seq-card-options"),i=state.index;
+      for(const [kind,label] of Object.entries(types))options.append(button(label,()=>{
+       if(steps.length>=16)return;
+       steps.splice(i,0,kind==="wait"?{type:"wait",amount:1,unit:"days"}:kind==="email"?{type:"email",subject:"",body:""}:kind==="call"?{type:"call",note:""}:{type:"sms",body:""});
+       touch();chooseStep(i);
+      },"seq-secondary"));
+      content.append(options);
+    }else if(state.mode==="step"){
+      const i=state.index,s=steps[i];if(!s)return closePanel();
+      title.textContent="Edit "+types[s.type].toLowerCase();
+      const fields=node("div",null,"seq-fields");
+      const update=(key,value)=>{if(value===null&&key==="dueHours")delete s[key];else s[key]=value;touch();updateCard(i);};
+      if(s.type==="wait"){
+        const row=node("div",null,"seq-split"),amount=input({value:s.amount,type:"number",max:waits[s.unit],onInput:v=>update("amount",v)});
+        row.append(field("Amount",amount),field("Unit",select(Object.keys(waits).map(x=>[x,x]),s.unit,u=>{update("unit",u);amount.max=waits[u];})));fields.append(row);
+      }else if(s.type==="email"){
+        fields.append(field("Subject",input({value:s.subject,max:160,onInput:v=>update("subject",v)})),field("Message",input({value:s.body,max:2500,rows:7,onInput:v=>update("body",v)})));
+      }else if(s.type==="sms"){
+        fields.append(field("Message",input({value:s.body,max:480,rows:6,onInput:v=>update("body",v)})));
+        content.append(node("p","Only for contacts opted in to texts."));
+      }else{
+        content.append(node("p","A manual reminder to call. It never dials."));
+        fields.append(field("Instructions (optional)",input({value:s.note,max:480,rows:4,onInput:v=>update("note",v)})),field("Due within hours (optional)",input({value:s.dueHours,type:"number",max:720,onInput:v=>update("dueHours",v)})));
+      }
+      content.append(fields);
+    }else if(state.mode==="preview"){renderPreview();}
+    content.append(node("p","Draft only · No messages are sent","seq-draft-note"));
+  }
+  function renderPreview(){
+    title.textContent="Preview run";
+    const example=buildSequencePreview({...data,steps}), block=node("div",null,"seq-preview");
+    block.append(node("p",example.contact.name+" · Fictional contact"));
+    const scenario=select([["eligible","Eligible contact"],["optout","Not opted in to texts"],["unknown","Missing contact details"],["otherstage","No longer in the stage"],["reply","Replies after first step"],["booking","Books after first step"],["archive","Archived after first step"]],previewCase,value=>{previewCase=value;renderPanel();focus(content.querySelector("select"));});
+    block.append(field("Sample scenario",scenario));
+    const ol=node("ol",null,"seq-timeline"),fmt=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+    const start=Date.parse("2027-06-07T17:00:00Z"); // Monday, 10 am Pacific, for every fictional run.
+    function add(label,description,offset,state){
+      const item=node("li");item.dataset.state=state;
+      const moment=new Date(start+offset*60000),time=node("time",fmt.format(moment)+" PT");time.dateTime=moment.toISOString();
+      item.append(time,node("strong",label),node("p",description));ol.append(item);
+    }
+    add(triggerText(),data.trigger==="lead_stage_entered"?stageText():data.trigger?"Sample trigger occurs.":"This preview needs a trigger.",0,data.trigger?"run":"skipped");
+    for(const [i,s] of example.timeline.entries()){
+      const after=i>0,stopped=after&&["reply","booking","archive"].includes(previewCase);
+      const reason=!data.trigger?"No trigger selected.":previewCase==="otherstage"&&data.trigger==="lead_stage_entered"?"Contact is no longer in this stage.":stopped?({reply:"Contact replied.",booking:"Contact booked.",archive:"Contact was archived."})[previewCase]:
+        previewCase==="optout"&&s.type==="sms"?"No text opt-in.":
+        previewCase==="unknown"&&s.type!=="wait"?"Required contact detail is missing.":
+        s.type==="email"&&(!s.subject||!s.body)?"Subject or message is empty.":s.type==="sms"&&!s.body?"Message is empty.":"";
+      const label=s.type==="wait"?waitLabel(s):types[s.type];
+      const detail=s.type==="email"?s.subject+"\n"+s.body:s.type==="sms"?s.body:s.type==="call"?
+        (s.note?s.note+"\n":"")+"Manual call task"+(s.dueHours?" · Due within "+s.dueHours+" hours.":"."):"Continue when the wait ends.";
+      add((reason?(stopped?"Stopped · ":"Skip · "):"")+label,reason||detail,s.offsetMinutes||0,stopped?"stopped":reason?"skipped":"run");
+    }
+    if(example.timeline.length===0)block.append(node("p","Add a step to see it here."));
+    block.append(ol);content.append(block);
+  }
+  q("close").addEventListener("click",closePanel);
+  previewButton.addEventListener("click",()=>open({mode:"preview",key:"preview"}));
+  form.addEventListener("keydown",event=>{
+    if(event.key!=="Escape")return;
+    if(menu){event.preventDefault();const summary=menu.querySelector("summary");menu.open=false;focus(summary);}
+    else if(state){event.preventDefault();closePanel();}
   });
-  name.addEventListener("input",change);
-  trigger.addEventListener("change",change);
+  name.addEventListener("input",touch);
   form.addEventListener("submit",event=>{
-    if(!name.value.trim()){
-      event.preventDefault();
-      name.focus();
-      dirty.textContent="Enter a sequence name.";
-      return;
-    }
-    const payload=JSON.stringify({id:data.id,revision:data.revision,name:name.value.trim(),trigger:trigger.value,steps});
-    if(new TextEncoder().encode(payload).byteLength>30_000){
-      event.preventDefault();
-      dirty.textContent="This draft is too long. Shorten a message before saving.";
-      return;
-    }
-    draft.value=payload;
-    changed=false;
+    const reject=(msg,fn)=>{event.preventDefault();fn();say(msg);};
+    const cleanName=name.value.trim();
+    if(!cleanName)return reject("Enter a sequence name.",()=>focus(name));
+    if(!Object.hasOwn(triggers,data.trigger))return reject("Choose what starts this sequence.",()=>open({mode:"trigger",key:"trigger"}));
+    if(data.trigger==="lead_stage_entered"&&!pipelines[data.pipeline]?.stages.some(([k])=>k===data.stage))return reject("Choose a pipeline and stage.",()=>open({mode:"trigger",key:"trigger"}));
+    const bad=steps.findIndex(s=>s.type==="wait"&&(!Number.isInteger(s.amount)||s.amount<1||s.amount>waits[s.unit])||s.type==="call"&&s.dueHours!=null&&(!Number.isInteger(s.dueHours)||s.dueHours<1||s.dueHours>720));
+    if(bad>=0)return reject("Check the time on step "+(bad+1)+".",()=>chooseStep(bad));
+    const out=JSON.stringify({...data,name:cleanName,steps});
+    if(new TextEncoder().encode(out).byteLength>30_000)return reject("This draft is too long. Shorten a message before saving.",()=>{});
+    payload.value=out;changed=false;save.disabled=true;save.textContent="Saving…";
   });
-  window.addEventListener("beforeunload",event=>{
-    if (changed) event.preventDefault();
-  });
-  renderSteps();
-  form.querySelector(".seq-controls").hidden=false;
+  window.addEventListener("beforeunload",event=>{if(changed){event.preventDefault();event.returnValue="";}});
+  window.addEventListener("pageshow",()=>{save.disabled=false;save.textContent="Save draft";});
+  renderFlow();q("workspace").hidden=false;save.disabled=false;previewButton.disabled=false;
 }
 
-// Wrangler keeps function names when it bundles. If that transform inserts
-// __name calls, scope an identity helper inside the serialized browser script.
-export const sequenceEditorScript = "(()=>{const __name=(value)=>value;("+initSequenceEditor.toString()+")();})();";
+export const sequenceEditorScript="(()=>{const __name=(value)=>value;const triggers="+JSON.stringify(triggers)+",types="+JSON.stringify(types)+",pipelines="+JSON.stringify(sequencePipelines)+",buildSequencePreview="+sequencePreviewClientSource+";("+initSequenceEditor.toString()+")();})();";

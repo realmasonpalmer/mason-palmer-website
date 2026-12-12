@@ -2056,17 +2056,18 @@ async function sequenceAdmin(req,db){
   if(!db)return practiceHtml("<h1>Sequences</h1><p>Draft storage is unavailable.</p>",503,active);
   async function show(draft,notice="",status=200){
     const proof=await signAdminForm(req,{action:"sequence-save",id:draft.id,revision:draft.revision});
-    const drafts=await listSequenceDrafts(db);
-    return practiceHtml(renderSequenceEditor({drafts,draft,proof,notice}),status,active,"",{css:sequenceEditorCss,script:sequenceEditorScript});
+    return practiceHtml(renderSequenceEditor({draft,proof,notice}),status,active,"",{css:sequenceEditorCss,script:sequenceEditorScript});
   }
   if(req.method==="GET"||req.method==="HEAD"){
     const id=url.searchParams.get("id");
     if(id){
       const draft=sequenceId.test(id)?await loadSequenceDraft(db,id):null;
       if(!draft)return practiceHtml('<h1>Draft not found</h1><p><a href="/admin/automations/sequences">Back to Sequences</a></p>',404,active);
-      return show(draft,url.searchParams.get("saved")==="1"?"Draft saved. No messages were sent.":"");
+      return show(draft,url.searchParams.get("saved")==="1"?"Draft saved.":"");
     }
-    return show({id:crypto.randomUUID(),revision:0,name:"Untitled sequence",trigger:"booking_confirmed",steps:[]});
+    if(url.searchParams.get("new")==="1")return show({id:crypto.randomUUID(),revision:0,name:"",trigger:"",steps:[]});
+    const drafts=await listSequenceDrafts(db);
+    return practiceHtml(renderSequenceEditor({drafts}),200,active,"",{css:sequenceEditorCss});
   }
   if(!safeAdminPost(req,LIVE_ORIGIN))return practiceHtml("<h1>Sequence form not available</h1>",403,active);
   if(Number(req.headers.get("Content-Length")||0)>150000)return practiceHtml("<h1>Sequence is too long</h1>",413,active);

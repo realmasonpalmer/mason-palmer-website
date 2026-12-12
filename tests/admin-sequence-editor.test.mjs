@@ -1,67 +1,129 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "../src/admin-sequence-editor.mjs";
+import {renderSequenceEditor,renderSequenceList,sequenceEditorCss,sequenceEditorScript} from "../src/admin-sequence-editor.mjs";
 const id='test"& evil';
-const draft={id,revision:2,name:'<script>x</script>',trigger:'lead_created',steps:[{type:'sms',body:'Hello " > <script>alert(1)</script>'}]};
-test("escapes draft, saved-list name, notice and proof; outputs private draft-only form",()=>{
-  const html=renderSequenceEditor({drafts:[draft],draft,proof:'"><img>',notice:'<i>Saved</i>'});
-  assert.match(html,/method="post" action="\/admin\/automations\/sequences"/);
-  assert.match(html,/\?id=test%22%26%20evil" aria-current="page"/);
-  assert.match(html,/&lt;script&gt;x&lt;\/script&gt;/);
-  assert.match(html,/name="proof" value="&quot;&gt;&lt;img&gt;"/);
-  assert.match(html,/&lt;i&gt;Saved&lt;\/i&gt;/);
-  assert.doesNotMatch(html,/<script|<img|type="submit">(?:Send|Publish)/i);
-  assert.match(html,/Save draft/);
-  assert.match(sequenceEditorCss,/@media/);
-});
-test("inline JS compiles, has no external request or unsafe DOM sink, and exits without form",()=>{
-  assert.doesNotMatch(sequenceEditorScript,/<\/script|\.innerHTML|\.outerHTML|\bfetch\(/i);
-  vm.runInNewContext(sequenceEditorScript,{document:{getElementById:()=>null}});
+const draft={id,revision:2,name:'<script>x</script>',trigger:'lead_created',steps:[{type:'sms',body:'Hello "{{first_name}}" > <script>alert(1)</script>'}]};
+
+test("separate list entry, summary fields, and empty state expose only one new sequence control",()=>{
+ const empty=renderSequenceList();
+ assert.match(empty,/Build your first follow-up\./);
+ assert.equal((empty.match(/New sequence/g)||[]).length,1);
+ assert.doesNotMatch(empty,/sequence-editor|Save draft|<form/);
+ const html=renderSequenceEditor({drafts:[{...draft,trigger:"lead_stage_entered",pipeline:"b2c",stage:"checkout",stepCount:4}]});
+ assert.match(html,/\?new=1/);
+ assert.match(html,/\?id=test%22%26%20evil/);
+ assert.match(html,/&lt;script&gt;x&lt;\/script&gt;/);
+ assert.match(html,/B2C → Checkout started/);
+ assert.match(html,/<td>4<\/td><td><span class="seq-badge">Draft/);
 });
 
-test("add, reorder, delete, preview, and preserve the signed draft identity on submit",()=>{
-  class Element {
-    constructor(tag){this.tagName=tag;this.children=[];this.listeners={};this.value="";this.textContent="";this.hidden=true;}
-    append(...x){this.children.push(...x);}
-    replaceChildren(...x){this.children=x;}
-    get lastElementChild(){return this.children.at(-1);}
-    get valueAsNumber(){return Number(this.value);}
-    get selectedOptions(){return this.children.filter(c=>c.value===this.value);}
-    setAttribute(k,v){this[k]=v;}
-    addEventListener(k,fn){(this.listeners[k]??=[]).push(fn);}
-    fire(k){for(const fn of this.listeners[k]??[])fn({preventDefault(){throw Error("unexpected preventDefault");}});}
-    focus(){this.focused=true;}
+test("escapes draft content, notice and proof; builder has just one signed draft-only form and one panel",()=>{
+ const html=renderSequenceEditor({drafts:[draft],draft,proof:'"><img>',notice:'<i>Saved</i>'});
+ assert.match(html,/method="post" action="\/admin\/automations\/sequences"/);
+ assert.match(html,/&lt;script&gt;x&lt;\/script&gt;/);
+ assert.match(html,/name="proof" value="&quot;&gt;&lt;img&gt;"/);
+ assert.match(html,/&lt;i&gt;Saved&lt;\/i&gt;/);
+ assert.doesNotMatch(html,/<script|<img|New sequence|type="submit">(?:Send|Publish)/i);
+ assert.equal((html.match(/id="sequence-panel"/g)||[]).length,1);
+ assert.match(html,/Save draft/);
+ assert.match(sequenceEditorCss,/@media/);
+});
+test("inline script compiles without sending, network access or unsafe DOM writes",()=>{
+ assert.doesNotMatch(sequenceEditorScript,/<\/script|\.innerHTML|\.outerHTML|\bfetch\(|XMLHttpRequest|sendBeacon/i);
+ vm.runInNewContext(sequenceEditorScript,{document:{getElementById:()=>null}});
+});
+
+function fakeEditor(initial=draft){
+ let focused;
+ class Element {
+  constructor(tag){this.tagName=tag;this.children=[];this.listeners={};this.dataset={};this.value="";this.textContent="";this.hidden=true;}
+  append(...x){this.children.push(...x);}
+  replaceChildren(...x){this.children=x;}
+  get valueAsNumber(){return Number(this.value);}
+  setAttribute(k,v){this[k]=v;}
+  addEventListener(k,fn){(this.listeners[k]??=[]).push(fn);}
+  fire(k,extra){let prevented=false;for(const fn of this.listeners[k]??[])fn({preventDefault(){prevented=true;},...extra});return prevented;}
+  focus(){focused=this;}
+  querySelector(selector){return this.querySelectorAll(selector)[0]||null;}
+  querySelectorAll(selector){
+   const key=selector.match(/^\[data-sequence-open="([^"]+)"\]$/)?.[1];
+   const match=n=>key?n.dataset?.sequenceOpen===key:n.tagName===selector;
+   const descend=n=>n&&n.children?n.children.flatMap(c=>[...(match(c)?[c]:[]),...descend(c)]):[];
+   return descend(this);
   }
-  const element=x=>new Element(x);
-  const form=element("form"), hidden=element("input"), controls=element("div");
-  const elements=Object.fromEntries(["name","trigger","steps","step-type","add-step","update","preview-steps","dirty","preview-trigger"].map(x=>[x,element("div")]));
-  elements.trigger.append(Object.assign(element("option"),{value:"lead_created",text:"Lead created"}));
-  hidden.value=JSON.stringify(draft);
-  form.elements={namedItem:key=>key==="draft"?hidden:null};
-  form.querySelector=()=>controls;
-  const document={createElement:element,getElementById:id=>id==="sequence-editor"?form:elements[id.slice("sequence-".length)]};
-  vm.runInNewContext(sequenceEditorScript,{document,window:{addEventListener(){}},TextEncoder});
-  assert.equal(controls.hidden,false);
-  const list=elements.steps;
-  assert.equal(list.children.length,1);
-  elements["step-type"].value="wait";
-  elements["add-step"].fire("click");
-  assert.equal(list.children.length,2);
-  list.children[1].children[0].children[1].children[0].fire("click");
-  assert.match(elements["preview-steps"].children[0].textContent,/Wait 1 day/);
-  elements["step-type"].value="email";
-  elements["add-step"].fire("click");
-  list.children[1].children[0].children[1].children[2].fire("click");
-  assert.equal(list.children.length,2);
-  form.fire("submit");
-  const saved=JSON.parse(hidden.value);
-  assert.equal(saved.id,draft.id);
-  assert.equal(saved.revision,2);
-  assert.deepEqual(saved.steps,[{type:"wait",amount:1,unit:"days"},{type:"email",subject:"",body:""}]);
+ }
+ const element=tag=>new Element(tag);
+ const form=element("form"), hidden=element("input");
+ const fields=Object.fromEntries(["name","flow","panel","panel-title","panel-content","status","save","preview","close","workspace"].map(x=>[x,element(x==="name"?"input":"div")]));
+ hidden.value=JSON.stringify(initial);fields.name.value=initial.name;
+ form.elements={namedItem:key=>key==="draft"?hidden:null};
+ const document={createElement:element,createTextNode:text=>element("#text"),getElementById:id=>id==="sequence-editor"?form:fields[id.slice(9)]};
+ vm.runInNewContext(sequenceEditorScript,{document,window:{addEventListener(){}},TextEncoder});
+ return {field:fields,form,hidden,focused:()=>focused,open:key=>fields.flow.querySelector('[data-sequence-open="'+key+'"]'),panel:()=>fields["panel-content"]};
+}
+const click=(el)=>el.fire("click");
+const named=(root,text)=>root.querySelectorAll("button").find(n=>n.textContent===text);
+const choose=(el,value)=>{el.value=value;el.fire("change");};
+
+test("new draft starts empty and requires name then trigger before saving",()=>{
+ const x=fakeEditor({...draft,name:"",trigger:"",steps:[]});
+ assert.equal(x.field.workspace.hidden,false);
+ assert.equal(x.open("trigger").querySelector("strong").textContent,"Choose a trigger");
+ assert.equal(x.form.fire("submit"),true);assert.equal(x.focused(),x.field.name);
+ x.field.name.value="Booking follow-up";
+ assert.equal(x.form.fire("submit"),true);
+ assert.equal(x.field["panel-title"].textContent,"Edit trigger");
+ choose(x.panel().querySelector("select"),"lead_stage_entered");
+ const pipeline=x.panel().querySelectorAll("select")[1];
+ assert.equal(pipeline.value,"");
+ assert.equal(x.form.fire("submit"),true);
+ choose(x.panel().querySelectorAll("select")[1],"b2c");
+ const stage=x.panel().querySelectorAll("select")[2];
+ assert.equal(stage.value,"");
+ assert.equal(stage.children.some(o=>o.value==="engaged"),false);
+ choose(stage,"checkout");
+ assert.equal(x.open("trigger").querySelector("small").textContent,"B2C → Checkout started");
+ assert.equal(x.form.fire("submit"),false);
+ assert.equal(JSON.parse(x.hidden.value).stage,"checkout");assert.equal(x.field.save.disabled,true);
 });
 
-test("the browser script also runs with Wrangler's function-name helper transform",()=>{
-  const transformed=sequenceEditorScript.replace('"use strict";','"use strict"; const fn=__name(()=>3,"fn"); if(fn()!==3) throw Error("name helper");');
-  vm.runInNewContext(transformed,{document:{getElementById:()=>null}});
+test("inline insert, move, duplicate, remove/undo, one editor, and keyboard focus keep the signed draft identity",()=>{
+ const x=fakeEditor();
+ click(x.open("add-0"));click(named(x.panel(),"Wait"));assert.equal(x.field["panel-title"].textContent,"Edit wait");
+ assert.equal(x.open("step-0").querySelector("strong").textContent,"Wait 1 day");
+ click(x.open("add-2"));click(named(x.panel(),"Call task"));
+ x.panel().querySelector("textarea").value="Call before lunch";x.panel().querySelector("textarea").fire("input");
+ x.panel().querySelector("input").value="4";x.panel().querySelector("input").fire("input");
+ let menus=x.field.flow.querySelectorAll("details");
+ click(named(menus[2],"Move up"));assert.equal(x.focused(),x.open("step-1"));
+ menus=x.field.flow.querySelectorAll("details");
+ click(named(menus[1],"Duplicate"));assert.equal(x.open("step-2").querySelector("small").textContent,"Call before lunch");
+ menus=x.field.flow.querySelectorAll("details");
+ click(named(menus[2],"Remove"));assert.equal(x.open("step-2").querySelector("strong").textContent,"Send a follow-up text");
+ click(named(x.field.status,"Undo"));assert.equal(x.open("step-2").querySelector("strong").textContent,"Create a call task");
+ x.form.fire("keydown",{key:"Escape"});assert.equal(x.field.panel.hidden,true);
+ assert.equal(x.form.fire("submit"),false);
+ const saved=JSON.parse(x.hidden.value);
+ assert.equal(saved.id,draft.id);assert.equal(saved.revision,draft.revision);
+ assert.deepEqual(saved.steps,[{type:"wait",amount:1,unit:"days"},{type:"call",note:"Call before lunch",dueHours:4},{type:"call",note:"Call before lunch",dueHours:4},draft.steps[0]]);
+});
+
+test("fictional preview simulates opted-out, replies, and later delivery in Pacific time",()=>{
+ const x=fakeEditor({...draft,steps:[{type:"email",subject:"Hi {{first_name}}",body:"Hello"}, {type:"wait",amount:1,unit:"days"},draft.steps[0]]});
+ click(x.field.preview);
+ const timeline=()=>x.panel().querySelector("ol").children;
+ assert.match(timeline()[1].querySelector("p").textContent,/Hi Avery/);
+ assert.match(timeline()[2].querySelector("time").textContent,/Tue.*10:00 AM PT/);
+ assert.match(timeline()[3].querySelector("p").textContent,/Avery/);
+ choose(x.panel().querySelector("select"),"optout");
+ assert.equal(timeline()[3].dataset.state,"skipped");assert.match(timeline()[3].querySelector("p").textContent,/No text opt-in/);
+ choose(x.panel().querySelector("select"),"reply");
+ assert.equal(timeline()[3].dataset.state,"stopped");assert.match(timeline()[3].querySelector("p").textContent,/Contact replied/);
+ x.form.fire("keydown",{key:"Escape"});assert.equal(x.focused(),x.field.preview);
+});
+
+test("browser serialization supports Wrangler's function-name helper",()=>{
+ const withHelper=sequenceEditorScript.replace("const triggers=",'const named=__name(()=>3,"named");if(named()!==3)throw Error("helper");const triggers=');
+ vm.runInNewContext(withHelper,{document:{getElementById:()=>null}});
 });

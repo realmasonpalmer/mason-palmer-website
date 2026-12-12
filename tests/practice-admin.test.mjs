@@ -86,9 +86,11 @@ test('authorized admin is private, searchable and escapes user fields',async t=>
  assert.match(confirmationHtml,/Example &lt;Name&gt;.*Accepted by Resend/);
  db.sql.exec(await readFile(new URL("../migrations/0019_admin_sequence_drafts.sql",import.meta.url),"utf8"));
  const sequenceUrl=origin+'/admin/automations/sequences';
- const sequences=await worker.fetch(new Request(sequenceUrl,{headers:own}),env);
+ const sequenceList=await worker.fetch(new Request(sequenceUrl,{headers:own}),env);
+ assert.match(await sequenceList.text(),/New sequence/);
+ const sequences=await worker.fetch(new Request(sequenceUrl+"?new=1",{headers:own}),env);
  const draftHtml=await sequences.text();
- assert.match(draftHtml,/Sequence builder/);
+ assert.match(draftHtml,/Workflow/);
  assert.match(sequences.headers.get("Content-Security-Policy"),/script-src 'nonce-/);
  const proof=draftHtml.match(/name="proof" value="([^"]+)"/)[1];
  const id=draftHtml.match(/&quot;id&quot;:&quot;([^&]+)&quot;/)[1];
@@ -100,7 +102,7 @@ test('authorized admin is private, searchable and escapes user fields',async t=>
  assert.equal(saved.status,303);
  assert.match(saved.headers.get("Location"),/[?]id=.*saved=1/);
  const reload=await worker.fetch(new Request(origin+saved.headers.get("Location"),{headers:own}),env);
- assert.match(await reload.text(),/Draft saved. No messages were sent/);
+ assert.match(await reload.text(),/Draft saved\./);
  assert.equal(db.sql.prepare("SELECT count(*) AS n FROM practice_sequence_drafts").get().n,1);
  assert.equal((await submit(origin)).status,409);
  const html=await resp.text();
