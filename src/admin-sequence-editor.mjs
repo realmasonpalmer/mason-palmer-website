@@ -1,3 +1,5 @@
+import {sequenceEmailClientSource, sequenceEmailDrawSource, sequenceEmailEditorClientSource, sequenceEmailCss} from "./admin-sequence-email.mjs";
+import {setupSequenceAutosave} from "./sequence-autosave-ui.mjs";
 import {sequencePipelines, sequencePreviewClientSource, sequenceTriggerLimit} from "./admin-sequence-drafts.mjs";
 
 const path = "/admin/automations/sequences";
@@ -9,7 +11,7 @@ const triggers = {
   appointment_canceled:"Appointment canceled",appointment_completed:"Appointment completed",
   lead_created:"Lead created",lead_stage_entered:"Enters a stage",
 };
-const types={email:"Email",wait:"Wait",sms:"Text",call:"Call task"};
+const types={email:"Email",wait:"Wait",sms:"Text",call:"Call task",tag:"Add tag"};
 const nameOf=draft=>draft?.name||"Untitled sequence";
 function triggerOf(row){
   const branches=Array.isArray(row.triggers)?row.triggers:[row];
@@ -40,7 +42,7 @@ export function renderSequenceEditor({drafts=[],draft,proof,notice}={}){
      <a class="seq-back" href="${path}">‹ Sequences</a>
      <div class="seq-head seq-editor-heading">
       <div class="seq-identity"><h1><label class="seq-visually-hidden" for="sequence-name">Sequence name</label><input id="sequence-name" value="${esc(draft.name||"")}" placeholder="Sequence name" maxlength="100" autocomplete="off" required></h1><span class="seq-badge">Draft</span></div>
-      <div class="seq-actions"><button type="button" id="sequence-preview" class="seq-secondary" disabled>Preview run</button><button type="submit" id="sequence-save" class="seq-primary" disabled>Save draft</button></div>
+      <div class="seq-actions"><span id="sequence-save-status" class="seq-save-status" role="status" aria-live="polite"></span><button type="button" id="sequence-preview" class="seq-secondary" disabled>Preview run</button><button type="submit" id="sequence-save" class="seq-primary" disabled>Save draft</button></div>
      </div>
     </header>
     ${noticeOf(notice)}
@@ -53,6 +55,7 @@ export function renderSequenceEditor({drafts=[],draft,proof,notice}={}){
       <div id="sequence-panel-content"></div>
      </aside>
     </div>
+    <div class="seq-email-workspace" id="sequence-rich-email" aria-label="Email drafting workspace" hidden></div>
    </form>
   </section>`;
 }
@@ -107,33 +110,48 @@ export const sequenceEditorCss = `
 .seq-panel-copy strong{font-size:.93rem}.seq-card-options{display:grid;gap:.55rem}.seq-card-options button{display:block;width:100%;text-align:left}.seq-draft-note{background:#f1e8db;border-radius:8px;padding:.62rem .74rem!important;margin-top:1.15rem!important;color:#624b35!important}
 .seq-timeline{padding:0;list-style:none}.seq-timeline li{padding:.65rem .42rem .6rem .7rem;margin:0 0 .45rem;border-left:2px solid #977754;background:#faf3e7;border-radius:0 7px 7px 0}
 .seq-timeline li[data-state="skipped"],.seq-timeline li[data-state="stopped"]{border-left-color:#b1a79a;background:#f5f1e9}.seq-timeline li p{margin:.22rem 0 0;white-space:pre-wrap}.seq-timeline time{display:block;color:#685849;font-size:.75rem}.seq-timeline strong{font-size:.88rem}
+.seq-exit-group{margin:.9rem 0;display:grid;gap:.45rem}.seq-exit-card{border-left:3px solid #a28360}.seq-enrollment-link{margin-top:.75rem}.seq-enroll-option{margin:.5rem 0 1rem}.seq-enroll-option label{display:flex;flex-direction:row-reverse;justify-content:space-between;gap:.5rem;font-weight:650}.seq-enroll-option p{margin:.25rem 0;color:#675b4e;font-size:.83rem}
+.seq-save-status{color:#6c6052;font-size:.8rem;align-self:center;max-width:15rem}.seq-save-status:empty{display:none}
 .seq-visually-hidden{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;clip:rect(0,0,0,0);overflow:hidden;white-space:nowrap}
 @media(max-width:880px){.seq-workspace:has(.seq-panel:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(15rem,19rem)}.seq-panel,.seq-canvas{padding-inline:1rem}}
 @media(max-width:670px){.seq-editor-top,.seq-list .seq-head{padding-inline:1rem}.seq-editor-heading{align-items:flex-start;flex-direction:column}.seq-identity{width:100%}.seq-actions{width:100%}.seq-actions>*{flex:1}.seq-workspace:has(.seq-panel:not([hidden])){grid-template-columns:1fr}.seq-panel{grid-row:1;border-left:0;border-bottom:1px solid #ded5c7}.seq-workspace:has(.seq-panel:not([hidden])) .seq-canvas{grid-row:2}.seq-status:not(:empty){margin-inline:1rem}}
-`;
+`+sequenceEmailCss;
 
-function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTriggers){
+function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTriggers,emailHelpers,drawEmail,mountEmail,setupSequenceAutosave){
   const form=document.getElementById("sequence-editor");
   if(!form)return;
   const q=id=>document.getElementById("sequence-"+id), payload=form.elements.namedItem("draft");
   let data;try{data=JSON.parse(payload.value);}catch{return;}
   if(!data||!Array.isArray(data.steps))return;
   const name=q("name"),flow=q("flow"),panel=q("panel"),title=q("panel-title"),content=q("panel-content"),status=q("status"),save=q("save"),previewButton=q("preview");
+  const richWorkspace=q("rich-email"),normalWorkspace=q("workspace");
   const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
   const button=(text,fn,cls)=>{const n=node("button",text,cls);n.type="button";n.addEventListener("click",fn);return n;};
   const steps=data.steps.map(s=>({...s})), waits={minutes:43200,hours:720,days:30};
   const branches=Array.isArray(data.triggers)?data.triggers.map(b=>({...b})):
     data.trigger?[{trigger:data.trigger,...(data.trigger==="lead_stage_entered"?{pipeline:data.pipeline,stage:data.stage}:{})}]:[];
   if(!branches.length)branches.push({trigger:""});
+  const entry={firstBookingOnly:data.enrollment?.firstBookingOnly===true,noReentry:data.enrollment?.noReentry!==false};
+  const exits=(data.enrollment?.exitTriggers||[]).map(x=>({...x}));
+  const exitTypes=Object.assign({lead_replied:"Lead replies",lead_archived:"Lead is archived"},triggers);
+  const settings=()=>entry.firstBookingOnly||!entry.noReentry||exits.length?{enrollment:{...entry,...(exits.length?{exitTriggers:exits}:{})}}:{};
   let state=null,changed=false,previewCase="eligible",previewBranch=0,menu=null,previousOpen=null;
   const say=msg=>{status.textContent=msg;};
-  const touch=()=>{changed=true;say("Unsaved changes");};
+  const snapshot=()=>({id:data.id,revision:data.revision,name:name.value.trim(),triggers:branches,steps,...settings()});
+  const proof=form.elements.namedItem("proof"), saveStatus=q("save-status");
+  const auto=proof&&saveStatus?setupSequenceAutosave({
+    snapshot,proof:()=>proof.value,apply:out=>{data.revision=out.revision;proof.value=out.proof;},
+    status:saveStatus,disable:value=>{save.disabled=value;},
+    fetcher:(...args)=>fetch(...args),replace:url=>{if(location.pathname==="/admin/automations/sequences"&&new URLSearchParams(location.search).get("new")==="1")history.replaceState(null,"",url);},
+    set:(fn,delay)=>setTimeout(fn,delay),clear:id=>clearTimeout(id),
+  }):null;
+  const touch=()=>{if(auto)auto.touch();else{changed=true;say("Unsaved changes");}};
   const triggerText=b=>triggers[b?.trigger]||"Choose a trigger";
   const stageText=b=>{
     const p=pipelines[b?.pipeline],stage=p?.stages.find(([k])=>k===b?.stage)?.[1];
     return p?.label&&stage?p.label+" → "+stage:"Choose a pipeline and stage";
   };
-  const validBranch=b=>Object.hasOwn(triggers,b?.trigger)&&
+  const validBranch=(b,labels=triggers)=>Object.hasOwn(labels,b?.trigger)&&
     (b.trigger!=="lead_stage_entered"||pipelines[b.pipeline]?.stages.some(([k])=>k===b.stage));
   const branchKey=i=>i===0?"trigger":"trigger-"+i;
   const editBranch=i=>open({mode:"trigger",key:branchKey(i),index:i});
@@ -156,6 +174,7 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
     if(s.type==="wait")return [waitLabel(s),"Then continue if they haven’t replied or booked."];
     if(s.type==="email")return ["Send email",s.subject?"Subject: "+short(s.subject):"Add a subject and message."];
     if(s.type==="sms")return ["Send a follow-up text",s.body?short(s.body):"Only if the contact opted in."];
+    if(s.type==="tag")return ["Add tag",s.tag?short(s.tag):"Choose a tag for the lead or client."];
     return ["Create a call task",s.note?short(s.note):"Manual task. No automatic dialing."];
   }
   const locate=key=>flow.querySelector('[data-sequence-open="'+key+'"]');
@@ -165,6 +184,7 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
     state=null;panel.hidden=true;renderFlow();focus(key==="preview"?previewButton:locate(key)||locate("trigger"));
   }
   function open(opts,focusFirst=true){
+    if(state?.mode==="email")closeEmail();
     state=opts;previousOpen=opts.key;renderFlow();renderPanel();
     panel.hidden=false;
     if(focusFirst){
@@ -172,7 +192,17 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
       if(window.matchMedia&&window.matchMedia("(max-width: 670px)").matches)panel.scrollIntoView({block:"start",behavior:"instant"});
     }
   }
-  function chooseStep(i){open({mode:"step",index:i,key:"step-"+i});}
+  function closeEmail(){
+    if(state?.mode!=="email")return;
+    const key=state.key;state=null;richWorkspace.hidden=true;richWorkspace.replaceChildren();normalWorkspace.hidden=false;
+    renderFlow();focus(locate(key));
+  }
+  function chooseStep(i){
+    if(steps[i]?.type!=="email"){open({mode:"step",index:i,key:"step-"+i});return;}
+    state={mode:"email",index:i,key:"step-"+i};previousOpen=state.key;
+    panel.hidden=true;normalWorkspace.hidden=true;richWorkspace.hidden=false;
+    mountEmail({root:richWorkspace,step:steps[i],onChange:touch,onBack:closeEmail,helpers:emailHelpers,drawEmail});
+  }
   function addAt(i){open({mode:"add",index:i,key:"add-"+i});}
   const retain=()=>{if(state){renderPanel();panel.hidden=false;}else panel.hidden=true;};
   function changedOrder(indices,focusIndex,message){
@@ -185,7 +215,7 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
   function move(i,j){[steps[i],steps[j]]=[steps[j],steps[i]];changedOrder(n=>n===i?j:n===j?i:n,"step-"+j,"Moved to step "+(j+1)+".");}
   function duplicate(i){
     if(steps.length>=16)return;
-    steps.splice(i+1,0,{...steps[i]});changedOrder(n=>n<=i?n:n+1,"step-"+(i+1),"Step duplicated.");
+    steps.splice(i+1,0,JSON.parse(JSON.stringify(steps[i])));changedOrder(n=>n<=i?n:n+1,"step-"+(i+1),"Step duplicated.");
   }
   function remove(i){
     const removed=steps.splice(i,1)[0];if(!removed)return;
@@ -199,7 +229,7 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
   }
   function makeInsert(i){
     const wrap=node("div",null,"seq-flow-add"),b=button("+",()=>addAt(i));
-    b.dataset.sequenceOpen="add-"+i;b.disabled=steps.length>=16;
+    b.dataset.sequenceOpen="add-"+i;b.disabled=steps.length>=16&&exits.length>=maxTriggers;
     b.setAttribute("aria-label",i===steps.length?"Add step at end":"Insert before step "+(i+1));
     b.setAttribute("aria-expanded",String(state?.key===b.dataset.sequenceOpen));wrap.append(b);return wrap;
   }
@@ -244,6 +274,20 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
       details.append(options);tile.append(b,details);item.append(tile);list.append(item);
     });
     flow.append(list,makeInsert(steps.length));
+    if(exits.length){
+      const exitGroup=node("div",null,"seq-exit-group");
+      exitGroup.setAttribute("role","group");exitGroup.setAttribute("aria-label","Exit rules");
+      exitGroup.append(node("p","Exit rules","seq-card-kicker"));
+      for(const [i,e] of exits.entries()){
+        const key="exit-"+i,card=button(null,()=>open({mode:"exit",key,index:i}),"seq-card seq-exit-card");
+        card.dataset.sequenceOpen=key;card.append(node("strong",exitTypes[e.trigger]||"Choose an exit trigger"));
+        if(e.trigger==="lead_stage_entered")card.append(node("small",stageText(e)));
+        exitGroup.append(card);
+      }
+      flow.append(exitGroup);
+    }
+    const rules=button("Enrollment",()=>open({mode:"enrollment",key:"enrollment"}),"seq-secondary seq-enrollment-link");
+    rules.dataset.sequenceOpen="enrollment";flow.append(rules);
   }
   function field(label,n){const wrap=node("label",label);wrap.append(n);return wrap;}
   function select(options,value,change){
@@ -260,9 +304,26 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
     const target=locate("step-"+i);
     if(target){const [headline,sub]=caption(steps[i]);target.querySelector("strong").textContent=headline;target.querySelector("small").textContent=sub;}
   }
-  function appendPolicy(){
-    const policy=node("div",null,"seq-panel-copy");policy.append(node("strong","Enrollment"),node("p","New entries only · Once per lead"),
-      node("strong","Stops on reply, booking or archive"),node("p","Pending outreach is skipped."));content.append(policy);
+  function entryCheckbox(label,key,help){
+    const row=node("div",null,"seq-enroll-option"),control=node("input");control.type="checkbox";control.checked=entry[key];
+    control.addEventListener("change",()=>{entry[key]=control.checked;touch();});
+    row.append(field(label,control),node("p",help));return row;
+  }
+  function triggerFields(b,labels){
+    const fields=node("div",null,"seq-fields");
+    fields.append(field("Trigger",select([["","Choose a trigger"],...Object.entries(labels)],b.trigger,t=>{
+      b.trigger=t;
+      if(t!=="lead_stage_entered"){delete b.pipeline;delete b.stage;}
+      else if(!pipelines[b.pipeline]){b.pipeline="";b.stage="";}
+      touch();renderFlow();renderPanel();focus(content.querySelector("select"));
+    })));
+    if(b.trigger==="lead_stage_entered"){
+      fields.append(field("Pipeline",select([["","Choose a pipeline"],...Object.entries(pipelines).map(([k,p])=>[k,p.label])],b.pipeline,p=>{
+        b.pipeline=p;b.stage="";touch();renderFlow();renderPanel();focus(content.querySelectorAll("select")[1]);
+      })));
+      if(pipelines[b.pipeline])fields.append(field("Stage",select([["","Choose a stage"],...pipelines[b.pipeline].stages],b.stage,v=>{b.stage=v;touch();renderFlow();})));
+    }
+    return fields;
   }
   function renderPanel(){
     content.replaceChildren();if(!state)return;
@@ -271,29 +332,29 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
       if(!b)return closePanel();
       title.textContent=branches.length>1?"Edit trigger "+(i+1):"Edit trigger";
       content.append(node("p",b.trigger==="lead_stage_entered"?"Start when a lead enters this stage.":"Choose one event that starts the workflow."));
-      const fields=node("div",null,"seq-fields");
-      fields.append(field("Trigger",select([["","Choose a trigger"],...Object.entries(triggers)],b.trigger,t=>{
-        b.trigger=t;
-        if(t!=="lead_stage_entered"){delete b.pipeline;delete b.stage;}
-        else if(!pipelines[b.pipeline]){b.pipeline="";b.stage="";}
-        touch();renderFlow();renderPanel();focus(content.querySelector("select"));
-      })));
-      if(b.trigger==="lead_stage_entered"){
-        fields.append(field("Pipeline",select([["","Choose a pipeline"],...Object.entries(pipelines).map(([k,p])=>[k,p.label])],b.pipeline,p=>{
-          b.pipeline=p;b.stage="";touch();renderFlow();renderPanel();focus(content.querySelectorAll("select")[1]);
-        })));
-        if(pipelines[b.pipeline])fields.append(field("Stage",select([["","Choose a stage"],...pipelines[b.pipeline].stages],b.stage,s=>{b.stage=s;touch();renderFlow();})));
-      }
-      content.append(fields);
+      content.append(triggerFields(b,triggers));
       if(branches.length>1)content.append(button("Remove trigger",()=>removeBranch(i),"seq-secondary seq-trigger-remove"));
-      appendPolicy();
+    }else if(state.mode==="enrollment"){
+      title.textContent="Enrollment";
+      content.append(
+        entryCheckbox("First booking only","firstBookingOnly","Applies to Booking confirmed triggers. Later bookings do not start this sequence."),
+        entryCheckbox("Lead cannot re-enter this sequence","noReentry","Applies across all start triggers, even after a lead exits.")
+      );
+    }else if(state.mode==="exit"){
+      const i=state.index,b=exits[i];if(!b)return closePanel();
+      title.textContent="Edit exit trigger";
+      content.append(node("p","When this matches, remove the contact from this sequence and cancel pending steps."),triggerFields(b,exitTypes),
+        button("Remove exit trigger",()=>{exits.splice(i,1);touch();closePanel();say("Exit trigger removed from this draft.");},"seq-secondary"));
     }else if(state.mode==="add"){
       title.textContent="Add a step";
       const options=node("div",null,"seq-card-options"),i=state.index;
-      for(const [kind,label] of Object.entries(types))options.append(button(label,()=>{
+      for(const [kind,label] of Object.entries(types)){const item=button(label,()=>{
        if(steps.length>=16)return;
-       steps.splice(i,0,kind==="wait"?{type:"wait",amount:1,unit:"days"}:kind==="email"?{type:"email",subject:"",body:""}:kind==="call"?{type:"call",note:""}:{type:"sms",body:""});
+       steps.splice(i,0,kind==="wait"?{type:"wait",amount:1,unit:"days"}:kind==="email"?{type:"email",subject:"",body:""}:kind==="call"?{type:"call",note:""}:kind==="tag"?{type:"tag",tag:""}:{type:"sms",body:""});
        touch();chooseStep(i);
+      },"seq-secondary");item.disabled=steps.length>=16;options.append(item);}
+      if(exits.length<maxTriggers)options.append(button("Exit trigger",()=>{
+        const index=exits.length;exits.push({trigger:""});touch();open({mode:"exit",key:"exit-"+index,index});
       },"seq-secondary"));
       content.append(options);
     }else if(state.mode==="step"){
@@ -304,11 +365,12 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
       if(s.type==="wait"){
         const row=node("div",null,"seq-split"),amount=input({value:s.amount,type:"number",max:waits[s.unit],onInput:v=>update("amount",v)});
         row.append(field("Amount",amount),field("Unit",select(Object.keys(waits).map(x=>[x,x]),s.unit,u=>{update("unit",u);amount.max=waits[u];})));fields.append(row);
-      }else if(s.type==="email"){
-        fields.append(field("Subject",input({value:s.subject,max:160,onInput:v=>update("subject",v)})),field("Message",input({value:s.body,max:2500,rows:7,onInput:v=>update("body",v)})));
       }else if(s.type==="sms"){
         fields.append(field("Message",input({value:s.body,max:480,rows:6,onInput:v=>update("body",v)})));
         content.append(node("p","Only for contacts opted in to texts."));
+      }else if(s.type==="tag"){
+        fields.append(field("Tag",input({value:s.tag,max:80,onInput:v=>update("tag",v)})));
+        content.append(node("p","Apply this tag to the lead or client in the sequence."));
       }else{
         content.append(node("p","A manual reminder to call. It never dials."));
         fields.append(field("Instructions (optional)",input({value:s.note,max:480,rows:4,onInput:v=>update("note",v)})),field("Due within hours (optional)",input({value:s.dueHours,type:"number",max:720,onInput:v=>update("dueHours",v)})));
@@ -328,7 +390,7 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
         previewBranch=Number(choice);if(previewCase==="otherstage"&&branches[previewBranch]?.trigger!=="lead_stage_entered")previewCase="eligible";renderPanel();focus(content.querySelector("select"));
       })));
     }
-    const scenario=select([["eligible","Eligible contact"],["optout","Not opted in to texts"],["unknown","Missing contact details"],...(branch.trigger==="lead_stage_entered"?[["otherstage","No longer in the stage"]]:[]),["reply","Replies after first step"],["booking","Books after first step"],["archive","Archived after first step"]],previewCase,value=>{previewCase=value;renderPanel();focus(content.querySelectorAll("select")[branches.length>1?1:0]);});
+    const scenario=select([["eligible","Eligible contact"],["optout","Not opted in to texts"],["unknown","Missing contact details"],...(entry.firstBookingOnly&&branch.trigger==="booking_confirmed"?[["returning","Already had a booking"]]:[]),...(entry.noReentry?[["reentry","Already entered this sequence"]]:[]),...exits.flatMap((b,i)=>validBranch(b,exitTypes)?[["exit-"+i,"Exit after first step: "+(b.trigger==="lead_stage_entered"?stageText(b):exitTypes[b.trigger])]]:[]),...(branch.trigger==="lead_stage_entered"?[["otherstage","No longer in the stage"]]:[]),["reply","Replies after first step"],["booking","Books after first step"],["archive","Archived after first step"]],previewCase,value=>{previewCase=value;renderPanel();focus(content.querySelectorAll("select")[branches.length>1?1:0]);});
     block.append(field("Sample scenario",scenario));
     const ol=node("ol",null,"seq-timeline"),fmt=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
     const start=Date.parse("2027-06-07T17:00:00Z"); // Monday, 10 am Pacific, for every fictional run.
@@ -338,17 +400,23 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
       item.append(time,node("strong",label),node("p",description));ol.append(item);
     }
     const ok=validBranch(branch);
-    add(triggerText(branch),branch.trigger==="lead_stage_entered"?stageText(branch):branch.trigger?"Sample trigger occurs.":"This preview needs a trigger.",0,ok?"run":"skipped");
+      const blockedStart=previewCase==="returning"&&entry.firstBookingOnly&&branch.trigger==="booking_confirmed"?"Not the first booking.":previewCase==="reentry"&&entry.noReentry?"This contact already entered the sequence.":"";
+    add(triggerText(branch),blockedStart||(branch.trigger==="lead_stage_entered"?stageText(branch):branch.trigger?"Sample trigger occurs.":"This preview needs a trigger."),0,ok&&!blockedStart?"run":"skipped");
     for(const [i,s] of example.timeline.entries()){
-      const after=i>0,stopped=after&&["reply","booking","archive"].includes(previewCase);
-      const reason=!ok?"This trigger is incomplete.":previewCase==="otherstage"&&branch.trigger==="lead_stage_entered"?"Contact is no longer in this stage.":stopped?({reply:"Contact replied.",booking:"Contact booked.",archive:"Contact was archived."})[previewCase]:
+      const after=i>0,exitHit=previewCase.startsWith("exit-")?exits[Number(previewCase.slice(5))]:null;
+      const stopped=after&&(Boolean(exitHit)||["reply","booking","archive"].includes(previewCase));
+      const reason=!ok?"This trigger is incomplete.":previewCase==="otherstage"&&branch.trigger==="lead_stage_entered"?"Contact is no longer in this stage.":blockedStart?blockedStart:stopped?(exitHit?"Exit trigger matched.":({reply:"Contact replied.",booking:"Contact booked.",archive:"Contact was archived."})[previewCase]):
         previewCase==="optout"&&s.type==="sms"?"No text opt-in.":
-        previewCase==="unknown"&&s.type!=="wait"?"Required contact detail is missing.":
-        s.type==="email"&&(!s.subject||!s.body)?"Subject or message is empty.":s.type==="sms"&&!s.body?"Message is empty.":"";
+        previewCase==="unknown"&&["email","sms","call"].includes(s.type)?"Required contact detail is missing.":
+        s.type==="email"&&(!s.subject||!s.body)?"Subject or message is empty.":s.type==="sms"&&!s.body?"Message is empty.":s.type==="tag"&&!s.tag?"No tag chosen.":"";
       const label=s.type==="wait"?waitLabel(s):types[s.type];
-      const detail=s.type==="email"?s.subject+"\n"+s.body:s.type==="sms"?s.body:s.type==="call"?
+      const detail=s.type==="email"?[s.subject,s.preheader,s.body].filter(Boolean).join("\n"):s.type==="sms"?s.body:s.type==="tag"?"Tag “"+s.tag+"” would be added to "+example.contact.name+".":s.type==="call"?
         (s.note?s.note+"\n":"")+"Manual call task"+(s.dueHours?" · Due within "+s.dueHours+" hours.":"."):"Continue when the wait ends.";
       add((reason?(stopped?"Stopped · ":"Skip · "):"")+label,reason||detail,s.offsetMinutes||0,stopped?"stopped":reason?"skipped":"run");
+      if(!reason&&s.type==="email"&&s.rich){
+        const richPreview=node("details");richPreview.append(node("summary","Show email layout"));drawEmail(richPreview,s.rich,emailHelpers,{fill:true});
+        ol.lastElementChild?.append(richPreview);
+      }
     }
     if(example.timeline.length===0)block.append(node("p","Add a step to see it here."));
     block.append(ol);content.append(block);
@@ -358,12 +426,14 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
   form.addEventListener("keydown",event=>{
     if(event.key!=="Escape")return;
     if(menu){event.preventDefault();const summary=menu.querySelector("summary");menu.open=false;focus(summary);}
+    else if(state?.mode==="email"){event.preventDefault();closeEmail();}
     else if(state){event.preventDefault();closePanel();}
   });
   name.addEventListener("input",touch);
   form.addEventListener("submit",event=>{
     const reject=(msg,fn)=>{event.preventDefault();fn();say(msg);};
     const cleanName=name.value.trim();
+    if(auto?.isSaving())return reject("Wait for this save to finish.",()=>{});
     if(!cleanName)return reject("Enter a sequence name.",()=>focus(name));
     const invalid=branches.findIndex(b=>!validBranch(b));
     if(invalid>=0)return reject(branches[invalid].trigger==="lead_stage_entered"?"Choose a pipeline and stage.":"Choose what starts this trigger.",()=>editBranch(invalid));
@@ -373,15 +443,23 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
       if(seen.has(k))return reject("That trigger already exists. Choose another or remove this one.",()=>editBranch(i));
       seen.add(k);
     }
+    const badExit=exits.findIndex(b=>!validBranch(b,exitTypes));
+    if(badExit>=0)return reject("Choose a valid exit trigger.",()=>open({mode:"exit",key:"exit-"+badExit,index:badExit}));
+    const exitKeys=exits.map(b=>JSON.stringify([b.trigger,b.pipeline||"",b.stage||""]));
+    const duplicateExit=exitKeys.findIndex((key,index)=>exitKeys.indexOf(key)!==index);
+    if(duplicateExit>=0)return reject("That exit trigger already exists.",()=>open({mode:"exit",key:"exit-"+duplicateExit,index:duplicateExit}));
     const bad=steps.findIndex(s=>s.type==="wait"&&(!Number.isInteger(s.amount)||s.amount<1||s.amount>waits[s.unit])||s.type==="call"&&s.dueHours!=null&&(!Number.isInteger(s.dueHours)||s.dueHours<1||s.dueHours>720));
+    const invalidEmail=steps.findIndex(s=>s.type==="email"&&s.rich&&!emailHelpers.validate(s.rich));
+    if(invalidEmail>=0)return reject("Check the email content on step "+(invalidEmail+1)+".",()=>{if(state?.mode!=="email"||state.index!==invalidEmail)chooseStep(invalidEmail);});
     if(bad>=0)return reject("Check the time on step "+(bad+1)+".",()=>chooseStep(bad));
-    const out=JSON.stringify({id:data.id,revision:data.revision,name:cleanName,triggers:branches,steps});
+    const out=JSON.stringify({id:data.id,revision:data.revision,name:cleanName,triggers:branches,steps,...settings()});
     if(new TextEncoder().encode(out).byteLength>30_000)return reject("This draft is too long. Shorten a message before saving.",()=>{});
+    if(auto&&!auto.manualSubmit()){event.preventDefault();return;}
     payload.value=out;changed=false;save.disabled=true;save.textContent="Saving…";
   });
-  window.addEventListener("beforeunload",event=>{if(changed){event.preventDefault();event.returnValue="";}});
+  window.addEventListener("beforeunload",event=>{if(changed||auto?.hasUnsaved()){event.preventDefault();event.returnValue="";}});
   window.addEventListener("pageshow",()=>{save.disabled=false;save.textContent="Save draft";});
   renderFlow();q("workspace").hidden=false;save.disabled=false;previewButton.disabled=false;
 }
 
-export const sequenceEditorScript="(()=>{const __name=(value)=>value;("+initSequenceEditor.toString()+")("+[JSON.stringify(triggers),JSON.stringify(types),JSON.stringify(sequencePipelines),sequencePreviewClientSource,sequenceTriggerLimit].join(",")+");})();";
+export const sequenceEditorScript="(()=>{const __name=(value)=>value;("+initSequenceEditor.toString()+")("+[JSON.stringify(triggers),JSON.stringify(types),JSON.stringify(sequencePipelines),sequencePreviewClientSource,sequenceTriggerLimit,sequenceEmailClientSource,sequenceEmailDrawSource,sequenceEmailEditorClientSource,"("+setupSequenceAutosave.toString()+")"].join(",")+");})();";

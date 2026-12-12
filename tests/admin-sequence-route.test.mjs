@@ -60,3 +60,67 @@ test("private Sequences route lists first, saves stage + call drafts, and has no
  assert.equal(sql.prepare("SELECT revision FROM practice_sequence_drafts WHERE id=?").get(id)?.revision,2);
  assert.equal(sql.prepare("SELECT COUNT(*) AS total FROM practice_sequence_drafts").get().total,1);
 });
+
+test("owner autosave persists incomplete draft snapshots, renews proof, and rejects stale writers",async t=>{
+ const sql=new DatabaseSync(":memory:");
+ t.after(()=>sql.close());
+ sql.exec(await readFile(new URL("../migrations/0019_admin_sequence_drafts.sql",import.meta.url),"utf8"));
+ const db={prepare(query){return {bind(...args){return {async run(){const s=sql.prepare(query);return s.columns().length?{results:s.all(...args)}:{meta:s.run(...args)};}};}};}};
+ t.mock.method(globalThis,"fetch",async url=>{
+   if(String(url)===issuer+"/cdn-cgi/access/certs")return Response.json({keys:[{...keypair.publicKey.export({format:"jwk"}),kid:"sequence-route"}]});
+   throw Error("No provider should be contacted by a sequence draft");
+ });
+ const env={ADMIN_ACCESS_ISSUER:issuer,ADMIN_ACCESS_AUD:audience,PRACTICE_DB:db};
+ const auth={"Cf-Access-Jwt-Assertion":token};
+ const signedReq=new Request(path,{headers:auth});
+ const headers={...auth,Accept:"application/json",Origin:"https://masonpalmer.co","Content-Type":"application/x-www-form-urlencoded"};
+ const id="12345678-1234-4321-8123-123456789012";
+ const unsignedId="12345678-1234-4321-8123-123456789013";
+ const draft={id,revision:0,name:"",triggers:[{trigger:""},{trigger:"lead_stage_entered",pipeline:"b2c",stage:""}],
+   steps:[{type:"wait",amount:null,unit:"days"},{type:"email",subject:"  Hi  ",body:"Draft   "},{type:"call",note:"",dueHours:null}]};
+ const send=(snapshot,proof,overrides={},mode=true,environment=env)=>worker.fetch(new Request(path,{
+    method:"POST",headers:{...headers,...overrides},
+    body:new URLSearchParams({proof,draft:JSON.stringify(snapshot),...(mode?{autosave:"1"}:{})}),
+ }),environment);
+ const proof=await signAdminForm(signedReq,{action:"sequence-save",id,revision:0});
+ assert.equal((await send(draft,proof,{Origin:"https://different.invalid"})).status,403);
+ assert.equal((await send(draft,proof,{"Cf-Access-Jwt-Assertion":""})).status,403);
+ const wrong=await send({...draft,id:unsignedId},proof);
+ assert.equal(wrong.status,400);
+ assert.deepEqual(await wrong.json(),{error:"invalid_proof"});
+ assert.equal((await send(draft,proof,{},false)).status,400);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS total FROM practice_sequence_drafts").get().total,0);
+ const saved=await send(draft,proof);
+ assert.equal(saved.status,200);
+ assert.equal(saved.headers.get("Cache-Control"),"no-store");
+ const {id:resultId,revision,proof:renewed}=await saved.json();
+ assert.equal(resultId,id);
+ assert.equal(revision,1);
+ assert.notEqual(proof,renewed);
+ const first=sql.prepare("SELECT * FROM practice_sequence_drafts WHERE id=?").get(id);
+ assert.equal(first.name,"");
+ assert.equal(first.revision,1);
+ assert.match(first.trigger_key,/^partial:v1:/);
+ assert.deepEqual(JSON.parse(first.steps_json),draft.steps);
+ const editor=await worker.fetch(new Request(path+"?id="+id,{headers:auth}),env);
+ assert.equal(editor.status,200);
+ assert.match(await editor.text(),/&quot;amount&quot;:null/);
+ const stale=await send({...draft,name:"Stale"},proof);
+ assert.equal(stale.status,409);
+ assert.deepEqual(await stale.json(),{error:"conflict"});
+ const valid={...draft,revision,name:"Updated draft",triggers:[{trigger:"booking_confirmed"}],steps:[{type:"wait",amount:2,unit:"days"}]};
+ const savedAgain=await send(valid,renewed);
+ assert.equal(savedAgain.status,200);
+ const second=await savedAgain.json();
+ assert.equal(second.revision,2);
+ const invalidDuplicate=await send({...valid,revision:2,triggers:[{trigger:"booking_confirmed"},{trigger:"booking_confirmed"}]},second.proof);
+ assert.equal(invalidDuplicate.status,400);
+ const outage=await send({...valid,revision:2},second.proof,{},true,{...env,PRACTICE_DB:null});
+ assert.equal(outage.status,503);
+ assert.deepEqual(await outage.json(),{error:"unavailable"});
+ const oversized=await send({...valid,revision:2,name:"x".repeat(30001)},second.proof);
+ assert.equal(oversized.status,413);
+ const row=sql.prepare("SELECT revision,name,trigger_key FROM practice_sequence_drafts WHERE id=?").get(id);
+ assert.deepEqual({...row},{revision:2,name:"Updated draft",trigger_key:"booking_confirmed"});
+ assert.equal(sql.prepare("SELECT COUNT(*) AS total FROM practice_sequence_drafts").get().total,1);
+});

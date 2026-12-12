@@ -136,3 +136,129 @@ test("keeps old disk trigger formats, round-trips OR conditions, and protects st
     assert.deepEqual((await listSequenceDrafts(db))[0].triggers,[]);
   }
 });
+
+test("rich email validates and round-trips subject, preheader, native blocks and regenerated plaintext",async()=>{
+  const sql=new DatabaseSync(":memory:");
+  sql.exec(readFileSync(new URL("../migrations/0019_admin_sequence_drafts.sql",import.meta.url),"utf8"));
+  const db={prepare(q){return {bind(...args){return {async run(){
+    const s=sql.prepare(q);return s.columns().length?{results:s.all(...args)}:{meta:s.run(...args)};
+  }};}};}};
+  const rich={version:1,preheader:"A note for {{first_name}}",blocks:[
+    {type:"heading",text:"Welcome, {{first_name}}"},
+    {type:"paragraph",text:"A **gentle** note from us. [More](https://masonpalmer.co/book/)"},
+    {type:"list",text:"Opt in\nChoose a time"},
+    {type:"button",text:"See appointment times",href:"https://masonpalmer.co/book/"},
+    {type:"divider"},
+  ]};
+  const edited={...d,steps:[{type:"email",subject:"Hi {{first_name}}",body:"Untrusted fallback should not be stored",rich}]};
+  assert.equal(await saveSequenceDraft(db,edited),true);
+  const saved=await loadSequenceDraft(db,d.id),email=saved.steps[0];
+  assert.deepEqual(email.rich,rich);
+  assert.match(email.body,/A gentle note from us\. More \(https:\/\/masonpalmer\.co\/book\/\)/);
+  assert.match(email.body,/• Opt in\n• Choose a time/);
+  assert.match(email.body,/See appointment times \(https:\/\/masonpalmer\.co\/book\/\)/);
+  assert.doesNotMatch(email.body,/Untrusted|\*\*gentle/);
+  assert.deepEqual(buildSequencePreview(saved).timeline[0].preheader,"A note for Avery");
+  for(const unsafe of ["javascript:alert(1)","https://evil.test@trusted.test/","http://example.com","https:\\example.com","https://x.test/<img>"]){
+    const candidate={...edited,steps:[{...edited.steps[0],rich:{...rich,blocks:[{type:"button",text:"Bad",href:unsafe}]}}]};
+    assert.equal(read(candidate),null);
+  }
+  assert.equal(read({...edited,steps:[{...edited.steps[0],rich:{...rich,blocks:[{type:"script",text:"Bad"}]}}]}),null);
+  assert.equal(await saveSequenceDraft(db,{...d,revision:1}),true);
+  assert.deepEqual((await loadSequenceDraft(db,d.id)).steps,d.steps);
+});
+
+test("optional draft-only entry settings validate booleans and preserve legacy defaults",()=>{
+  const enrollment={firstBookingOnly:true,noReentry:false};
+  assert.deepEqual(read({...d,enrollment}),{...canonical(d),enrollment});
+  assert.deepEqual(read({...d,enrollment:{firstBookingOnly:false,noReentry:true}}),canonical(d));
+  for(const bad of [null,{},[],{firstBookingOnly:"true",noReentry:false},{firstBookingOnly:true},
+    {firstBookingOnly:false,noReentry:0},{firstBookingOnly:null,noReentry:true}]){
+    assert.equal(read({...d,enrollment:bad}),null);
+    assert.equal(parseSequenceDraft(JSON.stringify({...d,enrollment:bad}),{partial:true}),null);
+  }
+  assert.deepEqual(read({...d,enrollment:{...enrollment,enabled:true}}).enrollment,enrollment);
+});
+
+test("entry settings round-trip after autosave and strict save alongside OR triggers",async()=>{
+  const sql=new DatabaseSync(":memory:");sql.exec(readFileSync(new URL("../migrations/0019_admin_sequence_drafts.sql",import.meta.url),"utf8"));
+  const db={prepare(q){return {bind(...args){return {async run(){
+    const statement=sql.prepare(q);return statement.columns().length?{results:statement.all(...args)}:{meta:statement.run(...args)};
+  }};}};}};
+  const enrollment={firstBookingOnly:true,noReentry:false};
+  const draft={id:d.id,revision:0,name:"",triggers:[{trigger:"booking_confirmed"},scopedBranch("b2c","")],
+    enrollment,steps:[{type:"wait",amount:null,unit:"days"}]};
+  assert.equal(await saveSequenceDraft(db,draft,{partial:true}),true);
+  assert.deepEqual(await loadSequenceDraft(db,d.id),{...draft,revision:1});
+  assert.deepEqual((await listSequenceDrafts(db))[0].enrollment,enrollment);
+  const valid={...draft,revision:1,name:"Two starts",triggers:[{trigger:"booking_confirmed"},scopedBranch("b2c","checkout")],steps:[]};
+  assert.equal(await saveSequenceDraft(db,valid),true);
+  assert.deepEqual(await loadSequenceDraft(db,d.id),{...valid,revision:2});
+  assert.equal(await saveSequenceDraft(db,valid),false);
+  assert.equal(await saveSequenceDraft(db,{...valid,revision:2,enrollment:{firstBookingOnly:false,noReentry:true}}),true);
+  const {enrollment:_default,...withoutDefaults}=valid;
+  assert.deepEqual(await loadSequenceDraft(db,d.id),{...withoutDefaults,revision:3});
+  assert.equal(sql.prepare("SELECT trigger_key FROM practice_sequence_drafts").get().trigger_key,
+    'or:v1:["booking_confirmed","lead_stage_entered:b2c:checkout"]');
+  sql.prepare("UPDATE practice_sequence_drafts SET trigger_key=?").run('enrollment:v1:{"key":"booking_confirmed","enrollment":{"firstBookingOnly":true,"noReentry":"false"}}');
+  assert.equal(await loadSequenceDraft(db,d.id),null);
+  assert.deepEqual((await listSequenceDrafts(db))[0].triggers,[]);
+});
+
+test("exit triggers are bounded, validated apart from starts, and support draft-only incomplete editing",()=>{
+  const enrollment={firstBookingOnly:false,noReentry:true,
+    exitTriggers:[{trigger:"lead_replied"},{trigger:"lead_archived"},scopedBranch("b2c","paid")]};
+  assert.deepEqual(read({...d,enrollment}),{...canonical(d),enrollment});
+  assert.equal(read({...d,trigger:"lead_replied"}),null);
+  assert.equal(read({...d,trigger:"lead_archived"}),null);
+  assert.deepEqual(read({...d,enrollment:{...enrollment,exitTriggers:[]}}),canonical(d));
+  for(const bad of [null,"lead_replied",[{trigger:"lead_replied"},{trigger:"lead_replied"}],
+      [scopedBranch("all","new")],[{trigger:"send_email"}],sequencePipelines.instagram.stages.map(([stage])=>scopedBranch("instagram",stage))]){
+    assert.equal(read({...d,enrollment:{...enrollment,exitTriggers:bad}}),null);
+  }
+  const incomplete={...d,enrollment:{...enrollment,exitTriggers:[{trigger:""},{trigger:"lead_archived"},scopedBranch("b2c","")]}};
+  assert.equal(read(incomplete),null);
+  assert.deepEqual(parseSequenceDraft(JSON.stringify(incomplete),{partial:true}).enrollment,incomplete.enrollment);
+});
+
+test("exit trigger edits reopen with new options without altering the common draft",async()=>{
+  const sql=new DatabaseSync(":memory:");sql.exec(readFileSync(new URL("../migrations/0019_admin_sequence_drafts.sql",import.meta.url),"utf8"));
+  const db={prepare(q){return {bind(...args){return {async run(){
+    const statement=sql.prepare(q);return statement.columns().length?{results:statement.all(...args)}:{meta:statement.run(...args)};
+  }};}};}};
+  const triggers=sequencePipelines.instagram.stages.slice(0,8).map(([stage])=>scopedBranch("instagram",stage));
+  const {trigger:_legacy,...base}=d;
+  const enrollment={firstBookingOnly:false,noReentry:true,
+    exitTriggers:[{trigger:""},{trigger:"lead_archived"},...triggers.slice(1,7)]};
+  const draft={...base,triggers,enrollment};
+  assert.equal(await saveSequenceDraft(db,draft,{partial:true}),true);
+  assert.deepEqual(await loadSequenceDraft(db,d.id),{...draft,revision:1});
+  const complete={...draft,revision:1,enrollment:{...enrollment,exitTriggers:[
+    {trigger:"lead_replied"},{trigger:"lead_archived"},...triggers.slice(1,7)]}};
+  assert.equal(await saveSequenceDraft(db,complete),true);
+  assert.deepEqual(await loadSequenceDraft(db,d.id),{...complete,revision:2});
+  assert.equal((await listSequenceDrafts(db))[0].enrollment.exitTriggers.length,8);
+});
+
+test("Add tag is bounded draft text, round-trips, and previews without changing contact records",async()=>{
+  const sql=new DatabaseSync(":memory:");sql.exec(readFileSync(new URL("../migrations/0019_admin_sequence_drafts.sql",import.meta.url),"utf8"));
+  const db={prepare(q){return {bind(...args){return {async run(){
+    const statement=sql.prepare(q);return statement.columns().length?{results:statement.all(...args)}:{meta:statement.run(...args)};
+  }};}};}};
+  const steps=[{type:"wait",amount:2,unit:"hours"},{type:"tag",tag:"Rebook · warm"},{type:"tag",tag:""}];
+  const draft={...d,steps};
+  assert.deepEqual(read(draft).steps,steps);
+  assert.deepEqual(read({...d,steps:[{type:"tag",tag:"  Priority  "}, {type:"tag"}]}).steps,
+    [{type:"tag",tag:"Priority"},{type:"tag",tag:""}]);
+  for(const tag of [null,12,{}, "x".repeat(81),"invalid\ntag","invalid\u0000tag"])
+    assert.equal(read({...d,steps:[{type:"tag",tag}]}),null);
+  const withSpacing={...draft,steps:[{type:"tag",tag:"  Rebook · warm  "},...steps]};
+  assert.equal(await saveSequenceDraft(db,withSpacing,{partial:true}),true);
+  assert.deepEqual(await loadSequenceDraft(db,d.id),canonical({...withSpacing,revision:1}));
+  assert.deepEqual(buildSequencePreview(draft).timeline.slice(1),[
+    {type:"tag",offsetMinutes:120,tag:"Rebook · warm"},
+    {type:"tag",offsetMinutes:120,tag:""},
+  ]);
+  assert.deepEqual(JSON.parse(runInNewContext(`JSON.stringify(${sequencePreviewClientSource}(draft).timeline)`,{draft})),
+    buildSequencePreview(draft).timeline);
+});

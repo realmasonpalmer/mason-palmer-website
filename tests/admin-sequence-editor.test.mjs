@@ -29,22 +29,26 @@ test("escapes draft content, notice and proof; builder has just one signed draft
  assert.match(html,/Save draft/);
  assert.match(sequenceEditorCss,/@media/);
 });
-test("inline script compiles without sending, network access or unsafe DOM writes",()=>{
- assert.doesNotMatch(sequenceEditorScript,/<\/script|\.innerHTML|\.outerHTML|\bfetch\(|XMLHttpRequest|sendBeacon/i);
+test("inline script compiles without provider sends or unsafe DOM writes",()=>{
+ assert.doesNotMatch(sequenceEditorScript,/<\/script|\.innerHTML|\.outerHTML|XMLHttpRequest|sendBeacon/i);
+ assert.match(sequenceEditorScript,/credentials:"same-origin"/);
  vm.runInNewContext(sequenceEditorScript,{document:{getElementById:()=>null}});
 });
 
 function fakeEditor(initial=draft,source=sequenceEditorScript){
  let focused;
  class Element {
-  constructor(tag){this.tagName=tag;this.children=[];this.listeners={};this.dataset={};this.value="";this.textContent="";this.hidden=true;}
+  constructor(tag){this.tagName=tag;this.children=[];this.listeners={};this.dataset={};this.value="";this.selectionStart=0;this.selectionEnd=0;this.textContent="";this.hidden=true;}
   append(...x){this.children.push(...x);}
   replaceChildren(...x){this.children=x;}
   get valueAsNumber(){return Number(this.value);}
   setAttribute(k,v){this[k]=v;}
   addEventListener(k,fn){(this.listeners[k]??=[]).push(fn);}
   fire(k,extra){let prevented=false;for(const fn of this.listeners[k]??[])fn({preventDefault(){prevented=true;},...extra});return prevented;}
-  focus(){focused=this;}
+  focus(){focused=this;this.fire("focus");}
+  setSelectionRange(a,b){this.selectionStart=a;this.selectionEnd=b;}
+  dispatchEvent(event){this.fire(event.type,event);}
+  get lastElementChild(){return this.children.at(-1);}
   querySelector(selector){return this.querySelectorAll(selector)[0]||null;}
   querySelectorAll(selector){
    const key=selector.match(/^\[data-sequence-open="([^"]+)"\]$/)?.[1];
@@ -55,11 +59,11 @@ function fakeEditor(initial=draft,source=sequenceEditorScript){
  }
  const element=tag=>new Element(tag);
  const form=element("form"), hidden=element("input");
- const fields=Object.fromEntries(["name","flow","panel","panel-title","panel-content","status","save","preview","close","workspace"].map(x=>[x,element(x==="name"?"input":"div")]));
+ const fields=Object.fromEntries(["name","flow","panel","panel-title","panel-content","status","save","preview","close","workspace","rich-email"].map(x=>[x,element(x==="name"?"input":"div")]));
  hidden.value=JSON.stringify(initial);fields.name.value=initial.name;
  form.elements={namedItem:key=>key==="draft"?hidden:null};
  const document={createElement:element,createTextNode:text=>element("#text"),getElementById:id=>id==="sequence-editor"?form:fields[id.slice(9)]};
- vm.runInNewContext(source,{document,window:{addEventListener(){}},TextEncoder});
+ vm.runInNewContext(source,{document,window:{addEventListener(){}},TextEncoder,Event,URL});
  return {field:fields,form,hidden,focused:()=>focused,open:key=>fields.flow.querySelector('[data-sequence-open="'+key+'"]'),panel:()=>fields["panel-content"]};
 }
 const click=(el)=>el.fire("click");
@@ -166,11 +170,52 @@ test("incomplete or duplicate branches stop save and land on the branch editor",
 
 test("browser serialization supports bundler function and variable renaming",()=>{
  const withHelper=sequenceEditorScript.replace("const __name=(value)=>value;","const __name=(value)=>value;__name(()=>3,'sample');")
-  .replace(/function initSequenceEditor\(triggers,types,pipelines,buildSequencePreview,maxTriggers\)/,"function seqInit(triggers,types,pipelines,buildSequencePreview,maxTriggers)")
+  .replace(/function initSequenceEditor\(triggers,types,pipelines,buildSequencePreview,maxTriggers,emailHelpers,drawEmail,mountEmail,setupSequenceAutosave\)/,"function seqInit(triggers,types,pipelines,buildSequencePreview,maxTriggers,emailHelpers,drawEmail,mountEmail,setupSequenceAutosave)")
   .replace(/(?<!\.)\btriggers\b/g,"triggers2").replace(/\btypes\b/g,"types2")
   .replace(/\bpipelines\b/g,"pipelines2").replace(/\bbuildSequencePreview\b/g,"previewFn");
  const editor=fakeEditor(draft,withHelper);assert.equal(editor.field.workspace.hidden,false);
  assert.equal(editor.open("trigger").querySelector("strong").textContent,"Lead created");
- assert.match(sequenceEditorScript,/function initSequenceEditor\(triggers,types,pipelines,buildSequencePreview,maxTriggers\)/);
+ assert.match(sequenceEditorScript,/function initSequenceEditor\(triggers,types,pipelines,buildSequencePreview,maxTriggers,emailHelpers,drawEmail,mountEmail,setupSequenceAutosave\)/);
  assert.doesNotMatch(sequenceEditorScript,/const triggers=/);
+});
+
+
+test("email step opens the full editor, formats & personalizes a live preview and saves structured email content",()=>{
+ const x=fakeEditor({...draft,steps:[{type:"email",subject:"Legacy subject",body:"Legacy *plain* body"}]});
+ click(x.open("step-0"));
+ const pane=x.field["rich-email"],inputs=pane.querySelectorAll("input"),textarea=pane.querySelector("textarea");
+ assert.equal(x.field.workspace.hidden,true);assert.equal(pane.hidden,false);
+ assert.equal(inputs[0].value,"Legacy subject");
+ assert.match(textarea.value,/Legacy \\\*plain/);
+ inputs[0].value="Hi {{first_name}}";inputs[0].fire("input");
+ inputs[1].value="A booking note";inputs[1].fire("input");
+ textarea.value="Welcome";textarea.fire("input");textarea.focus();textarea.setSelectionRange(0,7);
+ click(named(pane,"Bold"));assert.equal(textarea.value,"**Welcome**");
+ click(named(pane,"Mobile"));assert.ok(pane.querySelectorAll("div").some(d=>d.className.includes("frame-mobile")));
+ click(named(pane,"Plain text"));
+ assert.equal(pane.querySelector("pre").textContent,"Welcome");
+ click(named(pane,"‹ Workflow"));assert.equal(x.field.workspace.hidden,false);assert.equal(x.focused(),x.open("step-0"));
+ assert.equal(x.form.fire("submit"),false);
+ const email=JSON.parse(x.hidden.value).steps[0];
+ assert.deepEqual(email,{type:"email",subject:"Hi {{first_name}}",body:"Welcome",rich:{version:1,preheader:"A booking note",blocks:[{type:"paragraph",text:"**Welcome**"}]}});
+});
+
+test("Enrollment checkboxes, Add step Exit trigger, and Add tag share one draft",()=>{
+ const x=fakeEditor({...draft,trigger:"booking_confirmed",steps:[]});
+ click(x.open("enrollment"));
+ const flags=x.panel().querySelectorAll("input");
+ assert.equal(flags[0].checked,false);assert.equal(flags[1].checked,true);
+ flags[0].checked=true;flags[0].fire("change");
+ flags[1].checked=false;flags[1].fire("change");
+ click(x.open("add-0"));
+ click(x.panel().querySelectorAll("button").find(b=>b.textContent==="Exit trigger"));
+ choose(x.panel().querySelector("select"),"lead_replied");
+ click(x.open("add-0"));
+ click(x.panel().querySelectorAll("button").find(b=>b.textContent==="Add tag"));
+ const tag=x.panel().querySelector("input");
+ tag.value="Booked follow-up";tag.fire("input");
+ assert.equal(x.form.fire("submit"),false);
+ const saved=JSON.parse(x.hidden.value);
+ assert.deepEqual(saved.steps,[{type:"tag",tag:"Booked follow-up"}]);
+ assert.deepEqual(saved.enrollment,{firstBookingOnly:true,noReentry:false,exitTriggers:[{trigger:"lead_replied"}]});
 });

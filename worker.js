@@ -2053,6 +2053,9 @@ async function adminAction(req,env,u){
 }
 async function sequenceAdmin(req,db){
   const active="automations-sequences",path="/admin/automations/sequences",url=new URL(req.url);
+  const jsonRequested=req.method==="POST"&&/\bapplication\/json\b/i.test(req.headers.get("Accept")||"");
+  const autosaveReply=(body,status=200)=>Response.json(body,{status,headers:{...adminHeaders,"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
+  if(!db&&jsonRequested)return autosaveReply({error:"unavailable"},503);
   if(!db)return practiceHtml("<h1>Sequences</h1><p>Draft storage is unavailable.</p>",503,active);
   async function show(draft,notice="",status=200){
     const proof=await signAdminForm(req,{action:"sequence-save",id:draft.id,revision:draft.revision});
@@ -2060,6 +2063,15 @@ async function sequenceAdmin(req,db){
   }
   if(req.method==="GET"||req.method==="HEAD"){
     const id=url.searchParams.get("id");
+    if(req.method==="GET"&&url.searchParams.get("refreshProof")==="1"){
+      if(["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site"))||
+        !/\bapplication\/json\b/i.test(req.headers.get("Accept")||""))return autosaveReply({error:"forbidden"},403);
+      const rawRevision=url.searchParams.get("revision")||"";
+      if(!sequenceId.test(id||"")||!/^\d{1,15}$/.test(rawRevision))return autosaveReply({error:"invalid"},400);
+      const revision=Number(rawRevision),saved=await loadSequenceDraft(db,id);
+      if((saved?.revision??0)!==revision)return autosaveReply({error:"conflict"},409);
+      return autosaveReply({id,revision,proof:await signAdminForm(req,{action:"sequence-save",id,revision})});
+    }
     if(id){
       const draft=sequenceId.test(id)?await loadSequenceDraft(db,id):null;
       if(!draft)return practiceHtml('<h1>Draft not found</h1><p><a href="/admin/automations/sequences">Back to Sequences</a></p>',404,active);
@@ -2069,11 +2081,27 @@ async function sequenceAdmin(req,db){
     const drafts=await listSequenceDrafts(db);
     return practiceHtml(renderSequenceEditor({drafts}),200,active,"",{css:sequenceEditorCss});
   }
-  if(!safeAdminPost(req,LIVE_ORIGIN))return practiceHtml("<h1>Sequence form not available</h1>",403,active);
-  if(Number(req.headers.get("Content-Length")||0)>150000)return practiceHtml("<h1>Sequence is too long</h1>",413,active);
+  if(!safeAdminPost(req,LIVE_ORIGIN))return jsonRequested?autosaveReply({error:"forbidden"},403):practiceHtml("<h1>Sequence form not available</h1>",403,active);
+  const tooLong=()=>jsonRequested?autosaveReply({error:"too_long"},413):practiceHtml("<h1>Sequence is too long</h1>",413,active);
+  if(Number(req.headers.get("Content-Length")||0)>150000)return tooLong();
   const text=await req.text();
-  if(text.length>150000)return practiceHtml("<h1>Sequence is too long</h1>",413,active);
-  const f=new URLSearchParams(text), incoming=parseSequenceDraft(f.get("draft"));
+  if(text.length>150000)return tooLong();
+  const f=new URLSearchParams(text), autosave=f.get("autosave")==="1";
+  if(autosave){
+    if(["autosave","draft","proof"].some(k=>f.getAll(k).length!==1))return autosaveReply({error:"invalid"},400);
+    if((f.get("draft")||"").length>30000||new TextEncoder().encode(f.get("draft")||"").byteLength>30000)return autosaveReply({error:"too_long"},413);
+    const incoming=parseSequenceDraft(f.get("draft"),{partial:true});
+    if(!incoming||!Number.isSafeInteger(incoming.revision+1))return autosaveReply({error:"invalid"},400);
+    const proof=await verifyAdminForm(req,f.get("proof"),"sequence-save");
+    if(!proof||proof.id!==incoming.id||proof.revision!==incoming.revision)return autosaveReply({error:"invalid_proof"},400);
+    try{
+      const revision=incoming.revision+1;
+      const nextProof=await signAdminForm(req,{action:"sequence-save",id:incoming.id,revision});
+      if(!await saveSequenceDraft(db,incoming,{partial:true}))return autosaveReply({error:"conflict"},409);
+      return autosaveReply({id:incoming.id,revision,proof:nextProof});
+    }catch{return autosaveReply({error:"unavailable"},503);}
+  }
+  const incoming=parseSequenceDraft(f.get("draft"));
   const proof=await verifyAdminForm(req,f.get("proof"),"sequence-save");
   if(!proof||!incoming||proof.id!==incoming.id||proof.revision!==incoming.revision)
     return practiceHtml('<h1>Draft not saved</h1><p>The form expired or a field was invalid. Use Back to keep editing, or <a href="/admin/automations/sequences">return to Sequences</a>.</p>',400,active);
