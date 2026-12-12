@@ -114,8 +114,24 @@ test('paid client reschedules from email without paying again; original visit in
  assert.equal(listing.status,200);
  const html=await listing.text();
  assert.match(html,/Fictional Person/);
- assert.match(html,/href="\/book\/intake\/\?blank=1">Open blank form/);
+ assert.match(html,/href="\/admin\/intake-form\?form=full">Open blank form/);
  assert.match(html,/target="_blank" rel="noopener noreferrer".*Open form/);
+ const blankUrl=listUrl+'?form=full';
+ assert.equal((await worker.fetch(new Request(blankUrl),env)).status,403);
+ const blank=await worker.fetch(new Request(blankUrl,{headers:staffHeaders}),env);
+ assert.equal(blank.status,200);
+ assert.match(blank.headers.get('Cache-Control'),/private, no-store/);
+ assert.match(blank.headers.get('Content-Security-Policy'),/form-action 'none'/);
+ const blankHtml=await blank.text();
+ assert.match(blankHtml,/<h1>Massage intake form<\/h1>/);
+ assert.equal((blankHtml.match(/<textarea id="goal/g)||[]).length,5);
+ assert.match(blankHtml,/Consent to massage/);
+ assert.match(blankHtml,/Cancellation, rescheduling &amp; refunds/);
+ assert.match(blankHtml,/<canvas id="pad"/);
+ assert.match(blankHtml,/Print form/);
+ assert.doesNotMatch(blankHtml,/<form\b|fetch\(|Jordan Lee|Fictional Person|Complete intake|Simulate a failed submit/);
+ assert.equal((await worker.fetch(new Request(blankUrl,{method:'POST',headers:staffHeaders}),env)).status,405);
+
  assert.doesNotMatch(html,/v1\.[0-9a-f]{32}/);
  const opened=await worker.fetch(new Request(openUrl,{headers:staffHeaders}),env);
  assert.equal(opened.status,302);

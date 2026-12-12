@@ -1,0 +1,147 @@
+// Staff-only blank copy of the full intake. No submission, storage or external resources.
+const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Massage intake form | Practice Admin</title><style>
+:root{color-scheme:light;font:16px/1.55 system-ui,sans-serif;color:#292421;background:#f6f2eb}
+*{box-sizing:border-box}main{max-width:660px;margin:clamp(18px,5vw,60px) auto;padding:0 clamp(16px,4vw,30px)}
+h1{font:600 clamp(2rem,6vw,3.1rem)/1.1 Georgia,serif;margin:.4rem 0 .65rem}.kicker{font-size:.78rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#6a5140}
+p{margin:.5rem 0 1rem}fieldset{margin:1.5rem 0 1rem;border:0;border-top:1px solid #d8ccbf;padding:1rem 0 0}legend{padding:0 .5rem 0 0;font-weight:650}
+canvas{width:100%;height:170px;display:block;touch-action:none;background:#fffdf9;border:1px solid #9b8472;border-radius:12px;cursor:crosshair}
+.choose,.tools{display:flex;gap:.5rem;flex-wrap:wrap;margin:.75rem 0}.tools{justify-content:flex-end}
+label{display:block}input[type="text"]{width:100%;padding:12px;font:inherit;border:1px solid #9b8472;border-radius:8px;margin:.25rem 0 .75rem}
+button{font:inherit;min-height:44px;border:1px solid #a18d7c;border-radius:999px;padding:8px 16px;background:transparent;color:#37291f;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}.primary,button[aria-pressed="true"]{background:#4b3526;color:#fffaf3;border-color:#4b3526}
+button:focus-visible,canvas:focus-visible,input:focus-visible{outline:3px solid #905631;outline-offset:3px}
+.muted{color:#63594f}.confirm{display:flex;gap:.65rem;align-items:flex-start;padding:.5rem 0 1rem}.confirm input{width:18px;height:18px;flex:none;margin:.2rem 0 0;accent-color:#4b3526}
+#status{min-height:1.6rem;margin:.7rem 0} [hidden]{display:none!important}
+
+ 
+body{background:#f4f0ea} main{max-width:640px;margin:1.5rem auto;padding:1.5rem 2rem;box-sizing:border-box} h1,h2{line-height:1.15} .lede{margin-top:.45rem}
+.booking{border:1px solid #ded6cc;background:#f7f3ed;padding:.8rem 1rem;border-radius:10px;margin:1.1rem 0 1.75rem}.booking strong{display:block}.booking p{margin:.2rem 0 0}
+main section{margin:1.7rem 0}.field{margin:1rem 0}.field label{display:block;font-weight:600}.field textarea{box-sizing:border-box;width:100%;font:inherit;font-size:16px;line-height:1.45;background:#fff;color:inherit;border:1px solid #b1a498;border-radius:8px;padding:.65rem .75rem;margin-top:.35rem;resize:vertical;min-height:3.75rem}.field textarea:focus-visible,summary:focus-visible{outline:2px solid #684835;outline-offset:3px}
+.policy-points{padding-left:1.25rem;margin:.7rem 0}.policy-points li{margin:.35rem 0} details{background:#faf7f2;border:1px solid #d8cdc0;border-radius:8px;padding:.15rem .8rem;margin:.7rem 0} details summary{cursor:pointer;font-weight:600;min-height:44px;box-sizing:border-box;padding:.65rem 0} details p{margin:.5rem 0 .85rem}.error{color:#903013;font-size:.9rem;margin:.3rem 0 0}.error-panel{border:1px solid #903013;border-radius:8px;padding:.65rem .8rem;margin-bottom:.55rem}.field [aria-invalid=true]{border:2px solid #903013}
+@media(max-width:560px){main{margin:0 auto;border-radius:0;padding:1.1rem 1rem;width:100%} .choose{display:flex}.choose button{flex:1;min-height:44px}.test-actions button{min-height:44px}}
+
+.back{display:inline-block;color:inherit;margin:0 0 1.25rem}.identity{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}.print-value,.print-signature{display:none}.action-row{display:flex;justify-content:flex-end;margin:1rem 0 2rem}
+@media(max-width:480px){.identity{grid-template-columns:1fr;gap:0}.action-row button{width:100%}}
+@media print{
+ :root,body{background:#fff;color:#000;font-size:10.5pt}main{max-width:none;margin:0;padding:0}
+ .no-print,button,.field textarea,.identity input,#sample,.draw-help{display:none!important}
+ .print-value,.print-signature{display:block;white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.8rem;border-bottom:1px solid #777}
+ .field,.identity label,.policy-points,#draw-panel{break-inside:avoid}
+ .booking,details,canvas{background:#fff;border-color:#777}details{margin:.25rem 0}details summary{min-height:0;padding:.25rem 0;list-style:none}
+ h1,h2{break-after:avoid} .field{margin:.5rem 0} canvas{height:84px}
+}
+</style></head><body><main id="intake"><a class="back no-print" href="/admin/intake-form">Back to Intake form</a>
+<div class="kicker">Mason Palmer</div>
+<h1>Massage intake form</h1>
+<p class="lede no-print">Fill it out here or print a blank copy. This form does not save to a client profile.</p>
+<div class="booking identity"><label>Client name<input type="text" maxlength="100" autocomplete="off"><span class="print-value" aria-hidden="true"></span></label><label>Appointment date<input type="text" maxlength="80" autocomplete="off"><span class="print-value" aria-hidden="true"></span></label></div>
+<section aria-labelledby="goals"><h2 id="goals">Goals &amp; outcomes</h2>
+<p class="muted">Your answers help us understand your needs and recommend care that fits your goals.</p>
+<div class="field"><label for="goal1">1. What brought you in, and why now?</label><textarea id="goal1" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+<div class="field"><label for="goal2">2. How is your discomfort affecting your daily life or limiting what you can do?</label><textarea id="goal2" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+<div class="field"><label for="goal3">3. What have you already tried, and what helped?</label><textarea id="goal3" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+<div class="field"><label for="goal4">4. If your condition improved over the next 90 days, what would you be able to do again?</label><textarea id="goal4" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+<div class="field"><label for="goal5">5. Why would achieving that outcome matter to you right now?</label><textarea id="goal5" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+</section>
+<section aria-labelledby="consent"><h2 id="consent">Consent to massage</h2>
+<details id="agreement"><summary>Read the full consent and limited release</summary><p><strong>Consent to massage:</strong> I understand massage is voluntary. Before we begin, Mason will explain the proposed treatment, its potential benefits and risks, and my options, and give me a chance to ask questions. I can ask to change pressure or techniques, skip any area, or stop at any time. I’ll tell Mason about health changes relevant to the session.</p>
+<p>I am choosing to receive massage therapy from Mason Palmer, LMT, for the appointment listed on this form. I understand that massage can cause temporary soreness, bruising, or aggravation of existing symptoms, and that serious injury can occur in rare cases. My individual risks may depend on my health and the techniques used. Before treatment, I can ask questions, decline any technique or area of treatment, request a change in pressure, or stop the session at any time.</p>
+<p><strong>Assumption of risk and limited release.</strong> I voluntarily assume the inherent risks of the massage techniques explained to me that I choose to receive. I release Mason Palmer from claims arising solely from those inherent risks when the services are performed with reasonable care.</p>
+<p>I agree to share health information relevant to my session to the best of my knowledge, tell Mason about relevant changes, and speak up if I feel discomfort or want the treatment changed or stopped. I have read this agreement and understand the limited release above.</p>
+</details></section>
+<section aria-labelledby="policy-heading"><h2 id="policy-heading">Cancellation, rescheduling &amp; refunds</h2>
+<ul class="policy-points"><li><strong>Give at least 24 hours’ notice</strong> to change or cancel without a fee.</li><li><strong>Late cancellations and no-shows are charged in full.</strong> Last-minute cancellations aren’t refunded or credited.</li><li><strong>More than 20 minutes late?</strong> You’ll be asked to reschedule and charged a cancellation fee.</li></ul>
+<details><summary>Read the full policy</summary>
+
+<p>Mason Palmer has a 24 hour cancellation policy. <strong>If you need to change or cancel your appointment, you must notify us at least 24 hours in advance to avoid a cancellation fee</strong>. We love you: please don’t ghost us! Clients who no-show or late cancel will be charged in full. Last-minute cancellations cannot be refunded or used as credit.</p>
+<p>Please note that arriving late to your session may result in a shorter appointment so as to not penalize the clients booking after you. Clients who are over 20 minutes late will be asked to reschedule their appointment, and will be charged a cancellation fee.</p>
+</details></section>
+<section aria-labelledby="sign"><h2 id="sign" tabindex="-1">Sign the release</h2>
+<p class="muted">Draw your signature below or choose Type instead.</p><div class="choose" role="group" aria-label="Signature method"><button id="draw" type="button" aria-pressed="true">Draw</button><button id="type" type="button" aria-pressed="false">Type instead</button></div>
+<div id="draw-panel">
+  <canvas id="pad" aria-label="Draw your signature here" aria-describedby="draw-help">Use the Type instead button to enter a typed signature.</canvas>
+  <div class="tools"><button type="button" id="undo" disabled>Undo</button><button type="button" id="clear" disabled>Clear</button></div>
+  <p class="muted no-print" id="draw-help">Keyboard only? Choose Type instead.</p>
+</div>
+<label for="sample" id="type-panel" hidden>Type your name<input id="sample" type="text" autocomplete="off" maxlength="100"><span id="printed-signature" class="print-signature" aria-hidden="true"></span></label>
+
+<label class="confirm"><input id="intent" type="checkbox" autocomplete="off"> <span>I have read the consent and limited release above and intend this mark to be my signature.</span></label>
+</section><div class="action-row no-print"><button id="print" class="primary" type="button">Print form</button></div>
+<noscript><p>JavaScript is required to draw a signature or print a filled copy. You can use your browser to print a blank copy.</p></noscript></main><script>"use strict";
+const $=id=>document.getElementById(id), canvas=$("pad"), context=canvas.getContext("2d"), typed=$("sample");
+const undo=$("undo"), clear=$("clear"), intent=$("intent");
+const strokes=[];let running=null, pointer=null, mode="draw";
+function controls(){undo.disabled=clear.disabled=!strokes.length;}
+function redraw(){
+ if(!context||mode!=="draw")return;
+ const rect=canvas.getBoundingClientRect(); if(!rect.width||!rect.height)return;
+ const dp=Math.min(3,devicePixelRatio||1);
+ canvas.width=Math.max(1,Math.round(rect.width*dp));canvas.height=Math.max(1,Math.round(rect.height*dp));
+ const w=canvas.width/dp,h=canvas.height/dp;
+ context.setTransform(dp,0,0,dp,0,0);context.lineCap="round";context.lineJoin="round";context.lineWidth=2.4;context.strokeStyle="#322820";
+ for(const stroke of strokes){
+  if(stroke.length<2)continue;
+  context.beginPath();context.moveTo(stroke[0][0]*w,stroke[0][1]*h);
+  for(const [x,y] of stroke.slice(1))context.lineTo(x*w,y*h);
+  context.stroke();
+ }
+}
+function point(e){
+ const r=canvas.getBoundingClientRect(),limit=x=>Math.max(0,Math.min(1,x));
+ return [limit((e.clientX-r.left)/r.width),limit((e.clientY-r.top)/r.height)];
+}
+canvas.addEventListener("pointerdown",e=>{
+ if(pointer!==null||(e.pointerType==="mouse"&&e.button!==0)||!context)return;
+ e.preventDefault();intent.checked=false;pointer=e.pointerId;running=[point(e)];strokes.push(running);
+ canvas.setPointerCapture(pointer);controls();
+});
+canvas.addEventListener("pointermove",e=>{
+ if(pointer!==e.pointerId||!running)return;
+ const [x,y]=point(e), [lx,ly]=running.at(-1);
+ if(Math.hypot(x-lx,y-ly)<.002||running.length>=2000)return;
+ running.push([x,y]);redraw();controls();
+});
+function end(e,cancelled=false){
+ if(pointer!==e.pointerId)return;
+ if(cancelled||running.length<=1)strokes.pop();
+ running=null;pointer=null;redraw();controls();
+}
+canvas.addEventListener("pointerup",e=>end(e));
+canvas.addEventListener("pointercancel",e=>end(e,true));
+canvas.addEventListener("lostpointercapture",e=>end(e,true));
+undo.onclick=()=>{if(pointer===null){strokes.pop();intent.checked=false;redraw();controls();}};
+clear.onclick=()=>{if(pointer===null){strokes.length=0;intent.checked=false;redraw();controls();}};
+function choose(next){mode=next;$("draw").setAttribute("aria-pressed",next==="draw");$("type").setAttribute("aria-pressed",next==="type");$("draw-panel").hidden=next!=="draw";$("type-panel").hidden=next!=="type";intent.checked=false;if(next==="type")typed.focus();else redraw();controls();}
+$("draw").onclick=()=>choose("draw");$("type").onclick=()=>choose("type");
+
+
+const fields=[...document.querySelectorAll(".identity input,.field textarea")];
+typed.addEventListener("input",()=>{intent.checked=false;});
+addEventListener("pagehide",()=>{
+ [...fields,typed].forEach(el=>{el.value="";});
+ document.querySelectorAll(".print-value,.print-signature").forEach(el=>{el.textContent="";});
+ intent.checked=false;strokes.length=0;running=null;pointer=null;redraw();controls();
+});
+let openBefore=null;
+function preparePrint(){
+ fields.forEach(el=>{el.nextElementSibling.textContent=el.value;});
+ $("printed-signature").textContent=typed.value;
+ if(!openBefore){openBefore=[...document.querySelectorAll("details")].map(el=>[el,el.open]);}
+ openBefore.forEach(([el])=>{el.open=true;});
+}
+addEventListener("beforeprint",preparePrint);
+addEventListener("afterprint",()=>{openBefore?.forEach(([el,open])=>{el.open=open;});openBefore=null;redraw();});
+$("print").onclick=()=>window.print();
+$("agreement").open=matchMedia("(min-width: 561px)").matches;
+new ResizeObserver(redraw).observe(canvas);controls();
+</script></body></html>`;
+export function fullIntakeBlank(req) {
+ return new Response(req.method==="HEAD"?null:html,{headers:{
+  "Content-Type":"text/html; charset=utf-8",
+  "Cache-Control":"private, no-store",
+  "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+  "X-Content-Type-Options":"nosniff",
+  "Referrer-Policy":"no-referrer",
+  "X-Robots-Tag":"noindex, nofollow",
+ }});
+}
