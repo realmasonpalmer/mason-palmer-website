@@ -102,7 +102,7 @@ export const sequenceEditorCss = `
 @media(max-width:670px){.seq-editor-top,.seq-list .seq-head{padding-inline:1rem}.seq-editor-heading{align-items:flex-start;flex-direction:column}.seq-identity{width:100%}.seq-actions{width:100%}.seq-actions>*{flex:1}.seq-workspace:has(.seq-panel:not([hidden])){grid-template-columns:1fr}.seq-panel{grid-row:1;border-left:0;border-bottom:1px solid #ded5c7}.seq-workspace:has(.seq-panel:not([hidden])) .seq-canvas{grid-row:2}.seq-status:not(:empty){margin-inline:1rem}}
 `;
 
-function initSequenceEditor(){
+function initSequenceEditor(triggers,types,pipelines,buildSequencePreview){
   const form=document.getElementById("sequence-editor");
   if(!form)return;
   const q=id=>document.getElementById("sequence-"+id), payload=form.elements.namedItem("draft");
@@ -319,4 +319,7 @@ function initSequenceEditor(){
   renderFlow();q("workspace").hidden=false;save.disabled=false;previewButton.disabled=false;
 }
 
-export const sequenceEditorScript="(()=>{const __name=(value)=>value;const triggers="+JSON.stringify(triggers)+",types="+JSON.stringify(types)+",pipelines="+JSON.stringify(sequencePipelines)+",buildSequencePreview="+sequencePreviewClientSource+";("+initSequenceEditor.toString()+")();})();";
+// Pass dependencies into the serialized function. Wrangler can rename
+// module bindings when bundling them with unrelated modules.
+export const sequenceEditorScript="(()=>{const __name=(value)=>value;("+initSequenceEditor.toString()+")("+
+  JSON.stringify(triggers)+","+JSON.stringify(types)+","+JSON.stringify(sequencePipelines)+","+sequencePreviewClientSource+");})();";
