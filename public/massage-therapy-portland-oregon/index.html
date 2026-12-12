@@ -122,7 +122,7 @@
 @media(max-width:700px){.method-grid{grid-template-columns:1fr;}}
 .embody-hero-copy {min-width:0;max-width:none;}
 #restore-title {display:block;width:100%;max-width:none;letter-spacing:normal;white-space:normal;text-wrap:balance;overflow-wrap:normal;word-break:normal;font-size:clamp(2.35rem,4.8vw,4.25rem);line-height:1.1;}
-.embody-hero-copy .hero-byline {font-family:Newsreader,Georgia,serif;font-size:clamp(1.25rem,2.05vw,1.8rem);line-height:1.2;margin:.3rem 0 0;color:var(--paper);font-weight:500;letter-spacing:normal;}
+.embody-hero-copy .hero-byline {font-family:Newsreader,Georgia,serif;font-size:clamp(.9375rem,1.54vw,1.35rem);line-height:1.2;margin:.3rem 0 0;color:var(--paper);font-weight:500;letter-spacing:normal;}
 .embody-hero-copy .hero-subtitle {font-size:clamp(1rem,1.65vw,1.3rem);margin:1rem 0 0;color:var(--paper);}
 .embody-hero .offer-actions .btn.primary {min-height:72px;min-width:280px;font-size:1.15rem;}
 .massage-section[aria-labelledby="benefits"] > h2,.massage-section[aria-labelledby="benefits"] > .eyebrow {max-width:none;text-align:center;margin-inline:auto;}
@@ -168,7 +168,7 @@
 /* Hero proportions from the desktop and mobile reference. */
 header.bar>.wrap,.embody-hero .embody-hero-copy{padding-inline:clamp(2rem,13vw,16.5rem)}
 .embody-hero{min-height:92svh;align-items:flex-end;padding-block:clamp(4.5rem,10svh,8rem) clamp(3rem,9svh,7rem)}
-#restore-title{font-size:clamp(2.3rem,3.9vw,4.55rem);line-height:1.12;margin-block:0}
+#restore-title{font-size:clamp(2.02rem,3.43vw,4rem);line-height:1.12;margin-block:0}
 .embody-hero-copy .hero-subtitle{max-width:40ch;font-size:clamp(1rem,1.35vw,1.25rem);line-height:1.55;margin-block:clamp(1.45rem,3vw,3.5rem) 0}
 .embody-hero .offer-actions{margin-top:clamp(1.65rem,2.7vw,2.9rem)}
 .embody-hero .offer-actions .btn.primary{width:auto;min-width:0;min-height:46px;padding:.75rem clamp(1.45rem,2.2vw,2rem);font-size:.78rem;letter-spacing:.13em}
@@ -177,7 +177,7 @@ header.bar>.wrap,.embody-hero .embody-hero-copy{padding-inline:clamp(2rem,13vw,1
   header.bar>.wrap{padding-inline:clamp(1rem,4.5vw,1.75rem)}
   .embody-hero .embody-hero-copy{padding-inline:clamp(1.25rem,7.5vw,3.5rem)}
   .embody-hero{min-height:90svh;padding-block:4.5rem clamp(2.5rem,12svh,7.5rem)}
-  #restore-title{font-size:clamp(1.75rem,7.15vw,2.8rem);text-wrap:pretty}
+  #restore-title{font-size:clamp(1.54rem,6.3vw,2.46rem);text-wrap:pretty}
   .embody-hero-copy .hero-subtitle{margin-top:1.2rem}
   .embody-hero .offer-actions{margin-top:1.8rem}
   .embody-hero .offer-actions .btn.primary{min-height:46px;padding-inline:1.55rem}
@@ -207,7 +207,9 @@ header.bar .header-right{flex-shrink:0}
 }
 /* Keep title, supporting line, and action visually grouped. */
 .embody-hero{min-height:85svh}
-.embody-hero-copy .hero-subtitle{max-width:62ch;margin-top:clamp(.7rem,1.25vw,1.25rem);line-height:1.45;text-wrap:pretty}
+.embody-hero-copy .hero-audience{margin:0 0 .55rem}
+.embody-hero-copy .hero-benefit{margin:clamp(.7rem,1.25vw,1.25rem) 0 0;color:var(--paper);font-size:clamp(1.05rem,1.35vw,1.25rem);line-height:1.4;font-weight:600;text-wrap:pretty}
+.embody-hero-copy .hero-subtitle{max-width:62ch;margin-top:.25rem;color:var(--paper);font-size:clamp(.9rem,1.18vw,1.1rem);line-height:1.45;text-wrap:pretty}
 .embody-hero .offer-actions{margin-top:clamp(1.05rem,1.6vw,1.5rem)}
 .embody-hero .visit-line{margin-top:.6rem}
 header.bar .brand-lockup{position:relative}
@@ -255,11 +257,13 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
   <video class="embody-hero-video" width="1280" height="674" poster="/images/embody-hero.webp"
     src="/videos/embody-hero.mp4" aria-hidden="true" loop muted playsinline preload="none"></video>
   <div class="wrap embody-hero-copy">
+    <p class="eyebrow hero-audience">FOR ACTIVE ADULTS OVER 30</p>
     <h1 id="restore-title">Functional Massage Therapy</h1>
     <p class="hero-byline">by Mason Palmer</p>
-    <p class="hero-subtitle"><em>Anatomy-informed massage</em>, tailored to how you move.<br>for active individuals over 30</p>
+    <p class="hero-benefit">Move better. Feel better. Stay active.</p>
+    <p class="hero-subtitle">Anatomy-informed massage, tailored to how you move.</p>
     <div class="offer-actions"><a class="btn primary" href="/book/?from=booking-hero">BOOK NOW</a></div>
-    <p class="visit-line"><a href="#visit">Sellwood, Portland, OR</a><br><span>Mon–Wed, 10 am–6 pm Pacific</span></p>
+    <p class="visit-line"><a href="#visit">Sellwood, Portland, OR</a><br><span>Mon–Wed · 10 am–6 pm</span></p>
   </div>
 </section>
 <div class="wrap massage-content">
