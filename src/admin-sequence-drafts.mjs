@@ -1,7 +1,12 @@
 import {sequenceEmailHelpers} from "./admin-sequence-email.mjs";
 import {pipelineStages} from "./admin-lead-pipelines.mjs";
+import {MASSAGE_CATALOG} from "./massage-catalog.mjs";
 import {IG_STAGES} from "./instagram-leads.mjs";
 
+export const sequenceAppointmentTypes=Object.freeze({
+  "30":"30-minute appointment",
+  ...Object.fromEntries(Object.values(MASSAGE_CATALOG.services).map(service=>[service.durationMinutes,service.name])),
+});
 const stageTrigger="lead_stage_entered";
 const stageChoices = stages => Object.freeze(stages.map(stage=>Object.freeze([...stage])));
 export const sequencePipelines=Object.freeze(Object.fromEntries([
@@ -35,7 +40,9 @@ const text=(v,n,partial)=>partial?(typeof v==="string"&&v.length<=n?v:null):clea
 const intermediateNumber=v=>v===null||Number.isFinite(v)&&Math.abs(v)<=1_000_000;
 function normalizeTrigger(candidate,{legacy=false,partial=false,exit=false}={}){
   if(!candidate||typeof candidate!=="object"||Array.isArray(candidate))return null;
-  const {trigger,pipeline,stage}=candidate;
+  const {trigger,pipeline,stage,appointmentType}=candidate;
+  if(Object.hasOwn(candidate,"appointmentType")&&(trigger!=="booking_confirmed"||
+    typeof appointmentType!=="string"||!Object.hasOwn(sequenceAppointmentTypes,appointmentType)))return null;
   if(partial&&trigger===""&&(!pipeline&&!stage))return {trigger};
   if(!triggerTypes.has(trigger)&&!(exit&&exitTriggerTypes.has(trigger)))return null;
   if(trigger===stageTrigger){
@@ -47,10 +54,10 @@ function normalizeTrigger(candidate,{legacy=false,partial=false,exit=false}={}){
     return {trigger,pipeline:p,stage:st};
   }
   if(!legacy&&(Object.hasOwn(candidate,"pipeline")||Object.hasOwn(candidate,"stage")))return null;
-  return {trigger};
+  return appointmentType?{trigger,appointmentType}:{trigger};
 }
 function encodeSequenceTrigger(branch){
-  return branch.trigger===stageTrigger?`${stageTrigger}:${branch.pipeline}:${branch.stage}`:branch.trigger;
+  return branch.trigger===stageTrigger?`${stageTrigger}:${branch.pipeline}:${branch.stage}`:branch.appointmentType?`${branch.trigger}:${branch.appointmentType}`:branch.trigger;
 }
 function normalizeTriggers(branches,opts){
   if(!Array.isArray(branches)||!opts?.partial&&!opts?.allowEmpty&&branches.length===0||branches.length>sequenceTriggerLimit)return null;
@@ -77,7 +84,7 @@ export function parseSequenceDraft(raw,{partial=false}={}){
     !Array.isArray(source.steps)||source.steps.length>16)return null;
   const name=text(source.name,100,partial);if(name===null||(!partial&&!name))return null;
   const multi=Object.hasOwn(source,"triggers");
-  if(multi&&["trigger","pipeline","stage"].some(key=>Object.hasOwn(source,key)))return null;
+  if(multi&&["trigger","pipeline","stage","appointmentType"].some(key=>Object.hasOwn(source,key)))return null;
   const triggers=multi?normalizeTriggers(source.triggers,{partial}):normalizeTriggers([source],{legacy:true,partial});
   const enrollment=normalizeEnrollment(source,{partial});
   if(!triggers||!enrollment)return null;
@@ -118,6 +125,8 @@ export function parseSequenceDraft(raw,{partial=false}={}){
   return {id:source.id,revision:source.revision,name,triggers,...enrollment,steps};
 }
 function decodeSequenceTrigger(key){
+  const appointment=/^booking_confirmed:([0-9]+)$/.exec(key);
+  if(appointment)return {trigger:"booking_confirmed",appointmentType:appointment[1]};
   const tag=/^lead_stage_entered:([a-z0-9_]+):([a-z0-9_]+)$/.exec(key);
   return tag?{trigger:stageTrigger,pipeline:tag[1],stage:tag[2]}:{trigger:key};
 }

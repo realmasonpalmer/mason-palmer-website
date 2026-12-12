@@ -1,6 +1,6 @@
 import {sequenceEmailClientSource, sequenceEmailDrawSource, sequenceEmailEditorClientSource, sequenceEmailCss} from "./admin-sequence-email.mjs";
 import {setupSequenceAutosave} from "./sequence-autosave-ui.mjs";
-import {sequencePipelines, sequencePreviewClientSource, sequenceTriggerLimit} from "./admin-sequence-drafts.mjs";
+import {sequenceAppointmentTypes, sequencePipelines, sequencePreviewClientSource, sequenceTriggerLimit} from "./admin-sequence-drafts.mjs";
 
 const path = "/admin/automations/sequences";
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({
@@ -18,6 +18,7 @@ function triggerOf(row){
   if(branches.length>1)return branches.length+" triggers";
   row=branches[0]??{};
   const key=row.trigger||row.trigger_key, p=sequencePipelines[row.pipeline], stage=p?.stages.find(([key])=>key===row.stage)?.[1];
+  if(key==="booking_confirmed"&&row.appointmentType)return triggers[key]+" · "+sequenceAppointmentTypes[row.appointmentType];
   return key==="lead_stage_entered"&&p&&stage?p.label+" → "+stage:triggers[key]||"—";
 }
 const noticeOf=notice=>notice?`<p role="status" class="seq-notice">${esc(notice)}</p>`:"";
@@ -117,7 +118,7 @@ export const sequenceEditorCss = `
 @media(max-width:670px){.seq-editor-top,.seq-list .seq-head{padding-inline:1rem}.seq-editor-heading{align-items:flex-start;flex-direction:column}.seq-identity{width:100%}.seq-actions{width:100%}.seq-actions>*{flex:1}.seq-workspace:has(.seq-panel:not([hidden])){grid-template-columns:1fr}.seq-panel{grid-row:1;border-left:0;border-bottom:1px solid #ded5c7}.seq-workspace:has(.seq-panel:not([hidden])) .seq-canvas{grid-row:2}.seq-status:not(:empty){margin-inline:1rem}}
 `+sequenceEmailCss;
 
-function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTriggers,emailHelpers,drawEmail,mountEmail,setupSequenceAutosave){
+function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTriggers,appointmentTypes,emailHelpers,drawEmail,mountEmail,setupSequenceAutosave){
   const form=document.getElementById("sequence-editor");
   if(!form)return;
   const q=id=>document.getElementById("sequence-"+id), payload=form.elements.namedItem("draft");
@@ -129,7 +130,7 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
   const button=(text,fn,cls)=>{const n=node("button",text,cls);n.type="button";n.addEventListener("click",fn);return n;};
   const steps=data.steps.map(s=>({...s})), waits={minutes:43200,hours:720,days:30};
   const branches=Array.isArray(data.triggers)?data.triggers.map(b=>({...b})):
-    data.trigger?[{trigger:data.trigger,...(data.trigger==="lead_stage_entered"?{pipeline:data.pipeline,stage:data.stage}:{})}]:[];
+    data.trigger?[{trigger:data.trigger,...(data.trigger==="lead_stage_entered"?{pipeline:data.pipeline,stage:data.stage}:data.trigger==="booking_confirmed"&&data.appointmentType?{appointmentType:data.appointmentType}:{})}]:[];
   if(!branches.length)branches.push({trigger:""});
   const entry={firstBookingOnly:data.enrollment?.firstBookingOnly===true,noReentry:data.enrollment?.noReentry!==false};
   const exits=(data.enrollment?.exitTriggers||[]).map(x=>({...x}));
@@ -151,6 +152,9 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
     const p=pipelines[b?.pipeline],stage=p?.stages.find(([k])=>k===b?.stage)?.[1];
     return p?.label&&stage?p.label+" → "+stage:"Choose a pipeline and stage";
   };
+  const appointmentText=b=>appointmentTypes[b?.appointmentType]||"Any appointment";
+  const branchDetail=b=>b?.trigger==="lead_stage_entered"?stageText(b):b?.trigger==="booking_confirmed"?appointmentText(b):"";
+  const branchLabel=(b,labels=triggers)=>b?.trigger==="lead_stage_entered"?stageText(b):[labels[b?.trigger],b?.appointmentType?appointmentText(b):""].filter(Boolean).join(" · ");
   const validBranch=(b,labels=triggers)=>Object.hasOwn(labels,b?.trigger)&&
     (b.trigger!=="lead_stage_entered"||pipelines[b.pipeline]?.stages.some(([k])=>k===b.stage));
   const branchKey=i=>i===0?"trigger":"trigger-"+i;
@@ -244,7 +248,7 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
       trigger.setAttribute("aria-controls","sequence-panel");
       if(branches.length>1)trigger.append(node("span","Trigger "+(i+1),"seq-card-kicker"));
       trigger.append(node("strong",triggerText(branch)));
-      if(branch.trigger==="lead_stage_entered")trigger.append(node("small",stageText(branch)));
+      if(branchDetail(branch))trigger.append(node("small",branchDetail(branch)));
       incoming.append(trigger);
     });
     if(validBranch(branches[0])&&branches.length<maxTriggers){
@@ -281,7 +285,7 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
       for(const [i,e] of exits.entries()){
         const key="exit-"+i,card=button(null,()=>open({mode:"exit",key,index:i}),"seq-card seq-exit-card");
         card.dataset.sequenceOpen=key;card.append(node("strong",exitTypes[e.trigger]||"Choose an exit trigger"));
-        if(e.trigger==="lead_stage_entered")card.append(node("small",stageText(e)));
+        if(branchDetail(e))card.append(node("small",branchDetail(e)));
         exitGroup.append(card);
       }
       flow.append(exitGroup);
@@ -313,6 +317,7 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
     const fields=node("div",null,"seq-fields");
     fields.append(field("Trigger",select([["","Choose a trigger"],...Object.entries(labels)],b.trigger,t=>{
       b.trigger=t;
+      if(t!=="booking_confirmed")delete b.appointmentType;
       if(t!=="lead_stage_entered"){delete b.pipeline;delete b.stage;}
       else if(!pipelines[b.pipeline]){b.pipeline="";b.stage="";}
       touch();renderFlow();renderPanel();focus(content.querySelector("select"));
@@ -322,6 +327,12 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
         b.pipeline=p;b.stage="";touch();renderFlow();renderPanel();focus(content.querySelectorAll("select")[1]);
       })));
       if(pipelines[b.pipeline])fields.append(field("Stage",select([["","Choose a stage"],...pipelines[b.pipeline].stages],b.stage,v=>{b.stage=v;touch();renderFlow();})));
+    }
+    if(b.trigger==="booking_confirmed"){
+      fields.append(field("Appointment type",select([["","Any appointment"],...Object.entries(appointmentTypes)],b.appointmentType||"",type=>{
+        if(type)b.appointmentType=type;else delete b.appointmentType;
+        touch();renderFlow();
+      })));
     }
     return fields;
   }
@@ -385,12 +396,12 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
     const example=buildSequencePreview({triggers:[branch],steps}), block=node("div",null,"seq-preview");
     block.append(node("p",example.contact.name+" · Fictional contact"));
     if(branches.length>1){
-      const labels=branches.map((b,i)=>[String(i),b.trigger==="lead_stage_entered"?stageText(b):triggerText(b)]);
+      const labels=branches.map((b,i)=>[String(i),branchLabel(b)||triggerText(b)]);
       block.append(field("Sample trigger",select(labels,String(previewBranch),choice=>{
-        previewBranch=Number(choice);if(previewCase==="otherstage"&&branches[previewBranch]?.trigger!=="lead_stage_entered")previewCase="eligible";renderPanel();focus(content.querySelector("select"));
+        previewBranch=Number(choice);if(previewCase==="otherstage"&&branches[previewBranch]?.trigger!=="lead_stage_entered"||previewCase==="otherappointment"&&!branches[previewBranch]?.appointmentType)previewCase="eligible";renderPanel();focus(content.querySelector("select"));
       })));
     }
-    const scenario=select([["eligible","Eligible contact"],["optout","Not opted in to texts"],["unknown","Missing contact details"],...(entry.firstBookingOnly&&branch.trigger==="booking_confirmed"?[["returning","Already had a booking"]]:[]),...(entry.noReentry?[["reentry","Already entered this sequence"]]:[]),...exits.flatMap((b,i)=>validBranch(b,exitTypes)?[["exit-"+i,"Exit after first step: "+(b.trigger==="lead_stage_entered"?stageText(b):exitTypes[b.trigger])]]:[]),...(branch.trigger==="lead_stage_entered"?[["otherstage","No longer in the stage"]]:[]),["reply","Replies after first step"],["booking","Books after first step"],["archive","Archived after first step"]],previewCase,value=>{previewCase=value;renderPanel();focus(content.querySelectorAll("select")[branches.length>1?1:0]);});
+    const scenario=select([["eligible","Eligible contact"],["optout","Not opted in to texts"],["unknown","Missing contact details"],...(branch.appointmentType?[["otherappointment","Books a different appointment type"]]:[]),...(entry.firstBookingOnly&&branch.trigger==="booking_confirmed"?[["returning","Already had a booking"]]:[]),...(entry.noReentry?[["reentry","Already entered this sequence"]]:[]),...exits.flatMap((b,i)=>validBranch(b,exitTypes)?[["exit-"+i,"Exit after first step: "+branchLabel(b,exitTypes)]]:[]),...(branch.trigger==="lead_stage_entered"?[["otherstage","No longer in the stage"]]:[]),["reply","Replies after first step"],["booking","Books after first step"],["archive","Archived after first step"]],previewCase,value=>{previewCase=value;renderPanel();focus(content.querySelectorAll("select")[branches.length>1?1:0]);});
     block.append(field("Sample scenario",scenario));
     const ol=node("ol",null,"seq-timeline"),fmt=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
     const start=Date.parse("2027-06-07T17:00:00Z"); // Monday, 10 am Pacific, for every fictional run.
@@ -400,8 +411,8 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
       item.append(time,node("strong",label),node("p",description));ol.append(item);
     }
     const ok=validBranch(branch);
-      const blockedStart=previewCase==="returning"&&entry.firstBookingOnly&&branch.trigger==="booking_confirmed"?"Not the first booking.":previewCase==="reentry"&&entry.noReentry?"This contact already entered the sequence.":"";
-    add(triggerText(branch),blockedStart||(branch.trigger==="lead_stage_entered"?stageText(branch):branch.trigger?"Sample trigger occurs.":"This preview needs a trigger."),0,ok&&!blockedStart?"run":"skipped");
+    const blockedStart=previewCase==="otherappointment"&&branch.appointmentType?"Appointment type does not match.":previewCase==="returning"&&entry.firstBookingOnly&&branch.trigger==="booking_confirmed"?"Not the first booking.":previewCase==="reentry"&&entry.noReentry?"This contact already entered the sequence.":"";
+    add(triggerText(branch),blockedStart||(branchDetail(branch)||(branch.trigger?"Sample trigger occurs.":"This preview needs a trigger.")),0,ok&&!blockedStart?"run":"skipped");
     for(const [i,s] of example.timeline.entries()){
       const after=i>0,exitHit=previewCase.startsWith("exit-")?exits[Number(previewCase.slice(5))]:null;
       const stopped=after&&(Boolean(exitHit)||["reply","booking","archive"].includes(previewCase));
@@ -439,13 +450,13 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
     if(invalid>=0)return reject(branches[invalid].trigger==="lead_stage_entered"?"Choose a pipeline and stage.":"Choose what starts this trigger.",()=>editBranch(invalid));
     const seen=new Set();
     for(const [i,b] of branches.entries()){
-      const k=JSON.stringify([b.trigger,b.pipeline||"",b.stage||""]);
+      const k=JSON.stringify([b.trigger,b.pipeline||"",b.stage||"",b.appointmentType||""]);
       if(seen.has(k))return reject("That trigger already exists. Choose another or remove this one.",()=>editBranch(i));
       seen.add(k);
     }
     const badExit=exits.findIndex(b=>!validBranch(b,exitTypes));
     if(badExit>=0)return reject("Choose a valid exit trigger.",()=>open({mode:"exit",key:"exit-"+badExit,index:badExit}));
-    const exitKeys=exits.map(b=>JSON.stringify([b.trigger,b.pipeline||"",b.stage||""]));
+    const exitKeys=exits.map(b=>JSON.stringify([b.trigger,b.pipeline||"",b.stage||"",b.appointmentType||""]));
     const duplicateExit=exitKeys.findIndex((key,index)=>exitKeys.indexOf(key)!==index);
     if(duplicateExit>=0)return reject("That exit trigger already exists.",()=>open({mode:"exit",key:"exit-"+duplicateExit,index:duplicateExit}));
     const bad=steps.findIndex(s=>s.type==="wait"&&(!Number.isInteger(s.amount)||s.amount<1||s.amount>waits[s.unit])||s.type==="call"&&s.dueHours!=null&&(!Number.isInteger(s.dueHours)||s.dueHours<1||s.dueHours>720));
@@ -462,4 +473,4 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
   renderFlow();q("workspace").hidden=false;save.disabled=false;previewButton.disabled=false;
 }
 
-export const sequenceEditorScript="(()=>{const __name=(value)=>value;("+initSequenceEditor.toString()+")("+[JSON.stringify(triggers),JSON.stringify(types),JSON.stringify(sequencePipelines),sequencePreviewClientSource,sequenceTriggerLimit,sequenceEmailClientSource,sequenceEmailDrawSource,sequenceEmailEditorClientSource,"("+setupSequenceAutosave.toString()+")"].join(",")+");})();";
+export const sequenceEditorScript="(()=>{const __name=(value)=>value;("+initSequenceEditor.toString()+")("+[JSON.stringify(triggers),JSON.stringify(types),JSON.stringify(sequencePipelines),sequencePreviewClientSource,sequenceTriggerLimit,JSON.stringify(sequenceAppointmentTypes),sequenceEmailClientSource,sequenceEmailDrawSource,sequenceEmailEditorClientSource,"("+setupSequenceAutosave.toString()+")"].join(",")+");})();";

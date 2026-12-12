@@ -170,12 +170,12 @@ test("incomplete or duplicate branches stop save and land on the branch editor",
 
 test("browser serialization supports bundler function and variable renaming",()=>{
  const withHelper=sequenceEditorScript.replace("const __name=(value)=>value;","const __name=(value)=>value;__name(()=>3,'sample');")
-  .replace(/function initSequenceEditor\(triggers,types,pipelines,buildSequencePreview,maxTriggers,emailHelpers,drawEmail,mountEmail,setupSequenceAutosave\)/,"function seqInit(triggers,types,pipelines,buildSequencePreview,maxTriggers,emailHelpers,drawEmail,mountEmail,setupSequenceAutosave)")
+  .replace(/function initSequenceEditor\(triggers,types,pipelines,buildSequencePreview,maxTriggers,appointmentTypes,emailHelpers,drawEmail,mountEmail,setupSequenceAutosave\)/,"function seqInit(triggers,types,pipelines,buildSequencePreview,maxTriggers,emailHelpers,drawEmail,mountEmail,setupSequenceAutosave)")
   .replace(/(?<!\.)\btriggers\b/g,"triggers2").replace(/\btypes\b/g,"types2")
   .replace(/\bpipelines\b/g,"pipelines2").replace(/\bbuildSequencePreview\b/g,"previewFn");
  const editor=fakeEditor(draft,withHelper);assert.equal(editor.field.workspace.hidden,false);
  assert.equal(editor.open("trigger").querySelector("strong").textContent,"Lead created");
- assert.match(sequenceEditorScript,/function initSequenceEditor\(triggers,types,pipelines,buildSequencePreview,maxTriggers,emailHelpers,drawEmail,mountEmail,setupSequenceAutosave\)/);
+ assert.match(sequenceEditorScript,/function initSequenceEditor\(triggers,types,pipelines,buildSequencePreview,maxTriggers,appointmentTypes,emailHelpers,drawEmail,mountEmail,setupSequenceAutosave\)/);
  assert.doesNotMatch(sequenceEditorScript,/const triggers=/);
 });
 
@@ -218,4 +218,28 @@ test("Enrollment checkboxes, Add step Exit trigger, and Add tag share one draft"
  const saved=JSON.parse(x.hidden.value);
  assert.deepEqual(saved.steps,[{type:"tag",tag:"Booked follow-up"}]);
  assert.deepEqual(saved.enrollment,{firstBookingOnly:true,noReentry:false,exitTriggers:[{trigger:"lead_replied"}]});
+});
+
+test("booking type picker scopes 30 minutes, previews mismatch, and stays saved on reopen",()=>{
+ const x=fakeEditor({...draft,trigger:"booking_confirmed"});
+ click(x.open("trigger"));
+ const type=x.panel().querySelectorAll("select")[1];
+ assert.deepEqual(type.children.map(o=>o.textContent),["Any appointment","30-minute appointment","60-minute massage","90-minute massage"]);
+ choose(type,"30");
+ assert.equal(x.open("trigger").querySelector("small").textContent,"30-minute appointment");
+ click(x.field.preview);
+ choose(x.panel().querySelector("select"),"otherappointment");
+ assert.equal(x.panel().querySelector("li").dataset.state,"skipped");
+ assert.equal(x.panel().querySelector("li").querySelector("p").textContent,"Appointment type does not match.");
+ assert.equal(x.form.fire("submit"),false);
+ const stored=JSON.parse(x.hidden.value);
+ assert.deepEqual(stored.triggers,[{trigger:"booking_confirmed",appointmentType:"30"}]);
+ assert.match(renderSequenceList({drafts:[stored]}),/Booking confirmed · 30-minute appointment/);
+ const reopened=fakeEditor(stored);
+ click(reopened.open("trigger"));
+ assert.equal(reopened.panel().querySelectorAll("select")[1].value,"30");
+ choose(reopened.panel().querySelector("select"),"lead_created");
+ assert.equal(reopened.panel().querySelectorAll("select").length,1);
+ assert.equal(reopened.form.fire("submit"),false);
+ assert.deepEqual(JSON.parse(reopened.hidden.value).triggers,[{trigger:"lead_created"}]);
 });

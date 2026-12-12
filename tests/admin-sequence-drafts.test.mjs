@@ -262,3 +262,27 @@ test("Add tag is bounded draft text, round-trips, and previews without changing 
   assert.deepEqual(JSON.parse(runInNewContext(`JSON.stringify(${sequencePreviewClientSource}(draft).timeline)`,{draft})),
     buildSequencePreview(draft).timeline);
 });
+
+test("booking triggers save appointment type per branch and preserve unfiltered legacy bookings",async()=>{
+ const sql=new DatabaseSync(":memory:");
+ sql.exec(readFileSync(new URL("../migrations/0019_admin_sequence_drafts.sql",import.meta.url),"utf8"));
+ const db={prepare(q){return {bind(...args){return {async run(){
+  const s=sql.prepare(q);return s.columns().length?{results:s.all(...args)}:{meta:s.run(...args)};
+ }};}};}};
+ const {trigger,...base}=d;
+ const any={trigger}, thirty={trigger,appointmentType:"30"}, sixty={trigger,appointmentType:"60"};
+ for(const invalid of [{...thirty,appointmentType:"45"},{...thirty,appointmentType:30},{...thirty,trigger:"lead_created"}]){
+  assert.equal(read({...base,triggers:[invalid]}),null);
+ }
+ assert.equal(read({...base,triggers:[thirty,thirty]}),null);
+ assert.equal(await saveSequenceDraft(db,{...base,triggers:[thirty]}),true);
+ assert.equal(sql.prepare("SELECT trigger_key FROM practice_sequence_drafts").get().trigger_key,"booking_confirmed:30");
+ assert.deepEqual((await loadSequenceDraft(db,d.id)).triggers,[thirty]);
+ const enrollment={firstBookingOnly:true,noReentry:true,exitTriggers:[thirty]};
+ assert.equal(await saveSequenceDraft(db,{...base,revision:1,triggers:[thirty,sixty],enrollment},{partial:true}),true);
+ const saved=await loadSequenceDraft(db,d.id);
+ assert.deepEqual(saved.triggers,[thirty,sixty]);
+ assert.deepEqual(saved.enrollment,enrollment);
+ assert.equal(await saveSequenceDraft(db,{...base,revision:2,triggers:[any]}),true);
+ assert.deepEqual((await listSequenceDrafts(db))[0].triggers,[any]);
+});
