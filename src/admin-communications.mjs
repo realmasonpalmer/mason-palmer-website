@@ -65,7 +65,7 @@ export async function loadContact(db,kind,id){
  return {...row,kind,phone:dialPhone(row.phone),email:emailOk(row.email)?row.email:null};
 }
 const voiceReady=e=>e.PRACTICE_TWILIO_VOICE==="enabled"&&sid(e.TWILIO_ACCOUNT_SID,"AC")&&sid(e.TWILIO_API_KEY_SID,"SK")&&sid(e.TWILIO_VOICE_APP_SID,"AP")&&Boolean(e.TWILIO_API_KEY_SECRET&&e.TWILIO_AUTH_TOKEN&&dialPhone(e.TWILIO_FROM_NUMBER));
-const smsReady=e=>e.PRACTICE_TWILIO_SMS==="enabled"&&sid(e.TWILIO_ACCOUNT_SID,"AC")&&sid(e.TWILIO_MESSAGING_SERVICE_SID,"MG")&&Boolean(e.TWILIO_AUTH_TOKEN);
+export const smsReady=e=>e.PRACTICE_TWILIO_SMS==="enabled"&&sid(e.TWILIO_ACCOUNT_SID,"AC")&&sid(e.TWILIO_MESSAGING_SERVICE_SID,"MG")&&Boolean(e.TWILIO_AUTH_TOKEN);
 const b64=b=>btoa(String.fromCharCode(...b));
 const url64=b=>b64(b).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
 async function hmac(hash,key,value){
@@ -140,6 +140,15 @@ export function renderConversation(entries,when){
    return '<li class="conversation-entry'+(r.direction==="outbound"?' conversation-outbound':'')+'" data-thread-entry'+(i<entries.length-12?' hidden':'')+' data-message-at="'+escape(r.created_at)+'"'+(liveIncoming(r)?' data-inbound-id="'+escape(r.id)+'"':"")+'><p class="conversation-meta">'+meta+(r.duration_seconds!=null?' · '+escape(r.duration_seconds)+' sec':'')+'</p>'+content+playback+'</li>';
   }).join("")+'</ol>'+(!entries.length?'<p data-thread-empty>No communication activity yet.</p>':"")+'</div></section>';
 }
+export async function sendPracticeSms(e,{destination,body,origin,id}){
+ const p=new URLSearchParams({To:destination,MessagingServiceSid:e.TWILIO_MESSAGING_SERVICE_SID,Body:body,StatusCallback:origin+"/api/twilio/sms-result?id="+id});
+ const r=await fetch("https://api.twilio.com/2010-04-01/Accounts/"+e.TWILIO_ACCOUNT_SID+"/Messages.json",
+  {method:"POST",headers:{Authorization:"Basic "+btoa(e.TWILIO_ACCOUNT_SID+":"+e.TWILIO_AUTH_TOKEN)},body:p,signal:AbortSignal.timeout(12000)});
+ if(!r.ok)throw Error("sms_provider_rejected");
+ const provider=(await r.json()).sid;
+ if(!sid(provider,"SM"))throw Error("sms_receipt_missing");
+ return provider;
+}
 export async function communicationAction(req,e,c,sendMail,origin){
  const db=e.PRACTICE_DB, n=Number(req.headers.get("Content-Length")||0);
  if(n>20000||!/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||""))return j({error:"Invalid request."},400);
@@ -185,10 +194,7 @@ export async function communicationAction(req,e,c,sendMail,origin){
   let provider;
   if(channel==="email")provider=await sendMail(e,"practice-contact/"+a.id,{to:destination,subject,text:body,replyTo:crmReplyAddress(a.id.toLowerCase())});
   else{
-   const p=new URLSearchParams({To:destination,MessagingServiceSid:e.TWILIO_MESSAGING_SERVICE_SID,Body:body,StatusCallback:origin+"/api/twilio/sms-result?id="+a.id});
-   const r=await fetch("https://api.twilio.com/2010-04-01/Accounts/"+e.TWILIO_ACCOUNT_SID+"/Messages.json",
-    {method:"POST",headers:{Authorization:"Basic "+btoa(e.TWILIO_ACCOUNT_SID+":"+e.TWILIO_AUTH_TOKEN)},body:p,signal:AbortSignal.timeout(12000)});
-   if(!r.ok)throw Error();provider=(await r.json()).sid;
+   provider=await sendPracticeSms(e,{destination,body,origin,id:a.id});
   }
   if(typeof provider!=="string"||!provider)throw Error();
   await run(db,"UPDATE practice_communications SET provider_id=? WHERE id=?",provider,a.id);

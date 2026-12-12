@@ -83,6 +83,20 @@ test('authorized admin is private, searchable and escapes user fields',async t=>
  const refundTab=await worker.fetch(new Request(origin+'/admin/automations/confirmations?template=refund_confirmation',{headers:own}),{...env,PRACTICE_ADMIN_ACTIONS:'enabled'});
  assert.match(await refundTab.text(),/id="confirmation-panel-refund_confirmation" role="tabpanel" aria-labelledby="confirmation-tab-refund_confirmation">/);
 
+ const textPage=await worker.fetch(new Request(origin+'/admin/automations/confirmations?template=booking_confirmation&channel=sms',{headers:own}),{...env,PRACTICE_ADMIN_ACTIONS:'enabled'});
+ assert.equal(textPage.status,200);
+ const textHtml=await textPage.text();
+ assert.match(textHtml,/Booking text confirmation/);
+ assert.match(textHtml,/aria-current="page">Text<\/a>/);
+ assert.match(textHtml,/name="enabled" value="yes" disabled/);
+ assert.doesNotMatch(textHtml,/name="subject"/);
+ const textProof=textHtml.match(/name="proof" value="([^"]+)"/)[1];
+ env.BOOKING_LOCK={idFromName:()=>1,get:()=>new BookingLock(null,{...env,PRACTICE_ADMIN_ACTIONS:"enabled"})};
+ const saveTxt=(extra,headers=own)=>worker.fetch(new Request(origin+"/admin/actions/booking-sms-save",{method:"POST",headers:{...headers,Origin:origin},body:new URLSearchParams({proof:textProof,body:"Mason Palmer: Booked for {{appointment_date}}.",...extra})}),{...env,PRACTICE_ADMIN_ACTIONS:"enabled"});
+ assert.equal((await saveTxt({},{})).status,403);
+ assert.equal((await saveTxt({enabled:"yes"})).status,409);
+ assert.equal((await saveTxt({})).status,303);
+ assert.deepEqual({...db.sql.prepare("SELECT body,enabled_at FROM practice_booking_sms_settings WHERE id=1").get()},{body:"Mason Palmer: Booked for {{appointment_date}}.",enabled_at:null});
  assert.match(confirmationHtml,/Example &lt;Name&gt;.*Accepted by Resend/);
  db.sql.exec(await readFile(new URL("../migrations/0019_admin_sequence_drafts.sql",import.meta.url),"utf8"));
  const sequenceUrl=origin+'/admin/automations/sequences';

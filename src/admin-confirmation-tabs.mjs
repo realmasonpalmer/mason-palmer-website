@@ -12,7 +12,7 @@ export const clearConfirmationDraftScript = id => `try{const s=JSON.parse(sessio
 export const confirmationTabsCss = `
 .confirmation-tabs{display:flex;gap:.25rem;overflow-x:auto;border-bottom:1px solid #ded5c9;margin:1rem 0}
 .confirmation-tabs a{flex:0 0 auto;display:block;padding:.7rem .85rem;border-radius:8px 8px 0 0;text-decoration:none}
-.confirmation-tabs a[aria-selected=true]{background:#28241f;color:#fffdf8;font-weight:650}
+.confirmation-tabs a[aria-selected=true],.confirmation-tabs a[aria-current=page]{background:#28241f;color:#fffdf8;font-weight:650}
 .confirmation-tabs a:focus-visible{outline:2px solid #986a4e;outline-offset:-3px}
 .confirmation-editor{max-width:62rem}
 .confirmation-editor [data-confirmation-preview] button{background:#28241f;color:#fffdf8;font-weight:650;border:1px solid #28241f;padding:.55rem .9rem}
@@ -73,4 +73,43 @@ export const confirmationTabsScript = `(()=>{
    event.preventDefault();show(next,true);history.replaceState(null,"",list[next].href);
   });
  });
+})();`;
+
+export const bookingTextUrl=confirmationPath+"?template=booking_confirmation&channel=sms";
+export const confirmationChannelCss=`
+.confirmation-channel{display:inline-flex;gap:.25rem;padding:.25rem;background:#f3ece0;border:1px solid #e4d9c9;border-radius:11px;margin:.2rem 0 1rem}
+.confirmation-channel a{padding:.56rem .9rem;border-radius:8px;line-height:1.25;text-decoration:none}
+.confirmation-channel [aria-current=page]{background:#fffdf8;color:#292622;font-weight:700;box-shadow:0 1px 3px #29262223}
+.confirmation-help{margin:.5rem 0 1rem}.confirmation-help summary,.confirmation-history>summary{cursor:pointer;font-weight:650}
+.confirmation-history{padding:.95rem 1.1rem;margin:1rem 0;border:1px solid #e4d9c9;border-radius:10px;background:#fffdf8}
+.confirmation-history section{border:0;padding:0}.confirmation-history section h2{font-size:1rem}
+.confirmation-editor .confirmation-message{display:grid;gap:.35rem;font-weight:650}
+.confirmation-editor .confirmation-message textarea{width:100%;min-height:8rem;resize:vertical}
+.confirmation-text-example{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3ece0;padding:.85rem 1rem;border-radius:12px;max-width:42ch}
+.confirmation-ready{color:#544431;font-size:.9rem;margin:0 0 1rem}
+.confirmation-editor .confirmation-primary{background:#28241f;color:#fffdf8;font-weight:650;border:1px solid #28241f;padding:.55rem .9rem}
+`;
+export const bookingTextPreviewScript=`(()=>{
+ const input=document.getElementById("booking-sms-body"), preview=document.getElementById("booking-sms-preview");
+ if(!input||!preview)return;
+ const checkbox=input.form.elements.namedItem("enabled"), key="practice-booking-sms-draft-v1";
+ const base=[input.defaultValue,checkbox.defaultChecked];
+ try{
+  if(new URL(location.href).searchParams.get("saved")==="1"){
+   sessionStorage.removeItem(key);history.replaceState(null,"",${JSON.stringify(bookingTextUrl)});
+  }else{
+   const draft=JSON.parse(sessionStorage.getItem(key)||"null");
+   if(draft&&Date.now()-draft.at<30*60*1000&&draft.base[0]===base[0]&&draft.base[1]===base[1]&&typeof draft.body==="string"){
+    input.value=draft.body;if(!checkbox.disabled)checkbox.checked=draft.enabled===true;
+   }
+  }
+ }catch{}
+ function paint(){
+  const text=input.value.trim().replaceAll("{{appointment_date}}","Tue, Jan 5 at 10:00 AM PT").replaceAll("{{location}}","Your appointment address");
+  preview.textContent=text+"\\nReply STOP to opt out.";
+ }
+ function changed(){
+  paint();try{sessionStorage.setItem(key,JSON.stringify({base,body:input.value,enabled:checkbox.checked,at:Date.now()}));}catch{}
+ }
+ input.addEventListener("input",changed);checkbox.addEventListener("change",changed);paint();
 })();`;

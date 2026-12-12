@@ -1,3 +1,4 @@
+import { bookingTextReady, bookingSmsFields, readBookingText, saveBookingText, sendBookingText, renderBookingText } from "./src/appointment-confirmation-sms.mjs";
 import {leadMagnetsPath,publicMagnetPrefix,leadMagnetsAdmin,leadMagnetPublic} from "./src/admin-lead-magnets.mjs";
 import {emailTrackingConfigured,readEmailTracking,resendTrackingWebhook} from "./src/admin-email-tracking.mjs";
 import {renderEmailTracking,trackingViewCss} from "./src/admin-email-tracking-view.mjs";
@@ -47,7 +48,7 @@ import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
 import { applySchedulingAction } from "./src/admin-scheduling.mjs";
 import { prepareAdminRefund, confirmAdminRefund } from "./src/admin-refunds.mjs";
-import { confirmationTabs, confirmationTab, confirmationTabUrl, confirmationTabsCss, confirmationTabsScript, clearConfirmationDraftScript } from "./src/admin-confirmation-tabs.mjs";
+import { confirmationTabs, confirmationTab, confirmationTabUrl, confirmationTabsCss, confirmationTabsScript, clearConfirmationDraftScript, bookingTextUrl, confirmationChannelCss, bookingTextPreviewScript } from "./src/admin-confirmation-tabs.mjs";
 import { listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmailTemplate, renderEmailTemplate, renderGiftCardConfirmationPreview } from "./src/admin-templates.mjs";
 const zone = "America/Los_Angeles";
 const calendar = "c_a46c051f3318a9c412dc4146b015d7b554b7957708f9e76133aa2635244e87a1@group.calendar.google.com";
@@ -1066,7 +1067,12 @@ async function confirm(env, session, { notifyClient = true } = {}) {
       try{await recordReferral(env.PRACTICE_DB,m.referral,m.event);}
       catch{ledgerError=new Fail("referral_ledger_write_pending");console.error("Referral attribution pending");}
     }
-    if (notifyClient&&await notify(env, m, event)) throw new Fail("booking_confirmation_email_pending");
+    const emailPending=notifyClient&&await notify(env,m,event);
+    if(notifyClient&&!ledgerError&&consent&&singlePlan(m.plan)){
+      try { await sendBookingText(env,{bookingId:m.event,sessionId:session.id,createdAt:m.createdAt,start:m.start,location:ADDRESS,origin:LIVE_ORIGIN}); }
+      catch { console.error("Booking text could not be processed"); }
+    }
+    if(emailPending)throw new Fail("booking_confirmation_email_pending");
     if (ledgerError) throw new Fail("practice_ledger_write_pending");
   }
   const intake = !notifyClient ? await intakeLink(env,m).catch(()=>null) : null;
@@ -1953,7 +1959,7 @@ async function quickAction(req,env,scope,f,a){
 async function adminAction(req,env,u){
   if (!actionsEnabled(env)||!safeAdminPost(req,LIVE_ORIGIN)||!await adminIdentity(req,env)) return ownerFailure("Admin access required.",403);
   const scope=u.pathname.slice("/admin/actions/".length);
-  if(!["prepare","confirm","template-preview","template-save","template-reset","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry","day-block","day-unblock"].includes(scope)) return ownerFailure("Action not found.",404);
+  if(!["prepare","confirm","template-preview","template-save","template-reset","booking-sms-save","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry","day-block","day-unblock"].includes(scope)) return ownerFailure("Action not found.",404);
   if(Number(req.headers.get("Content-Length")||0)>22500) return ownerFailure("This form is too long.",413);
   const raw=await req.text();
   if(raw.length>22500) return ownerFailure("This form is too long.",413);
@@ -1977,6 +1983,12 @@ async function adminAction(req,env,u){
     if(scope==="notice-retry"){
       const status=await actionEmail(env,a.kind,a.id,{retry:true});
       return practiceHtml(`<h2>Client email</h2>${await actionEmailOutcome(req,status,a.kind,a.id)}<a href="/admin/automations/confirmations">Back to Confirmations</a>`);
+    }
+    if(scope==="booking-sms-save"){
+      const body=f.get("body"), enabled=f.get("enabled")==="yes";
+      if(!renderBookingText(body))return practiceHtml(`<h1>Check the text</h1><p>Use the appointment time field and only the listed message fields.</p><a href="${bookingTextUrl}">Back to booking text</a>`,400,"automations-confirmations");
+      if(!await saveBookingText(env,{body,enabled}))return ownerFailure("Turn on booking opt-in and connect texting before enabling automatic texts.",409);
+      return new Response(null,{status:303,headers:{Location:bookingTextUrl+"&saved=1","Cache-Control":"no-store"}});
     }
     if(scope==="template-preview"){
       const subject=String(f.get("subject")||"").trim(), body=String(f.get("body")||"").trim();
@@ -2118,21 +2130,45 @@ async function adminAutomations(req, db, env, view) {
   if(!db)return practiceHtml("<h1>Automations</h1><p>Practice records are unavailable.</p>",503,active);
   const editing=actionsEnabled(env);
   if(view==="templates")return practiceHtml('<h1>Templates</h1><section><h2>No reusable templates yet</h2><p>The booking confirmation has its own editor in <a href="/admin/automations/confirmations">Confirmations</a>.</p></section>',200,active);
+  const query=new URL(req.url).searchParams,current=confirmationTab(query.get("template"));
+  const smsView=current==="booking_confirmation"&&query.get("channel")==="sms";
+  const channel=(sms=false)=>`<nav class="confirmation-channel" aria-label="Booking confirmation channel"><a href="${confirmationTabUrl("booking_confirmation")}"${sms?"":' aria-current="page"'}>Email</a><a href="${bookingTextUrl}"${sms?' aria-current="page"':""}>Text</a></nav>`;
+  const tabs=confirmationTabs.map(([id,label])=>{
+    const selected=id===current;
+    const href=smsView&&id==="booking_confirmation"?bookingTextUrl:confirmationTabUrl(id);
+    return smsView?`<a href="${href}"${selected?' aria-current="page"':""}>${label}</a>`:
+      `<a role="tab" id="confirmation-tab-${id}" data-template="${id}" href="${href}" aria-controls="confirmation-panel-${id}" aria-selected="${selected}" tabindex="${selected?0:-1}">${label}</a>`;
+  }).join("");
+  const tabBar=`<nav class="confirmation-tabs" ${smsView?'aria-label="Confirmation types"':'role="tablist" aria-label="Confirmation templates" data-confirmation-tabs'}>${tabs}</nav>`;
+  if(editing&&smsView){
+    const sms=await readBookingText(db), ready=bookingTextReady(env), on=sms.enabledAt!==null;
+    const status=on&&ready?"On · Opted-in online bookings only":ready?"Off · Email still sends as usual":"Unavailable · Booking opt-in or texting is off";
+    const proof=await signAdminForm(req,{action:"booking-sms-save"});
+    const form=ownerForm("booking-sms-save",proof,`
+      <label class="confirmation-message">Message<textarea id="booking-sms-body" name="body" maxlength="300" rows="5" required>${esc(sms.body)}</textarea></label>
+      <details class="confirmation-help"><summary>Message fields</summary><p>${bookingSmsFields.map(key=>"<code>{{"+esc(key)+"}}</code>").join(" · ")}<br>Appointment time is required. The opt-out line is added automatically.</p></details>
+      <details class="confirmation-help"><summary>Preview text</summary><p class="confirmation-text-example" id="booking-sms-preview">${esc(renderBookingText(sms.body)||"")}</p></details>
+      <p><label><input type="checkbox" name="enabled" value="yes"${on&&ready?" checked":""}${ready?"":" disabled"}> Send booking texts automatically</label><br><small>Only new online bookings where the client opted in.</small></p>
+      <button class="confirmation-primary">Save text confirmation</button>`);
+    let history="<p>No booking texts recorded yet.</p>";
+    try {
+      const {results}=await db.prepare(`SELECT p.created_at,p.status,c.name FROM practice_communications p JOIN clients c ON c.id=p.contact_id
+       WHERE p.kind='client' AND p.channel='sms' AND p.subject='Booking confirmation' ORDER BY p.created_at DESC LIMIT 30`).bind().run();
+      if(results?.length)history=`<ul class="record-list">${results.map(r=>`<li>${esc(adminWhen(r.created_at))} · ${esc(r.name)} · ${esc(({accepted:"Accepted by Twilio",sent:"Sent",delivered:"Delivered",undelivered:"Undelivered",failed:"Failed",dispatching:"Pending",review:"Check delivery"})[r.status]||"Unknown")}</li>`).join("")}</ul>`;
+    }catch{history="<p>Text history isn’t available yet.</p>";}
+    return practiceHtml(`<h1>Confirmations</h1>${tabBar}<section class="confirmation-editor" aria-label="Booking text confirmation">${channel(true)}<p class="confirmation-ready">${esc(status)}</p>${query.get("saved")==="1"?'<p role="status">Text confirmation saved.</p>':""}${form}</section><details class="confirmation-history"><summary>Text history</summary>${history}</details>`,200,active,"",{css:confirmationTabsCss+confirmationChannelCss,script:bookingTextPreviewScript});
+  }
   let emailEditor="";
   if(editing){
-    const templates=await listEmailTemplates(db), current=confirmationTab(new URL(req.url).searchParams.get("template"));
-    const tabs=confirmationTabs.map(([id,label])=>{
-      const selected=id===current;
-      return `<a role="tab" id="confirmation-tab-${id}" data-template="${id}" href="${confirmationTabUrl(id)}" aria-controls="confirmation-panel-${id}" aria-selected="${selected}" tabindex="${selected?0:-1}">${label}</a>`;
-    }).join("");
-    emailEditor=`<nav class="confirmation-tabs" role="tablist" aria-label="Confirmation templates" data-confirmation-tabs>${tabs}</nav>`+(await Promise.all(templates.map(async template=>{
+    const templates=await listEmailTemplates(db);
+    emailEditor=tabBar+(await Promise.all(templates.map(async template=>{
       const editor=ownerForm("template-preview",await signAdminForm(req,{action:"template-preview",templateId:template.id}),
-        `<p class="muted">Placeholders: ${esc(template.placeholders.map(x=>"{{"+x+"}}").join(", "))}</p>
+        `<details class="confirmation-help"><summary>Message fields</summary><p>${esc(template.placeholders.map(x=>"{{"+x+"}}").join(" · "))}</p></details>
         <label>Subject <input name="subject" maxlength="160" required value="${esc(template.subject)}"></label>
         <p><label>Body<br><textarea rows="8" cols="60" maxlength="4000" name="body" required>${esc(template.body)}</textarea></label></p><button>Preview changes</button>`);
       const reset=!template.isDefault?ownerForm("template-reset",await signAdminForm(req,{action:"template-reset",templateId:template.id}),
         '<p><label><input type="checkbox" name="restore" value="yes" required> Restore the default wording</label> <button>Restore default</button></p>'):"";
-      return `<section class="confirmation-editor" id="confirmation-panel-${esc(template.id)}" role="tabpanel" aria-labelledby="confirmation-tab-${esc(template.id)}"${template.id===current?"":" hidden"}><h2>${esc(template.name)}</h2>${template.draftOnly?'<p class="muted">Draft only · No gift card messages send yet.</p>':""}<div data-confirmation-preview>${editor}</div>${reset}</section>`;
+      return `<section class="confirmation-editor" id="confirmation-panel-${esc(template.id)}" role="tabpanel" aria-labelledby="confirmation-tab-${esc(template.id)}"${template.id===current?"":" hidden"}><h2>${esc(template.name)}</h2>${template.id==="booking_confirmation"?channel():""}${template.draftOnly?'<p class="muted">Draft only · No gift card messages send yet.</p>':""}<div data-confirmation-preview>${editor}</div>${reset}</section>`;
     }))).join("");
   }
   const table=(headers,rows,empty)=>rows?`<div class="table-scroll"><table><thead><tr>${headers.map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`:`<p>${empty}</p>`;
@@ -2153,7 +2189,7 @@ async function adminAutomations(req, db, env, view) {
       actionEmails=`<section><h2>Appointment and refund notices</h2>${table(["Created","Email","Status"],rows,"No appointment or refund notices recorded yet.")}</section>`;
     } catch { actionEmails="<p>Appointment and refund email history unavailable.</p>"; }
   }
-  return practiceHtml(`<h1>Confirmations</h1><p>Choose an email to edit. Saving won’t send a message.</p>${emailEditor||"<p>The confirmation editor is unavailable.</p>"}<section><h2>Booking confirmation history</h2><p class="muted">Accepted means Resend accepted the send, not verified inbox delivery.</p>${confirmations}</section>${actionEmails}`,200,active,"",editing?{css:confirmationTabsCss,script:confirmationTabsScript}:{});
+  return practiceHtml(`<h1>Confirmations</h1>${emailEditor||"<p>The confirmation editor is unavailable.</p>"}<details class="confirmation-history"><summary>Email history</summary><section><h2>Booking emails</h2><p class="muted">Accepted means Resend accepted the send, not verified inbox delivery.</p>${confirmations}</section>${actionEmails}</details>`,200,active,"",{css:confirmationTabsCss+confirmationChannelCss,script:editing?confirmationTabsScript:""});
 }
 async function ledgerAdmin(req, db, env) {
   const editing=actionsEnabled(env);
