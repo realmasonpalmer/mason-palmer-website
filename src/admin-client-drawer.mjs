@@ -1,4 +1,4 @@
-const tabs={activity:"Activity",overview:"Overview",appointments:"Appointments",billing:"Billing"};
+const tabs={activity:"Activity",overview:"Overview",appointments:"Appointments",intake:"Intake",billing:"Billing"};
 export const clientDrawerMarkup='<dialog id="client-workspace" aria-labelledby="client-workspace-name"><div class="client-workspace-top"><header><strong id="client-workspace-name">Client</strong><button type="button" id="client-workspace-close" aria-label="Close client drawer">×</button></header><nav aria-label="Client sections">'+Object.entries(tabs).map(([key,label])=>'<button type="button" data-client-section="'+key+'">'+label+'</button>').join("")+'</nav><p id="client-workspace-status" role="status" hidden></p></div><iframe title="Client details" allow="microphone \'self\'"></iframe></dialog>';
 export const clientDrawerCss=`
 #client-workspace{position:fixed;inset:0 0 0 auto;margin:0;width:min(42rem,100vw);max-width:100vw;height:100dvh;max-height:100dvh;box-sizing:border-box;padding:0 1.15rem 1.15rem;border:1px solid #ded5c9;border-radius:14px 0 0 14px;background:#fffdf8;overflow:auto}
@@ -61,7 +61,7 @@ export const clientDrawerScript=String.raw`
    if(u.origin!==location.origin)return;
    if(u.pathname==="/admin/contact"&&u.searchParams.get("id")===id){e.preventDefault();if(a.getAttribute("aria-current")!=="page")show("activity",u.searchParams.get("tab")||"call");}
    else if(u.pathname===clientPath||u.pathname.startsWith(clientPath+"/intake/")){
-    e.preventDefault();const section=u.searchParams.get("tab")||u.searchParams.get("from")||"overview";show(["overview","appointments","billing","activity"].includes(section)?section:"overview","email",u);
+    e.preventDefault();const section=u.searchParams.get("tab")||u.searchParams.get("from")||"overview";show(["overview","appointments","intake","billing","activity"].includes(section)?section:"overview","email",u);
    }
   });
  });

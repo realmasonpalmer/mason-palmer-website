@@ -1,0 +1,47 @@
+import {intakeReady,createIntakeToken} from "./booking-intake.mjs";
+
+export const adminIntakePath="/admin/intake-form";
+const openPath=adminIntakePath+"/open";
+const idPattern=/^[0-9a-f]{32}$/;
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const sqlFor={
+ paid:"practice_bookings a JOIN practice_payments p ON p.booking_id=a.id LEFT JOIN practice_booking_intake i ON i.booking_id=a.id",
+ manual:"practice_manual_visits a LEFT JOIN practice_manual_visit_intake i ON i.visit_id=a.id"
+};
+const stateFor={paid:"a.calendar_status='confirmed'",manual:"a.state='confirmed'"};
+async function availableKinds(db){
+ const {results}=await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('practice_bookings','practice_payments','practice_booking_intake','practice_manual_visits','practice_manual_visit_intake')").bind().run();
+ const has=new Set((results||[]).map(r=>r.name));
+ return [
+  ...(["practice_bookings","practice_payments","practice_booking_intake"].every(n=>has.has(n))?["paid"]:[]),
+  ...(["practice_manual_visits","practice_manual_visit_intake"].every(n=>has.has(n))?["manual"]:[]),
+ ];
+}
+// Authorized by the owner-only /admin router. Only the separate browser tab
+// receives the short-lived fragment; no answers or access tokens in the index.
+export async function adminIntake(req,env,{render,when,now=Date.now()}){
+ if(!["GET","HEAD"].includes(req.method))return render("<h1>Method not allowed</h1>",405);
+ if(!intakeReady(env))return render("<h1>Intake form</h1><p>Intake isn’t available right now.</p>",503);
+ const url=new URL(req.url),db=env.PRACTICE_DB;
+ try{
+  const kinds=await availableKinds(db), since=new Date(now-90*60_000).toISOString();
+  if(url.pathname===openPath){
+   const kind=url.searchParams.get("type"),id=url.searchParams.get("appointment");
+   if(!kinds.includes(kind)||!idPattern.test(id||""))return render("<h1>Intake unavailable</h1><p>Choose a pending appointment from the <a href='/admin/intake-form'>intake list</a>.</p>",404);
+   const row=await db.prepare("SELECT a.id FROM "+sqlFor[kind]+" WHERE a.id=? AND "+stateFor[kind]+" AND a.cancelled_at IS NULL AND i.schema_version IS NULL AND datetime(a.starts_at)>=datetime(?)").bind(id,since).first();
+   if(!row)return render("<h1>Intake unavailable</h1><p>This appointment is no longer pending intake. <a href='/admin/intake-form'>Back to intake</a></p>",409);
+   const proof=await createIntakeToken(env,id,now,now,kind==="manual"?"staff-manual-intake":"staff-intake");
+   if(!proof)return render("<h1>Intake unavailable</h1>",503);
+   return new Response(null,{status:302,headers:{Location:"/book/intake/#"+proof,"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"}});
+  }
+  const results=await Promise.all(kinds.map(async kind=>{
+   const rows=await db.prepare("SELECT DISTINCT a.id,a.starts_at,c.name FROM "+sqlFor[kind]+" JOIN clients c ON c.id=a.client_id WHERE "+stateFor[kind]+" AND a.cancelled_at IS NULL AND i.schema_version IS NULL AND datetime(a.starts_at)>=datetime(?) ORDER BY a.starts_at,a.id LIMIT 60").bind(since).run();
+   return (rows.results||[]).filter(r=>idPattern.test(r.id)).map(r=>({...r,kind}));
+  }));
+  const rows=results.flat().sort((a,b)=>a.starts_at.localeCompare(b.starts_at)||a.id.localeCompare(b.id)).slice(0,60);
+  const list=rows.length?'<ul class="record-list intake-queue">'+rows.map(r=>'<li><div><strong>'+esc(r.name)+'</strong><br><span class="muted">'+esc(when(r.starts_at))+'</span></div><a class="primary" target="_blank" rel="noopener noreferrer" href="'+openPath+'?type='+r.kind+'&amp;appointment='+r.id+'">Open form</a></li>').join("")+'</ul>':"<p>No upcoming appointments are waiting for intake.</p>";
+  if(!kinds.length)return render("<h1>Intake form</h1><p>Intake storage isn’t available right now.</p>",503);
+  return render('<h1>Intake form</h1><p>Open the existing booking form for an appointment. For in-person intake, hand the client only the form, not the admin tab.</p><section><h2>Waiting for intake</h2>'+list+'</section>',200);
+ }catch{return render("<h1>Intake form</h1><p>Appointments couldn’t be loaded. Try again.</p>",503);}
+}
+export const adminIntakeCss=".intake-queue li{display:flex;gap:.75rem;justify-content:space-between;align-items:center}.intake-queue .primary{flex:none;margin:0}@media(max-width:480px){.intake-queue li{align-items:start;flex-wrap:wrap}}";

@@ -28,7 +28,7 @@ test("client name, email and phone open a single in-place workspace",()=>{
   const u=new URL(t.frame.src);
   assert.equal(u.searchParams.get("id"),"ex");assert.equal(u.searchParams.get("tab"),tab);
   assert.equal(u.searchParams.get("layout"),"full");
-  for(const section of ["overview","appointments","billing"]){
+  for(const section of ["overview","appointments","intake","billing"]){
    t.buttons.find(b=>b.dataset.clientSection===section).click();
    const page=new URL(t.frame.src);assert.equal(page.pathname,"/admin/clients/ex");
    assert.equal(page.searchParams.get("panel"),"client");assert.equal(page.searchParams.get("tab"),section);

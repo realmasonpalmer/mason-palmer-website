@@ -1,3 +1,4 @@
+import { adminIntake, adminIntakePath, adminIntakeCss } from "./src/admin-intake.mjs";
 import { bookingTextReady, bookingSmsFields, readBookingText, saveBookingText, sendBookingText, renderBookingText } from "./src/appointment-confirmation-sms.mjs";
 import {leadMagnetsPath,publicMagnetPrefix,leadMagnetsAdmin,leadMagnetPublic} from "./src/admin-lead-magnets.mjs";
 import {emailTrackingConfigured,readEmailTracking,resendTrackingWebhook} from "./src/admin-email-tracking.mjs";
@@ -1069,7 +1070,10 @@ async function confirm(env, session, { notifyClient = true } = {}) {
     }
     const emailPending=notifyClient&&await notify(env,m,event);
     if(notifyClient&&!ledgerError&&consent&&singlePlan(m.plan)){
-      try { await sendBookingText(env,{bookingId:m.event,sessionId:session.id,createdAt:m.createdAt,start:m.start,location:ADDRESS,origin:LIVE_ORIGIN}); }
+      try {
+        const intakeUrl=await intakeLink(env,m).catch(()=>null);
+        await sendBookingText(env,{bookingId:m.event,sessionId:session.id,createdAt:m.createdAt,start:m.start,location:ADDRESS,origin:LIVE_ORIGIN,intakeUrl});
+      }
       catch { console.error("Booking text could not be processed"); }
     }
     if(emailPending)throw new Fail("booking_confirmation_email_pending");
@@ -1619,8 +1623,8 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const policy=extra.embedded?adminHeaders["Content-Security-Policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'"):adminHeaders["Content-Security-Policy"];
   const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer||extra.leadTools||leadBoard?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":extra.voicemail?"; media-src 'self'":""}`}:{...adminHeaders,"Content-Security-Policy":policy};
 
-  const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["content","Content"],["referrals","Referrals"]].map(([key,label])=>
-    `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}${key==="today"?' data-resume-calendar':""}>${label}</a>`).join("")+
+  const navigation=[["today","Calendar"],["clients","Clients"],["intake-form","Intake form"],["payments","Payments"],["leads","Leads"],["content","Content"],["referrals","Referrals"]].map(([key,label])=>
+    `<a href="${key==="leads"||key==="clients"||key==="intake-form"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}${key==="today"?' data-resume-calendar':""}>${label}</a>`).join("")+
     `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
      [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"],["email-tracking","Email tracking"],["lead-magnets","Lead Magnets"]].map(([part,label])=>
      `<a href="/admin/automations/${part}"${active==="automations-"+part?' aria-current="page"':''}>${label}</a>`).join("")}</details>`;
@@ -2146,7 +2150,7 @@ async function adminAutomations(req, db, env, view) {
     const proof=await signAdminForm(req,{action:"booking-sms-save"});
     const form=ownerForm("booking-sms-save",proof,`
       <label class="confirmation-message">Message<textarea id="booking-sms-body" name="body" maxlength="300" rows="5" required>${esc(sms.body)}</textarea></label>
-      <details class="confirmation-help"><summary>Message fields</summary><p>${bookingSmsFields.map(key=>"<code>{{"+esc(key)+"}}</code>").join(" · ")}<br>Appointment time is required. The opt-out line is added automatically.</p></details>
+      <details class="confirmation-help"><summary>Message fields</summary><p>${bookingSmsFields.map(key=>"<code>{{"+esc(key)+"}}</code>").join(" · ")}<br>Appointment time is required. The private intake link and opt-out line are added automatically when available.</p></details>
       <details class="confirmation-help"><summary>Preview text</summary><p class="confirmation-text-example" id="booking-sms-preview">${esc(renderBookingText(sms.body)||"")}</p></details>
       <p><label><input type="checkbox" name="enabled" value="yes"${on&&ready?" checked":""}${ready?"":" disabled"}> Send booking texts automatically</label><br><small>Only new online bookings where the client opted in.</small></p>
       <button class="confirmation-primary">Save text confirmation</button>`);
@@ -2265,7 +2269,7 @@ const intakeV1=[
   ["focus","What would you like to get out of this session?",{discuss:"Discuss in person",relaxation:"Relaxation",movement:"Move more comfortably","body-awareness":"Build body awareness"}],
   ["pressure","What pressure do you usually prefer?",{discuss:"Decide together during the session",light:"Light",medium:"Medium",firm:"Firm"}],
 ];
-const profileTabs={overview:"Overview",appointments:"Appointments",billing:"Billing",activity:"Activity"};
+const profileTabs={overview:"Overview",appointments:"Appointments",intake:"Intake",billing:"Billing",activity:"Activity"};
 const profileTab=req=>{
   const tab=new URL(req.url).searchParams.get("tab");
   return Object.hasOwn(profileTabs,tab)?tab:"overview";
@@ -2318,7 +2322,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   const [bookings,intake,payments,refunds,confirmationEmails,refundEmails,scheduleEmails,scheduleHistory,nextAppointment] = await Promise.all([
     run(`SELECT b.id,b.starts_at,b.calendar_status,${hasCancellation?"b.cancelled_at":"NULL AS cancelled_at"},p.plan
       FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id WHERE b.client_id=? ORDER BY datetime(b.starts_at) DESC LIMIT 100`,id),
-    has.has("practice_booking_intake") ? run(`SELECT b.id,i.schema_version,i.visit,i.focus,i.pressure,i.submitted_at FROM practice_bookings b
+    has.has("practice_booking_intake") ? run(`SELECT b.id,b.starts_at,i.schema_version,i.visit,i.focus,i.pressure,i.submitted_at FROM practice_bookings b
       JOIN practice_booking_intake i ON i.booking_id=b.id WHERE b.client_id=? ORDER BY datetime(b.starts_at) DESC LIMIT 100`,id) : [],
     run(`SELECT b.id,a.stripe_intent_id AS payment_key,a.amount_cents,a.currency,a.paid_at,p.plan,b.starts_at FROM practice_payments a
       JOIN practice_bookings b ON b.id=a.booking_id JOIN purchases p ON p.id=b.purchase_id
@@ -2357,7 +2361,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
     .filter(Boolean).sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at))[0];
   const allAppointments=[...bookings,...manualVisits].sort((a,b)=>Date.parse(b.starts_at)-Date.parse(a.starts_at)).slice(0,100);
   if(has.has("practice_manual_visit_intake")){
-    const manualAnswers=await run(`SELECT v.id,i.schema_version,i.visit,i.focus,i.pressure,i.submitted_at
+    const manualAnswers=await run(`SELECT v.id,v.starts_at,i.schema_version,i.visit,i.focus,i.pressure,i.submitted_at
       FROM practice_manual_visits v JOIN practice_manual_visit_intake i ON i.visit_id=v.id WHERE v.client_id=?
       ORDER BY v.starts_at DESC LIMIT 100`,id);
     intake.push(...manualAnswers);
@@ -2456,7 +2460,14 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
   const paidPackages=prepaid.length?profileSection("Prepaid packages",`<ul>${prepaid.map(p=>`<li>${esc(PLANS[p.plan]?.name||p.plan)} · ${esc(p.remaining)} credits after recorded reservations · First appointment: ${esc(profileTime(p.starts_at))}${p.cancelled_at?" (canceled; review credits)":""}</li>`).join("")}</ul><p class="muted">Confirm usage and any refunds before redeeming subsequent sessions.</p>`):"";
   const summary=nextIntake?.schema_version===1
     ? `<dl class="intake-list">${intakeV1.map(([key,,labels],i)=>`<dt>${["Visit type","Stated goal","Pressure preference"][i]}</dt><dd>${esc(Object.hasOwn(labels,nextIntake[key])?labels[nextIntake[key]]:"No answer provided")}</dd>`).join("")}</dl>`:"";
+  const records=tab==="intake"?[...intakeByBooking.values()].sort((a,b)=>recordedMs(b.submitted_at)-recordedMs(a.submitted_at)).slice(0,100):[];
+  const intakeCopies=records.map(r=>{
+    const stamp=profileTime(r.starts_at||bookings.find(v=>v.id===r.id)?.starts_at);
+    const answers=r.schema_version===1?'<dl class="intake-list">'+intakeV1.map(([k,q,labels])=>'<dt>'+esc(q)+'</dt><dd>'+esc(Object.hasOwn(labels,r[k])?labels[r[k]]:"No answer provided")+'</dd>').join("")+'</dl>':"<p>This form version cannot be displayed here.</p>";
+    return '<li><details><summary>'+esc(stamp)+'</summary><p class="muted">Submitted '+esc(profileTime(r.submitted_at))+'</p>'+answers+'</details></li>';
+  }).join("");
   const content={
+    intake:profileSection("Submitted intake forms",intakeCopies?'<ul class="record-list">'+intakeCopies+'</ul>':"<p>No intake forms submitted yet.</p>"),
     overview:next?profileSection("Next appointment",`<p><strong>${esc(profileTime(next.starts_at))}</strong> · ${esc(PLANS[next.plan]?.name||next.plan||"Appointment")} · <span class="tag">Confirmed</span></p>
        <p><b>Payment:</b> ${next.has_payment?"Paid checkout recorded":next.package_id?"Package credit":"No paid checkout recorded here"}.</p>
        <p><b>Intake:</b> ${!storage?"Intake storage is not connected yet":nextIntake?"Submitted":"Intake pending"}.</p>${summary}
@@ -2728,6 +2739,8 @@ async function readKanbanDashboard(req,env) {
 async function adminPageVerified(req,env) {
   const path = new URL(req.url).pathname;
   if(path===kanbanDashboardPath)return readKanbanDashboard(req,env);
+  if(path===adminIntakePath||path===adminIntakePath+"/open")
+    return adminIntake(req,env,{when:adminWhen,render:(body,status)=>practiceHtml(body,status,"intake-form","",{css:adminIntakeCss})});
   if(path===gmailAdminPath||path.startsWith(gmailAdminPath+"/"))return gmailOwnerPage(req,env,body=>practiceHtml(body,200,"",""));
   if(path==="/admin/contact")return adminContact(req,env,new URL(req.url));
   if(path==="/admin/sms/unassigned"){

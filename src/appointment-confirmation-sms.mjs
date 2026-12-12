@@ -42,12 +42,15 @@ async function receiptId(bookingId){
 }
 // Only call from the verified, paid booking webhook path. Atomic claim uses
 // the exact consented number, and an uncertain Twilio outcome is not retried.
-export async function sendBookingText(env,{bookingId,sessionId,createdAt,start,location,origin},now=Date.now(),transport=sendPracticeSms){
+export async function sendBookingText(env,{bookingId,sessionId,createdAt,start,location,origin,intakeUrl},now=Date.now(),transport=sendPracticeSms){
  if(!bookingTextReady(env)||!Number.isSafeInteger(createdAt)||createdAt>now||!Number.isFinite(Date.parse(start))||Date.parse(start)<=now)return "skipped";
  const db=env.PRACTICE_DB, settings=await readBookingText(db);
  if(!Number.isSafeInteger(settings.enabledAt)||createdAt<settings.enabledAt)return "skipped";
  const body=renderBookingText(settings.body,{appointment_date:when.format(new Date(start)),location});
  if(!body)return "skipped";
+ // The private link is sent to the opted-in number, not retained in the text log.
+ const appendix=intakeUrl&&origin==="https://masonpalmer.co"&&/^https:\/\/masonpalmer\.co\/book\/intake\/#v1\.[0-9a-f]{32}\.\d{10}\.[0-9a-f]{64}$/.test(intakeUrl);
+ const outbound=appendix?body.slice(0,-suffix.length)+"\nFill out your intake: "+intakeUrl+suffix:body;
  const row=await read(db,`SELECT b.client_id,s.phone_e164 FROM practice_bookings b
  JOIN purchases p ON p.id=b.purchase_id JOIN practice_payments q ON q.booking_id=b.id
  JOIN practice_booking_sms_consent s ON s.booking_id=b.id
@@ -64,7 +67,7 @@ export async function sendBookingText(env,{bookingId,sessionId,createdAt,start,l
  ON CONFLICT(id) DO NOTHING`,id,row.client_id,phone,body,now,settings.enabledAt,settings.body,bookingId,row.client_id,start,bookingId,phone,phone);
  if(claim.meta?.changes!==1)return "skipped";
  try{
-  const provider=await transport(env,{destination:phone,body,origin,id});
+  const provider=await transport(env,{destination:phone,body:outbound,origin,id});
   await write(db,`UPDATE practice_communications SET provider_id=COALESCE(provider_id,?),
    status=CASE WHEN status='dispatching' THEN 'accepted' ELSE status END WHERE id=?`,provider,id);
   return "accepted";

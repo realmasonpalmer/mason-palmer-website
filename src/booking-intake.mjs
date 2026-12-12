@@ -1,6 +1,6 @@
 const encode=new TextEncoder();
 const validId=/^[0-9a-f]{32}$/;
-const ttl=60*86400;
+const purposes=Object.freeze({intake:60*86400,"manual-intake":60*86400,reschedule:60*86400,"staff-intake":7200,"staff-manual-intake":7200});
 const hex=a=>[...new Uint8Array(a)].map(x=>x.toString(16).padStart(2,"0")).join("");
 const fields={
   visit: new Set(["first","returning","skip"]),
@@ -14,17 +14,17 @@ async function key(secret){
   return crypto.subtle.importKey("raw",encode.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);
 }
 export async function createIntakeToken(env,bookingId,createdAt,now=Date.now(),purpose="intake"){
-  if(!intakeReady(env)||!["intake","manual-intake","reschedule"].includes(purpose)||!validId.test(bookingId||"")||!Number.isSafeInteger(createdAt)||createdAt>now+60000)return null;
-  const expires=Math.floor(createdAt/1000)+ttl;
+  if(!intakeReady(env)||!Object.hasOwn(purposes,purpose)||!validId.test(bookingId||"")||!Number.isSafeInteger(createdAt)||createdAt>now+60000)return null;
+  const expires=Math.floor(createdAt/1000)+purposes[purpose];
   if(expires<=Math.floor(now/1000))return null;
   const data=`v1.${bookingId}.${expires}`;
   const signature=await crypto.subtle.sign("HMAC",await key(env.PRACTICE_INTAKE_SECRET),encode.encode("booking-"+purpose+":"+data));
   return data+"."+hex(signature);
 }
 export async function verifyIntakeToken(env,token,now=Date.now(),purpose="intake"){
-  if(!intakeReady(env)||!["intake","manual-intake","reschedule"].includes(purpose)||typeof token!=="string")return null;
+  if(!intakeReady(env)||!Object.hasOwn(purposes,purpose)||typeof token!=="string")return null;
   const m=/^v1\.([0-9a-f]{32})\.(\d{10})\.([0-9a-f]{64})$/.exec(token);
-  if(!m||Number(m[2])<=Math.floor(now/1000)||Number(m[2])>Math.floor(now/1000)+ttl+60)return null;
+  if(!m||Number(m[2])<=Math.floor(now/1000)||Number(m[2])>Math.floor(now/1000)+purposes[purpose]+60)return null;
   const signature=Uint8Array.from(m[3].match(/../g),x=>parseInt(x,16));
   return await crypto.subtle.verify("HMAC",await key(env.PRACTICE_INTAKE_SECRET),signature,encode.encode("booking-"+purpose+":"+token.slice(0,-65)))?m[1]:null;
 }
@@ -34,8 +34,9 @@ export function parseIntakeAnswers(input){
   return [input.visit,input.focus,input.pressure];
 }
 export async function saveIntake(env, token, input){
-  const paidId=await verifyIntakeToken(env,token);
-  const manualId=paidId?null:await verifyIntakeToken(env,token,Date.now(),"manual-intake");
+  const now=Date.now();
+  const paidId=await verifyIntakeToken(env,token,now)||await verifyIntakeToken(env,token,now,"staff-intake");
+  const manualId=paidId?null:await verifyIntakeToken(env,token,now,"manual-intake")||await verifyIntakeToken(env,token,now,"staff-manual-intake");
   const id=paidId||manualId;
   if(!id)return "invalid";
   const values=parseIntakeAnswers(input);

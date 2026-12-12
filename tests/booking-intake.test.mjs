@@ -4,6 +4,7 @@ import { createHmac, generateKeyPairSync, createPublicKey, sign, webcrypto } fro
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { createIntakeToken, verifyIntakeToken } from '../src/booking-intake.mjs';
+import {bookingSmsDefault,saveBookingText} from '../src/appointment-confirmation-sms.mjs';
 globalThis.crypto ??= webcrypto;
 const source=(await readFile(new URL('../worker.js',import.meta.url),'utf8')).replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL('../src/'+f,import.meta.url).href+'"');
 const {default:worker,BookingLock,recordSingleBooking,manualVisitMessage}=await import('data:text/javascript;base64,'+Buffer.from(source+'\nexport {recordSingleBooking,manualVisitMessage};').toString('base64'));
@@ -74,13 +75,18 @@ test('paid client reschedules from email without paying again; original visit in
  STRIPE_WEBHOOK_SECRET:'whsec_mock',STRIPE_SECRET_KEY:'sk_live_mock',RESEND_API_KEY:'re_mock',
  GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:'fake@example.invalid'})};
  const lock=new BookingLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
- let event={id,status:'confirmed',start:{dateTime:session.metadata.start},extendedProperties:{private:{booking:'paid',stripe:session.id}}};const mail=[];
+ db.sql.exec(await readFile(new URL('../migrations/0009_booking_sms_consent.sql',import.meta.url),'utf8'));
+ db.sql.exec(await readFile(new URL("../migrations/0030_contact_activity.sql",import.meta.url),"utf8"));
+ Object.assign(env,{PRACTICE_SMS_OPT_IN:"enabled",PRACTICE_TWILIO_SMS:"enabled",TWILIO_ACCOUNT_SID:"AC"+"a".repeat(32),TWILIO_MESSAGING_SERVICE_SID:"MG"+"b".repeat(32),TWILIO_AUTH_TOKEN:"fixture-only"});
+ await saveBookingText(env,{body:bookingSmsDefault,enabled:true},session.created*1000-5000);
+ let event={id,status:'confirmed',start:{dateTime:session.metadata.start},extendedProperties:{private:{booking:'paid',stripe:session.id,smsVersion:'booking-sms-v2',smsAt:new Date(session.created*1000-1000).toISOString(),smsPhone:'+15035550123'}}};const mail=[],sms=[];
  t.mock.method(globalThis,'fetch',async(u,opts={})=>{
    if(u===issuer+'/cdn-cgi/access/certs')return Response.json({keys:[{...createPublicKey(privateKey).export({format:'jwk'}),kid:'fixture'}]});
    if(u.includes('oauth2.googleapis.com'))return Response.json({access_token:'mock'});
    if(u.includes('/freeBusy')){const cal=JSON.parse(opts.body).items[0].id;return Response.json({calendars:{[cal]:{busy:[]}}});}
    if(u.includes('/events/')){if(opts.method==='PATCH')event={...event,...JSON.parse(opts.body)};return Response.json(event);}
    if(u.includes('/checkout/sessions/'))return Response.json(session);
+   if(u.startsWith('https://api.twilio.com/')){sms.push(opts.body.get("Body"));return Response.json({sid:"SM"+"1".repeat(32)});}
    if(u==='https://api.resend.com/emails'){mail.push(JSON.parse(opts.body));return Response.json({id:'mock-'+mail.length});}
    throw Error('Unexpected fetch');
  });
@@ -95,9 +101,30 @@ test('paid client reschedules from email without paying again; original visit in
  assert.equal(x.status,'confirmed');
  assert.match(x.intake,/\/book\/intake\/#v1\./);
  assert.ok(mail[0].text.includes(x.intake));assert.ok(mail[0].html.includes(x.intake));
+ assert.equal(sms.length,1);
+ assert.ok(sms[0].includes(x.intake));
+ assert.doesNotMatch(db.sql.prepare("SELECT body FROM practice_communications WHERE channel='sms'").get().body,/book\/intake\/|v1\./);
  assert.doesNotMatch(mail[0].text,/cs_live/);
  assert.doesNotMatch(mail[1].text,/\/book\/intake/);
- const intake=await worker.fetch(new Request(origin+'/api/booking/intake',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({proof:x.intake.split('#')[1],answers})}),env);
+ const staffJwt=([ {alg:'RS256',kid:'fixture'}, {iss:issuer,aud:[aud],email:'hello@masonpalmer.co',exp:Date.now()/1000+60} ]).map(x=>Buffer.from(JSON.stringify(x)).toString('base64url')).join('.');
+ const staffHeaders={'Cf-Access-Jwt-Assertion':staffJwt+'.'+sign('RSA-SHA256',Buffer.from(staffJwt),privateKey).toString('base64url')};
+ const listUrl=origin+'/admin/intake-form', openUrl=listUrl+'/open?type=paid&appointment='+id;
+ assert.equal((await worker.fetch(new Request(openUrl),env)).status,403);
+ const listing=await worker.fetch(new Request(listUrl,{headers:staffHeaders}),env);
+ assert.equal(listing.status,200);
+ const html=await listing.text();
+ assert.match(html,/Fictional Person/);
+ assert.match(html,/target="_blank" rel="noopener noreferrer".*Open form/);
+ assert.doesNotMatch(html,/v1\.[0-9a-f]{32}/);
+ const opened=await worker.fetch(new Request(openUrl,{headers:staffHeaders}),env);
+ assert.equal(opened.status,302);
+ assert.match(opened.headers.get("Cache-Control"),/no-store/);
+ const staffProof=opened.headers.get("Location").split("#")[1];
+ assert.equal(await verifyIntakeToken(env,staffProof),null);
+ assert.equal(await verifyIntakeToken(env,staffProof,Date.now(),"staff-intake"),id);
+ assert.equal(await verifyIntakeToken(env,staffProof,Date.now()+7200_000,"staff-intake"),null);
+ const intake=await worker.fetch(new Request(origin+'/api/booking/intake',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({proof:staffProof,answers})}),env);
+ assert.equal((await worker.fetch(new Request(openUrl,{headers:staffHeaders}),env)).status,409);
  assert.equal(intake.status,200);
  const before=db.sql.prepare('SELECT * FROM practice_booking_intake WHERE booking_id=?').get(id);
  const changeLink=mail[0].text.match(/https:\/\/masonpalmer\.co\/book\/reschedule\/#([a-z0-9.]+)/)[1];
@@ -145,6 +172,10 @@ test('paid client reschedules from email without paying again; original visit in
  assert.match(view,/name="kind" value="reschedule"/);
  assert.match(view,/name="kind" value="cancel"/);
  assert.match(view,/name="kind" value="refund"/);
+ const forms=await worker.fetch(new Request(origin+'/admin/clients/'+client+'?tab=intake',{headers:token}),env);
+ assert.match(await forms.text(),/Submitted intake forms.*No, this is my first visit.*Relaxation.*Light/s);
+ const otherForms=await worker.fetch(new Request(origin+'/admin/clients/another-client?tab=intake',{headers:token}),env);
+ assert.equal(otherForms.status,404);
 
 
 });
