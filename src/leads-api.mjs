@@ -7,6 +7,7 @@
 // segment=facebook: import takes optional dm_draft; update takes {id|name, dm_draft?, notes?, facebook_url?} (1-50).
 //   GET  /api/leads?segment=records&kind=script|hook|...[&status=&key=&limit=&offset=]
 //   POST /api/leads {segment:"records", kind, action:"upsert", items:[{key,...}]}
+//   Records POST also takes segment=records and kind in the query string.
 import {importB2BLeads} from './b2b-lead-import.mjs';
 import {instagramApi,addInstagramLeads} from './instagram-leads.mjs';
 import {pipelineRows,movePipelineLead,isFacebookLead,isInstagramLead,INSTAGRAM_SOURCES,FACEBOOK_SOURCES} from './admin-lead-pipelines.mjs';
@@ -127,7 +128,7 @@ export async function leadsApi(req,env,origin,phoneParser){
     return await instagramApi(new Request(origin+'/admin/api/instagram/'+view+u.search),env,origin);
    }
    if(segment==='facebook')return json(200,await list(db,'b2c',u.searchParams,isFacebookLead));
-   if(segment!=='b2b'&&segment!=='b2c')return json(400,{error:'segment must be b2b, b2c, facebook or instagram'});
+   if(segment!=='b2b'&&segment!=='b2c')return json(400,{error:'segment must be b2b, b2c, facebook, instagram or records'});
    return json(200,await list(db,segment,u.searchParams,segment==='b2c'?r=>!isInstagramLead(r):undefined));
   }
   if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get('Content-Type')||''))return json(415,{error:'JSON required'});
@@ -136,11 +137,19 @@ export async function leadsApi(req,env,origin,phoneParser){
   let data;
   try{data=JSON.parse(raw);}catch{return json(400,{error:'Invalid JSON'});}
   const {segment,action,...rest}=data||{};
-  if(segment==='records')return await recordsUpsert(db,{action,...rest});
+  const querySegment=u.searchParams.get('segment'),queryKind=u.searchParams.get('kind');
+  if(segment==='records'||querySegment==='records'){
+   if((segment!=null&&segment!=='records')||(querySegment!=null&&querySegment!=='records'))
+    return json(400,{error:'Conflicting segment selectors'});
+   const kind=rest.kind;
+   if(kind!=null&&queryKind!=null&&kind!==queryKind)
+    return json(400,{error:'Conflicting kind selectors'});
+   return await recordsUpsert(db,{action,kind:kind??queryKind,items:rest.items});
+  }
   if(segment==='instagram'){
    return await instagramApi(new Request(origin+'/admin/api/instagram/leads',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({action,...rest})}),env,origin);
   }
-  if(!['b2b','b2c','facebook'].includes(segment))return json(400,{error:'segment must be b2b, b2c, facebook or instagram'});
+  if(!['b2b','b2c','facebook'].includes(segment))return json(400,{error:'segment must be b2b, b2c, facebook, instagram or records'});
   if(segment==='facebook'&&action==='update'){
    const updates=rest.updates;
    if(!Array.isArray(updates)||!updates.length||updates.length>50)return json(400,{error:'Send action update (updates) with 1-50 items'});

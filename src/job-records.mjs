@@ -6,7 +6,7 @@ import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.
 import {pipelineStyles,pipelineScript,typeTabs,facebookUrl} from "./admin-lead-pipelines.mjs";
 import {kanbanCard} from "./kanban-inline.mjs";
 
-export const KINDS=Object.freeze(["script","hook","video","creator","performance","run","brief","config","outreach","engaged","volume"]);
+export const KINDS=Object.freeze(["script","hook","video","creator","performance","run","brief","config","outreach","engaged","volume","ig_source"]);
 export const SCRIPT_STAGES=[["DRAFT","Draft"],["NEEDS REVISION","Needs revision"],["READY TO FILM","Ready to film"],["FILMED","Filmed"],["PUBLISHED","Published"],["ARCHIVED","Archived"]];
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const json=(status,body)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});

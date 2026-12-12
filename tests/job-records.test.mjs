@@ -87,3 +87,19 @@ test("Job log scans stored outcomes and keeps technical data behind per-run deta
  assert.doesNotMatch(skipped,/technical note/);
  assert.match(html.split("<b>Count</b>")[1].split("<details>")[0],/Outcome: <\/span>0<\/span>/);
 });
+
+test("Instagram job can save and read its 20 sources and run log with query selectors",async()=>{
+ const items=Array.from({length:20},(_,i)=>({key:"ig-source-"+i,handle:"example"+i,city:"Portland"}));
+ const source="/api/leads?segment=records&kind=ig_source";
+ const run="/api/leads?segment=records&kind=run";
+ assert.equal((await api(source,{action:"upsert",items})).saved,20);
+ assert.equal((await api(source,{segment:"records",kind:"ig_source",action:"upsert",items:[{key:items[0].key,checked:true}]})).saved,1);
+ assert.equal((await api(source)).total,20);
+ assert.equal((await api(source+"&key="+items[0].key)).items[0].handle,"example0");
+ assert.equal((await api(run,{action:"upsert",items:[{key:"ig-portland-test-run",job_name:"Instagram Portland leads",status:"BLOCKED",records_processed:0}]})).saved,1);
+ assert.equal((await api(run+"&key=ig-portland-test-run")).items[0].records_processed,0);
+ assert.match(await page("?tab=runs"),/Instagram Portland leads/);
+ assert.equal((await api(source,{segment:"instagram",action:"upsert",items})).status,400);
+ assert.equal((await api(source,{kind:"run",action:"upsert",items})).status,400);
+ assert.equal((await api(source,{action:"upsert",items}, "b".repeat(64))).status,401);
+});
