@@ -114,6 +114,7 @@ test('paid client reschedules from email without paying again; original visit in
  assert.equal(listing.status,200);
  const html=await listing.text();
  assert.match(html,/Fictional Person/);
+ assert.match(html,/href="\/book\/intake\/\?blank=1">Open blank form/);
  assert.match(html,/target="_blank" rel="noopener noreferrer".*Open form/);
  assert.doesNotMatch(html,/v1\.[0-9a-f]{32}/);
  const opened=await worker.fetch(new Request(openUrl,{headers:staffHeaders}),env);

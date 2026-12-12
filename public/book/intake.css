@@ -8,3 +8,5 @@ button:disabled{opacity:.65;cursor:default}a{color:#624735}#intake-status:not(:e
 
 body,input,button,textarea,select{font-family:var(--practice-text)}
 h1,h2,h3{font-family:var(--practice-display);font-weight:500}
+
+@media print{body{max-width:none;background:#fff;color:#000}#intake-print{display:none}}

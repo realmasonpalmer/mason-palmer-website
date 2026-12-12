@@ -1,7 +1,16 @@
 const form=document.querySelector("#intake-form"), statusNode=document.querySelector("#intake-status");
 const proof=location.hash.slice(1);
-history.replaceState(null,"",location.pathname);
-if(!/^v1\.[0-9a-f]{32}\.\d{10}\.[0-9a-f]{64}$/.test(proof)){
+const blank=!proof&&new URLSearchParams(location.search).get("blank")==="1";
+history.replaceState(null,"",location.pathname+(blank?"?blank=1":""));
+if(blank){
+  form.hidden=false;
+  form.querySelector('[type="submit"]').hidden=true;
+  document.querySelector("#intake-blank-note").hidden=false;
+  const print=document.querySelector("#intake-print");
+  print.hidden=false;
+  print.addEventListener("click",()=>window.print());
+  form.addEventListener("submit",e=>e.preventDefault());
+}else if(!/^v1\.[0-9a-f]{32}\.\d{10}\.[0-9a-f]{64}$/.test(proof)){
   statusNode.textContent="Open the private intake link in your booking confirmation, or share your preferences in person.";
 }else{
   form.hidden=false;

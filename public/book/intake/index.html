@@ -13,6 +13,7 @@
 <body><main>
 <h1>Before your massage</h1>
 <p>Tell Mason what you prefer so he can prepare. You can skip this and talk through it in person. Please don’t send medical details here.</p>
+<p id="intake-blank-note" hidden>Blank form. Answers aren’t saved to a client record.</p>
 <form id="intake-form" hidden>
 <label>Have you booked with Mason before?
 <select name="visit"><option value="skip">Prefer not to say</option><option value="first">No, this is my first visit</option><option value="returning">Yes, I’m returning</option></select></label>
@@ -21,6 +22,7 @@
 <label>What pressure do you usually prefer?
 <select name="pressure"><option value="discuss">Decide together during the session</option><option value="light">Light</option><option value="medium">Medium</option><option value="firm">Firm</option></select></label>
 <button type="submit">Save intake</button>
+<button type="button" id="intake-print" hidden>Print form</button>
 </form>
 <p id="intake-status" role="status" aria-live="polite"></p>
 <noscript>Please enable JavaScript or share your preferences in person.</noscript>
