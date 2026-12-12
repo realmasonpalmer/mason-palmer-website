@@ -52,8 +52,10 @@ export function renderSequenceEditor({drafts=[],draft,proof,notice}={}){
     <div class="seq-workspace" id="sequence-workspace" hidden>
      <div class="seq-canvas"><div class="seq-workflow-copy"><h2>Workflow</h2><p>One step at a time.</p></div><div id="sequence-flow" class="seq-flow"></div></div>
      <aside class="seq-panel" id="sequence-panel" aria-labelledby="sequence-panel-title" hidden>
-      <header class="seq-panel-head"><h2 id="sequence-panel-title" tabindex="-1"></h2><button type="button" id="sequence-close" class="seq-icon" aria-label="Close editor">×</button></header>
-      <div id="sequence-panel-content"></div>
+      <div class="seq-panel-inner">
+       <header class="seq-panel-head"><h2 id="sequence-panel-title" tabindex="-1"></h2><button type="button" id="sequence-close" class="seq-icon" aria-label="Close editor">×</button></header>
+       <div id="sequence-panel-content"></div>
+      </div>
      </aside>
     </div>
     <div class="seq-email-workspace" id="sequence-rich-email" aria-label="Email drafting workspace" hidden></div>
@@ -64,6 +66,7 @@ export function renderSequenceEditor({drafts=[],draft,proof,notice}={}){
 export const sequenceEditorCss = `
 .seq-page,.seq-page *{box-sizing:border-box}
 .seq-page{background:#fdfaf4;border:1px solid #ded5c7;border-radius:16px;padding:0;max-width:1370px;margin:0 auto;color:#292622;overflow:hidden}
+.seq-builder{overflow:clip}
 .seq-page [hidden]{display:none!important}
 .seq-page button,.seq-page input,.seq-page textarea,.seq-page select{font:inherit}
 .seq-page button{cursor:pointer}.seq-page button:disabled{cursor:default;opacity:.55}
@@ -103,6 +106,9 @@ export const sequenceEditorCss = `
 .seq-menu ul{position:absolute;right:0;min-width:9rem;background:#fffdfa;list-style:none;margin:0;padding:.27rem;border-radius:9px;border:1px solid #d8cbb9}
 .seq-menu button{display:block;width:100%;border:0;text-align:left;background:transparent;color:#292622;padding:.36rem .5rem;min-height:38px;white-space:nowrap}.seq-menu button:hover:not(:disabled){background:#f2e7d7}
 .seq-panel{border-left:1px solid #ded5c7;padding:1.1rem 1.35rem 1.5rem;min-width:0;background:#fdfaf4}
+.seq-panel-inner{position:sticky;top:.75rem;display:flex;flex-direction:column;max-height:calc(100dvh - 1.5rem)}
+#sequence-panel-content{min-height:0;overflow-y:auto;padding:0 .2rem;margin:0 -.2rem}
+.seq-panel-head{flex:none}
 .seq-panel-head h2{margin:0;font-size:1.31rem}.seq-panel-head{margin:0 0 .45rem}.seq-icon{min-width:44px;min-height:44px;border:0;border-radius:8px;background:transparent;color:#685542;font-size:1.3rem!important;padding:.3rem}
 .seq-icon:hover{background:#f1e9dc}.seq-panel p{font-size:.87rem;color:#635748;margin:.24rem 0 .9rem;overflow-wrap:anywhere}
 .seq-fields label{display:grid;gap:.3rem;font-weight:630;font-size:.84rem;margin:.65rem 0;color:#5c4d3d}
@@ -116,6 +122,12 @@ export const sequenceEditorCss = `
 .seq-visually-hidden{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;clip:rect(0,0,0,0);overflow:hidden;white-space:nowrap}
 @media(max-width:880px){.seq-workspace:has(.seq-panel:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(15rem,19rem)}.seq-panel,.seq-canvas{padding-inline:1rem}}
 @media(max-width:670px){.seq-editor-top,.seq-list .seq-head{padding-inline:1rem}.seq-editor-heading{align-items:flex-start;flex-direction:column}.seq-identity{width:100%}.seq-actions{width:100%}.seq-actions>*{flex:1}.seq-workspace:has(.seq-panel:not([hidden])){grid-template-columns:1fr}.seq-panel{grid-row:1;border-left:0;border-bottom:1px solid #ded5c7}.seq-workspace:has(.seq-panel:not([hidden])) .seq-canvas{grid-row:2}.seq-status:not(:empty){margin-inline:1rem}}
+@media(max-width:670px){
+ .seq-panel-inner{position:static;max-height:none}
+ .seq-panel[data-mode=add]{position:fixed;inset:auto 0 0;z-index:6;border:1px solid #ded5c7;border-radius:16px 16px 0 0;box-shadow:0 -4px 24px #29262222;padding-bottom:calc(.9rem + env(safe-area-inset-bottom,0px))}
+ .seq-panel[data-mode=add] .seq-panel-inner{max-height:calc(55dvh - 2rem - env(safe-area-inset-bottom,0px))}
+ .seq-workspace:has(.seq-panel[data-mode=add]:not([hidden])) .seq-canvas{grid-row:auto;padding-bottom:calc(55dvh + 2rem)}
+}
 `+sequenceEmailCss;
 
 function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTriggers,appointmentTypes,emailHelpers,drawEmail,mountEmail,setupSequenceAutosave){
@@ -189,11 +201,11 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
   }
   function open(opts,focusFirst=true){
     if(state?.mode==="email")closeEmail();
-    state=opts;previousOpen=opts.key;renderFlow();renderPanel();
+    state=opts;previousOpen=opts.key;panel.dataset.mode=opts.mode;renderFlow();renderPanel();
     panel.hidden=false;
     if(focusFirst){
       focus(title);
-      if(window.matchMedia&&window.matchMedia("(max-width: 670px)").matches)panel.scrollIntoView({block:"start",behavior:"instant"});
+      if(opts.mode!=="add"&&window.matchMedia?.("(max-width: 670px)").matches)panel.scrollIntoView({block:"start",behavior:"instant"});
     }
   }
   function closeEmail(){
@@ -337,7 +349,7 @@ function initSequenceEditor(triggers,types,pipelines,buildSequencePreview,maxTri
     return fields;
   }
   function renderPanel(){
-    content.replaceChildren();if(!state)return;
+    content.replaceChildren();content.scrollTop=0;if(!state)return;
     if(state.mode==="trigger"){
       const i=state.index??0,b=branches[i];
       if(!b)return closePanel();

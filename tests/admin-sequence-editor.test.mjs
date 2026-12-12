@@ -35,7 +35,7 @@ test("inline script compiles without provider sends or unsafe DOM writes",()=>{
  vm.runInNewContext(sequenceEditorScript,{document:{getElementById:()=>null}});
 });
 
-function fakeEditor(initial=draft,source=sequenceEditorScript){
+function fakeEditor(initial=draft,source=sequenceEditorScript,viewport={}){
  let focused;
  class Element {
   constructor(tag){this.tagName=tag;this.children=[];this.listeners={};this.dataset={};this.value="";this.selectionStart=0;this.selectionEnd=0;this.textContent="";this.hidden=true;}
@@ -48,6 +48,7 @@ function fakeEditor(initial=draft,source=sequenceEditorScript){
   focus(){focused=this;this.fire("focus");}
   setSelectionRange(a,b){this.selectionStart=a;this.selectionEnd=b;}
   dispatchEvent(event){this.fire(event.type,event);}
+  scrollIntoView(){this.scrolled=true;}
   get lastElementChild(){return this.children.at(-1);}
   querySelector(selector){return this.querySelectorAll(selector)[0]||null;}
   querySelectorAll(selector){
@@ -63,7 +64,7 @@ function fakeEditor(initial=draft,source=sequenceEditorScript){
  hidden.value=JSON.stringify(initial);fields.name.value=initial.name;
  form.elements={namedItem:key=>key==="draft"?hidden:null};
  const document={createElement:element,createTextNode:text=>element("#text"),getElementById:id=>id==="sequence-editor"?form:fields[id.slice(9)]};
- vm.runInNewContext(source,{document,window:{addEventListener(){}},TextEncoder,Event,URL});
+ vm.runInNewContext(source,{document,window:{addEventListener(){},...viewport},TextEncoder,Event,URL});
  return {field:fields,form,hidden,focused:()=>focused,open:key=>fields.flow.querySelector('[data-sequence-open="'+key+'"]'),panel:()=>fields["panel-content"]};
 }
 const click=(el)=>el.fire("click");
@@ -242,4 +243,19 @@ test("booking type picker scopes 30 minutes, previews mismatch, and stays saved 
  assert.equal(reopened.panel().querySelectorAll("select").length,1);
  assert.equal(reopened.form.fire("submit"),false);
  assert.deepEqual(JSON.parse(reopened.hidden.value).triggers,[{trigger:"lead_created"}]);
+});
+
+test("mobile Add a step opens without scrolling away and restores the insertion button on close",()=>{
+ const x=fakeEditor({...draft,steps:Array.from({length:13},()=>({type:"wait",amount:1,unit:"days"}))},sequenceEditorScript,{matchMedia:()=>({matches:true})});
+ click(x.open("add-11"));
+ assert.equal(x.field.panel.dataset.mode,"add");
+ assert.equal(x.field.panel.scrolled,undefined);
+ assert.equal(x.focused(),x.field["panel-title"]);
+ click(x.field.close);
+ assert.equal(x.field.panel.hidden,true);
+ assert.equal(x.focused(),x.open("add-11"));
+ click(x.open("add-11"));click(named(x.panel(),"Text"));
+ assert.equal(x.field.panel.dataset.mode,"step");
+ assert.equal(x.field.panel.scrolled,true);
+ assert.equal(x.open("step-11").querySelector("strong").textContent,"Send a follow-up text");
 });
