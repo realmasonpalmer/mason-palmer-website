@@ -1,3 +1,6 @@
+import {leadMagnetsPath,publicMagnetPrefix,leadMagnetsAdmin,leadMagnetPublic} from "./src/admin-lead-magnets.mjs";
+import {emailTrackingConfigured,readEmailTracking,resendTrackingWebhook} from "./src/admin-email-tracking.mjs";
+import {renderEmailTracking,trackingViewCss} from "./src/admin-email-tracking-view.mjs";
 import {kanbanDashboardCss,kanbanDashboardMarkup,kanbanDashboardScript,kanbanDashboardPath} from "./src/admin-kanban-dashboard.mjs";
 import {readAnnualDashboardCash,readDashboardGifts,readDashboardWeek} from "./src/admin-dashboard-data.mjs";
 import {gmailPush,gmailPushPath} from "./src/gmail-push.mjs";
@@ -1613,7 +1616,7 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const navigation=[["today","Calendar"],["clients","Clients"],["payments","Payments"],["leads","Leads"],["content","Content"],["referrals","Referrals"]].map(([key,label])=>
     `<a href="${key==="leads"||key==="clients"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}${key==="today"?' data-resume-calendar':""}>${label}</a>`).join("")+
     `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
-     [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"]].map(([part,label])=>
+     [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"],["email-tracking","Email tracking"],["lead-magnets","Lead Magnets"]].map(([part,label])=>
      `<a href="/admin/automations/${part}"${active==="automations-"+part?' aria-current="page"':''}>${label}</a>`).join("")}</details>`;
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Practice admin</title>
 <style>
@@ -2767,6 +2770,14 @@ async function adminPageVerified(req,env) {
     }
     catch{return practiceHtml("<h1>Clients</h1><p>The directory is temporarily unavailable.</p>",503,"clients");}
   }
+  if(path===leadMagnetsPath)return leadMagnetsAdmin(req,env,{origin:LIVE_ORIGIN,render:(body,status=200)=>practiceHtml(body,status,"automations-lead-magnets")});
+  if(path==="/admin/automations/email-tracking"){
+    if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"automations-email-tracking");
+    const raw=new URL(req.url).searchParams.get("days"),days=raw==="7"?7:raw==="90"?90:30;
+    const data=await readEmailTracking(env.PRACTICE_DB,{days});
+    const body=renderEmailTracking({data,days,configured:emailTrackingConfigured(env),activeEvents:Boolean(data?.lastEventAt),when:adminWhen});
+    return practiceHtml(body,data?.status==="ready"?200:503,"automations-email-tracking","",{css:trackingViewCss});
+  }
   const automationPath=/^[/]admin[/]automations(?:[/](templates|confirmations|sequences))?[/]?$/.exec(path);
   if(automationPath){
     try{return automationPath[1]==="sequences"?await sequenceAdmin(req,env.PRACTICE_DB):await adminAutomations(req,env.PRACTICE_DB,env,automationPath[1]||"templates");}
@@ -2806,6 +2817,8 @@ export default {
   async fetch(req, env, ctx) {
     const u = new URL(req.url);
     if(u.pathname===gmailPushPath)return gmailPush(req,env,syncBusinessGmail);
+    if(u.origin===LIVE_ORIGIN&&u.pathname==="/api/resend/tracking")return resendTrackingWebhook(req,env);
+    if(u.origin===LIVE_ORIGIN&&u.pathname.startsWith(publicMagnetPrefix))return leadMagnetPublic(req,env,{origin:LIVE_ORIGIN});
     if(["/api/booking/invite","/api/booking/promo"].includes(u.pathname)&&req.method==="POST"){
       if(!env.BOOKING_LOCK||u.origin!==LIVE_ORIGIN)return reply({error:"This invitation isn’t available."},404);
       return env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(req);
