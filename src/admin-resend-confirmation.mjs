@@ -1,7 +1,6 @@
 import {ownerForm,signAdminForm} from "./admin-action-forms.mjs";
 import {dialPhone,ensureCommunicationSchema,loadContact,sendPracticeSms} from "./admin-communications.mjs";
-import {bookingTextReady,publicIntakeUrl,readBookingText,renderBookingText} from "./appointment-confirmation-sms.mjs";
-import {hasBookingEmailIntake} from "./admin-templates.mjs";
+import {bookingTextReady,readBookingText,renderBookingText} from "./appointment-confirmation-sms.mjs";
 
 export const resendConfirmationScope="resend-confirmation";
 const id=/^[A-Za-z0-9_-]{1,128}$/;
@@ -135,10 +134,7 @@ export async function resendAppointmentConfirmation(env,a,{compose,sendMail,orig
    const template=(await readBookingText(db)).body;
    const copy=renderBookingText(template,{appointment_date:when(visit.starts_at),location});
    if(copy){
-    const suffix="\nReply STOP to opt out.";
-    const original=copy.slice(0,-suffix.length);
-    const withIntake=hasBookingEmailIntake(original)?original:original+"\nIntake: "+publicIntakeUrl;
-    const body=/\bReply STOP to opt out\.?(?=\s|$)/i.test(original)?withIntake:withIntake+suffix;
+    const body=copy;
     const id=await channelId(a.operation);
     sms=await dispatch("sms",phone,{subject:"Booking confirmation",text:body},async()=>{
       const latest=await loadContact(db,"client",a.clientId);

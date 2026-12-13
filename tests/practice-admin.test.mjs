@@ -88,6 +88,8 @@ test('authorized admin is private, searchable and escapes user fields',async t=>
  const textHtml=await textPage.text();
  assert.match(textHtml,/Booking text confirmation/);
  assert.match(textHtml,/aria-current="page">Text<\/a>/);
+ assert.match(textHtml,/id="booking-sms-body"[^>]*>[\s\S]*?Intake: https:\/\/masonpalmer\.co\/intake<\/textarea>/);
+ assert.doesNotMatch(textHtml,/Added to the text sent through Twilio/);
  assert.match(textHtml,/name="enabled" value="yes" disabled/);
  assert.doesNotMatch(textHtml,/name="subject"/);
  const textProof=textHtml.match(/name="proof" value="([^"]+)"/)[1];
@@ -96,7 +98,7 @@ test('authorized admin is private, searchable and escapes user fields',async t=>
  assert.equal((await saveTxt({},{})).status,403);
  assert.equal((await saveTxt({enabled:"yes"})).status,409);
  assert.equal((await saveTxt({})).status,303);
- assert.deepEqual({...db.sql.prepare("SELECT body,enabled_at FROM practice_booking_sms_settings WHERE id=1").get()},{body:"Mason Palmer: Booked for {{appointment_date}}.",enabled_at:null});
+ assert.deepEqual({...db.sql.prepare("SELECT body,enabled_at FROM practice_booking_sms_settings WHERE id=1").get()},{body:"Mason Palmer: Booked for {{appointment_date}}.\nIntake: https://masonpalmer.co/intake",enabled_at:null});
  assert.match(confirmationHtml,/Example &lt;Name&gt;.*Accepted by Resend/);
  db.sql.exec(await readFile(new URL("../migrations/0019_admin_sequence_drafts.sql",import.meta.url),"utf8"));
  const sequenceUrl=origin+'/admin/automations/sequences';

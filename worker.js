@@ -533,7 +533,6 @@ async function recordConfirmation(db, booking, key, status, providerId = null) {
 }
 
 const fullIntakeUrl=bookingEmailIntakeUrl;
-const bookingIntakeEditorNote=provider=>`<p class="muted"><strong>Added to the ${provider==="Twilio"?"text":"email"} sent through ${provider}:</strong> <a href="${fullIntakeUrl}" target="_blank" rel="noopener noreferrer">${fullIntakeUrl}</a></p>`;
 function appendVisitLinks(env,message,{paid}={}){
   const policy=LIVE_ORIGIN+"/massage-therapy-portland-oregon/#cancellation";
   const referral=referralsOn(env)?LIVE_ORIGIN+"/refer/":null;
@@ -2261,10 +2260,9 @@ async function adminAutomations(req, db, env, view) {
     const status=on&&ready?"On · Opted-in online bookings only":ready?"Off · Email still sends as usual":"Unavailable · Booking opt-in or texting is off";
     const proof=await signAdminForm(req,{action:"booking-sms-save"});
     const form=ownerForm("booking-sms-save",proof,`
-      <label class="confirmation-message">Message<textarea id="booking-sms-body" name="body" maxlength="300" rows="5" required>${esc(sms.body)}</textarea></label>
-      ${bookingIntakeEditorNote("Twilio")}
+      <label class="confirmation-message">Message<textarea id="booking-sms-body" name="body" maxlength="360" rows="5" required>${esc(sms.body)}</textarea></label>
       <details class="confirmation-help"><summary>Message fields</summary><p>${bookingSmsFields.map(key=>"<code>{{"+esc(key)+"}}</code>").join(" · ")}<br>Appointment time is required. The opt-out line is added automatically.</p></details>
-      <details class="confirmation-help"><summary>Preview text</summary><p class="confirmation-text-example" id="booking-sms-preview">${esc((renderBookingText(sms.body)||"").replace("\nReply STOP to opt out.","\nIntake: "+fullIntakeUrl+"\nReply STOP to opt out."))}</p></details>
+      <details class="confirmation-help"><summary>Preview text</summary><p class="confirmation-text-example" id="booking-sms-preview">${esc(renderBookingText(sms.body)||"")}</p></details>
       <p><label><input type="checkbox" name="enabled" value="yes"${on&&ready?" checked":""}${ready?"":" disabled"}> Send booking texts automatically</label><br><small>Only new online bookings where the client opted in.</small></p>
       <button class="confirmation-primary">Save text confirmation</button>`);
     let history="<p>No booking texts recorded yet.</p>";

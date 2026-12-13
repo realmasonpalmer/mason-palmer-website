@@ -1,12 +1,14 @@
 import {dialPhone, smsReady, sendPracticeSms} from "./admin-communications.mjs";
+import {bookingEmailIntakeUrl,hasBookingEmailIntake} from "./admin-templates.mjs";
 
-export const bookingSmsDefault="Mason Palmer: You're booked for {{appointment_date}} at {{location}}.";
+export const publicIntakeUrl=bookingEmailIntakeUrl;
+const intakeLine="Intake: "+publicIntakeUrl;
+export const bookingSmsDefault="Mason Palmer: You're booked for {{appointment_date}} at {{location}}.\n"+intakeLine;
 export const bookingSmsFields=Object.freeze(["appointment_date","location"]);
-export const publicIntakeUrl="https://masonpalmer.co/intake";
 const suffix="\nReply STOP to opt out.";
 const sample={appointment_date:"Tue, Jan 5 at 10:00 AM PT",location:"Your appointment address"};
 const token=/\{\{([a-z_]+)\}\}/g;
-const maxBody=300, maxText=480;
+const maxBody=360, maxText=480;
 const read=(db,sql,...args)=>db.prepare(sql).bind(...args).first();
 const write=(db,sql,...args)=>db.prepare(sql).bind(...args).run();
 const schema=`CREATE TABLE IF NOT EXISTS practice_booking_sms_settings (
@@ -14,18 +16,25 @@ const schema=`CREATE TABLE IF NOT EXISTS practice_booking_sms_settings (
 )`;
 export const bookingTextReady=e=>Boolean(e.PRACTICE_DB&&e.PRACTICE_SMS_OPT_IN==="enabled"&&smsReady(e));
 
+export function bookingTextWithIntake(body){
+ if(typeof body!=="string")return "";
+ const copy=body.trim();
+ return copy&&!hasBookingEmailIntake(copy)?copy+"\n"+intakeLine:copy;
+}
 export function renderBookingText(body,values=sample){
  if(typeof body!=="string")return null;
- const copy=body.trim();
+ const copy=bookingTextWithIntake(body);
  if(copy.length>maxBody||!copy.includes("{{appointment_date}}")||/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/u.test(copy))return null;
  const rendered=copy.replace(token,(whole,key)=>bookingSmsFields.includes(key)&&typeof values[key]==="string"&&values[key].trim()?values[key]:whole);
- if(/[{}]/.test(rendered)||rendered.length+suffix.length>maxText)return null;
- return rendered+suffix;
+ const complete=/\bReply STOP to opt out\.?(?=\s|$)/i.test(rendered)?rendered:rendered+suffix;
+ if(/[{}]/.test(rendered)||complete.length>maxText)return null;
+ return complete;
 }
-export async function readBookingText(db){
+export async function readBookingText(db,{raw=false}={}){
  const table=await read(db,"SELECT name FROM sqlite_schema WHERE type='table' AND name='practice_booking_sms_settings'");
  const row=table?await read(db,"SELECT body,enabled_at FROM practice_booking_sms_settings WHERE id=1"):null;
- return {body:row?.body??bookingSmsDefault,enabledAt:row?.enabled_at??null};
+ const stored=row?.body??bookingSmsDefault;
+ return {body:raw?stored:bookingTextWithIntake(stored),enabledAt:row?.enabled_at??null};
 }
 export async function saveBookingText(env,{body,enabled},now=Date.now()){
  if(typeof enabled!=="boolean"||!renderBookingText(body)||enabled&&!bookingTextReady(env))return false;
@@ -33,7 +42,7 @@ export async function saveBookingText(env,{body,enabled},now=Date.now()){
  await write(db,schema);
  await write(db,`INSERT INTO practice_booking_sms_settings (id,body,enabled_at) VALUES (1,?,?)
  ON CONFLICT(id) DO UPDATE SET body=excluded.body,enabled_at=CASE WHEN excluded.enabled_at IS NULL THEN NULL
- ELSE COALESCE(practice_booking_sms_settings.enabled_at,excluded.enabled_at) END`,body.trim(),enabled?now:null);
+ ELSE COALESCE(practice_booking_sms_settings.enabled_at,excluded.enabled_at) END`,bookingTextWithIntake(body),enabled?now:null);
  return true;
 }
 // An owner-requested rollout is applied once, using the actual activation
@@ -80,11 +89,11 @@ export async function sendPromoBookingText(env,{bookingId,createdAt,start,locati
 }
 async function dispatchBookingText(env,{bookingId,sessionId,createdAt,start,location,origin,manual=false},now,transport){
  if(!bookingTextReady(env)||!Number.isSafeInteger(createdAt)||createdAt>now||!Number.isFinite(Date.parse(start))||Date.parse(start)<=now)return "skipped";
- const db=env.PRACTICE_DB, settings=await readBookingText(db);
+ const db=env.PRACTICE_DB, settings=await readBookingText(db,{raw:true});
  if(!Number.isSafeInteger(settings.enabledAt)||createdAt<settings.enabledAt)return "skipped";
  const body=renderBookingText(settings.body,{appointment_date:when.format(new Date(start)),location});
  if(!body)return "skipped";
- const outbound=origin==="https://masonpalmer.co"?body.slice(0,-suffix.length)+"\nIntake: "+publicIntakeUrl+suffix:body;
+ const outbound=body;
  const row=manual?await read(db,`SELECT v.client_id,s.phone_e164 FROM practice_manual_visits v
  JOIN practice_promo_sms_consent s ON s.visit_id=v.id AND s.phone_e164=v.phone_e164
  WHERE v.id=? AND v.state='confirmed' AND v.cancelled_at IS NULL AND v.starts_at=?

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {ensureCommunicationSchema} from "../src/admin-communications.mjs";
-import {enableBookingTextRollout,bookingSmsDefault,readBookingText,renderBookingText,saveBookingText,sendBookingText} from "../src/appointment-confirmation-sms.mjs";
+import {enableBookingTextRollout,bookingTextWithIntake,bookingSmsDefault,readBookingText,renderBookingText,saveBookingText,sendBookingText} from "../src/appointment-confirmation-sms.mjs";
 
 const now=Date.parse("2027-01-05T12:00:00Z");
 const start="2027-01-05T18:00:00.000Z";
@@ -26,7 +26,7 @@ async function fixture(){
 test("sample and customer text retain the appointment time and STOP footer",()=>{
  assert.match(renderBookingText(bookingSmsDefault),/Jan 5.*PM|Jan 5.*AM/);
  assert.match(renderBookingText(bookingSmsDefault),/Reply STOP to opt out\.$/);
- for(const bad of ["no appointment field","{{appointment_date}} {{not_allowed}}","{{appointment_date}} {not_allowed}","{{appointment_date}}\x00","{{appointment_date}}"+"a".repeat(300)])assert.equal(renderBookingText(bad),null);
+ for(const bad of ["no appointment field","{{appointment_date}} {{not_allowed}}","{{appointment_date}} {not_allowed}","{{appointment_date}}\x00","{{appointment_date}}"+"a".repeat(360)])assert.equal(renderBookingText(bad),null);
 });
 test("sends at most once for new verified, confirmed and explicitly opted-in checkout",async()=>{
  const {sql,env,input,optIn}=await fixture(), attempted=[];
@@ -68,9 +68,28 @@ test("booking texts activate once without replacing copy or undoing a subsequent
  const body="Appointment time: {{appointment_date}}";
  await saveBookingText(env,{body,enabled:false},now-10);
  assert.equal(await enableBookingTextRollout(env,now),true);
- assert.deepEqual(await readBookingText(env.PRACTICE_DB),{body,enabledAt:now});
+ assert.deepEqual(await readBookingText(env.PRACTICE_DB),{body:bookingTextWithIntake(body),enabledAt:now});
  await saveBookingText(env,{body,enabled:false},now+1000);
  assert.equal(await enableBookingTextRollout(env,now+2000),false);
- assert.deepEqual(await readBookingText(env.PRACTICE_DB),{body,enabledAt:null});
+ assert.deepEqual(await readBookingText(env.PRACTICE_DB),{body:bookingTextWithIntake(body),enabledAt:null});
+ sql.close();
+});
+
+test("booking text preserves editable intake wording and sends old stored rows without duplicates",async()=>{
+ const {sql,env,input,optIn}=await fixture();optIn();
+ const db=env.PRACTICE_DB;
+ await saveBookingText(env,{body:bookingSmsDefault,enabled:true},now-1500);
+ const legacy="Time: {{appointment_date}}.";
+ sql.prepare("UPDATE practice_booking_sms_settings SET body=? WHERE id=1").run(legacy);
+ assert.match((await readBookingText(db)).body,/Intake: https:\/\/masonpalmer\.co\/intake/);
+ assert.equal((await readBookingText(db,{raw:true})).body,legacy);
+ const attempts=[];
+ assert.equal(await sendBookingText(env,input,now,async(_,args)=>{attempts.push(args);return "SM"+"9".repeat(32);}),"accepted");
+ assert.equal(attempts[0].body.split("https://masonpalmer.co/intake").length,2);
+ const revised="Time: {{appointment_date}}.\nBefore you come, please fill this out: https://masonpalmer.co/intake";
+ assert.equal(await saveBookingText(env,{body:revised,enabled:true},now),true);
+ assert.equal((await readBookingText(db)).body,revised);
+ assert.match(renderBookingText(revised),/Before you come, please fill this out: https:\/\/masonpalmer\.co\/intake\nReply STOP/);
+ assert.equal(renderBookingText(revised+"\nReply STOP to opt out.").split("Reply STOP").length,2);
  sql.close();
 });
