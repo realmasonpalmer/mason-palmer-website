@@ -532,6 +532,7 @@ async function recordConfirmation(db, booking, key, status, providerId = null) {
 }
 
 const fullIntakeUrl=LIVE_ORIGIN+"/intake";
+const bookingIntakeEditorNote=provider=>`<p class="muted"><strong>Added to the ${provider==="Twilio"?"text":"email"} sent through ${provider}:</strong> <a href="${fullIntakeUrl}" target="_blank" rel="noopener noreferrer">${fullIntakeUrl}</a></p>`;
 function appendVisitLinks(env,message,{paid}={}){
   const policy=LIVE_ORIGIN+"/massage-therapy-portland-oregon/#cancellation";
   const referral=referralsOn(env)?LIVE_ORIGIN+"/refer/":null;
@@ -560,8 +561,10 @@ async function ownerConfirmationCopy(env,visit,kind){
 }
 async function manualVisitMessage(env,visit,message,{appointment,notes=""}={}){
   if(ownerCopySince(env,Date.parse(visit.created_at)))message={...message,ccOwner:true};
+  // Keep any earlier retry on its original provider payload.
+  const fallback=visit.mail_attempted_at?message:appendVisitLinks(env,message,{paid:false});
   const db=env.PRACTICE_DB;
-  if(!db)return message;
+  if(!db)return fallback;
   try{
     const get=()=>db.prepare("SELECT payload FROM practice_manual_confirmation_copy WHERE visit_id=?").bind(visit.id).first();
     let previous=await get();
@@ -575,8 +578,8 @@ async function manualVisitMessage(env,visit,message,{appointment,notes=""}={}){
       previous=await get();
     }
     const saved=JSON.parse(previous?.payload||"null");
-    return saved?.to===message.to&&typeof saved.text==="string"&&typeof saved.html==="string"&&typeof saved.ics==="string"?saved:message;
-  }catch{return message;}
+    return saved?.to===message.to&&typeof saved.text==="string"&&typeof saved.html==="string"&&typeof saved.ics==="string"?saved:fallback;
+  }catch{return fallback;}
 }
 
 async function clientMessageForDelivery(env,m,when,fallback,packageNote="") {
@@ -2236,7 +2239,8 @@ async function adminAutomations(req, db, env, view) {
     const proof=await signAdminForm(req,{action:"booking-sms-save"});
     const form=ownerForm("booking-sms-save",proof,`
       <label class="confirmation-message">Message<textarea id="booking-sms-body" name="body" maxlength="300" rows="5" required>${esc(sms.body)}</textarea></label>
-      <details class="confirmation-help"><summary>Message fields</summary><p>${bookingSmsFields.map(key=>"<code>{{"+esc(key)+"}}</code>").join(" · ")}<br>Appointment time is required. The full <a href="${fullIntakeUrl}" target="_blank" rel="noopener noreferrer">intake form link</a> and opt-out line are added automatically.</p></details>
+      ${bookingIntakeEditorNote("Twilio")}
+      <details class="confirmation-help"><summary>Message fields</summary><p>${bookingSmsFields.map(key=>"<code>{{"+esc(key)+"}}</code>").join(" · ")}<br>Appointment time is required. The opt-out line is added automatically.</p></details>
       <details class="confirmation-help"><summary>Preview text</summary><p class="confirmation-text-example" id="booking-sms-preview">${esc((renderBookingText(sms.body)||"").replace("\nReply STOP to opt out.","\nIntake: "+fullIntakeUrl+"\nReply STOP to opt out."))}</p></details>
       <p><label><input type="checkbox" name="enabled" value="yes"${on&&ready?" checked":""}${ready?"":" disabled"}> Send booking texts automatically</label><br><small>Only new online bookings where the client opted in.</small></p>
       <button class="confirmation-primary">Save text confirmation</button>`);
@@ -2255,7 +2259,7 @@ async function adminAutomations(req, db, env, view) {
       const editor=ownerForm("template-preview",await signAdminForm(req,{action:"template-preview",templateId:template.id}),
         `<details class="confirmation-help"><summary>Message fields</summary><p>${esc(template.placeholders.map(x=>"{{"+x+"}}").join(" · "))}</p></details>
         <label>Subject <input name="subject" maxlength="160" required value="${esc(template.subject)}"></label>
-        <p><label>Body<br><textarea rows="8" cols="60" maxlength="4000" name="body" required>${esc(template.body)}</textarea></label></p>${template.id==="booking_confirmation"?`<p class="muted">Automatically included: <a href="${fullIntakeUrl}" target="_blank" rel="noopener noreferrer">Complete your intake form</a></p>`:""}<button>Preview changes</button>`);
+        <p><label>Body<br><textarea rows="8" cols="60" maxlength="4000" name="body" required>${esc(template.body)}</textarea></label></p>${template.id==="booking_confirmation"?bookingIntakeEditorNote("Resend"):""}<button>Preview changes</button>`);
       const reset=!template.isDefault?ownerForm("template-reset",await signAdminForm(req,{action:"template-reset",templateId:template.id}),
         '<p><label><input type="checkbox" name="restore" value="yes" required> Restore the default wording</label> <button>Restore default</button></p>'):"";
       return `<section class="confirmation-editor" id="confirmation-panel-${esc(template.id)}" role="tabpanel" aria-labelledby="confirmation-tab-${esc(template.id)}"${template.id===current?"":" hidden"}><h2>${esc(template.name)}</h2>${template.id==="booking_confirmation"?channel():""}${template.draftOnly?'<p class="muted">Draft only · No gift card messages send yet.</p>':""}<div data-confirmation-preview>${editor}</div>${reset}</section>`;
