@@ -13,7 +13,7 @@ function dbMock() {
  const sql=new DatabaseSync(':memory:');
  for(const m of migrations) sql.exec(m);
  const run=(stmt,args)=>stmt.columns().length ? {results:stmt.all(...args)} : {success:true,meta:stmt.run(...args)};
- return {sql, prepare(query){ const st=sql.prepare(query);return {bind(...args){return {exec:()=>run(st,args),run:async()=>run(st,args),first:async()=>st.get(...args)}},exec:()=>run(st,[])}},
+ return {sql, prepare(query){ const st=()=>sql.prepare(query);return {bind(...args){return {exec:()=>run(st(),args),run:async()=>run(st(),args),first:async()=>st().get(...args)}},exec:()=>run(st(),[])}},
   async batch(items){sql.exec('BEGIN');try{const results=items.map(x=>x.exec());sql.exec('COMMIT');return results;}
    catch(e){sql.exec('ROLLBACK');throw e;}}};
 }
@@ -232,6 +232,11 @@ test('owner-only Leads page shows the selected payment variant without exposing 
  const igMove=await worker.fetch(new Request(origin+'/admin/leads',{method:"POST",headers:{...own,Origin:origin},body:new URLSearchParams({proof:card.match(/name="proof" value="([^"]+)"/)[1],stage:"closed"})}),boardEnv);
  assert.equal(igMove.status,303);
  assert.equal(db.sql.prepare("SELECT stage FROM practice_instagram_leads").get().stage,"not_now");
+ const revenue=origin+"/admin/api/revenue-actions";
+ assert.equal((await worker.fetch(new Request(revenue),boardEnv)).status,403);
+ const counts=await worker.fetch(new Request(revenue,{headers:own}),boardEnv);
+ assert.equal(counts.status,200);
+ assert.equal((await counts.json()).breakdown.stage,2);
  const b2cHtml=await (await worker.fetch(new Request(origin+'/admin/leads?segment=b2c&view=kanban',{headers:own}),boardEnv)).text();
  assert.doesNotMatch(b2cHtml,/Fay Book/);assert.match(b2cHtml,/Fictional Lead/);
 

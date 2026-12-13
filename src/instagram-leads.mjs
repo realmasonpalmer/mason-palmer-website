@@ -1,3 +1,4 @@
+import {ensureRevenueActions,stageRevenueReceipt} from "./admin-revenue-actions.mjs";
 import {archiveLeadLink,leadArchiveBoard,leadMoveRef} from "./admin-lead-archive.mjs";
 import {kanbanCard} from "./kanban-inline.mjs";
 import {leadTableStyles} from "./lead-table.mjs";
@@ -234,7 +235,7 @@ const igUrl=view=>"/admin/leads/instagram"+("?view="+view);
 const tabs=view=>`<style>${pipelineStyles}.ig-board{grid-template-columns:repeat(${IG_STAGES.length},minmax(202px,1fr))}</style><div class="pipe-toolbar">${typeTabs("instagram",view)}<nav class="pipe-tabs" aria-label="Instagram view">${IG_VIEWS.map(([k,l])=>`<a ${k===view?'aria-current="page" ':""}href="${igUrl(k)}">${l}</a>`).join("")}</nav></div>`;
 // Stage picker used by the list and the board. Dragging a card submits the same form.
 async function stageForm(req,r,view){
- const proof=await signAdminForm(req,{action:"ig-stage",handle:r.handle});
+ const proof=await signAdminForm(req,{action:"ig-stage",handle:r.handle,from:r.stage});
  return `<form method="post" action="${igUrl(view)}" class="pipe-move" data-lead-move-ref="${e(leadMoveRef("instagram",r.handle,r.stage))}"><input type="hidden" name="proof" value="${e(proof)}"><label><span class="pipe-sr">Stage for @${e(r.handle)}</span><select name="stage">${IG_STAGES.map(([k,l])=>`<option value="${k}"${k===r.stage?" selected":""}>${e(l)}</option>`).join("")}</select></label><button>Move</button></form>`;
 }
 const drafts=r=>(commentPairs(r).length?`<details><summary>Comment drafts</summary>${commentList(r)}</details>`:"")+(r.dm_draft?`<details><summary>DM draft</summary>${draft("DM",r.dm_draft)}</details>`:"");
@@ -255,13 +256,20 @@ async function allLeads(req,db,view){
  return head+`<p class="pipe-help">Open a card for its next step, or drag it to another stage.</p><div class="pipe-board ig-board" data-crm-lead-board tabindex="0" aria-label="Instagram Kanban board">${lanes.join("")}</div>`;
 }
 
-export async function setInstagramStage(db,handle,stage){
+export async function setInstagramStage(db,handle,stage,{owner=false,from,reply=""}={}){
  if(!cleanHandle(handle)||!STAGE_SET.has(stage))return false;
  const touch=["liked","commented","dmed","followed_up"].includes(stage);
- const res=await db.batch([
-  db.prepare(`UPDATE practice_instagram_leads SET stage=?,updated_at=CURRENT_TIMESTAMP${touch?",last_touch_at=strftime('%Y-%m-%dT%H:%M:%SZ','now')":""} WHERE handle=?`).bind(stage,handle),
-  db.prepare("INSERT INTO practice_instagram_lead_events(handle,stage) SELECT ?,? WHERE EXISTS(SELECT 1 FROM practice_instagram_leads WHERE handle=?)").bind(handle,stage,handle)]);
- return Number(res[0]?.meta?.changes)===1;
+ const args=[stage,handle,stage];
+ const constrain=typeof from==="string"?" AND stage=?":"";
+ if(constrain)args.push(from);
+ if(owner)await ensureRevenueActions(db);
+ const writes=[db.prepare(`UPDATE practice_instagram_leads SET stage=?,updated_at=CURRENT_TIMESTAMP${touch?",last_touch_at=strftime('%Y-%m-%dT%H:%M:%SZ','now')":""} WHERE handle=? AND stage<>?${constrain}`).bind(...args)];
+ if(owner)writes.push(stageRevenueReceipt(db));
+ writes.push(db.prepare("INSERT INTO practice_instagram_lead_events(handle,stage) SELECT ?,? WHERE EXISTS(SELECT 1 FROM practice_instagram_leads WHERE handle=? AND stage=?) AND changes()=1").bind(handle,stage,handle,stage));
+ if(reply)writes.push(db.prepare("UPDATE practice_instagram_leads SET their_reply=?,reply_draft='' WHERE handle=? AND stage=?").bind(reply,handle,stage));
+ const res=await db.batch(writes);
+ if(Number(res[0]?.meta?.changes)===1)return true;
+ return Boolean(await db.prepare("SELECT 1 FROM practice_instagram_leads WHERE handle=? AND stage=?").bind(handle,stage).first());
 }
 
 export async function instagramPage(req,env,origin,render){
@@ -273,16 +281,11 @@ export async function instagramPage(req,env,origin,render){
   if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>8000)return render("<h1>Instagram leads</h1><p>Form not available.</p>",403);
   const f=new URLSearchParams(await req.text());
   let p=await verifyAdminForm(req,f.get("proof"),"ig-move");
-  if(!p){const board=await verifyAdminForm(req,f.get("proof"),"ig-stage");if(board)p={handle:board.handle,stage:f.get("stage")};}
+  if(!p){const board=await verifyAdminForm(req,f.get("proof"),"ig-stage");if(board)p={handle:board.handle,stage:f.get("stage"),from:board.from};}
   if(!p||!cleanHandle(p.handle)||!STAGE_SET.has(p.stage))return render('<h1>Instagram leads</h1><p>This form expired. <a href="/admin/leads/instagram">Reload the list</a>.</p>',403);
   const reply=text(f.get("their_reply")||"",1000);
-  const touch=["liked","commented","dmed","followed_up"].includes(p.stage);
-  const sets=["stage=?","updated_at=CURRENT_TIMESTAMP"],args=[p.stage];
-  if(touch)sets.push("last_touch_at=strftime('%Y-%m-%dT%H:%M:%SZ','now')");
-  if(reply){sets.push("their_reply=?","reply_draft=''");args.push(reply);}
-  await db.batch([
-   db.prepare(`UPDATE practice_instagram_leads SET ${sets.join(",")} WHERE handle=?`).bind(...args,p.handle),
-   db.prepare("INSERT INTO practice_instagram_lead_events(handle,stage) SELECT ?,? WHERE EXISTS(SELECT 1 FROM practice_instagram_leads WHERE handle=?)").bind(p.handle,p.stage,p.handle)]);
+  if(!await setInstagramStage(db,p.handle,p.stage,{owner:true,from:p.from,reply}))
+   return render("<h1>Instagram leads</h1><p>The lead was updated. Reload the board and try again.</p>",409);
   return new Response(null,{status:303,headers:{Location:igUrl(view),"Cache-Control":"no-store"}});
  }
  if(!["GET","HEAD"].includes(req.method))return render("<h1>Method not allowed</h1>",405);

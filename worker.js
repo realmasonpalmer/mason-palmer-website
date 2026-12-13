@@ -1,9 +1,10 @@
+import {revenueActionsPath,revenueActionsApi} from "./src/admin-revenue-actions.mjs";
 import { adminIntake, adminIntakePath, adminIntakeCss } from "./src/admin-intake.mjs";
 import { bookingTextReady, bookingSmsFields, readBookingText, saveBookingText, sendBookingText, renderBookingText } from "./src/appointment-confirmation-sms.mjs";
 import {leadMagnetsPath,publicMagnetPrefix,leadMagnetsAdmin,leadMagnetPublic} from "./src/admin-lead-magnets.mjs";
 import {emailTrackingConfigured,readEmailTracking,resendTrackingWebhook} from "./src/admin-email-tracking.mjs";
 import {renderEmailTracking,trackingViewCss} from "./src/admin-email-tracking-view.mjs";
-import {kanbanDashboardCss,kanbanDashboardMarkup,kanbanDashboardScript,kanbanDashboardPath} from "./src/admin-kanban-dashboard.mjs";
+import {kanbanDashboardCss,kanbanDashboardMarkup,kanbanDashboardScript,kanbanDashboardPath,revenueActionsScript} from "./src/admin-kanban-dashboard.mjs";
 import {readAnnualDashboardCash,readDashboardGifts,readDashboardWeek} from "./src/admin-dashboard-data.mjs";
 import {gmailPush,gmailPushPath} from "./src/gmail-push.mjs";
 import {gmailAdminPath,gmailOwnerPage,syncBusinessGmail} from "./src/admin-gmail-oauth.mjs";
@@ -1617,7 +1618,7 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const leadBoard=active.startsWith("leads-")&&!extra.embedded&&/<div class="pipe-board[^"]*" data-crm-lead-board/.test(body);
   if(leadBoard){
     body=body.replace(/<div class="pipe-board[^"]*" data-crm-lead-board/,match=>kanbanDashboardMarkup+match);
-    extra={...extra,css:(extra.css||"")+kanbanDashboardCss,script:(extra.script||"")+"\n"+kanbanDashboardScript};
+    extra={...extra,css:(extra.css||"")+kanbanDashboardCss,script:(extra.script||"")+"\n"+kanbanDashboardScript+"\n"+revenueActionsScript};
   }
   const picker=body.includes('aria-label="Quick booking"');
   const dialer=!extra.embedded&&!extra.leadTools&&body.includes('href="/admin/contact?');
@@ -2576,7 +2577,7 @@ async function pipelinePage(req,env,u){
  if(req.method==="POST"){
    const f=await readForm(), p=f&&await verifyAdminForm(req,f.get("proof"),"lead-pipeline-move");
    if(!p||p.segment!==segment||p.view!==view)return page("This form expired. Reopen the view and try again.",403);
-   try{return await movePipelineLead(db,{segment,id:p.id,stage:f.get("stage"),revision:p.revision})?redirect():page("That stage can’t be changed or the lead was updated. Reopen the view.",409);}
+   try{return await movePipelineLead(db,{segment,id:p.id,stage:f.get("stage"),revision:p.revision,ownerFrom:p.from})?redirect():page("That stage can’t be changed or the lead was updated. Reopen the view.",409);}
    catch{return page("Could not move the lead. Try again.",503);}
  }
  if(!["GET","HEAD"].includes(req.method))return page("Method not allowed.",405);
@@ -2590,7 +2591,7 @@ async function pipelinePage(req,env,u){
    const stageNames={new:"New",engaged:"Engaged",contacted:"Contacted",conversation:"In conversation",checkout:"Checkout started",paid:"Paid",won:"Won",closed:"Not moving forward"};
    const board=await leadArchiveBoard(req,db,rows,r=>({...r,kind:segment,source:label,stage:stageNames[r.stage],back:home}));
    rows=board.rows;
-   const auth=new Map(await Promise.all(rows.filter(r=>r.stage!=="paid").map(async r=>[r.id,await signAdminForm(req,{action:"lead-pipeline-move",segment,view,id:r.id,revision:r.revision})])));
+   const auth=new Map(await Promise.all(rows.filter(r=>r.stage!=="paid").map(async r=>[r.id,await signAdminForm(req,{action:"lead-pipeline-move",segment,view,id:r.id,revision:r.revision,from:r.stage})])));
    return practiceHtml(renderPipelines({segment,view,rows,auth,pretty:pipelinePretty,communication:communicationsOn(env),channel:facebook?"facebook":"",archiveLink:archiveLeadLink(board.archive,req),prepared:true}),200,active,"",{script:pipelineScript+(facebook?"\n"+draftCopyScript:""),leadTools:communicationsOn(env)});
  }catch{console.error("Lead pipelines unavailable");return page("Lead records are temporarily unavailable.",503);}
 }
@@ -2741,6 +2742,10 @@ async function readKanbanDashboard(req,env) {
 async function adminPageVerified(req,env) {
   const path = new URL(req.url).pathname;
   if(path===kanbanDashboardPath)return readKanbanDashboard(req,env);
+  if(path===revenueActionsPath){
+    try{return await revenueActionsApi(req,env.PRACTICE_DB,LIVE_ORIGIN);}
+    catch{return reply({error:"Revenue actions are unavailable."},503);}
+  }
   if(path===adminIntakePath||path===adminIntakePath+"/open")
     return adminIntake(req,env,{when:adminWhen,render:(body,status)=>practiceHtml(body,status,"intake-form","",{css:adminIntakeCss})});
   if(path===gmailAdminPath||path.startsWith(gmailAdminPath+"/"))return gmailOwnerPage(req,env,body=>practiceHtml(body,200,"",""));

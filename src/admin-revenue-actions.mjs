@@ -1,0 +1,58 @@
+import {safeAdminPost} from "./admin-action-forms.mjs";
+import {dashboardDay} from "./admin-dashboard-data.mjs";
+
+export const revenueActionsPath="/admin/api/revenue-actions";
+export const revenueActionTypes=Object.freeze({
+ call:"Calls",text:"Texts",email:"Emails",dm:"DMs",social:"Social touches",stage:"Stage moves",other:"Other"
+});
+const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
+const ready=new WeakMap();
+export async function ensureRevenueActions(db){
+ if(!ready.has(db))ready.set(db,db.batch([
+  db.prepare("CREATE TABLE IF NOT EXISTS practice_revenue_actions (id TEXT PRIMARY KEY, category TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 100), source TEXT NOT NULL CHECK(source IN ('manual','stage')), at INTEGER NOT NULL)"),
+  db.prepare("CREATE INDEX IF NOT EXISTS practice_revenue_actions_at ON practice_revenue_actions(at)")
+ ]).catch(err=>{ready.delete(db);throw err;}));
+ await ready.get(db);
+}
+// Batch directly after the explicit owner stage write. Zero changed rows means no receipt.
+export function stageRevenueReceipt(db,now=Date.now()){
+ return db.prepare("INSERT INTO practice_revenue_actions(id,category,quantity,source,at) SELECT ?,'stage',1,'stage',? WHERE changes()=1").bind(crypto.randomUUID(),now);
+}
+
+export async function readRevenueActions(db,now=Date.now()){
+ const {day,start,end}=dashboardDay(now),iso=x=>new Date(x).toISOString();
+ const tables=new Set((await db.prepare(`SELECT name FROM sqlite_schema WHERE type='table' AND name IN
+ ('practice_revenue_actions','practice_communications','practice_lead_touches','practice_lead_social_receipts')`).all()).results.map(r=>r.name));
+ const parts=[],args=[], groups=(table,timeClause,sql,values)=>{
+  if(tables.has(table)){parts.push(sql+" FROM "+table+" WHERE "+timeClause+" GROUP BY 1");args.push(...values);}
+ };
+ groups("practice_revenue_actions","at>=? AND at<?","SELECT category,SUM(quantity) n",[start,end]);
+ groups("practice_communications",`created_at>=? AND created_at<? AND
+ ((channel='email' AND status='accepted') OR
+  (channel='sms' AND status IN ('accepted','sent','delivered') AND COALESCE(subject,'')<>'Booking confirmation') OR
+  (channel='call' AND provider_id GLOB 'CA*' AND status IN ('initiated','ringing','in-progress','completed','busy','no-answer','canceled')))`,
+  "SELECT CASE channel WHEN 'sms' THEN 'text' ELSE channel END category,COUNT(*) n",[start,end]);
+ groups("practice_lead_touches","at>=? AND at<? AND channel IN ('call','text','email','dm')","SELECT channel category,COUNT(*) n",[iso(start),iso(end)]);
+ groups("practice_lead_social_receipts","at>=? AND at<?","SELECT CASE WHEN task GLOB 'comment-*' THEN 'social' ELSE 'dm' END category,COUNT(*) n",[iso(start),iso(end)]);
+ const breakdown=Object.fromEntries(Object.keys(revenueActionTypes).map(k=>[k,0]));
+ if(parts.length){
+  const {results=[]}=await db.prepare(parts.join(" UNION ALL ")).bind(...args).all();
+  for(const r of results)if(Object.hasOwn(breakdown,r.category))breakdown[r.category]+=Number(r.n);
+ }
+ return {day,goal:100,total:Object.values(breakdown).reduce((a,b)=>a+b,0),breakdown};
+}
+
+export async function revenueActionsApi(req,db,origin,now=Date.now()){
+ if(!db)return reply({error:"Revenue actions are unavailable."},503);
+ if(req.method==="GET")return reply(await readRevenueActions(db,now));
+ if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>1024)return reply({error:"Not allowed."},403);
+ const raw=await req.text();
+ if(raw.length>1024)return reply({error:"Invalid action."},400);
+ const f=new URLSearchParams(raw),id=f.get("id"),category=f.get("category"),quantity=f.get("quantity");
+ if(!UUID.test(id||"")||!Object.hasOwn(revenueActionTypes,category)||!/^(?:[1-9][0-9]?|100)$/.test(quantity||""))
+  return reply({error:"Choose an action and a count from 1 to 100."},400);
+ await ensureRevenueActions(db);
+ await db.prepare("INSERT INTO practice_revenue_actions(id,category,quantity,source,at) VALUES(?,?,?,'manual',?) ON CONFLICT(id) DO NOTHING").bind(id,category,Number(quantity),now).run();
+ return reply(await readRevenueActions(db,now));
+}

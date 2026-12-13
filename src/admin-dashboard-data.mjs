@@ -32,6 +32,11 @@ export function dashboardYear(now=Date.now()){
   return {year,start:midnight(first),end:midnight(next),fraction:Math.max(0,Math.min(1,(wallDay(p)-first+(Number(p.hour)*60+Number(p.minute))/1440)/(next-first)))};
 }
 
+export function dashboardDay(now=Date.now()){
+  const date=wallDay(wall(now));
+  return {day:dateLabel(date),start:midnight(date),end:midnight(date+DAY)};
+}
+
 export function dashboardWeek(now=Date.now(),offset=0){
   if(!Number.isInteger(offset)||offset< -12||offset>12)throw new RangeError("Week offset out of range");
   const day=wallDay(wall(now));

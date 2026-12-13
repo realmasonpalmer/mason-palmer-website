@@ -1,3 +1,4 @@
+import {ensureRevenueActions,stageRevenueReceipt} from "./admin-revenue-actions.mjs";
 import {leadMoveRef} from "./admin-lead-archive.mjs";
 import {approvedProfile,kanbanCard} from "./kanban-inline.mjs";
 import {leadTableStyles} from "./lead-table.mjs";
@@ -66,16 +67,22 @@ export async function pipelineRows(db,segment,rows){
  }
  return rows.map(row=>({...row,stage:stageFor(segment,row,states.get(row.id)),revision:states.get(row.id)?.revision||0,stageUpdated:states.get(row.id)?.updated_at||""}));
 }
-export async function movePipelineLead(db,{segment,id,stage,revision}){
+export async function movePipelineLead(db,{segment,id,stage,revision,ownerFrom}){
  if(!leadId(id)||!allowed(segment,stage)||!Number.isSafeInteger(revision)||revision<0)return false;
  const table=segment==="b2b"?"practice_business_leads":"practice_checkout_leads";
  const paid=segment==="b2c"?` AND NOT EXISTS(SELECT 1 FROM purchases pu JOIN practice_bookings pb ON pb.purchase_id=pu.id JOIN practice_payments pay ON pay.booking_id=pb.id WHERE pu.stripe_session_id=l.stripe_session_id)`:"";
  // The revision check and lead-existence check are in the same write.
- const res=await db.prepare(`INSERT INTO practice_lead_pipeline_stages(segment,lead_id,stage,revision)
+ if(ownerFrom===stage)return true;
+ const write=db.prepare(`INSERT INTO practice_lead_pipeline_stages(segment,lead_id,stage,revision)
    SELECT ?,l.id,?,1 FROM ${table} l WHERE l.id=? ${paid}
      AND (?=0 OR EXISTS(SELECT 1 FROM practice_lead_pipeline_stages ex WHERE ex.segment=? AND ex.lead_id=l.id AND ex.revision=?))
    ON CONFLICT(segment,lead_id) DO UPDATE SET stage=excluded.stage,revision=practice_lead_pipeline_stages.revision+1,updated_at=CURRENT_TIMESTAMP
-     WHERE practice_lead_pipeline_stages.revision=?`).bind(segment,stage,id,revision,segment,revision,revision).run();
+     WHERE practice_lead_pipeline_stages.revision=?`).bind(segment,stage,id,revision,segment,revision,revision);
+ let res;
+ if(typeof ownerFrom==="string"){
+  await ensureRevenueActions(db);
+  [res]=await db.batch([write,stageRevenueReceipt(db)]);
+ }else res=await write.run();
  return Number(res.meta?.changes)===1;
 }
 // Group only matching consumer contact details. The source records, IDs and

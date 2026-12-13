@@ -1,15 +1,30 @@
+import {revenueActionsPath,revenueActionTypes} from "./admin-revenue-actions.mjs";
 const endpoint="/admin/api/kanban-dashboard";
 export const kanbanDashboardPath=endpoint;
 export const kanbanDashboardMarkup=`<section data-kanban-dashboard aria-label="Booking and cash dashboard">
  <button type="button" class="kd-cash" data-kd-cash aria-haspopup="dialog" disabled><span>Cash this year</span><span class="kd-total"><strong data-kd-total>—</strong><span data-kd-goal></span></span></button>
  <progress class="kd-progress" aria-label="Annual cash goal progress" max="100" value="0" data-kd-progress></progress>
+ <button type="button" class="kd-revenue" data-kd-revenue aria-haspopup="dialog"><span>Revenue actions today</span><span class="kd-total"><strong data-revenue-total>—</strong><span>/ 100</span></span><small>+ Log action</small></button>
  <button type="button" class="kd-fill" data-kd-open aria-haspopup="dialog"><span><strong data-kd-cta>Checking openings…</strong><small data-kd-fine>This week</small></span><span class="kd-arrow" aria-hidden="true">→</span></button>
 </section>
+<dialog class="kd-drawer" data-revenue-drawer aria-labelledby="kd-revenue-heading">
+ <button type="button" class="kd-close" data-revenue-close aria-label="Close revenue actions">×</button>
+ <p class="kd-eyebrow">Today · Pacific time</p>
+ <h2 id="kd-revenue-heading">Revenue actions</h2>
+ <p data-revenue-summary>Loading today’s total…</p>
+ <form class="kd-revenue-form" data-revenue-form>
+  <label>Action <select name="category">${Object.entries(revenueActionTypes).map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join("")}</select></label>
+  <label>Count <input name="quantity" type="number" inputmode="numeric" min="1" max="100" value="1" required></label>
+  <button class="kd-slot" type="submit">Log action</button>
+  <p role="status" data-revenue-status></p>
+ </form>
+ <details class="kd-booked"><summary>Today’s breakdown</summary><dl class="kd-metrics" data-revenue-breakdown></dl></details>
+</dialog>
 <dialog class="kd-drawer" data-kd-drawer aria-labelledby="kd-drawer-heading"><p class="kd-eyebrow" data-kd-eyebrow></p><h2 id="kd-drawer-heading" data-kd-heading></h2><button type="button" class="kd-close" data-kd-close aria-label="Close dashboard drawer">×</button><div data-kd-body></div></dialog>
 <dialog class="kd-drawer kd-client" data-kd-client aria-labelledby="kd-client-heading"><p class="kd-eyebrow"></p><h2 id="kd-client-heading">Client</h2><button type="button" class="kd-close" data-kd-client-close aria-label="Close client drawer">×</button><iframe title="Client conversation" allow="microphone 'self'"></iframe><p role="status" data-kd-client-status></p><button type="button" class="kd-slot" data-kd-client-next>Next contact →</button></dialog>`;
 
 export const kanbanDashboardCss=`
-[data-kanban-dashboard]{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"cash fill" "bar fill";align-items:center;column-gap:clamp(16px,5vw,62px);row-gap:10px;width:100%;background:#fffefa;border:1px solid #e5e2da;border-radius:15px;padding:23px 28px;margin:0 0 24px;color:#1e1e20}
+[data-kanban-dashboard]{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;grid-template-areas:"cash revenue fill" "bar revenue fill";align-items:center;column-gap:clamp(16px,5vw,62px);row-gap:10px;width:100%;background:#fffefa;border:1px solid #e5e2da;border-radius:15px;padding:23px 28px;margin:0 0 24px;color:#1e1e20}
 [data-kanban-dashboard] button,.kd-drawer button{font:inherit;cursor:pointer}
 [data-kanban-dashboard] button:disabled,.kd-drawer button:disabled{cursor:default}
 .kd-cash{grid-area:cash;background:transparent;border:0;text-align:left;padding:0;justify-self:start;color:#655f56;display:grid;gap:2px}
@@ -17,6 +32,9 @@ export const kanbanDashboardCss=`
 .kd-total strong.kd-unavailable{font-size:17px;letter-spacing:0;line-height:1.5}.kd-progress{grid-area:bar;width:100%;height:4px;border:0;border-radius:999px;overflow:hidden;background:#edece5;appearance:none}
 .kd-progress::-webkit-progress-bar{background:#edece5}.kd-progress::-webkit-progress-value{background:#ad8243;transition:width 650ms ease-out}.kd-progress::-moz-progress-bar{background:#ad8243;transition:width 650ms ease-out}.kd-progress:indeterminate{background:#edece5}
 [data-kanban-dashboard] .kd-fill{grid-area:fill;min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:20px;min-width:156px;background:#1e1e20;border:0;border-radius:11px;padding:13px 18px;color:#fffefa;text-align:left;transition:background 150ms,transform 150ms}
+.kd-revenue{grid-area:revenue;border:0;border-left:1px solid #e5e2da;background:transparent;color:#655f56;padding:0 0 0 clamp(10px,2vw,22px);display:grid;gap:2px;text-align:left;justify-self:start}
+.kd-revenue>span:first-child,.kd-revenue small{font-size:13px}.kd-revenue small{color:#69452e;font-weight:650}.kd-revenue [data-revenue-total].kd-unavailable{font-size:19px}
+.kd-revenue-form{display:grid;gap:12px}.kd-revenue-form label{display:grid;gap:3px;font-size:14px}.kd-revenue-form select,.kd-revenue-form input{font:inherit;padding:9px;border:1px solid #ccc2b3;border-radius:8px;background:#fff}.kd-revenue-form p{margin:0}
 .kd-fill:hover{background:#303032}.kd-fill:active,.kd-slot:active{transform:scale(.97)}.kd-fill strong,.kd-fill small{display:block}.kd-fill strong{font-size:15px;font-weight:650}.kd-fill small{font-size:12px;color:#d6d1c8}.kd-arrow{font-size:18px}
 .kd-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(430px,100vw);height:100dvh;max-width:100%;max-height:100dvh;padding:26px;border:1px solid #e5e2da;border-radius:15px 0 0 15px;background:#fffefa;color:#1e1e20;overflow:auto}
 .kd-client iframe{width:100%;border:0;min-height:18rem;display:block}.kd-client [data-kd-client-next]{width:100%;margin-top:14px}.kd-drawer::backdrop{background:#1e1e2042}.kd-drawer[open]{animation:kd-enter 220ms ease-out}@keyframes kd-enter{from{transform:translateX(12%);opacity:.68}to{transform:none;opacity:1}}
@@ -31,7 +49,7 @@ export const kanbanDashboardCss=`
 .kd-booked ul{list-style:none;padding:0}.kd-booked li{padding:8px 0;border-bottom:1px solid #e5e2da}
 .kd-booked a{color:#1e1e20;text-decoration:none}.kd-booked a:hover{text-decoration:underline}.kd-booked small{display:block;color:#655f56}
 .kd-metrics{margin:0;padding:0}.kd-metrics div{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid #e5e2da;padding:12px 0}.kd-metrics dd{text-align:right;margin:0}.kd-selected-slot{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#f3eee5;border-radius:9px;padding:4px 10px;font-size:13px}.kd-selected-slot button{background:none;border:0;min-height:44px;color:#1e1e20}
-@media(max-width:560px){[data-kanban-dashboard]{grid-template-columns:1fr;grid-template-areas:"cash" "bar" "fill";padding:17px;row-gap:12px}.kd-drawer{padding:20px;border-radius:0}.kd-drawer .kd-close{top:10px;right:12px}}
+@media(max-width:560px){[data-kanban-dashboard]{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"cash revenue" "bar revenue" "fill fill";padding:17px;row-gap:12px;column-gap:12px}.kd-drawer{padding:20px;border-radius:0}.kd-drawer .kd-close{top:10px;right:12px}}
 @media(prefers-reduced-motion:reduce){[data-kanban-dashboard] *, .kd-drawer[open],.kd-drawer button{animation:none!important;transition:none!important}.kd-fill:active,.kd-slot:active{transform:none}}
 `;
 
@@ -293,5 +311,63 @@ let last=Date.now();
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&Date.now()-last>30000){last=Date.now();updateSummary();}});
 window.addEventListener("focus",()=>{if(Date.now()-last>30000){last=Date.now();updateSummary();}});
 window.setInterval(()=>{if(!document.hidden&&!visibleDrafts()&&Date.now()-last>45000){last=Date.now();updateSummary();}},45000);
+})();
+`;
+
+export const revenueActionsScript=String.raw`
+;(()=>{
+ const trigger=document.querySelector("[data-kd-revenue]"),drawer=document.querySelector("[data-revenue-drawer]");
+ if(!trigger||!drawer)return;
+ const endpoint=${JSON.stringify(revenueActionsPath)},labels=${JSON.stringify(revenueActionTypes)},form=drawer.querySelector("[data-revenue-form]"),out=trigger.querySelector("[data-revenue-total]");
+ const summary=drawer.querySelector("[data-revenue-summary]"),status=drawer.querySelector("[data-revenue-status]"),details=drawer.querySelector("[data-revenue-breakdown]");
+ const close=drawer.querySelector("[data-revenue-close]");
+ let version=0,pending=false,draft=null;
+ function show(report){
+  const ready=Number.isSafeInteger(report?.total)&&report.total>=0;
+  out.classList.toggle("kd-unavailable",!ready);
+  out.textContent=ready?String(report.total):"—";
+  summary.textContent=ready?report.total+" of "+report.goal+" today"+(report.total>=report.goal?" · Goal reached":""):"Today’s total is unavailable.";
+  const rows=[];
+  for(const [key,label] of Object.entries(labels)){
+   const row=document.createElement("div"),term=document.createElement("dt"),value=document.createElement("dd");
+   term.textContent=label;value.textContent=ready?String(report.breakdown[key]||0):"—";row.append(term,value);rows.push(row);
+  }
+  details.replaceChildren(...rows);
+ }
+ async function refresh(){
+  if(pending)return;
+  const v=++version;
+  try{
+   const r=await fetch(endpoint,{cache:"no-store",signal:AbortSignal.timeout(8000)});
+   const report=r.ok?await r.json():null;if(v===version)show(report);
+  }catch{if(v===version)show(null);}
+ }
+ trigger.addEventListener("click",()=>{drawer.showModal();form.elements.category.focus({preventScroll:true});void refresh();});
+ close.addEventListener("click",()=>{if(!pending)drawer.close();});
+ drawer.addEventListener("cancel",e=>{if(pending)e.preventDefault();});
+ drawer.addEventListener("close",()=>trigger.focus({preventScroll:true}));
+ form.addEventListener("submit",async e=>{
+  e.preventDefault();if(pending)return;
+  const {category,quantity}=form.elements,button=form.querySelector("button[type=submit]");
+  const key=category.value+":"+quantity.value;
+  if(draft?.key!==key)draft={key,id:crypto.randomUUID()};
+  const request=new URLSearchParams({id:draft.id,category:category.value,quantity:quantity.value});
+  pending=true;++version;button.disabled=category.disabled=quantity.disabled=close.disabled=true;
+  status.textContent="Saving…";
+  try{
+   const r=await fetch(endpoint,{method:"POST",body:request,signal:AbortSignal.timeout(10000)});
+   const report=await r.json();
+   if(!r.ok)throw Error(report.error||"Couldn’t log that action.");
+   show(report);
+   status.textContent=request.get("quantity")==="1"?"Action logged.":request.get("quantity")+" actions logged.";
+   draft=null;quantity.value="1";
+  }catch{status.textContent="Couldn’t confirm the save. Retry with the same values.";}
+  finally{pending=false;button.disabled=category.disabled=quantity.disabled=close.disabled=false;button.focus({preventScroll:true});}
+ });
+ void refresh();
+ document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refresh();});
+ window.addEventListener("focus",()=>void refresh());
+ window.addEventListener("crm-revenue-action",()=>void refresh());
+ window.setInterval(()=>{if(!document.hidden)void refresh();},12000);
 })();
 `;

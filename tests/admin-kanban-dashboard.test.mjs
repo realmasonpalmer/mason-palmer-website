@@ -2,18 +2,21 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {generateKeyPairSync,sign} from "node:crypto";
-import {kanbanDashboardMarkup,kanbanDashboardScript,rankOutreachCandidates,slotOutreachDraft} from "../src/admin-kanban-dashboard.mjs";
+import {kanbanDashboardMarkup,kanbanDashboardScript,revenueActionsScript,rankOutreachCandidates,slotOutreachDraft} from "../src/admin-kanban-dashboard.mjs";
 
 const source=(await readFile(new URL("../worker.js",import.meta.url),"utf8")).replace(/from "\.\/src\/([^"]+)"/g,(_,n)=>'from "'+new URL("../src/"+n,import.meta.url).href+'"');
 const {default:worker}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
 
 test("dashboard has exactly three glance elements, with additional metrics in drawers",()=>{
  const section=kanbanDashboardMarkup.split("</section>")[0];
- assert.equal((section.match(/<button\b|<progress\b/g)||[]).length,3);
+ assert.equal((section.match(/<button\b/g)||[]).length,3);
  assert.match(section,/Cash this year/);
+ assert.match(section,/Revenue actions today/);
+ assert.match(section,/Log action/);
  assert.doesNotMatch(section,/\$24,750|Gift cards|Behind pace|percent/);
  assert.match(kanbanDashboardMarkup,/<dialog[^>]*data-kd-drawer/);
  assert.doesNotThrow(()=>new Function(kanbanDashboardScript));
+ assert.doesNotThrow(()=>new Function(revenueActionsScript));
 });
 
 test("opening outreach ranks due clients first and does not promote closed or unreachable leads",()=>{

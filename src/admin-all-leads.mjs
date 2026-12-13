@@ -46,8 +46,8 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
   if(!p||!Object.hasOwn(MOVES,p.kind))return fail("This form expired. Reopen the view and try again.",403);
   if(!MOVES[p.kind].includes(stage))return fail("That stage isn’t used for this kind of lead.",409);
   const ok=p.kind==="instagram"
-   ?await setInstagramStage(db,p.id,stage==="closed"?"not_now":stage)
-   :await movePipelineLead(db,{segment:p.kind,id:p.id,stage,revision:p.revision});
+   ?await setInstagramStage(db,p.id,stage==="closed"?"not_now":stage,{owner:true,from:p.from==="closed"?"not_now":p.from})
+   :await movePipelineLead(db,{segment:p.kind,id:p.id,stage,revision:p.revision,ownerFrom:p.from});
   return ok?new Response(null,{status:303,headers:{Location:allUrl(view),"Cache-Control":"no-store"}}):fail("That stage can’t be changed or the lead was updated. Reopen the view.",409);
  }
  if(!["GET","HEAD"].includes(req.method))return fail("Method not allowed.",405);
@@ -55,7 +55,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
  const {rows,archive}=await leadArchiveBoard(req,db,rawRows,r=>({...r,source:r.type,stage:label(r.stage),back:allUrl(view)}));
  const move=async r=>{
   if(r.stage==="paid")return '<span class="pipe-tag">Paid</span>';
-  const proof=await signAdminForm(req,{action:"lead-all-move",kind:r.kind,id:r.id,revision:r.revision??0});
+  const proof=await signAdminForm(req,{action:"lead-all-move",kind:r.kind,id:r.id,revision:r.revision??0,from:r.stage});
   const current=MOVES[r.kind].includes(r.stage)?"":'<option value="" selected disabled>'+e(label(r.stage))+'</option>';
   return '<form class="pipe-move" data-lead-move-ref="'+e(leadMoveRef(r.kind,r.id,r.stage,r.revision??0))+'" method="post" action="'+allUrl(view)+'"><input type="hidden" name="proof" value="'+e(proof)+'"><label><span class="pipe-sr">Stage for '+e(r.name)+'</span><select name="stage">'+current+MOVES[r.kind].map(k=>'<option value="'+k+'"'+(k===r.stage?" selected":"")+'>'+e(label(k))+'</option>').join("")+'</select></label><button>Move</button></form>';
  };

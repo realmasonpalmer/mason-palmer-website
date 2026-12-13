@@ -207,7 +207,10 @@ function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
     if(!data?.completedTasks?.includes(item.id)){feedback.textContent="Could not mark complete. Try again.";return;}
     recorded=data;socialCache.set(socialKey(t),data);completed=new Set(data.completedTasks);
     feedback.textContent="Completed ✓";
-    if(data.completed===true&&isCurrent())playCompletionSound(audio);
+    if(data.completed===true){
+     if(typeof Event!=="undefined")window.dispatchEvent?.(new Event("crm-revenue-action"));
+     if(isCurrent())playCompletionSound(audio);
+    }
     const next=await nextLead();
     if(!isCurrent())return;
     if(next){restore();next.click();const note=document.querySelector("dialog[open] .social-complete-note");if(note)note.textContent="Previous task completed ✓";}
