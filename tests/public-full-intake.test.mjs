@@ -1,0 +1,71 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import worker from "../worker.js";
+import {readFullIntakes,renderFullIntakes} from "../src/public-full-intake.mjs";
+const origin="https://masonpalmer.co";
+const name="Jamie Example",email="jamie@example.com", client="1".repeat(32);
+function fixture(){
+ const sqlite=new DatabaseSync(":memory:");
+ sqlite.exec(`CREATE TABLE clients(id TEXT PRIMARY KEY,email TEXT,name TEXT);
+  CREATE TABLE practice_bookings(id TEXT,client_id TEXT);
+  CREATE TABLE practice_booking_sms_consent(booking_id TEXT,phone_e164 TEXT,consented_at TEXT);
+  CREATE TABLE purchases(client_id TEXT,stripe_session_id TEXT);
+  CREATE TABLE practice_checkout_leads(phone TEXT,stripe_session_id TEXT,created_at TEXT);
+  CREATE TABLE practice_manual_visits(client_id TEXT, starts_at TEXT, phone_e164 TEXT);
+  INSERT INTO clients VALUES('${client}','${email}','${name}');
+  INSERT INTO practice_manual_visits VALUES('${client}','2026-12-20','+15035550100');`);
+ function prepare(sql){
+  const statement=sqlite.prepare(sql);
+  const bound=(...a)=>({first:async()=>statement.get(...a),all:async()=>({results:statement.all(...a)}),run:async()=>statement.run(...a)});
+  return {...bound(),bind:bound};
+ }
+ const db={prepare};
+ const env={PRACTICE_DB:db,FULL_INTAKE_RATE:{limit:async()=>({success:true})}};
+ const input={id:crypto.randomUUID(),version:1,agreed:true,name,email,phone:"(503) 555-0100",date:"",goals:["<script>secret</script>","","","",""],signature:{mode:"type",value:name}};
+ const submit=(x=input,headers={})=>worker.fetch(new Request(origin+"/api/intake",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json",...headers},body:JSON.stringify(x)}),env);
+ return {env,sqlite,db,input,submit};
+}
+test("public form shares existing copy, requires contact details and has no admin navigation",async()=>{
+ const r=await worker.fetch(new Request(origin+"/intake"),{});
+ assert.equal(r.status,200);
+ assert.match(r.headers.get("Cache-Control"),/no-store/);
+ const h=await r.text();
+ for(const id of ["client-name","client-email","client-phone"])assert.match(h,new RegExp('<input id="'+id+'"[^>]+required'));
+ assert.match(h,/Consent to massage/);assert.match(h,/Cancellation, rescheduling/);assert.match(h,/Submit intake form/);
+ assert.doesNotMatch(h,/href="\/admin/);
+ assert.doesNotThrow(()=>new Function(h.match(/<script>([\s\S]+)<\/script>/)[1]));
+ assert.equal((await worker.fetch(new Request(origin+"/api/intake"),{})).status,404);
+ assert.equal((await worker.fetch(new Request(origin+"/admin/intake-form"),{})).status,403);
+});
+test("one public submission attaches to one matching client, retries never overwrite it",async()=>{
+ const {db,input,submit}=fixture();
+ assert.deepEqual(await (await submit()).json(),{ok:true});
+ assert.deepEqual(await (await submit({...input,goals:["replacement","","","",""]})).json(),{ok:true});
+ const records=await readFullIntakes(db,client);
+ assert.equal(records.length,1);
+ assert.equal(records[0].phone,"+15035550100");
+ assert.match(records[0].answers,/secret/);
+ assert.doesNotMatch(records[0].answers,/replacement/);
+ assert.equal((await readFullIntakes(db)).length,0);
+ const html=renderFullIntakes(records,{when:()=>"",esc:s=>String(s).replaceAll("<","&lt;")});
+ assert.match(html,/&lt;script>/);assert.doesNotMatch(html,/<script>/);
+});
+test("mismatch or ambiguous email is privately queued, not attached",async()=>{
+ const {db,sqlite,input,submit}=fixture();
+ const fresh={...input,id:crypto.randomUUID(),phone:"503-555-0101",signature:{mode:"draw",value:[[[1,2],[50,80]]]}};
+ assert.deepEqual(await (await submit(fresh)).json(),{ok:true});
+ sqlite.prepare("INSERT INTO clients VALUES(?,?,?)").run("2".repeat(32),email.toUpperCase(),name);
+ assert.deepEqual(await (await submit()).json(),{ok:true});
+ assert.equal((await readFullIntakes(db,client)).length,0);
+ assert.equal((await readFullIntakes(db)).length,2);
+});
+test("non-origin, rate-limited, oversize and unsigned submissions never write",async()=>{
+ const {db,env,input,submit}=fixture();
+ assert.equal((await submit(input,{Origin:"https://example.com"})).status,404);
+ assert.equal((await submit({...input,agreed:false})).status,400);
+ assert.equal((await submit({...input,extra:"X".repeat(66000)})).status,413);
+ env.FULL_INTAKE_RATE.limit=async()=>({success:false});
+ assert.equal((await submit()).status,429);
+ assert.deepEqual(await readFullIntakes(db),[]);
+});

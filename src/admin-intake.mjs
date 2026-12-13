@@ -1,9 +1,10 @@
+import {readFullIntakes,renderFullIntakes} from "./public-full-intake.mjs";
 import {fullIntakeBlank} from "./admin-full-intake.mjs";
 import {intakeReady,createIntakeToken} from "./booking-intake.mjs";
 
 export const adminIntakePath="/admin/intake-form";
 const openPath=adminIntakePath+"/open";
-const pageHeading='<div class="intake-heading"><h1>Intake form</h1><a class="primary" target="_blank" rel="noopener noreferrer" href="/admin/intake-form?form=full">Open blank form</a></div>';
+const pageHeading='<div class="intake-heading"><h1>Intake form</h1><a class="primary" target="_blank" rel="noopener noreferrer" href="/admin/intake-form?form=full">Open blank form</a></div><p><a href="/intake" target="_blank" rel="noopener noreferrer">Open public intake form</a></p>';
 const idPattern=/^[0-9a-f]{32}$/;
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const sqlFor={
@@ -25,8 +26,15 @@ export async function adminIntake(req,env,{render,when,now=Date.now()}){
  if(!["GET","HEAD"].includes(req.method))return render("<h1>Method not allowed</h1>",405);
  const url=new URL(req.url);
  if(url.pathname===adminIntakePath&&url.searchParams.get("form")==="full")return fullIntakeBlank(req);
- if(!intakeReady(env))return render(pageHeading+"<p>Appointment-linked intake isn’t available right now.</p>",503);
  const db=env.PRACTICE_DB;
+ let review="";
+ if(url.pathname===adminIntakePath&&db){
+  try{
+   const copies=renderFullIntakes(await readFullIntakes(db),{esc,when:t=>when(t.includes(" ")?t.replace(" ","T")+"Z":t)});
+   if(copies)review='<section><h2>Intakes to review</h2><p>These did not match a client by name, email, and phone.</p><ul class="record-list">'+copies+'</ul></section>';
+  }catch{}
+ }
+ if(!intakeReady(env))return render(pageHeading+review+"<p>Appointment-linked intake isn’t available right now.</p>",503);
  try{
   const kinds=await availableKinds(db), since=new Date(now-90*60_000).toISOString();
   if(url.pathname===openPath){
@@ -44,8 +52,8 @@ export async function adminIntake(req,env,{render,when,now=Date.now()}){
   }));
   const rows=results.flat().sort((a,b)=>a.starts_at.localeCompare(b.starts_at)||a.id.localeCompare(b.id)).slice(0,60);
   const list=rows.length?'<ul class="record-list intake-queue">'+rows.map(r=>'<li><div><strong>'+esc(r.name)+'</strong><br><span class="muted">'+esc(when(r.starts_at))+'</span></div><a class="primary" target="_blank" rel="noopener noreferrer" href="'+openPath+'?type='+r.kind+'&amp;appointment='+r.id+'">Open form</a></li>').join("")+'</ul>':"<p>No upcoming appointments are waiting for intake.</p>";
-  if(!kinds.length)return render(pageHeading+"<p>Intake storage isn’t available right now.</p>",503);
-  return render(pageHeading+'<p>Open the blank form for the full intake, or choose an appointment to save the shorter preferences form to that client’s record.</p><section><h2>Waiting for intake</h2>'+list+'</section>',200);
- }catch{return render(pageHeading+"<p>Appointments couldn’t be loaded. Try again.</p>",503);}
+  if(!kinds.length)return render(pageHeading+review+"<p>Intake storage isn’t available right now.</p>",503);
+  return render(pageHeading+review+'<p>Open the blank form for the full intake, or choose an appointment to save the shorter preferences form to that client’s record.</p><section><h2>Waiting for intake</h2>'+list+'</section>',200);
+ }catch{return render(pageHeading+review+"<p>Appointments couldn’t be loaded. Try again.</p>",503);}
 }
 export const adminIntakeCss=".intake-heading{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}.intake-heading .primary{margin:0}.intake-queue li{display:flex;gap:.75rem;justify-content:space-between;align-items:center}.intake-queue .primary{flex:none;margin:0}@media(max-width:480px){.intake-queue li{align-items:start;flex-wrap:wrap}}";

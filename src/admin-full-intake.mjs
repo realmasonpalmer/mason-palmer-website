@@ -6,7 +6,7 @@ h1{font:600 clamp(2rem,6vw,3.1rem)/1.1 Georgia,serif;margin:.4rem 0 .65rem}.kick
 p{margin:.5rem 0 1rem}fieldset{margin:1.5rem 0 1rem;border:0;border-top:1px solid #d8ccbf;padding:1rem 0 0}legend{padding:0 .5rem 0 0;font-weight:650}
 canvas{width:100%;height:170px;display:block;touch-action:none;background:#fffdf9;border:1px solid #9b8472;border-radius:12px;cursor:crosshair}
 .choose,.tools{display:flex;gap:.5rem;flex-wrap:wrap;margin:.75rem 0}.tools{justify-content:flex-end}
-label{display:block}input[type="text"]{width:100%;padding:12px;font:inherit;border:1px solid #9b8472;border-radius:8px;margin:.25rem 0 .75rem}
+label{display:block}input[type="text"],input[type="email"],input[type="tel"]{width:100%;padding:12px;font:inherit;border:1px solid #9b8472;border-radius:8px;margin:.25rem 0 .75rem}
 button{font:inherit;min-height:44px;border:1px solid #a18d7c;border-radius:999px;padding:8px 16px;background:transparent;color:#37291f;cursor:pointer}
 button:disabled{opacity:.55;cursor:default}.primary,button[aria-pressed="true"]{background:#4b3526;color:#fffaf3;border-color:#4b3526}
 button:focus-visible,canvas:focus-visible,input:focus-visible{outline:3px solid #905631;outline-offset:3px}
@@ -34,8 +34,7 @@ main section{margin:1.7rem 0}.field{margin:1rem 0}.field label{display:block;fon
 <div class="kicker">Mason Palmer</div>
 <h1>Massage intake form</h1>
 <p class="lede no-print">Fill it out here or print a blank copy. This form does not save to a client profile.</p>
-<div class="booking identity"><label>Client name<input type="text" maxlength="100" autocomplete="off"><span class="print-value" aria-hidden="true"></span></label><label>Appointment date<input type="text" maxlength="80" autocomplete="off"><span class="print-value" aria-hidden="true"></span></label></div>
-<section aria-labelledby="goals"><h2 id="goals">Goals &amp; outcomes</h2>
+<div class="booking identity"><label>Client name<input type="text" maxlength="100" autocomplete="off"><span class="print-value" aria-hidden="true"></span></label><label>Appointment date<input type="text" maxlength="80" autocomplete="off"><span class="print-value" aria-hidden="true"></span></label></div>\n<section aria-labelledby="goals"><h2 id="goals">Goals &amp; outcomes</h2>
 <p class="muted">Your answers help us understand your needs and recommend care that fits your goals.</p>
 <div class="field"><label for="goal1">1. What brought you in, and why now?</label><textarea id="goal1" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
 <div class="field"><label for="goal2">2. How is your discomfort affecting your daily life or limiting what you can do?</label><textarea id="goal2" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
@@ -124,7 +123,7 @@ addEventListener("pagehide",()=>{
 });
 let openBefore=null;
 function preparePrint(){
- fields.forEach(el=>{el.nextElementSibling.textContent=el.value;});
+ fields.forEach(el=>{if(el.nextElementSibling)el.nextElementSibling.textContent=el.value;});
  $("printed-signature").textContent=typed.value;
  if(!openBefore){openBefore=[...document.querySelectorAll("details")].map(el=>[el,el.open]);}
  openBefore.forEach(([el])=>{el.open=true;});
@@ -135,11 +134,47 @@ $("print").onclick=()=>window.print();
 $("agreement").open=matchMedia("(min-width: 561px)").matches;
 new ResizeObserver(redraw).observe(canvas);controls();
 </script></body></html>`;
-export function fullIntakeBlank(req) {
- return new Response(req.method==="HEAD"?null:html,{headers:{
+const publicScript=`
+const form=$("public-intake"), save=$("save-intake"), status=$("status");
+let submissionId=null, pending=false;
+form.addEventListener("submit",async e=>{
+ e.preventDefault();
+ if(pending)return;
+ const say=(message,focus=true)=>{status.textContent=message;if(focus)status.focus();};
+ if(!intent.checked){say("Check the consent box before submitting.");intent.focus();return;}
+ const signature={mode,value:mode==="type"?typed.value.trim():strokes.map(line=>line.map(p=>p.map(x=>Math.round(x*1000))))};
+ if(!signature.value.length||(mode==="draw"&&(pointer!==null||strokes.length>80||strokes.reduce((n,l)=>n+l.length,0)>2500))){
+  say("Add a signature. If drawing isn’t working, choose Type instead.");return;
+ }
+ submissionId ||= crypto.randomUUID();
+ const body={id:submissionId,version:1,agreed:true,signature,name:$("client-name").value,email:$("client-email").value,phone:$("client-phone").value,date:$("visit-date").value,company:$("check-company").value,goals:[1,2,3,4,5].map(x=>$("goal"+x).value)};
+ pending=true;save.disabled=true;say("Submitting…",false);
+ try{
+  const r=await fetch("/api/intake",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const result=await r.json();
+  if(!r.ok||!result.ok){say(result.error||"Couldn’t save. Please try again.");return;}
+  form.reset();strokes.length=0;redraw();controls();form.hidden=true;
+  $("intake-done").hidden=false;$("intake-done").focus();
+ }catch{say("Couldn’t confirm submission. Your answers are still here. Please try again.");}
+ finally{pending=false;save.disabled=false;}
+});`;
+function publicHtml(){
+ return html.replace("Massage intake form | Practice Admin","Massage intake form | Mason Palmer")
+  .replace(/<a class="back no-print".*?<\/a>/,"")
+  .replace("Fill it out here or print a blank copy. This form does not save to a client profile.","Fill this out before your visit. Your answers go to Mason’s practice. Use the same contact details you used to book.")
+  .replace('<div class="booking identity">','<form id="public-intake" autocomplete="off"><div class="booking identity">')
+  .replace('Client name<input type="text" maxlength="100" autocomplete="off">','Full name<input id="client-name" type="text" maxlength="100" autocomplete="name" required>')
+  .replace('Appointment date<input type="text" maxlength="80" autocomplete="off">','Appointment date (optional)<input id="visit-date" type="text" maxlength="80" autocomplete="off">')
+  .replace('</div>\n<section aria-labelledby="goals">','<label>Email<input id="client-email" type="email" maxlength="254" autocomplete="email" required></label><label>Phone<input id="client-phone" type="tel" maxlength="30" autocomplete="tel" required></label><label hidden>Leave blank<input id="check-company" tabindex="-1" autocomplete="off"></label></div>\n<section aria-labelledby="goals">')
+  .replace('<div class="action-row no-print"><button id="print" class="primary" type="button">Print form</button></div>','<p id="status" role="status" tabindex="-1"></p><div class="action-row no-print"><button id="save-intake" class="primary" type="submit">Submit intake form</button></div></form><section id="intake-done" tabindex="-1" hidden><h2>Intake received</h2><p>Thank you. Your form was sent to the practice.</p></section>')
+  .replace("JavaScript is required to draw a signature or print a filled copy. You can use your browser to print a blank copy.","Turn on JavaScript or contact Mason for a paper form.")
+  .replace('$("print").onclick=()=>window.print();',publicScript);
+}
+export function fullIntakeBlank(req,{publicForm=false}={}) {
+ return new Response(req.method==="HEAD"?null:publicForm?publicHtml():html,{headers:{
   "Content-Type":"text/html; charset=utf-8",
   "Cache-Control":"private, no-store",
-  "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+  "Content-Security-Policy":(publicForm?"connect-src 'self'; ":"")+"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
   "X-Content-Type-Options":"nosniff",
   "Referrer-Policy":"no-referrer",
   "X-Robots-Tag":"noindex, nofollow",

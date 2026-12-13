@@ -1,3 +1,4 @@
+import {fullIntakePublic,readFullIntakes,renderFullIntakes} from "./src/public-full-intake.mjs";
 import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList} from "./src/admin-calendar-blocks.mjs";
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows} from "./src/booking-conflict-calendar.mjs";
 import {revenueActionsPath,revenueActionsApi} from "./src/admin-revenue-actions.mjs";
@@ -2402,7 +2403,8 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   if(communicationsOn(env)){
     try{comm=await loadContact(db,"client",id);if(comm&&profileTab(req)==="activity")commRows=await communicationHistory(db,comm);}catch{}
   }
-  return renderClientProfile(req,client,{comm,commRows,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
+  const fullIntakeCopies=profileTab(req)==="intake"?renderFullIntakes(await readFullIntakes(db,id),{esc,when:profileTime}):"";
+  return renderClientProfile(req,client,{fullIntakeCopies,comm,commRows,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
     payments,refunds,scheduleHistory,rowActions,manualIntakeEnabled:has.has("practice_manual_visit_intake"),emails:[...confirmationEmails,...refundEmails,...scheduleEmails]});
 }
 const refundLabel=x=>({succeeded:"Succeeded",pending:"Pending",requires_action:"Needs Stripe review",failed:"Failed",canceled:"Canceled"})[x.stripe_status]||(x.attempted_ms?"Needs Stripe review":"Not submitted");
@@ -2448,7 +2450,7 @@ function renderIntake(req,client,visit,{base,storage,demo=false}){
     ${demo?'<p class="muted">Demo record · Fictional data.</p>':""}
     <h1>Client intake</h1><p>${esc(client.name)} · ${esc(profileTime(visit.starts_at))}</p><section aria-label="Answers for ${esc(heading)}"><h2>Visit answers</h2>${answers}</section>`,200,"clients","",new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin"?{embedded:true,css:clientProfileEmbedCss}:{});
 }
-function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[]}){
+function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[],fullIntakeCopies=""}){
   const tab=profileTab(req);
   const embeddedClient=!demo&&new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
   const tabs=Object.entries(profileTabs).map(([key,label])=>`<a href="${profileUrl(base,key)}"${tab===key?' aria-current="page"':''}>${label}</a>`).join("");
@@ -2477,7 +2479,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     return '<li><details><summary>'+esc(stamp)+'</summary><p class="muted">Submitted '+esc(profileTime(r.submitted_at))+'</p>'+answers+'</details></li>';
   }).join("");
   const content={
-    intake:profileSection("Submitted intake forms",intakeCopies?'<ul class="record-list">'+intakeCopies+'</ul>':"<p>No intake forms submitted yet.</p>"),
+    intake:profileSection("Submitted intake forms",(fullIntakeCopies||intakeCopies)?'<ul class="record-list">'+fullIntakeCopies+intakeCopies+'</ul>':"<p>No intake forms submitted yet.</p>"),
     overview:next?profileSection("Next appointment",`<p><strong>${esc(profileTime(next.starts_at))}</strong> · ${esc(PLANS[next.plan]?.name||next.plan||"Appointment")} · <span class="tag">Confirmed</span></p>
        <p><b>Payment:</b> ${next.has_payment?"Paid checkout recorded":next.package_id?"Package credit":"No paid checkout recorded here"}.</p>
        <p><b>Intake:</b> ${!storage?"Intake storage is not connected yet":nextIntake?"Submitted":"Intake pending"}.</p>${summary}
@@ -2883,6 +2885,7 @@ export default {
   },
   async fetch(req, env, ctx) {
     const u = new URL(req.url);
+    if(["/intake","/intake/","/api/intake"].includes(u.pathname))return fullIntakePublic(req,env,{origin:LIVE_ORIGIN,phone:bookingPhone,loadContact});
     if(u.pathname===gmailPushPath)return gmailPush(req,env,syncBusinessGmail);
     if(u.origin===LIVE_ORIGIN&&u.pathname==="/api/resend/tracking")return resendTrackingWebhook(req,env);
     if(u.origin===LIVE_ORIGIN&&u.pathname.startsWith(publicMagnetPrefix))return leadMagnetPublic(req,env,{origin:LIVE_ORIGIN});
