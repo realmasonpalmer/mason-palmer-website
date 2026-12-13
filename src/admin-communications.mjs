@@ -1,6 +1,7 @@
 import {exactPhoneGroupContact} from "./contact-phone-group.mjs";
 import {inboundVoiceHistory,inboundVoiceReady,inboundOwnerIdentity} from "./admin-inbound-voice.mjs";
 import {crmReplyAddress} from "./gmail-sync.mjs";
+import {clientPhoneOverride,hasClientPhones} from "./admin-client-phone.mjs";
 const ROOT="/admin/contact";
 const schema=[
  `CREATE TABLE IF NOT EXISTS practice_communications (
@@ -53,6 +54,8 @@ export async function loadContact(db,kind,id){
  if(kind==="client"){
   row=await first(db,"SELECT id,name,email FROM clients WHERE id=?",id);
   if(row){
+   const override=await clientPhoneOverride(db,id);
+   if(override)return {...row,kind,phone:dialPhone(override.phone),phoneRevision:override.revision,email:emailOk(row.email)?row.email:null};
    const phones=await Promise.all([
     first(db,"SELECT phone_e164 AS phone FROM practice_manual_visits WHERE client_id=? AND phone_e164 IS NOT NULL ORDER BY starts_at DESC LIMIT 1",id).catch(()=>null),
     first(db,"SELECT s.phone_e164 AS phone FROM practice_booking_sms_consent s JOIN practice_bookings b ON b.id=s.booking_id WHERE b.client_id=? ORDER BY s.consented_at DESC LIMIT 1",id).catch(()=>null),
@@ -170,6 +173,8 @@ export async function communicationAction(req,e,c,sendMail,origin){
   if(call.status==="failed")return j({error:"This call failed. Start a new call before logging an outcome."},409);
   return j({error:"The call hasn’t finished processing. Try again in a moment."},409);
  }
+ if(c.kind==="client"&&["call","sms","consent"].includes(channel)&&(c.phoneRevision||a.recipient!==undefined)&&a.recipient!==c.phone)
+  return j({error:"The client’s number changed. Reopen their contact before calling or texting."},409);
  if(channel==="consent"){
   const evidence=typeof a.evidence==="string"?a.evidence.trim():"";
   if(a.confirmed!==true||!c.phone||!smsReady(e)||evidence.length<12||evidence.length>260)return j({error:"Enter where and when this person agreed to receive texts."},400);
@@ -211,6 +216,7 @@ export async function communicationAction(req,e,c,sendMail,origin){
 async function inboundTextContact(db,phone){
  const digits=phone.slice(1), local=phone.slice(2);
  const normalized=field=>`REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${field},'+',''),'(',''),')',''),' ',''),'-','')`;
+ const override=await hasClientPhones(db);
  const query=`SELECT 'b2b' kind,id,email,phone,NULL linked_client FROM practice_business_leads WHERE ${normalized('phone')} IN (?,?)
  UNION ALL SELECT 'b2c',l.id,l.email,l.phone,p.client_id FROM practice_checkout_leads l LEFT JOIN purchases p ON l.stripe_session_id=p.stripe_session_id WHERE ${normalized('l.phone')} IN (?,?)
  UNION ALL SELECT 'client',c.id,c.email,NULL,NULL FROM clients c WHERE
@@ -319,7 +325,7 @@ export async function contactView(db,e,c,mode,when,sender="",draft=null){
    '<label class="compose-row"><span>Subject</span><input name="subject" type="text" required maxlength="160" placeholder="Add a subject"'+(emailDraft?' value="'+escape(emailDraft.subject)+'"':"")+'></label>'+
    '<label class="compose-message"><span>Message</span><textarea name="body" required maxlength="5000" rows="9" placeholder="Write your email">'+escape(emailDraft?.body||"")+'</textarea></label>'+
    '<div class="compose-actions"><button type="submit">'+(direct?'Send email':'Review email')+'</button></div></form>':"<p>Email sending is unavailable for this contact.</p>";
- const call='<p>'+escape(c.phone||"No callable number")+'</p><p><button id="dial-call" type="button"'+(voice?'':' disabled')+'>Call</button> <button id="dial-mute" type="button" aria-pressed="false" disabled>Mute</button> <button id="dial-end" type="button" disabled>Hang up</button></p>'+
+ const call='<p>'+escape(c.phone||"No callable number")+'</p><p><button id="dial-call" type="button" data-recipient="'+escape(c.phone||"")+'"'+(voice?'':' disabled')+'>Call</button> <button id="dial-mute" type="button" aria-pressed="false" disabled>Mute</button> <button id="dial-end" type="button" disabled>Hang up</button></p>'+
    (voice?'<form id="call-outcome" hidden><fieldset><legend>Call outcome</legend><div class="call-outcome-choices">'+Object.entries(callOutcomes).map(([key,label])=>'<label><input type="radio" name="outcome" value="'+key+'" required> '+label+'</label>').join("")+'</div><button type="submit" disabled>Complete &amp; Next</button></fieldset></form>':'<p>Browser calling isn’t connected yet.</p>');
  const text=sms&&!consent?.revoked_at?'<form id="contact-sms" data-recipient="'+escape(c.phone)+'"'+directAttrs+'><div class="compose-row"><span>To</span><div class="compose-recipient">'+escape(c.phone)+'</div></div><label class="compose-message"><span>Message</span><textarea name="body" required maxlength="480" rows="6" placeholder="Write your text">'+escape(textDraft)+'</textarea></label>'+
    '<div class="compose-actions"><button type="submit">'+(direct?'Send text':'Review text')+'</button></div></form>':

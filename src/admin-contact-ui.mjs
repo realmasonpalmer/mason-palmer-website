@@ -193,7 +193,7 @@ for(const action of ["email","sms"]){
    event.preventDefault();const fields=new FormData(form);
    if(form.dataset.contactSending)return;
    const advance=Boolean(nextButton&&event.submitter===nextButton);
-   const payload={action,subject:fields.get("subject"),body:fields.get("body"),confirmed:true};
+   const payload={action,subject:fields.get("subject"),body:fields.get("body"),confirmed:true,...(action==="sms"?{recipient:form.dataset.recipient}:{})};
    const previous=recentAttempts.get(form);
    const attempt=previous&&previous.subject===payload.subject&&previous.body===payload.body?previous:{...payload,id:crypto.randomUUID()};
    if(form.dataset.sendDirect==="true"){
@@ -303,7 +303,7 @@ start.onclick=async()=>{
  outcomeIntent=null;if(outcomeForm)outcomeForm.hidden=true;
  starting=true;ended=false;start.disabled=true;end.disabled=false;showControls(true);if(onPhone)end.focus();note("Starting call…");
  try{
-   const {id,token}=await request({action:"call",id:crypto.randomUUID()});if(ended)return;
+   const {id,token}=await request({action:"call",id:crypto.randomUUID(),recipient:start.dataset?.recipient});if(ended)return;
    currentIntent=id;device=new Twilio.Device(token,{closeProtection:true,logLevel:4});
    device.on("error",()=>clear("Couldn’t connect. Check microphone access and Activity."));
    const call=await device.connect({params:{intent:id}});if(ended){call.disconnect();return;}

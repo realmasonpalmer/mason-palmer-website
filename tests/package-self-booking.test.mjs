@@ -226,7 +226,7 @@ for(const monthly of [false,true])test("60-minute package keeps its duration aft
  assert.equal((await booked.json()).remaining,4);
  const event=[...events.values()][0];
  assert.equal(Date.parse(event.end.dateTime)-Date.parse(event.start.dateTime),3600000);
- assert.match(messages[0].text,/Your 60-minute massage/);
+ assert.match(messages[0].text,/You're booked for an in-person 60-minute massage with Mason\./);
 });
 test("all three public 60-minute Stripe prices are verified and each checkout holds one hour",async t=>{
  t.mock.timers.enable({apis:["Date"],now});
@@ -410,7 +410,7 @@ test("free promo confirmation recovers one provider failure without booking twic
  assert.deepEqual(mail[0].payload.cc,["hello@masonpalmer.co"]);
  assert.match(mail[0].payload.text,/https:\/\/masonpalmer.co\/intake/);
  assert.match(mail[0].payload.html,/href="https:\/\/masonpalmer.co\/intake"/);
- assert.match(mail[0].payload.text,/complimentary 30-minute massage/);
+ assert.match(mail[0].payload.text,/You're booked for an introductory 30-minute massage with Mason\./);
  assert.equal((await worker.fetch(new Request(origin+"/api/booking/retry-promo-email",{method:"POST"}),env)).status,404);
  const wake=async()=>{
    const tasks=[];await worker.scheduled(null,env,{waitUntil:p=>tasks.push(p)});await Promise.all(tasks);

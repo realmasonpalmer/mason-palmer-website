@@ -1,13 +1,23 @@
+export const bookingOpeningTemplate="You're booked for an {{appointment}} with Mason.";
+const oldBookingOpening="You're booked for a 90-minute session with Mason.";
+export function bookingAppointment(minutes,{complimentary=false}={}){
+ return complimentary&&minutes===30?"introductory 30-minute massage":
+   [30,60,90].includes(minutes)?"in-person "+minutes+"-minute massage":"in-person massage appointment";
+}
+export const bookingOpening=appointment=>bookingOpeningTemplate.replace("{{appointment}}",()=>appointment);
+const updateBookingOpening=(id,row)=>row&&id==="booking_confirmation"&&typeof row.body==="string"
+ ? {...row,body:row.body.replace(oldBookingOpening,bookingOpeningTemplate)} : row;
+
 // Transactional message copy only. This module never sends mail and callers must
 // gate the admin entry points with owner authorization and CSRF protection.
 const TEMPLATES = new Map(Object.entries({
   booking_confirmation: {
     name: "Booking confirmation",
-    placeholders: ["first_name","appointment_date","location","support_email"],
+    placeholders: ["first_name","appointment","appointment_date","location","support_email"],
     required: ["appointment_date","location"],
     missing: "missing_appointment_details",
     subject: "You're booked: {{appointment_date}}",
-    body: "Hi {{first_name}},\n\nYou're booked for a 90-minute session with Mason.\n\nWhen: {{appointment_date}}\nWhere: {{location}}\n\nNeed to change your time? Reply to this email or contact {{support_email}}.\n\nSee you soon,\nMason",
+    body: "Hi {{first_name}},\n\n"+bookingOpeningTemplate+"\n\nWhen: {{appointment_date}}\nWhere: {{location}}\n\nNeed to change your time? Reply to this email or contact {{support_email}}.\n\nSee you soon,\nMason",
   },
   reschedule_confirmation: {
     name: "Reschedule confirmation",
@@ -37,6 +47,7 @@ const TEMPLATES = new Map(Object.entries({
 const SAMPLE = Object.freeze({
   first_name: "Sample Client",
   previous_appointment_date: "Monday, May 17 at 9:00 AM Pacific",
+  appointment: bookingAppointment(90),
   appointment_date: "Tuesday, May 18 at 10:00 AM Pacific",
   location: "Sample Studio, Portland, OR",
   refund_amount: "$50.00",
@@ -95,7 +106,7 @@ function render(template, context) {
   return { subject, text, html };
 }
 function record(id, row) {
-  const base=definition(id), data=row ? checkTemplate(row,base) : base;
+  const base=definition(id), data=row ? checkTemplate(updateBookingOpening(id,row),base) : base;
   return { id, name: base.name, subject: data.subject, body: data.body,
     updatedAt: row?.updated_at ?? null, isDefault: !row, placeholders: [...base.placeholders],
     ...(base.draftOnly ? {draftOnly:true} : {}) };
@@ -137,7 +148,7 @@ export async function renderEmailTemplate(db, id, context, { onError } = {}) {
   try {
     checkDB(db);
     const row = await select(db, id);
-    return row ? render(checkTemplate(row,template), context) : null;
+    return row ? render(checkTemplate(updateBookingOpening(id,row),template), context) : null;
   } catch {
     if (typeof onError === "function") onError("email_template_fallback");
     return null;

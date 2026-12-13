@@ -1,3 +1,4 @@
+import {hasClientPhones} from "./admin-client-phone.mjs";
 import {exactPhoneGroupContact} from "./contact-phone-group.mjs";
 // Inbound telephony is separate from the existing outbound dialer.
 const START="/api/twilio/inbound-voice";
@@ -31,6 +32,7 @@ const alias=(caller)=>[caller.slice(1),caller.startsWith("+1")&&caller.length===
 async function inboundContact(db,caller,loadContact){
  if(!caller)return null;
  const [int,local]=alias(caller);
+ const override=await hasClientPhones(db);
  const rows=await all(db,`SELECT 'b2b' kind,id,email,phone,NULL linked_client FROM practice_business_leads WHERE ${normSql("phone")} IN (?,?)
  UNION ALL SELECT 'b2c',l.id,l.email,l.phone,p.client_id FROM practice_checkout_leads l
  LEFT JOIN purchases p ON p.stripe_session_id=l.stripe_session_id WHERE ${normSql("l.phone")} IN (?,?)
@@ -39,7 +41,8 @@ async function inboundContact(db,caller,loadContact){
  OR EXISTS(SELECT 1 FROM practice_booking_sms_consent s JOIN practice_bookings b ON b.id=s.booking_id WHERE b.client_id=c.id AND s.phone_e164=?)
  OR EXISTS(SELECT 1 FROM practice_checkout_leads l JOIN purchases p ON p.stripe_session_id=l.stripe_session_id
    WHERE p.client_id=c.id AND ${normSql("l.phone")} IN (?,?))
- LIMIT 101`,int,local,int,local,caller,caller,int,local);
+ ${override?"OR EXISTS(SELECT 1 FROM practice_client_phones cp WHERE cp.client_id=c.id AND cp.phone=?)":""}
+ LIMIT 101`,int,local,int,local,caller,caller,int,local,...(override?[caller]:[]));
  if(rows.length>100)return null;
  const current=(await Promise.all(rows.map(async r=>{
   const value=r.kind==="client"?(await loadContact(db,r.kind,r.id))?.phone:r.phone;

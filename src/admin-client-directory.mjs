@@ -1,11 +1,10 @@
 import {contactLink} from "./admin-communications.mjs";
+import {renderPhoneEditor} from "./admin-client-phone.mjs";
 const pageSize=30;
 const maxPage=100000;
 const path="/admin/clients";
 const profileId=/^[A-Za-z0-9_-]{1,128}$/;
 const run=async(db,sql,...values)=>(await db.prepare(sql).bind(...values).run()).results||[];
-const phonePattern=/^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/;
-const formatPhone=phone=>phonePattern.test(phone||"")?`(${phone.slice(2,5)}) ${phone.slice(5,8)}-${phone.slice(8)}`:"—";
 const usePage=raw=>/^\d{1,6}$/.test(raw||"")?Math.max(1,Math.min(maxPage,Number(raw))):1;
 
 export async function loadAdminClientDirectory(db,{query="",page=1,now=new Date(),communication=false}={}){
@@ -15,7 +14,7 @@ export async function loadAdminClientDirectory(db,{query="",page=1,now=new Date(
     WHERE ?='' OR instr(lower(c.name),?)>0 OR instr(lower(c.email),?)>0`,needle,needle,needle);
   const pages=Math.max(1,Math.min(maxPage,Math.ceil(total/pageSize)));
   const current=Math.min(pages,usePage(String(page)));
-  const schema=await run(db,`SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('practice_bookings','practice_manual_visits','practice_booking_sms_consent','practice_checkout_leads')`);
+  const schema=await run(db,`SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('practice_bookings','practice_manual_visits','practice_booking_sms_consent','practice_checkout_leads','practice_client_phones')`);
   const tables=new Set(schema.map(x=>x.name));
   const has=t=>tables.has(t);
   const bookings=has("practice_bookings");
@@ -33,7 +32,9 @@ export async function loadAdminClientDirectory(db,{query="",page=1,now=new Date(
   const manualCols=communication&&has("practice_manual_visits")?await run(db,"PRAGMA table_info(practice_manual_visits)"):[];
   const manualPhone=manualCols.some(x=>x.name==="phone_e164")?`(SELECT m.phone_e164 FROM practice_manual_visits m WHERE m.client_id=c.id AND m.phone_e164 IS NOT NULL ORDER BY m.starts_at DESC LIMIT 1)`:"NULL";
   const paidPhone=communication&&has("practice_checkout_leads")?`(SELECT l.phone FROM practice_checkout_leads l JOIN purchases p ON p.stripe_session_id=l.stripe_session_id WHERE p.client_id=c.id AND l.phone!='' ORDER BY l.created_at DESC LIMIT 1)`:"NULL";
-  const phone=communication?`COALESCE(${manualPhone},${smsPhone},${paidPhone})`:smsPhone;
+  const fallback=communication?`COALESCE(${manualPhone},${smsPhone},${paidPhone})`:smsPhone;
+  const overrides=has("practice_client_phones");
+  const phone=overrides?`COALESCE(cp.phone,${fallback})`:fallback;
   const clients=await run(db,`WITH selected AS (SELECT c.id,c.name,c.email FROM clients c
       WHERE ?='' OR instr(lower(c.name),?)>0 OR instr(lower(c.email),?)>0
       ORDER BY lower(c.name),lower(c.email),c.id LIMIT ? OFFSET ?),
@@ -41,8 +42,8 @@ export async function loadAdminClientDirectory(db,{query="",page=1,now=new Date(
       SELECT client_id,COUNT(*) AS visits,MAX(CASE WHEN visit_at<datetime(?) THEN visit_at END) AS last_visit,
         MIN(CASE WHEN visit_at>=datetime(?) THEN visit_at END) AS next_visit
       FROM visits GROUP BY client_id)
-    SELECT c.id,c.name,c.email,${phone} AS phone,COALESCE(v.visits,0) AS visits,v.last_visit,v.next_visit
-    FROM selected c LEFT JOIN summaries v ON v.client_id=c.id
+    SELECT c.id,c.name,c.email,${phone} AS phone,${overrides?"COALESCE(cp.revision,0)":"0"} AS phone_revision,COALESCE(v.visits,0) AS visits,v.last_visit,v.next_visit
+    FROM selected c LEFT JOIN summaries v ON v.client_id=c.id ${overrides?"LEFT JOIN practice_client_phones cp ON cp.client_id=c.id":""}
     ORDER BY lower(c.name),lower(c.email),c.id`,needle,needle,needle,pageSize,(current-1)*pageSize,now.toISOString(),now.toISOString());
   return {q,total,pages,page:current,clients};
 }
@@ -63,7 +64,7 @@ export async function renderAdminClientDirectory(req,db,{escape,formatDate,commu
   const directory=`<div class="table-scroll" role="region" aria-label="Client directory" tabindex="0"><table>
     <thead><tr>${["Name","Email","Phone","Visits","Last visit","Next visit"].map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead>
     <tbody>${clients.length?clients.map(x=>`<tr><th scope="row">${profileId.test(x.id)?`<a href="${path}/${encodeURIComponent(x.id)}">${escape(x.name||"Unnamed client")}</a>`:escape(x.name||"Unnamed client")}</th>
-      <td>${communication?contactLink("client",x.id,x.email,"email"):escape(x.email||"—")}</td><td>${communication?contactLink("client",x.id,x.phone,"phone",formatPhone(x.phone)==="—"?x.phone:formatPhone(x.phone)):formatPhone(x.phone)}</td><td>${escape(x.visits)}</td><td>${localDate(x.last_visit)}</td><td>${localDate(x.next_visit)}</td></tr>`).join(""):`<tr><td colspan="6">${q?"No clients match that search.":"No clients are recorded yet."}</td></tr>`}</tbody></table></div>`;
+      <td>${communication?contactLink("client",x.id,x.email,"email"):escape(x.email||"—")}</td><td>${renderPhoneEditor(x,escape,communication&&profileId.test(x.id)?`<a class="client-phone-call" aria-label="Call ${escape(x.name||"client")}" href="/admin/contact?kind=client&amp;id=${encodeURIComponent(x.id)}&amp;tab=call"${x.phone?"":" hidden"}>Call</a>`:"")}</td><td>${escape(x.visits)}</td><td>${localDate(x.last_visit)}</td><td>${localDate(x.next_visit)}</td></tr>`).join(""):`<tr><td colspan="6">${q?"No clients match that search.":"No clients are recorded yet."}</td></tr>`}</tbody></table></div>`;
   return `<section class="client-section" data-client-directory-page="${escape(page)}"><h1>Clients</h1>
     <form action="${path}" method="post"><label for="client-query">Search by name or email</label>
     <input id="client-query" name="q" value="${escape(q)}" maxlength="100" type="search"><button>Search</button>${q?` <a href="${path}">Clear search</a>`:""}</form>

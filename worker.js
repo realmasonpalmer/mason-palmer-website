@@ -18,7 +18,7 @@ import {leadTableScript} from "./src/lead-table.mjs";
 import {INVITE_PLANS,invitePlan,validInviteSession,prepareInviteStripe} from "./src/invite-stripe.mjs";
 import {SHORT_PRICES,SHORT_CENTS,SHORT_TERMS,shortPlan,singlePlan,serviceMinutes,shortPackageId,enableShortPackageLedger} from "./src/short-booking.mjs";
 import {readInviteCash,manualVisitMinutes,inviteCashDue,inviteCashLabel} from "./src/invite-cash.mjs";
-import {ensureCommunicationSchema,contactLink,loadContact,incomingActivity,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback,verifyTwilio,twilioIncomingToken,unassignedInboundSmsView} from "./src/admin-communications.mjs";
+import {ensureCommunicationSchema,contactLink,dialPhone,loadContact,incomingActivity,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback,verifyTwilio,twilioIncomingToken,unassignedInboundSmsView} from "./src/admin-communications.mjs";
 import {clientDrawerMarkup,clientDrawerCss,clientDrawerScript,clientProfileEmbedCss} from "./src/admin-client-drawer.mjs";
 import {contactScript,contactCss,fullContactDrawerCss,voiceSdkUrl,voiceSdkIntegrity} from "./src/admin-contact-ui.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.mjs";
@@ -42,6 +42,7 @@ import {sequenceId,parseSequenceDraft,listSequenceDrafts,loadSequenceDraft,saveS
 import {findQuickLeads,loadQuickLead} from "./src/admin-lead-picker.mjs";
 import {renderAdminPayments,paymentsUnavailable} from "./src/admin-payments.mjs";
 import {renderAdminClientDirectory} from "./src/admin-client-directory.mjs";
+import {clientPhonePath,clientPhoneAdmin,clientPhoneCss,clientPhoneScript,clientPhoneOverride} from "./src/admin-client-phone.mjs";
 import {ADMIN_LEAD_SOURCES,adminSourceLabel,parseAdminLead} from "./src/admin-social-leads.mjs";
 import {leadGateEnabled,entryOption,parseBookingLead,insertBookingLead,chooseBookingLead,linkBookingLead} from "./src/booking-lead-gate.mjs";
 import {leadCaptureReady,saveCheckoutLead,attachCheckoutLead,checkoutLeads} from "./src/checkout-leads.mjs";
@@ -54,7 +55,7 @@ import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verif
 import { applySchedulingAction } from "./src/admin-scheduling.mjs";
 import { prepareAdminRefund, confirmAdminRefund } from "./src/admin-refunds.mjs";
 import { confirmationTabs, confirmationTab, confirmationTabUrl, confirmationTabsCss, confirmationTabsScript, clearConfirmationDraftScript, bookingTextUrl, confirmationChannelCss, bookingTextPreviewScript } from "./src/admin-confirmation-tabs.mjs";
-import { listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmailTemplate, renderEmailTemplate, renderGiftCardConfirmationPreview } from "./src/admin-templates.mjs";
+import { bookingAppointment, bookingOpening, listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmailTemplate, renderEmailTemplate, renderGiftCardConfirmationPreview } from "./src/admin-templates.mjs";
 const zone = "America/Los_Angeles";
 const calendar = "c_a46c051f3318a9c412dc4146b015d7b554b7957708f9e76133aa2635244e87a1@group.calendar.google.com";
 const ADDRESS = "1311 SE Miller St, Portland, OR 97202";
@@ -441,8 +442,8 @@ async function giftRedemption(req,env,u){
         end:{dateTime:new Date(Date.parse(v.starts_at)+LENGTH).toISOString(),timeZone:zone},extendedProperties:{private:{manualBooking:v.id}}};},
       emailFactory(v){
         const when=whenFmt.format(new Date(v.starts_at))+" Pacific";
-        return manualVisitMessage(env,v, {to:v.email,subject:"You’re booked: "+when,text:"Your 90-minute massage is confirmed. Your gift card covered this booking. No card was charged.\n\nWhen: "+when+"\nWhere: "+ADDRESS,
-          ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at})});
+        return manualVisitMessage(env,v, {to:v.email,subject:"You’re booked: "+when,text:bookingOpening(bookingAppointment(90))+" Your gift card covered this booking. No card was charged.\n\nWhen: "+when+"\nWhere: "+ADDRESS,
+          ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at})},{appointment:bookingAppointment(90),notes:"Your gift card covered this booking. No card was charged."});
       }
     },{operationId,slot,clientId:client.id,reviewedEmail:client.email,reviewedName:client.name,name:client.name,email:client.email,selectedPackage:null});
     if((await finishGiftRedemption(db,{...identity,outcome:"redeemed"})).status!=="redeemed")
@@ -547,7 +548,7 @@ function appendVisitLinks(env,message,{paid}={}){
   }
   return {...message,text,html};
 }
-async function manualVisitMessage(env,visit,message){
+async function manualVisitMessage(env,visit,message,{appointment,notes=""}={}){
   if(ownerCopySince(env,Date.parse(visit.created_at)))message={...message,ccOwner:true};
   const db=env.PRACTICE_DB;
   if(!db)return message;
@@ -557,7 +558,9 @@ async function manualVisitMessage(env,visit,message){
     if(!previous){
       // Pre-rollout retries must keep their original provider payload.
       if(visit.mail_attempted_at)return message;
-      const enriched=appendVisitLinks(env,message,{paid:false});
+      const override=appointment?await renderEmailTemplate(db,"booking_confirmation",{first_name:firstName(visit.name),appointment,appointment_date:adminWhen(visit.starts_at),location:ADDRESS,support_email:SENDER}):null;
+      const payload=override?{...message,...override,text:override.text+(notes?"\n\n"+notes:""),html:override.html+(notes?'<p>'+esc(notes).replace(/\n/g,"<br>")+"</p>":"")}:message;
+      const enriched=appendVisitLinks(env,payload,{paid:false});
       await db.prepare("INSERT INTO practice_manual_confirmation_copy(visit_id,payload) VALUES(?,?) ON CONFLICT(visit_id) DO NOTHING").bind(visit.id,JSON.stringify(enriched)).run();
       previous=await get();
     }
@@ -566,7 +569,7 @@ async function manualVisitMessage(env,visit,message){
   }catch{return message;}
 }
 
-async function clientMessageForDelivery(env,m,when,fallback) {
+async function clientMessageForDelivery(env,m,when,fallback,packageNote="") {
   const reschedule = await rescheduleLink(env,m).catch(()=>null);
   const packageLink=packagePlan(m.plan)?await selfPackageLink(env,m.event,m.createdAt).catch(()=>null):null;
   const withIntake = message => {
@@ -589,7 +592,8 @@ async function clientMessageForDelivery(env,m,when,fallback) {
     const read=()=>db.prepare("SELECT payload FROM practice_confirmation_copy WHERE booking_id=?").bind(m.event).first();
     let row=await read();
     if(!row){
-      const override=(packagePlan(m.plan)||shortPlan(m.plan)||invitePlan(m.plan))?null:await renderEmailTemplate(db,"booking_confirmation",{first_name:firstName(m.name),appointment_date:when,location:ADDRESS,support_email:SENDER});
+      const override=await renderEmailTemplate(db,"booking_confirmation",{first_name:firstName(m.name),appointment:bookingAppointment(serviceMinutes(m.plan)),appointment_date:when,location:ADDRESS,support_email:SENDER});
+      if(override&&packageNote){override.text+="\n\n"+packageNote;override.html+="<p>"+esc(packageNote)+"</p>";}
       // Preserve the body, subject, and calendar invite under the same provider idempotency key on retries.
       const message=withIntake(override?{...fallback,...override}:fallback);
       await db.prepare("INSERT INTO practice_confirmation_copy(booking_id,payload) VALUES(?,?) ON CONFLICT(booking_id) DO NOTHING").bind(m.event,JSON.stringify(message)).run();
@@ -654,9 +658,9 @@ async function confirmInviteVisit(env,options){
     emailFactory(v){
       const when=whenFmt.format(new Date(v.starts_at))+" Pacific";
       return manualVisitMessage(env,v,{to:v.email,subject:"You’re booked: "+when,
-        text:"Your "+service+" with Mason is confirmed.\n\nWhen: "+when+"\nWhere: "+ADDRESS+
+        text:bookingOpening(bookingAppointment(minutes,{complimentary:!cash}))+"\n\nWhen: "+when+"\nWhere: "+ADDRESS+
           "\n"+desc+". No online payment was taken.\n\nReply to this email if you need to change your appointment.",
-        ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at,durationMinutes:minutes})});
+        ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at,durationMinutes:minutes})},{appointment:bookingAppointment(minutes,{complimentary:!cash}),notes:desc+". No online payment was taken."});
     }
   },{operationId,slot:start,clientId:client.id||null,name:client.name,email:client.email,
      reviewedName:client.name,reviewedEmail:client.email,durationMinutes:minutes,phone,
@@ -905,9 +909,9 @@ async function packageRequest(req,env,u){
       emailFactory(v){
         const when=whenFmt.format(new Date(v.starts_at))+" Pacific";
         return manualVisitMessage(env,v, {to:v.email,subject:"You’re booked: "+when,
-          text:"Your "+minutes+"-minute massage is confirmed. One package session was used. No card was charged.\n\nWhen: "+when+
+          text:bookingOpening(bookingAppointment(minutes))+" One package session was used. No card was charged.\n\nWhen: "+when+
             "\nWhere: "+ADDRESS+"\n\nBook another session: "+(nextLink||LIVE_ORIGIN+"/book/package/"),
-          ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at,durationMinutes:minutes})});
+          ics:icsFor({event:v.id,start:v.starts_at,name:v.name,email:v.email,createdAt:v.created_at,durationMinutes:minutes})},{appointment:bookingAppointment(minutes),notes:"One package session was used. No card was charged.\n\nBook another session: "+(nextLink||LIVE_ORIGIN+"/book/package/")});
       }
     },{operationId,slot:a.slot,clientId:pkg.client_id,reviewedEmail:pkg.email,reviewedName:pkg.name,
       durationMinutes:minutes,selectedPackage:pkg.id,creditsBefore:replay?.credits_before??pkg.remaining});
@@ -997,15 +1001,16 @@ async function rescheduleRequest(req,env,u){
 async function notify(env, m, event) {
   const when = `${whenFmt.format(new Date(m.start))} Pacific`;
   const plan = PLANS[m.plan];
+  const opening=bookingOpening(bookingAppointment(serviceMinutes(m.plan)));
   const map = "https://maps.apple.com/?q=" + encodeURIComponent(ADDRESS);
   const text = [
     `Hi ${firstName(m.name)},`, "",
-    `You're booked for a ${serviceMinutes(m.plan)}-minute session with Mason.`, "",
+    opening, "",
     `When: ${when}`, `Where: ${ADDRESS}`, `Map: ${map}`, `Plan: ${plan.name}, ${plan.label.toLowerCase()}`, "",
     "Need to change your time? Just reply to this email.", "", "See you soon,", "Mason",
   ].join("\n");
   const html = `<div style="font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;color:#1d1d1f">
-<p>Hi ${esc(firstName(m.name))},</p><p>You're booked for a ${serviceMinutes(m.plan)}-minute session with Mason.</p>
+<p>Hi ${esc(firstName(m.name))},</p><p>${esc(opening)}</p>
 <p><b>When:</b> ${esc(when)}<br><b>Where:</b> ${esc(ADDRESS)}<br><b>Plan:</b> ${esc(plan.name + ", " + plan.label.toLowerCase())}</p>
 <p><a href="${map}">Open directions</a> · Need to change your time? Just reply to this email.</p><p>See you soon,<br>Mason</p></div>`;
   const ics = icsFor(m);
@@ -1014,7 +1019,7 @@ async function notify(env, m, event) {
   const defaultClient = { to: m.email, subject: `You're booked: ${when}`,
     text:text+(packageNote?"\n\n"+packageNote:""), html:html+(packageNote?`<p>${esc(packageNote)}</p>`:""), ics };
   const copied=ownerCopySince(env,m.createdAt);
-  const client = state.clientSent === "yes" ? defaultClient : await clientMessageForDelivery(env, m, when, defaultClient);
+  const client = state.clientSent === "yes" ? defaultClient : await clientMessageForDelivery(env, m, when, defaultClient,packageNote);
   let failed = false;
   const messages = [
     ["clientSent", {...client,ccOwner:copied}],
@@ -1985,9 +1990,9 @@ async function quickAction(req,env,scope,f,a){
       start:{dateTime:visit.starts_at,timeZone:zone},end:{dateTime:new Date(Date.parse(visit.starts_at)+durationMinutes*60000).toISOString(),timeZone:zone},
       extendedProperties:{private:{manualBooking:visit.id}}};},
     emailFactory(visit){
-      const when=adminWhen(visit.starts_at),body="You’re booked for "+(comped?"a complimentary 30-minute":"a "+durationMinutes+"-minute")+" massage session with Mason.\nWhen: "+when+"\nWhere: "+ADDRESS+
+      const when=adminWhen(visit.starts_at),body=bookingOpening(bookingAppointment(durationMinutes,{complimentary:comped}))+(comped?" This is a complimentary 30-minute massage.":"")+"\nWhen: "+when+"\nWhere: "+ADDRESS+
         "\nReply to this email if you need to change your appointment.";
-      return manualVisitMessage(env,visit, {to:visit.email,subject:"You’re booked: "+when,text:body,ics:icsFor({event:visit.id,start:visit.starts_at,name:visit.name,email:visit.email,createdAt:visit.created_at,durationMinutes})});
+      return manualVisitMessage(env,visit, {to:visit.email,subject:"You’re booked: "+when,text:body,ics:icsFor({event:visit.id,start:visit.starts_at,name:visit.name,email:visit.email,createdAt:visit.created_at,durationMinutes})},{appointment:bookingAppointment(durationMinutes,{complimentary:comped}),notes:comped?"This is a complimentary 30-minute massage.":""});
     }
   },{...a,selectedPackage:p?.id||null,creditsBefore:p?.remaining||null});
   try{
@@ -2442,6 +2447,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
       WHERE p.client_id=? AND p.plan IN ('3-full','6-full','12-full','short-6-full') GROUP BY p.id ORDER BY b.starts_at DESC LIMIT 30`,id);
   }catch{}
   let comm=null,commRows=[];
+  if(!communicationsOn(env))client.phone=(await clientPhoneOverride(db,id))?.phone||null;
   if(communicationsOn(env)){
     try{comm=await loadContact(db,"client",id);if(comm&&profileTab(req)==="activity")commRows=await communicationHistory(db,comm);}catch{}
   }
@@ -2532,7 +2538,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     activity:(comm?profileSection("Calls, texts, and emails",renderCommunications(commRows,adminWhen).replace("<h2>Communication activity</h2>","")):"")+renderActivity(scheduleHistory,emails),
   };
   if(embeddedClient)return practiceHtml(content[tab],200,"clients","",{embedded:true,css:clientProfileEmbedCss});
-  return practiceHtml(`<p><a href="/admin/clients" data-resume-clients>← All clients</a></p><h1 class="client-name">${esc(client.name)}</h1><p>${comm?contactLink("client",client.id,client.email,"email")+(comm.phone?" · "+contactLink("client",client.id,comm.phone):""):esc(client.email)}</p>${notice}
+  return practiceHtml(`<p><a href="/admin/clients" data-resume-clients>← All clients</a></p><h1 class="client-name">${esc(client.name)}</h1><p>${comm?contactLink("client",client.id,client.email,"email")+(comm.phone?" · "+contactLink("client",client.id,comm.phone):""):esc(client.email)+(client.phone?" · "+esc(client.phone):"")}</p>${notice}
     <nav class="profile-nav" aria-label="Client record">${tabs}</nav>${content[tab]}`,200,"clients");
 }
 function demoClientProfile(req,bookingId){
@@ -2804,6 +2810,10 @@ async function adminPageVerified(req,env) {
   if(path===adminIntakePath||path===adminIntakePath+"/open")
     return adminIntake(req,env,{when:adminWhen,render:(body,status)=>practiceHtml(body,status,"intake-form","",{css:adminIntakeCss})});
   if(path===gmailAdminPath||path.startsWith(gmailAdminPath+"/"))return gmailOwnerPage(req,env,body=>practiceHtml(body,200,"",""));
+  if(path===clientPhonePath){
+    try{return await clientPhoneAdmin(req,env.PRACTICE_DB,{origin:LIVE_ORIGIN,normalizePhone:dialPhone});}
+    catch{return reply({error:"Couldn’t save the phone. Try again."},503);}
+  }
   if(path==="/admin/contact")return adminContact(req,env,new URL(req.url));
   if(path==="/admin/sms/unassigned"){
     if(!communicationsOn(env)||env.PRACTICE_TWILIO_INBOUND_SMS!=="enabled")return reply({error:"Not found."},404);
@@ -2877,7 +2887,7 @@ async function adminPageVerified(req,env) {
     if(!env.PRACTICE_DB)return practiceHtml("<h1>Clients</h1><p>Practice records are unavailable.</p>",503,"clients");
     try{
       const communication=communicationsOn(env),directory=await renderAdminClientDirectory(req,env.PRACTICE_DB,{escape:esc,formatDate:adminWhen,communication});
-      return practiceHtml(directory+clientDrawerMarkup.replace('<dialog ','<dialog data-communications="'+(communication?"enabled":"disabled")+'" '),200,"clients","",{leadTools:true,css:clientDrawerCss,script:clientDrawerScript});
+      return practiceHtml(directory+clientDrawerMarkup.replace('<dialog ','<dialog data-communications="'+(communication?"enabled":"disabled")+'" '),200,"clients","",{leadTools:true,css:clientDrawerCss+clientPhoneCss,script:clientDrawerScript+"\n"+clientPhoneScript});
     }
     catch{return practiceHtml("<h1>Clients</h1><p>The directory is temporarily unavailable.</p>",503,"clients");}
   }

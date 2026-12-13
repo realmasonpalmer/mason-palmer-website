@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getEmailTemplate, listEmailTemplates, previewEmailTemplate, saveEmailTemplate, resetEmailTemplate, renderEmailTemplate, renderGiftCardConfirmationPreview } from "../src/admin-templates.mjs";
+import { bookingAppointment, getEmailTemplate, listEmailTemplates, previewEmailTemplate, saveEmailTemplate, resetEmailTemplate, renderEmailTemplate, renderGiftCardConfirmationPreview } from "../src/admin-templates.mjs";
 
 const ID = "booking_confirmation";
 const copy = { subject:"Your session with Mason", body:"Hi {{first_name}}\n\n{{appointment_date}}\n{{location}}\n{{support_email}}" };
@@ -104,4 +104,19 @@ test("gift confirmation art previews a fixed, nonredeemable code and escapes cus
   assert.match(html,/Gift card &lt;sample&gt;/);
   assert.match(html,/&lt;img src=x&gt;/);
   assert.doesNotMatch(html,/<img src=x>/);
+});
+
+test("booking email preview and saved template render the actual appointment type",async()=>{
+  const db=store(),initial=await getEmailTemplate(db,ID);
+  assert.ok(initial.placeholders.includes("appointment"));
+  assert.match(initial.body,/You're booked for an {{appointment}} with Mason\./);
+  const body=initial.body.replace("See you soon","Looking forward to it");
+  db.rows.set(ID,{subject:initial.subject,body:body.replace("an {{appointment}}","a 90-minute session")});
+  assert.match((await getEmailTemplate(db,ID)).body,/an {{appointment}}/);
+  const context={first_name:"Jo",appointment_date:"Tuesday",location:"Portland",support_email:"hello@example.test"};
+  for(const [minutes,complimentary,expected] of [[30,true,"introductory 30-minute massage"],[60,false,"in-person 60-minute massage"],[90,false,"in-person 90-minute massage"]]){
+    const {text,html}=await renderEmailTemplate(db,ID,{...context,appointment:bookingAppointment(minutes,{complimentary})});
+    assert.ok(text.includes("You're booked for an "+expected+" with Mason."));
+    assert.ok(html.includes(expected));assert.ok(text.includes("Looking forward to it"));
+  }
 });
