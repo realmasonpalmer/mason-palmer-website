@@ -13,12 +13,13 @@ function fixture(){
  const doc={getElementById:k=>({"client-workspace":box,"client-workspace-close":close,"client-workspace-name":title,"client-workspace-status":note})[k],addEventListener:(k,f)=>docEvents[k]=f};
  runInNewContext(clientDrawerScript,{document:doc,location:{origin:"https://masonpalmer.co"},URL,URLSearchParams});
  const click=(href,extra={})=>{
-  const link={...node(),href,closest:()=>({querySelector:()=>({textContent:"Example Person"})})};
+  const {data,...flags}=extra;
+  const link={...node(),href,dataset:data,closest:()=>({querySelector:()=>({textContent:"Example Person"})})};
   const result={link,prevented:false};
-  docEvents.click({target:{closest:()=>link},button:0,preventDefault:()=>result.prevented=true,...extra});
+  docEvents.click({target:{closest:()=>link},button:0,preventDefault:()=>result.prevented=true,...flags});
   return result;
  };
- return {frame,box,close,buttons,click,active:()=>active};
+ return {frame,box,close,buttons,click,title,active:()=>active};
 }
 test("client name, email and phone open a single in-place workspace",()=>{
  const t=fixture(),base="https://masonpalmer.co";
@@ -37,4 +38,28 @@ test("client name, email and phone open a single in-place workspace",()=>{
  }
  assert.equal(t.click(base+"/admin/clients/ex",{metaKey:true}).prevented,false);
  assert.equal(t.click("https://other.example/admin/clients/ex").prevented,false);
+});
+
+test("Calendar and Payments open the same drawer in Appointments and preserve the source link",()=>{
+ const t=fixture(),origin="https://masonpalmer.co";
+ const c=t.click(origin+"/admin/clients/ex?tab=appointments",{data:{clientAppointment:"visit-7",clientName:"Calendar Guest"}});
+ assert.equal(c.prevented,true);assert.equal(t.title.textContent,"Calendar Guest");
+ const url=new URL(t.frame.src);
+ assert.equal(url.pathname,"/admin/clients/ex");
+ assert.equal(url.searchParams.get("tab"),"appointments");assert.equal(url.searchParams.get("panel"),"client");
+ assert.equal(url.hash,"#client-appointment-visit-7");
+ t.close.onclick();
+ assert.equal(t.active().node,c.link);assert.equal(t.active().opts.preventScroll,true);
+ const p=t.click(origin+"/admin/clients/ex?tab=billing");
+ assert.equal(p.prevented,true);assert.equal(new URL(t.frame.src).searchParams.get("tab"),"billing");
+ t.close.onclick();
+ const i=t.click(origin+"/admin/clients/ex/intake/visit-7?from=today");
+ assert.equal(i.prevented,true);
+ assert.equal(new URL(t.frame.src).pathname,"/admin/clients/ex/intake/visit-7");
+ assert.equal(new URL(t.frame.src).searchParams.get("tab"),"intake");
+ assert.equal(new URL(t.frame.src).searchParams.get("from"),"today");
+ t.close.onclick();
+ for(const path of ["/admin/clients","/admin/clients/phone","/admin/appointments","/admin/contact?kind=b2c&id=lead-1","/admin/contact?kind=client&id=ex&activity=gmail"]){
+  assert.equal(t.click(origin+path).prevented,false,path);
+ }
 });

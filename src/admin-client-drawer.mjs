@@ -9,8 +9,9 @@ export const clientDrawerCss=`
 #client-workspace button{border:0;color:#493524;background:transparent;min-height:44px;padding:.4rem .55rem;font:inherit;cursor:pointer}
 #client-workspace button[aria-pressed=true]{background:#ede5d8;border-radius:7px;color:#292723;font-weight:700}
 #client-workspace iframe{display:block;width:100%;min-height:14rem;height:auto;border:0;margin-top:.5rem}
+#client-workspace{scroll-padding-top:8rem}
 `;
-export const clientProfileEmbedCss=`html,body{overflow:hidden}main#admin-content{margin:0;padding:0;background:transparent;min-height:0}`;
+export const clientProfileEmbedCss=`html,body{overflow:hidden}main#admin-content{margin:0;padding:0;background:transparent;min-height:0}.booking-records tr[data-current-appointment]{background:#f1e7d9}`;
 export const clientDrawerScript=String.raw`
 (()=>{
  const box=document.getElementById("client-workspace");
@@ -27,6 +28,9 @@ export const clientDrawerScript=String.raw`
   return "";
  };
  const currentForm=()=>frame.contentDocument?.querySelector("#contact-email,#contact-sms");
+ const clientRoute=/^\/admin\/clients\/([A-Za-z0-9_-]{1,128})(?:\/intake\/([A-Za-z0-9_-]{1,128}))?$/;
+ const clientSections=["activity","overview","appointments","intake","billing"];
+ let connected=false;
  const show=(section,mode="email",path)=> {
   if(!id||!buttons.some(b=>b.dataset.clientSection===section))return;
   const msg=blocked();if(msg){status(msg);return;}
@@ -35,7 +39,7 @@ export const clientDrawerScript=String.raw`
   observer?.disconnect();observer=null;
   buttons.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.clientSection===section)));
   const clientPath="/admin/clients/"+encodeURIComponent(id);
-  const u=section==="activity"&&!path&&box.dataset.communications==="enabled"
+  const u=section==="activity"&&!path&&connected
    ?new URL("/admin/contact",location.origin):new URL(path||clientPath,location.origin);
   if(u.origin!==location.origin)return;
   if(u.pathname==="/admin/contact"){
@@ -52,6 +56,12 @@ export const clientDrawerScript=String.raw`
   observer?.disconnect();
   const measure=()=>{const h=Math.ceil(root.getBoundingClientRect().height)+2;if(h>0)frame.style.height=h+"px";};
   if(typeof ResizeObserver!=="undefined"){observer=new ResizeObserver(measure);observer.observe(root);}measure();
+  const hash=new URL(d.URL||frame.src,location.origin).hash;
+  if(/^#client-appointment-[A-Za-z0-9_-]{1,128}$/.test(hash)){
+   const row=d.getElementById(hash.slice(1));
+   row?.setAttribute("data-current-appointment","");
+   row?.scrollIntoView({block:"nearest"});
+  }
   const f=currentForm(),saved=f&&drafts.get(f.id);
   if(saved){if(f.elements.subject)f.elements.subject.value=saved.subject;f.elements.body.value=saved.body;drafts.delete(f.id);}
   d.addEventListener("keydown",e=>{if(e.key==="Escape"&&!d.querySelector("dialog[open]")){e.preventDefault();requestClose();}});
@@ -61,7 +71,7 @@ export const clientDrawerScript=String.raw`
    if(u.origin!==location.origin)return;
    if(u.pathname==="/admin/contact"&&u.searchParams.get("id")===id){e.preventDefault();if(a.getAttribute("aria-current")!=="page")show("activity",u.searchParams.get("tab")||"call");}
    else if(u.pathname===clientPath||u.pathname.startsWith(clientPath+"/intake/")){
-    e.preventDefault();const section=u.searchParams.get("tab")||u.searchParams.get("from")||"overview";show(["overview","appointments","intake","billing","activity"].includes(section)?section:"overview","email",u);
+    e.preventDefault();const section=u.pathname.startsWith(clientPath+"/intake/")?"intake":u.searchParams.get("tab")||"overview";show(clientSections.includes(section)?section:"overview","email",u);
    }
   });
  });
@@ -72,12 +82,28 @@ export const clientDrawerScript=String.raw`
  buttons.forEach(b=>b.addEventListener("click",()=>show(b.dataset.clientSection)));
  document.addEventListener("click",e=>{
   if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey)return;
-  const a=e.target.closest?.('.client-section tr a[href]'),u=a&&new URL(a.href);if(!u||u.origin!==location.origin)return;
+  const a=e.target.closest?.("a[href]");
+  if(!a||a.download||a.target&&a.target!=="_self")return;
+  const u=new URL(a.href,location.origin);
+  if(u.origin!==location.origin)return;
   const contact=u.pathname==="/admin/contact"&&u.searchParams.get("kind")==="client";
-  const key=contact?u.searchParams.get("id"):u.pathname.match(/^\/admin\/clients\/([A-Za-z0-9_-]{1,128})$/)?.[1];
-  if(!/^[A-Za-z0-9_-]{1,128}$/.test(key||""))return;
-  e.preventDefault();id=key;originLink=a;name.textContent=a.closest("tr")?.querySelector("th")?.textContent.trim()||"Client";
-  box.showModal();show("activity",contact?(u.searchParams.get("tab")||"call"):"email");close.focus({preventScroll:true});
+  const match=u.pathname.match(clientRoute);
+  const key=contact?u.searchParams.get("id"):match?.[1];
+  if(!/^[A-Za-z0-9_-]{1,128}$/.test(key||"")||key==="phone")return;
+  if(contact&&u.searchParams.has("activity"))return;
+  const requested=u.searchParams.get("tab");
+  const section=contact?"activity":match?.[2]?"intake":clientSections.includes(requested)?requested:"activity";
+  const appointment=a.dataset?.clientAppointment;
+  if(section==="appointments"&&/^[A-Za-z0-9_-]{1,128}$/.test(appointment||""))u.hash="client-appointment-"+appointment;
+  e.preventDefault();
+  if(box.open){const msg=blocked();if(msg){status(msg);return;}}
+  id=key;originLink=a;connected=contact||box.dataset.communications==="enabled";
+  const context=a.closest?.("tr")?.querySelector("th[scope=row]")?.textContent;
+  const label=a.dataset?.clientName||context||(!contact&&!requested&&!match?.[2]?a.textContent:"")||"Client";
+  name.textContent=label.trim()||"Client";
+  if(!box.open)box.showModal();
+  show(section,contact?(u.searchParams.get("tab")||"call"):"email",contact||section==="activity"&&!match?.[2]?undefined:u);
+  close.focus({preventScroll:true});
  });
 })();
 `;

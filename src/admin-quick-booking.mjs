@@ -77,7 +77,7 @@ function appointmentGrid(range,open,appointments,externalBusy,url){
       const a=Math.max(day===startDay?localMinute(start):0,busy?min*60:0),b=Math.min(day===endDay?localMinute(end):1440,busy?max*60:1440);
       if(b<=a)continue;
       const name=busy?"Busy":slot?"Open":clean(item?.name,100)||"Appointment";
-      entries.push({a,b,name,slot:slot?item:null,busy,href:busy||slot?"":privateCalendarLink(item?.href),
+      entries.push({a,b,name,clientName:!slot&&!busy?item?.clientName:"",appointmentId:!slot&&!busy?item?.appointmentId:"",slot:slot?item:null,busy,href:busy||slot?"":privateCalendarLink(item?.href),
         tone:busy?"is-busy":String(item?.status||"").toLowerCase()==="pending"?"is-pending":""});
     }
   }
@@ -112,7 +112,7 @@ function appointmentGrid(range,open,appointments,externalBusy,url){
         const content=e.slot?`<strong>${esc(time(e.a))} <span aria-hidden="true">+</span></strong>`:`<strong>${esc(e.name)}</strong><small>${esc(at)}</small>`;
         if(e.slot)return `<button class="quick-entry quick-open" name="slot" value="${esc(e.slot)}" style="${style}" aria-label="Book ${esc(labelDay.format(utcDate(d)))} at ${time(e.a)}">${content}</button>`;
         const attrs=`class="quick-entry quick-event ${e.tone}" style="${style}"`;
-        return e.href?`<a ${attrs} href="${esc(e.href)}">${content}</a>`:`<div ${attrs}>${content}</div>`;
+        return e.href?`<a ${attrs} href="${esc(e.href)}"${e.appointmentId?` data-client-appointment="${esc(e.appointmentId)}" data-client-name="${esc(e.clientName||e.name)}"`:""}>${content}</a>`:`<div ${attrs}>${content}</div>`;
       }).join("");
     }).join("");
     return `<div class="quick-hour-canvas${closed?' quick-closed':''}" role="group" aria-label="${esc(labelDay.format(utcDate(d)))}">${blocks||`<span class="quick-no-times">${closed?"Closed":"No openings"}</span>`}</div>`;

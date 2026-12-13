@@ -1669,7 +1669,7 @@ const dialDrawerScript = `
     const link=event.target.closest?.('a[href^="/admin/contact?"]');
     if(!link)return;
     const dest=new URL(link.href);
-    if(dest.origin!==location.origin||dest.pathname!=="/admin/contact")return;
+    if(dest.origin!==location.origin||dest.pathname!=="/admin/contact"||dest.searchParams.get("kind")==="client")return;
     const tab=dest.searchParams.get("tab");
     if(tab!=="email"&&(tab!==null||link.textContent.replace(/[^0-9]/g,"").length<10))return;
     event.preventDefault();trigger=link;dest.searchParams.set("panel","dialer");frame.src=dest.href;drawer.showModal();
@@ -1685,10 +1685,13 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
     extra={...extra,css:(extra.css||"")+kanbanDashboardCss,script:(extra.script||"")+"\n"+kanbanDashboardScript+"\n"+revenueActionsScript};
   }
   const picker=body.includes('aria-label="Quick booking"');
+  // One shared workspace for all owner screens, never another workspace inside its iframe.
+  const workspace=!extra.embedded;
+  const workspaceMarkup=workspace?clientDrawerMarkup.replace('<dialog ','<dialog data-communications="'+(extra.clientCommunications?"enabled":"disabled")+'" '):"";
   const dialer=!extra.embedded&&!extra.leadTools&&body.includes('href="/admin/contact?');
   const nonce=!extra.embedded||picker||extra.script||dialer?crypto.randomUUID().replaceAll("-",""):"";
   const policy=extra.embedded?adminHeaders["Content-Security-Policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'"):adminHeaders["Content-Security-Policy"];
-  const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(dialer||extra.leadTools||leadBoard?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":extra.voicemail?"; media-src 'self'":""}`}:{...adminHeaders,"Content-Security-Policy":policy};
+  const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(workspace||dialer||extra.leadTools||leadBoard?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":extra.voicemail?"; media-src 'self'":""}`}:{...adminHeaders,"Content-Security-Policy":policy};
 
   const navigation=[["today","Calendar"],["clients","Clients"],["intake-form","Intake form"],["payments","Payments"],["leads","Leads"],["content","Content"],["referrals","Referrals"]].map(([key,label])=>
     `<a href="${key==="leads"||key==="clients"||key==="intake-form"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}${key==="today"?' data-resume-calendar':""}>${label}</a>`).join("")+
@@ -1718,9 +1721,9 @@ a{color:#69452e;text-underline-offset:.25em}a:focus-visible,button:focus-visible
 ${quickBookingCalendarCss}
 .quick-page-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0}.quick-page-header h2{margin:0}.admin-client-lookup{display:flex;gap:6px;align-items:center;min-width:0}.admin-client-lookup input{width:clamp(12rem,25vw,22rem);min-width:0;border:1px solid #d3c8b9;border-radius:7px;padding:9px 11px;background:#fffdf8;font:inherit}.admin-client-lookup button{border:1px solid #c8b8a3;border-radius:7px;background:#efe8dd;color:#493524;cursor:pointer;padding:9px 12px;font:inherit}@media(max-width:580px){.quick-page-header{align-items:stretch;flex-direction:column}.admin-client-lookup input{flex:1}}
 .confirmation-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,25rem),1fr));gap:1rem}.confirmation-editor{margin:0;min-width:0}.confirmation-editor textarea,.confirmation-editor input:not([type=checkbox]){width:100%;font:inherit}.confirmation-editor textarea{resize:vertical}
-${extra.css||""}${dialer?dialDrawerCss:""}
+${extra.css||""}${workspace?clientDrawerCss:""}${dialer?dialDrawerCss:""}
 </style>
-${extra.embedded?"":`<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong>${datePicker}<nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside>`}<main id="admin-content">${body}</main>${dialer?dialDrawerMarkup+`<script nonce="${nonce}">${dialDrawerScript}</script>`:""}${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}${extra.voice?`<script nonce="${nonce}" src="${voiceSdkUrl}" crossorigin="anonymous" integrity="${voiceSdkIntegrity}"></script>`:""}${extra.script?`<script nonce="${nonce}">${extra.script}</script>`:""}${!extra.embedded?`<script nonce="${nonce}">${adminResumeScript}${active==="clients"?clientResumeScript:""}</script>`:""}</html>`, { status, headers });
+${extra.embedded?"":`<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong>${datePicker}<nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside>`}<main id="admin-content">${body}</main>${workspaceMarkup}${workspace?`<script nonce="${nonce}">${clientDrawerScript}</script>`:""}${dialer?dialDrawerMarkup+`<script nonce="${nonce}">${dialDrawerScript}</script>`:""}${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}${extra.voice?`<script nonce="${nonce}" src="${voiceSdkUrl}" crossorigin="anonymous" integrity="${voiceSdkIntegrity}"></script>`:""}${extra.script?`<script nonce="${nonce}">${extra.script}</script>`:""}${!extra.embedded?`<script nonce="${nonce}">${adminResumeScript}${active==="clients"?clientResumeScript:""}</script>`:""}</html>`, { status, headers });
 }
 function adminWhen(iso) {
   const date = new Date(iso);
@@ -1765,7 +1768,7 @@ async function visibleCalendarAppointments(db,range){
     const t=Date.parse(r.starts_at);
     if(!Number.isFinite(t)||!clientProfileId.test(r.client_id||""))return [];
     return [{start:new Date(t).toISOString(),end:new Date(t+(r.plan?serviceMinutes(r.plan):manualVisitMinutes(r))*60000).toISOString(),
-      href:"/admin/clients/"+encodeURIComponent(r.client_id)+"?tab=appointments",
+      href:"/admin/clients/"+encodeURIComponent(r.client_id)+"?tab=appointments",appointmentId:r.id,clientName:r.name,
       name:String(r.name||"").slice(0,100)+(inviteCashLabel(r)?" · "+inviteCashLabel(r):r.duration_minutes===30?" · Complimentary":""),status:r.state==="confirmed"?"confirmed":"pending"}];
   });
 }
@@ -2299,7 +2302,7 @@ async function ledgerAdmin(req, db, env) {
   if(!appointmentsOnly){
     const quickCalendar=await formatQuickCalendar(req,env);
     const calendar=quickCalendar?.calendar||quickCalendar;
-    return practiceHtml(`${calendar}<p class="muted"><a href="/admin/appointments">Appointment records</a> · Pacific time</p>`,200,"today",quickCalendar?.datePicker||"");
+    return practiceHtml(`${calendar}<p class="muted"><a href="/admin/appointments">Appointment records</a> · Pacific time</p>`,200,"today",quickCalendar?.datePicker||"",{clientCommunications:communicationsOn(env)});
   }
   const dateFormatter = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
   const today = dateFormatter.format(new Date());
@@ -2319,9 +2322,9 @@ async function ledgerAdmin(req, db, env) {
       '<button name="kind" value="reschedule">Reschedule</button> <button name="kind" value="cancel">Cancel</button>'):"";
     const clientPath="/admin/clients/"+encodeURIComponent(x.client_id);
     const intake=x.intake_submitted
-      ? `<a href="${esc(clientPath+"/intake/"+encodeURIComponent(x.id)+"?from=today")}" aria-label="View intake for ${esc(x.name)} on ${esc(adminWhen(x.starts_at))}">View intake</a>`
+      ? `<a href="${esc(clientPath+"/intake/"+encodeURIComponent(x.id)+"?from=today")}" data-client-name="${esc(x.name)}" aria-label="View intake for ${esc(x.name)} on ${esc(adminWhen(x.starts_at))}">View intake</a>`
       : (!x.cancelled_at&&x.calendar_status==="confirmed"?"Intake pending":"—");
-    return `<tr id="booking-${esc(x.id)}"><td>${esc(adminWhen(x.starts_at))}</td><td><a href="${esc(clientPath)}">${esc(x.name)}</a></td>${showIntake?`<td>${intake}</td>`:""}<td>${x.cancelled_at?"Canceled":x.calendar_status==="confirmed"?"Confirmed":"Needs calendar review"}</td><td>${esc(status(x.email_status))}</td>${editing?`<td>${buttons}</td>`:""}</tr>`;
+    return `<tr id="booking-${esc(x.id)}"><td>${esc(adminWhen(x.starts_at))}</td><td><a href="${esc(clientPath)}?tab=appointments" data-client-name="${esc(x.name)}" data-client-appointment="${esc(x.id)}">${esc(x.name)}</a></td>${showIntake?`<td>${intake}</td>`:""}<td>${x.cancelled_at?"Canceled":x.calendar_status==="confirmed"?"Confirmed":"Needs calendar review"}</td><td>${esc(status(x.email_status))}</td>${editing?`<td>${buttons}</td>`:""}</tr>`;
   }))).join("");
   const table = (headers, rows, empty) => rows ? `<table><thead><tr>${headers.map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>` : `<p>${empty}</p>`;
   const bookingHeaders = ["Appointment","Client",...(showIntake?["Intake"]:[]),"Calendar","Confirmation email",...(editing?["Actions"]:[])];
@@ -2344,7 +2347,7 @@ async function ledgerAdmin(req, db, env) {
         const managing=mayChange&&!change&&v.state==="confirmed"&&Date.parse(v.starts_at)>Date.now()?
           ownerForm("quick-edit",await signAdminForm(req,{action:"quick-edit",visitId:v.id,expectedStart:v.starts_at}),
             '<button name="kind" value="move">Reschedule</button> <button name="kind" value="cancel">Cancel</button>'):"";
-        return '<tr><td>'+esc(adminWhen(v.starts_at))+(inviteCashLabel(v)?'<br>'+esc(inviteCashLabel(v)):v.duration_minutes===30?'<br>Complimentary 30 minutes':'')+'</td><td><a href="/admin/clients/'+esc(encodeURIComponent(v.client_id))+'">'+esc(v.name)+'</a></td><td>'+
+        return '<tr><td>'+esc(adminWhen(v.starts_at))+(inviteCashLabel(v)?'<br>'+esc(inviteCashLabel(v)):v.duration_minutes===30?'<br>Complimentary 30 minutes':'')+'</td><td><a href="/admin/clients/'+esc(encodeURIComponent(v.client_id))+'?tab=appointments" data-client-name="'+esc(v.name)+'" data-client-appointment="'+esc(v.id)+'">'+esc(v.name)+'</a></td><td>'+
          (v.cancelled_at?"Canceled":v.state==="confirmed"?"Confirmed":"Needs Calendar review")+'</td><td>'+
          (v.package_id?(v.cancelled_at?"Package credit restored":"Package credit"):inviteCashLabel(v)?"Cash at visit, not collected online":"No online charge")+'</td><td>'+
          (v.cancelled_at?"Open Calendar for visit history":v.mail_state==="accepted"?"Accepted by Resend":v.state==="confirmed"?"Needs email review":"Not sent")+
@@ -2355,7 +2358,7 @@ async function ledgerAdmin(req, db, env) {
   }
   return practiceHtml(`<p><a href="/admin#quick-booking">← Calendar</a></p><h1>Appointment records</h1><p class="muted">Pacific time</p>
 <section id="today"><h2>Today</h2>${table(bookingHeaders,await bookingRows(byDay),"No bookings today.")}
-<h3>Upcoming and calendar exceptions</h3>${table(bookingHeaders,await bookingRows(upcoming),"No upcoming bookings or calendar exceptions.")}${manual}</section>`,200,"today");
+<h3>Upcoming and calendar exceptions</h3>${table(bookingHeaders,await bookingRows(upcoming),"No upcoming bookings or calendar exceptions.")}${manual}</section>`,200,"today","",{clientCommunications:communicationsOn(env)});
 }
 const clientProfileId = /^[A-Za-z0-9_-]{1,128}$/;
 // Immutable form v1 copy; keep historical wording when a newer form ships.
@@ -2528,7 +2531,8 @@ function renderActivity(history,emails){
 }
 function renderIntake(req,client,visit,{base,storage,demo=false}){
   const from=new URL(req.url).searchParams.get("from");
-  const today=from==="today"&&!demo;
+  const embedded=!demo&&new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
+  const today=from==="today"&&!demo&&!embedded;
   const tab=from==="overview"?"overview":"appointments";
   const back=today?"/admin/appointments#today":profileUrl(base,tab);
   const [label,heading]=today?["Today","Today"]:[profileTabs[tab],client.name];
@@ -2537,7 +2541,7 @@ function renderIntake(req,client,visit,{base,storage,demo=false}){
     : `<p>${!storage?"Intake storage is not connected yet.":visit.schema_version?"This form version cannot be displayed here.":"Intake pending. No intake submitted for this appointment."}</p>`;
   return practiceHtml(`<p><a href="${back}">← Back to ${esc(label)}</a></p>
     ${demo?'<p class="muted">Demo record · Fictional data.</p>':""}
-    <h1>Client intake</h1><p>${esc(client.name)} · ${esc(profileTime(visit.starts_at))}</p><section aria-label="Answers for ${esc(heading)}"><h2>Visit answers</h2>${answers}</section>`,200,"clients","",new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin"?{embedded:true,css:clientProfileEmbedCss}:{});
+    <h1>Client intake</h1><p>${esc(client.name)} · ${esc(profileTime(visit.starts_at))}</p><section aria-label="Answers for ${esc(heading)}"><h2>Visit answers</h2>${answers}</section>`,200,"clients","",embedded?{embedded:true,css:clientProfileEmbedCss}:{});
 }
 function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),refundActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[],fullIntakeCopies=""}){
   const tab=profileTab(req);
@@ -2552,7 +2556,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     const state=x.cancelled_at?"Canceled":x.calendar_status==="confirmed"?"Confirmed":"Needs calendar review";
     const paid=payments.find(p=>p.id===x.id), change=scheduleHistory.find(h=>h.booking_id===x.id&&h.status==="completed");
     const history=change?`<br><span class="muted">${change.kind==="cancel"?"Canceled":"Moved from "+esc(profileTime(change.expected_start))}</span>`:"";
-    return `<tr><td data-label="Appointment"><strong>${esc(profileTime(x.starts_at))}</strong><br>${esc(PLANS[x.plan]?.name||x.plan||"Appointment")}</td>
+    return `<tr id="client-appointment-${esc(x.id)}"><td data-label="Appointment"><strong>${esc(profileTime(x.starts_at))}</strong><br>${esc(PLANS[x.plan]?.name||x.plan||"Appointment")}</td>
       <td data-label="Status"><span class="tag">${state}</span>${history}</td>
       <td data-label="Payment">${paid?`Paid ${esc(profileMoney(paid.amount_cents,paid.currency))}`:x.package_id?"Package credit":"No payment recorded"}</td>
       <td data-label="Intake">${submitted?`<a href="${intakeHref(base,x.id,from)}" aria-label="View intake for ${esc(profileTime(x.starts_at))}">View intake</a>`:esc(intakeStatus)}</td>
@@ -2581,7 +2585,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
   const resendUI=tab==="appointments"&&!demo?{css:confirmationResendCss,script:confirmationResendScript}:{};
   if(embeddedClient)return practiceHtml(content[tab],200,"clients","",{...resendUI,embedded:true,css:clientProfileEmbedCss+(resendUI.css||"")});
   return practiceHtml(`<p><a href="/admin/clients" data-resume-clients>← All clients</a></p><h1 class="client-name">${esc(client.name)}</h1><p>${comm?contactLink("client",client.id,client.email,"email")+(comm.phone?" · "+contactLink("client",client.id,comm.phone):""):esc(client.email)+(client.phone?" · "+esc(client.phone):"")}</p>${notice}
-    <nav class="profile-nav" aria-label="Client record">${tabs}</nav>${content[tab]}`,200,"clients","",resendUI);
+    <nav class="profile-nav" aria-label="Client record">${tabs}</nav>${content[tab]}`,200,"clients","",{...resendUI,clientCommunications:Boolean(comm)});
 }
 function demoClientProfile(req,bookingId){
   if(!clientReadOnly(req))return practiceHtml("<p>Method not allowed.</p>",405);
@@ -2919,7 +2923,7 @@ async function adminPageVerified(req,env) {
     if(!env.PRACTICE_DB)return practiceHtml(paymentsUnavailable(),503,"payments");
     try{return practiceHtml(await renderAdminPayments(env.PRACTICE_DB,{
       formatDate:adminWhen,planName:key=>Object.hasOwn(PLANS,key)?PLANS[key].name:null,
-    }),200,"payments");}
+    }),200,"payments","",{clientCommunications:communicationsOn(env)});}
     catch{console.error("Practice payments unavailable");return practiceHtml(paymentsUnavailable(),503,"payments");}
   }
   if(path==="/admin/clients"||path==="/admin/clients/"){
@@ -2929,7 +2933,7 @@ async function adminPageVerified(req,env) {
     if(!env.PRACTICE_DB)return practiceHtml("<h1>Clients</h1><p>Practice records are unavailable.</p>",503,"clients");
     try{
       const communication=communicationsOn(env),directory=await renderAdminClientDirectory(req,env.PRACTICE_DB,{escape:esc,formatDate:adminWhen,communication});
-      return practiceHtml(directory+clientDrawerMarkup.replace('<dialog ','<dialog data-communications="'+(communication?"enabled":"disabled")+'" '),200,"clients","",{leadTools:true,css:clientDrawerCss+clientPhoneCss,script:clientDrawerScript+"\n"+clientPhoneScript});
+      return practiceHtml(directory,200,"clients","",{clientCommunications:communication,css:clientPhoneCss,script:clientPhoneScript});
     }
     catch{return practiceHtml("<h1>Clients</h1><p>The directory is temporarily unavailable.</p>",503,"clients");}
   }
