@@ -2084,7 +2084,8 @@ async function adminAction(req,env,u){
       const templateId=a.templateId||"booking_confirmation";
       const draft=await previewEmailTemplate(templateId,{subject,body});
       const proof=await signAdminForm(req,{action:"template-save",templateId,subject,body});
-      const messagePreview=templateId==="gift_card_confirmation"?renderGiftCardConfirmationPreview(draft):`<p><b>${esc(draft.subject)}</b></p><pre>${esc(draft.text)}</pre>`;
+      const outgoingPreview=templateId==="booking_confirmation"?appendVisitLinks(env,draft,{paid:true}):draft;
+      const messagePreview=templateId==="gift_card_confirmation"?renderGiftCardConfirmationPreview(draft):`<p><b>${esc(outgoingPreview.subject)}</b></p><pre>${esc(outgoingPreview.text)}</pre>`;
       return practiceHtml(`<h2>Confirmation email preview</h2>${messagePreview}<p>${templateId==="gift_card_confirmation"?"Gift card checkout is not live. This copy is a draft.":"Saving updates future notices of this type."} Nothing will be sent now.</p>${ownerForm("template-save",proof,'<button>Save confirmation template</button>')} <a href="${confirmationTabUrl(templateId)}">Back to editor</a>`,200,"automations-confirmations");
     }
     if(scope==="template-reset"){
@@ -2235,8 +2236,8 @@ async function adminAutomations(req, db, env, view) {
     const proof=await signAdminForm(req,{action:"booking-sms-save"});
     const form=ownerForm("booking-sms-save",proof,`
       <label class="confirmation-message">Message<textarea id="booking-sms-body" name="body" maxlength="300" rows="5" required>${esc(sms.body)}</textarea></label>
-      <details class="confirmation-help"><summary>Message fields</summary><p>${bookingSmsFields.map(key=>"<code>{{"+esc(key)+"}}</code>").join(" · ")}<br>Appointment time is required. The private intake link and opt-out line are added automatically when available.</p></details>
-      <details class="confirmation-help"><summary>Preview text</summary><p class="confirmation-text-example" id="booking-sms-preview">${esc(renderBookingText(sms.body)||"")}</p></details>
+      <details class="confirmation-help"><summary>Message fields</summary><p>${bookingSmsFields.map(key=>"<code>{{"+esc(key)+"}}</code>").join(" · ")}<br>Appointment time is required. The full <a href="${fullIntakeUrl}" target="_blank" rel="noopener noreferrer">intake form link</a> and opt-out line are added automatically.</p></details>
+      <details class="confirmation-help"><summary>Preview text</summary><p class="confirmation-text-example" id="booking-sms-preview">${esc((renderBookingText(sms.body)||"").replace("\nReply STOP to opt out.","\nIntake: "+fullIntakeUrl+"\nReply STOP to opt out."))}</p></details>
       <p><label><input type="checkbox" name="enabled" value="yes"${on&&ready?" checked":""}${ready?"":" disabled"}> Send booking texts automatically</label><br><small>Only new online bookings where the client opted in.</small></p>
       <button class="confirmation-primary">Save text confirmation</button>`);
     let history="<p>No booking texts recorded yet.</p>";
@@ -2254,7 +2255,7 @@ async function adminAutomations(req, db, env, view) {
       const editor=ownerForm("template-preview",await signAdminForm(req,{action:"template-preview",templateId:template.id}),
         `<details class="confirmation-help"><summary>Message fields</summary><p>${esc(template.placeholders.map(x=>"{{"+x+"}}").join(" · "))}</p></details>
         <label>Subject <input name="subject" maxlength="160" required value="${esc(template.subject)}"></label>
-        <p><label>Body<br><textarea rows="8" cols="60" maxlength="4000" name="body" required>${esc(template.body)}</textarea></label></p><button>Preview changes</button>`);
+        <p><label>Body<br><textarea rows="8" cols="60" maxlength="4000" name="body" required>${esc(template.body)}</textarea></label></p>${template.id==="booking_confirmation"?`<p class="muted">Automatically included: <a href="${fullIntakeUrl}" target="_blank" rel="noopener noreferrer">Complete your intake form</a></p>`:""}<button>Preview changes</button>`);
       const reset=!template.isDefault?ownerForm("template-reset",await signAdminForm(req,{action:"template-reset",templateId:template.id}),
         '<p><label><input type="checkbox" name="restore" value="yes" required> Restore the default wording</label> <button>Restore default</button></p>'):"";
       return `<section class="confirmation-editor" id="confirmation-panel-${esc(template.id)}" role="tabpanel" aria-labelledby="confirmation-tab-${esc(template.id)}"${template.id===current?"":" hidden"}><h2>${esc(template.name)}</h2>${template.id==="booking_confirmation"?channel():""}${template.draftOnly?'<p class="muted">Draft only · No gift card messages send yet.</p>':""}<div data-confirmation-preview>${editor}</div>${reset}</section>`;

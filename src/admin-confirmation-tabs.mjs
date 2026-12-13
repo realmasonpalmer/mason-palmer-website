@@ -106,7 +106,7 @@ export const bookingTextPreviewScript=`(()=>{
  }catch{}
  function paint(){
   const text=input.value.trim().replaceAll("{{appointment_date}}","Tue, Jan 5 at 10:00 AM PT").replaceAll("{{location}}","Your appointment address");
-  preview.textContent=text+"\\nReply STOP to opt out.";
+  preview.textContent=text+"\\nIntake: https://masonpalmer.co/intake\\nReply STOP to opt out.";
  }
  function changed(){
   paint();try{sessionStorage.setItem(key,JSON.stringify({base,body:input.value,enabled:checkbox.checked,at:Date.now()}));}catch{}
