@@ -30,7 +30,7 @@ async function setup(t){
  const claim=[{alg:"RS256",kid:"fixture"},{iss:issuer,aud:[aud],email:"hello@masonpalmer.co",exp:now/1000+600}].map(x=>Buffer.from(JSON.stringify(x)).toString("base64url")).join(".");
  const signer=claim+"."+sign("RSA-SHA256",Buffer.from(claim),privateKey).toString("base64url");
  const env={PRACTICE_DB:db,ADMIN_ACCESS_ISSUER:issuer,ADMIN_ACCESS_AUD:aud,PRACTICE_ADMIN_ACTIONS:"enabled",
-  PRACTICE_QUICK_BOOKING:"enabled",PRACTICE_SMS_OPT_IN:"enabled",PRACTICE_COMMUNICATIONS:"enabled",
+  PRACTICE_QUICK_BOOKING:"enabled",PRACTICE_QUICK_CHANGES:"enabled",PRACTICE_SMS_OPT_IN:"enabled",PRACTICE_COMMUNICATIONS:"enabled",
   RESEND_API_KEY:"re_fixture",PRACTICE_TWILIO_SMS:"enabled",TWILIO_ACCOUNT_SID:"AC"+"1".repeat(32),
   TWILIO_MESSAGING_SERVICE_SID:"MG"+"1".repeat(32),TWILIO_AUTH_TOKEN:"fixture",PRACTICE_MASSAGE_PROMO:"enabled"};
  const lock=new BookingLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
@@ -96,7 +96,7 @@ test("a changed phone invalidates an open row; the fresh row never inherits opt-
 });
 
 test("STOP blocks even documented consent; an appointment or email change invalidates the signed row",async t=>{
- const {sql,emails,texts,proof,post}=await setup(t);
+ const {sql,emails,texts,get,proof,post}=await setup(t);
  const first=await proof();
  sql.exec("UPDATE clients SET email='different@example.invalid' WHERE id='client-a'");
  assert.equal((await post(first)).status,409);
@@ -109,6 +109,7 @@ test("STOP blocks even documented consent; an appointment or email change invali
  assert.equal(emails.length,1);assert.equal(texts.length,0);
  sql.exec("UPDATE practice_manual_visits SET state='released',cancelled_at='2026-12-13T20:00:00.000Z'");
  assert.equal(await proof(),undefined);
+ assert.match(await get(),/disabled>Resend confirmation<\/button><small>Canceled appointment<\/small>/);
 });
 
 
@@ -124,4 +125,31 @@ test("paid booking resends to its own client and documented booking number with 
  assert.match(emails[0].text,/in-person 90-minute massage/);
  assert.match(emails[0].text,/1:00 PM/);
  assert.deepEqual(sql.prepare("SELECT * FROM practice_bookings").get(),prior);
+});
+
+
+test("past confirmed appointments have the same action and resend neutral dated details without making a new booking",async t=>{
+ const {sql,emails,texts,get,proof,post}=await setup(t);
+ sql.exec("UPDATE practice_manual_visits SET starts_at='2026-12-09T19:00:00.000Z'");
+ assert.match(await get(),/December 9.*Resend confirmation/s);
+ const original=sql.prepare("SELECT * FROM practice_manual_visits").get(),token=await proof();
+ assert.ok(token);
+ const r=await post(token);assert.equal(r.status,200);assert.match((await r.json()).message,/Email sent.*Text sent/);
+ assert.equal(emails.length,1);assert.equal(texts.length,1);
+ const mail=emails[0],sms=texts[0].get("Body");
+ assert.match(mail.subject,/Massage appointment details/);
+ assert.match(mail.text,/introductory 30-minute massage/);
+ assert.match(mail.text,/December 9 at 11:00 AM Pacific/);
+ assert.match(sms,/was scheduled for.*December 9/);
+ assert.match(mail.html,/href="https:\/\/masonpalmer.co\/intake"/);
+ assert.match(sms,/https:\/\/masonpalmer.co\/intake/);
+ assert.doesNotMatch(mail.text+" "+sms,/you.re booked|before your visit/i);
+ assert.equal(mail.attachments,undefined);
+ assert.deepEqual(mail.cc,["hello@masonpalmer.co"]);
+ assert.deepEqual(sql.prepare("SELECT * FROM practice_manual_visits").get(),original);
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM practice_payments").get().n,0);
+ assert.match((await (await post(token)).json()).message,/No duplicate sent/);
+ sql.exec("UPDATE practice_manual_visits SET state='pending'");
+ assert.equal(await proof(),undefined);
+ assert.match(await get(),/disabled>Resend confirmation<\/button><small>Appointment not confirmed<\/small>/);
 });

@@ -6,7 +6,7 @@ export const resendConfirmationScope="resend-confirmation";
 const id=/^[A-Za-z0-9_-]{1,128}$/;
 const requestId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const emailOk=value=>typeof value==="string"&&value.length<=254&&/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(value);
-const dateOk=(value,now)=>typeof value==="string"&&Number.isFinite(Date.parse(value))&&Date.parse(value)>now;
+const dateOk=value=>typeof value==="string"&&Number.isFinite(Date.parse(value));
 const first=(db,sql,...args)=>db.prepare(sql).bind(...args).first();
 const write=(db,sql,...args)=>db.prepare(sql).bind(...args).run();
 const exists=async(db,table)=>Boolean(await first(db,"SELECT 1 AS present FROM sqlite_schema WHERE type='table' AND name=?",table));
@@ -18,8 +18,12 @@ const resendSchema=`CREATE TABLE IF NOT EXISTS practice_confirmation_resends (
 )`;
 const resendIndex="CREATE INDEX IF NOT EXISTS practice_confirmation_resends_visit ON practice_confirmation_resends(booking_kind,visit_id,created_ms DESC)";
 
+const disabledResend=reason=>'<div class="confirmation-resend-disabled"><button type="button" disabled>Resend confirmation</button><small>'+esc(reason)+'</small></div>';
 export async function confirmationResendForm(req,client,row,currentPhone,now=Date.now()){
- if(!id.test(client.id||"")||!id.test(row.id||"")||!emailOk(client.email)||row.calendar_status!=="confirmed"||row.cancelled_at||!dateOk(row.starts_at,now))return "";
+ if(row.cancelled_at)return disabledResend("Canceled appointment");
+ if(row.calendar_status!=="confirmed")return disabledResend("Appointment not confirmed");
+ if(!emailOk(client.email))return disabledResend("No valid email on file");
+ if(!id.test(client.id||"")||!id.test(row.id||"")||!dateOk(row.starts_at))return disabledResend("Appointment details unavailable");
  const proof=await signAdminForm(req,{action:resendConfirmationScope,operation:crypto.randomUUID(),clientId:client.id,
    visitId:row.id,kind:row.manual?"manual":"paid",expectedStart:row.starts_at,revision:(row.manual?row.last_change_id:row.updated_at)||"",recipient:client.email,
    phone:currentPhone?.phone||null,phoneRevision:currentPhone?.phoneRevision||0},now);
@@ -76,7 +80,7 @@ export async function resendAppointmentConfirmation(env,a,{compose,sendMail,orig
  if(await exists(db,"practice_confirmation_resends")){
   const existing=await prior(db,a);if(existing)return result(existing,true);
  }
- if(!dateOk(a.expectedStart,now))return {status:409,error:"Only upcoming confirmed appointments can be resent."};
+ if(!dateOk(a.expectedStart))return {status:409,error:"Only confirmed appointments can be resent."};
  const visit=await exactAppointment(db,a);
  const current=visit?await loadContact(db,"client",a.clientId):null;
  if(!visit||(current?.phone||null)!==a.phone||(current?.phoneRevision||0)!==a.phoneRevision)
@@ -107,17 +111,18 @@ export async function resendAppointmentConfirmation(env,a,{compose,sendMail,orig
   }
  }
  // Isolate channel failures so the other channel can still be attempted exactly once.
+ const past=Date.parse(visit.starts_at)<=now;
  let email="review",sms="review";
  try{
-  const message=await compose(visit,a.kind);
+  const message=await compose(visit,a.kind,past);
   email=await dispatch("email",visit.email,message,sendMail?()=>sendMail(env,"owner-confirmation/"+a.operation,message):null,a.operation);
  }catch{}
  await write(db,"UPDATE practice_confirmation_resends SET email_state=? WHERE id=?",email,a.operation);
  try{
   const phone=bookingTextReady(env)?await optedInPhone(db,a,visit):null;
   if(phone){
-   const settings=await readBookingText(db);
-   const copy=renderBookingText(settings.body,{appointment_date:when(visit.starts_at),location});
+   const template=past?"Mason Palmer: Your massage appointment was scheduled for {{appointment_date}} at {{location}}.":(await readBookingText(db)).body;
+   const copy=renderBookingText(template,{appointment_date:when(visit.starts_at),location});
    if(copy){
     const suffix="\nReply STOP to opt out.";
     const body=copy.slice(0,-suffix.length)+"\nIntake: "+publicIntakeUrl+suffix;
@@ -140,7 +145,7 @@ export function confirmationResendStatus({email,sms,replay}){
  return (replay?"No duplicate sent. ":"")+a+" "+b;
 }
 
-export const confirmationResendCss=`form[data-confirmation-resend]{display:block}.booking-records form[data-confirmation-resend] button{white-space:nowrap}.booking-records form[data-confirmation-resend] small:not(:empty){display:block;margin-top:.3rem;line-height:1.25;color:#655d51}`;
+export const confirmationResendCss=`form[data-confirmation-resend]{display:block}.booking-records form[data-confirmation-resend] button{white-space:nowrap}.booking-records .confirmation-resend-disabled button{white-space:nowrap}.booking-records .confirmation-resend-disabled small,.booking-records form[data-confirmation-resend] small:not(:empty){display:block;margin-top:.3rem;line-height:1.25;color:#655d51}`;
 export const confirmationResendScript=`
 document.addEventListener("submit",async event=>{
  const form=event.target;if(!form.matches?.("[data-confirmation-resend]"))return;
