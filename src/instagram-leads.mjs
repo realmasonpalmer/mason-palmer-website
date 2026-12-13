@@ -1,4 +1,4 @@
-import {archiveLeadLink,leadArchiveBoard} from "./admin-lead-archive.mjs";
+import {archiveLeadLink,leadArchiveBoard,leadMoveRef} from "./admin-lead-archive.mjs";
 import {kanbanCard} from "./kanban-inline.mjs";
 import {leadTableStyles} from "./lead-table.mjs";
 // Instagram B2C prospect list. Scheduled jobs research and draft; the owner
@@ -235,7 +235,7 @@ const tabs=view=>`<style>${pipelineStyles}.ig-board{grid-template-columns:repeat
 // Stage picker used by the list and the board. Dragging a card submits the same form.
 async function stageForm(req,r,view){
  const proof=await signAdminForm(req,{action:"ig-stage",handle:r.handle});
- return `<form method="post" action="${igUrl(view)}" class="pipe-move"><input type="hidden" name="proof" value="${e(proof)}"><label><span class="pipe-sr">Stage for @${e(r.handle)}</span><select name="stage">${IG_STAGES.map(([k,l])=>`<option value="${k}"${k===r.stage?" selected":""}>${e(l)}</option>`).join("")}</select></label><button>Move</button></form>`;
+ return `<form method="post" action="${igUrl(view)}" class="pipe-move" data-lead-move-ref="${e(leadMoveRef("instagram",r.handle,r.stage))}"><input type="hidden" name="proof" value="${e(proof)}"><label><span class="pipe-sr">Stage for @${e(r.handle)}</span><select name="stage">${IG_STAGES.map(([k,l])=>`<option value="${k}"${k===r.stage?" selected":""}>${e(l)}</option>`).join("")}</select></label><button>Move</button></form>`;
 }
 const drafts=r=>(commentPairs(r).length?`<details><summary>Comment drafts</summary>${commentList(r)}</details>`:"")+(r.dm_draft?`<details><summary>DM draft</summary>${draft("DM",r.dm_draft)}</details>`:"");
 const igTask=(r,queueTask)=>taskAttr({...r,kind:"instagram",id:r.handle,name:r.display_name||"@"+r.handle,detail:[r.niche,"@"+r.handle].filter(Boolean).join(" · "),comments:commentPairs(r,true),queueTask});

@@ -1,4 +1,4 @@
-import {archiveLeadLink,leadArchiveBoard} from "./admin-lead-archive.mjs";
+import {archiveLeadLink,leadArchiveBoard,leadMoveRef} from "./admin-lead-archive.mjs";
 import {kanbanCard} from "./kanban-inline.mjs";
 import {leadTableStyles} from "./lead-table.mjs";
 // Every lead type on one page. Each lead stays in its own table; this is a view.
@@ -57,7 +57,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
   if(r.stage==="paid")return '<span class="pipe-tag">Paid</span>';
   const proof=await signAdminForm(req,{action:"lead-all-move",kind:r.kind,id:r.id,revision:r.revision??0});
   const current=MOVES[r.kind].includes(r.stage)?"":'<option value="" selected disabled>'+e(label(r.stage))+'</option>';
-  return '<form class="pipe-move" method="post" action="'+allUrl(view)+'"><input type="hidden" name="proof" value="'+e(proof)+'"><label><span class="pipe-sr">Stage for '+e(r.name)+'</span><select name="stage">'+current+MOVES[r.kind].map(k=>'<option value="'+k+'"'+(k===r.stage?" selected":"")+'>'+e(label(k))+'</option>').join("")+'</select></label><button>Move</button></form>';
+  return '<form class="pipe-move" data-lead-move-ref="'+e(leadMoveRef(r.kind,r.id,r.stage,r.revision??0))+'" method="post" action="'+allUrl(view)+'"><input type="hidden" name="proof" value="'+e(proof)+'"><label><span class="pipe-sr">Stage for '+e(r.name)+'</span><select name="stage">'+current+MOVES[r.kind].map(k=>'<option value="'+k+'"'+(k===r.stage?" selected":"")+'>'+e(label(k))+'</option>').join("")+'</select></label><button>Move</button></form>';
  };
  const task=r=>taskAttr({...r,communication,facebook:r.type==="Facebook",filterStage:r.stage,stage:r.kind==="instagram"&&r.stage==="closed"?"not_now":r.stage});
  let body;

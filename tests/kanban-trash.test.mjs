@@ -22,7 +22,7 @@ test("dropping a template-backed card on the bin submits its own signed form as 
  const makeForm=()=>{const select={value:"DRAFT",options:["DRAFT","FILMED","ARCHIVED"].map(value=>({value}))};
   const form={isConnected:false,hidden:false,querySelector:s=>s==="select"?select:null,requestSubmit(){submitted.push({stage:select.value,hidden:form.hidden,connected:form.isConnected});},cloneNode:()=>makeForm()};
   return form;};
- const template={content:{querySelector:s=>s==="form"?makeForm():null}};
+ const template={content:{querySelector:s=>s.startsWith("form.pipe-move")?makeForm():null}};
  const card={append(f){f.isConnected=true;},querySelector:s=>s==="[data-kanban-content]"?template:null};
  const board={...on(),querySelectorAll:()=>[]};
  let bin;
@@ -47,7 +47,7 @@ test("dropping a CRM lead submits only the Archive form and never a stage move",
  const calls=[];
  const archiveForm={hidden:false,requestSubmit(){calls.push("archive");}};
  const stageForm={querySelector:()=>({value:"new",options:[{value:"new"},{value:"closed"}]}),requestSubmit(){calls.push("move");}};
- const template={content:{querySelector:s=>s==="[data-lead-archive-form]"?{cloneNode:()=>archiveForm}:s==="form"?{cloneNode:()=>stageForm}:null}};
+ const template={content:{querySelector:s=>s==="[data-lead-archive-form]"?{cloneNode:()=>archiveForm}:s.startsWith("form.pipe-move")?{cloneNode:()=>stageForm}:null}};
  const card={append(){},querySelector:s=>s==="[data-kanban-content]"?template:null};
  const board={...on(),hasAttribute:s=>s==="data-crm-lead-board",querySelectorAll:()=>[]};
  let bin;

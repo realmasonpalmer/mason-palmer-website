@@ -174,14 +174,21 @@ test("profile and post inputs reject non-profile routes and external lookalikes"
 
 test("drag still submits the server-signed form from a card template",()=>{
  const boardHandlers={},submissions=[];
- const select={value:"new",options:[{value:"new"},{value:"contacted"}]};
+ const select={value:"new",options:[{value:"new"},{value:"contacted"},{value:"engaged",disabled:true}]};
  const form={isConnected:false,querySelector:()=>select,requestSubmit(){submissions.push(select.value);}};
- const card={querySelector:key=>key==="[data-kanban-content]"?{content:{querySelector:()=>({cloneNode:()=>form})}}:null,append(f){f.isConnected=true;}};
+ const card={querySelector:key=>key==="[data-kanban-content]"?{content:{querySelector:key=>{assert.equal(key,"form.pipe-move:not([data-lead-archive-form])");return {querySelector:()=>select,cloneNode:()=>form};}}}:null,append(f){f.isConnected=true;}};
  const board={addEventListener:(event,fn)=>{boardHandlers[event]=fn;},querySelectorAll:()=>[]};
  vm.runInNewContext(pipelineScript,{document:{addEventListener(){},querySelector:q=>q===".pipe-board"?board:null,
   createElement:()=>({dataset:{},setAttribute(){},removeAttribute(){},addEventListener(){}}),body:{append(){}}},URL,URLSearchParams});
  boardHandlers.dragstart({target:{closest:()=>card},dataTransfer:{setData(){}}});
- boardHandlers.drop({target:{closest:()=>({dataset:{dropStage:"contacted"}})},preventDefault(){}});
+ const lane={dataset:{dropStage:"engaged"}},dataTransfer={};
+ boardHandlers.dragover({target:{closest:()=>lane},dataTransfer,preventDefault(){assert.fail("disabled destination accepted");}});
+ assert.equal(dataTransfer.dropEffect,"none");
+ assert.deepEqual(submissions,[]);
+ lane.dataset.dropStage="contacted";
+ boardHandlers.dragover({target:{closest:()=>lane},dataTransfer,preventDefault(){}});
+ assert.equal(dataTransfer.dropEffect,"move");
+ boardHandlers.drop({target:{closest:()=>lane},preventDefault(){}});
  assert.deepEqual(submissions,["contacted"]);
  assert.equal(form.hidden,true);
 });

@@ -1612,7 +1612,7 @@ const dialDrawerScript = `
 })();
 `;
 function practiceHtml(body, status = 200, active = "", datePicker = "", extra = {}) {
-  if(active.startsWith("leads-")&&body.includes("data-archive-ref="))
+  if(active.startsWith("leads-")&&(body.includes("data-archive-ref=")||body.includes("data-lead-move-ref=")))
     extra={...extra,script:(extra.script||"")+"\n"+leadArchiveScript};
   const leadBoard=active.startsWith("leads-")&&!extra.embedded&&/<div class="pipe-board[^"]*" data-crm-lead-board/.test(body);
   if(leadBoard){

@@ -1,5 +1,6 @@
 import {safeAdminPost,signAdminForm,verifyAdminForm} from "./admin-action-forms.mjs";
 
+export const leadMoveRef=(kind,id,stage,revision=0)=>[kind,id,stage,revision].map(x=>encodeURIComponent(String(x??""))).join(":");
 export const leadArchivePath="/admin/leads/archived";
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const keyPattern=/^[a-f0-9]{64}$/;
@@ -100,13 +101,13 @@ export async function leadArchivePage(req,{db,origin,render}){
 
 // A board can stay open across the ten-minute proof lifetime or an Access
 // session renewal. Read the current view without reloading the open drawer,
-// then submit only a fresh proof for this exact lead (and archive cycle).
+// then submit only a fresh proof for this exact lead and state.
 export const leadArchiveScript=`
 (()=>{
  const pending=new WeakSet();
  document.addEventListener("submit",async event=>{
-  const form=event.target,ref=form?.dataset?.archiveRef;
-  if(!/^(?:archive-[a-f0-9]{64}|restore-[a-f0-9]{64}-[0-9]+)$/.test(ref||""))return;
+  const form=event.target,move=form?.dataset?.leadMoveRef,ref=move||form?.dataset?.archiveRef;
+  if(move?!/^(?:b2b|b2c|instagram):[A-Za-z0-9.%_-]{1,120}:[a-z_]+:[0-9]+$/.test(move):!/^(?:archive-[a-f0-9]{64}|restore-[a-f0-9]{64}-[0-9]+)$/.test(ref||""))return;
   event.preventDefault();
   if(pending.has(form))return;
   pending.add(form);
@@ -124,9 +125,9 @@ export const leadArchiveScript=`
   let submitting=false;
   try{
    const res=await fetch(location.pathname+location.search,{cache:"no-store",credentials:"same-origin",redirect:"error"});
-   if(!res.ok)throw Error("Archive view unavailable");
+   if(!res.ok)throw Error("Lead view unavailable");
    const view=new DOMParser().parseFromString(await res.text(),"text/html");
-   const selector='form[data-archive-ref="'+ref+'"] input[name="proof"]';
+   const selector='form['+(move?'data-lead-move-ref':'data-archive-ref')+'="'+ref+'"] input[name="proof"]';
    let fresh=view.querySelector(selector);
    if(!fresh)for(const template of view.querySelectorAll("template[data-kanban-content]")){
     fresh=template.content.querySelector(selector);if(fresh)break;

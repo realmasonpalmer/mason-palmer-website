@@ -1,3 +1,4 @@
+import {leadMoveRef} from "./admin-lead-archive.mjs";
 import {approvedProfile,kanbanCard} from "./kanban-inline.mjs";
 import {leadTableStyles} from "./lead-table.mjs";
 import {taskAttr,taskName,taskScript,taskStyles} from "./next-task.mjs";
@@ -148,7 +149,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const controls=choice+views+archiveLink;
  const move=row=>{
    const token=auth.get(row.id);if(!token||row.stage==="paid")return '<span class="pipe-tag" aria-label="Stage">'+e(stages.find(x=>x[0]===row.stage)?.[1]||"Paid")+'</span>';
-   return '<form class="pipe-move" action="'+here+'" method="post">'+hidden("proof",token)+'<label><span class="pipe-sr">Stage for '+e(row.name)+'</span><select name="stage">'+(row.stage==="engaged"?'<option value="" selected disabled>Engaged</option>':"")+stages.filter(x=>!derived(x[0])).map(([key,label])=>'<option value="'+e(key)+'"'+(row.stage===key?" selected":"")+'>'+e(label)+'</option>').join("")+'</select></label><button type="submit">Move</button></form>';
+   return '<form class="pipe-move" data-lead-move-ref="'+e(leadMoveRef(segment,row.id,row.stage,row.revision))+'" action="'+here+'" method="post">'+hidden("proof",token)+'<label><span class="pipe-sr">Stage for '+e(row.name)+'</span><select name="stage">'+(row.stage==="engaged"?'<option value="" selected disabled>Engaged</option>':"")+stages.filter(x=>!derived(x[0])).map(([key,label])=>'<option value="'+e(key)+'"'+(row.stage===key?" selected":"")+'>'+e(label)+'</option>').join("")+'</select></label><button type="submit">Move</button></form>';
  };
  const b2b=segment==="b2b", facts=row=>b2b?[row.company,row.email,row.phone]:facebook?[row.email,row.phone]:[row.email,row.phone,pretty.product(row),pretty.source(row),pretty.time(row),row.status];
  const contact=(row,mode,label)=>communication?contactLink(segment,row.id,row[mode],mode,label):e(label||"—");
@@ -274,10 +275,14 @@ const board=document.querySelector(".pipe-board");if(!board)return;
 let card=null;
 function clear(){board.querySelectorAll("[data-over]").forEach(x=>x.removeAttribute("data-over"));}
 // A card's stage form may live in its <template>; clone it so the signed form is submitted unchanged.
-const stageForm=c=>c?.querySelector("[data-kanban-content]")?.content.querySelector("form")?.cloneNode(true)||c?.querySelector("form");
+const stageSelector="form.pipe-move:not([data-lead-archive-form])";
+const stageSource=c=>c?.querySelector("[data-kanban-content]")?.content.querySelector(stageSelector)||c?.querySelector(stageSelector);
+const stageOptions=form=>Array.from(form?.querySelector("select")?.options||[]);
+const allowsStage=(form,stage)=>stageOptions(form).some(o=>!o.disabled&&o.value===stage);
 function moveCard(c,stage){
- const form=stageForm(c),select=form?.querySelector("select");
- if(!select||select.value===stage||!Array.from(select.options||[]).some(o=>o.value===stage))return;
+ const source=stageSource(c), sourceSelect=source?.querySelector("select");
+ if(!sourceSelect||sourceSelect.value===stage||!allowsStage(source,stage))return;
+ const form=source.isConnected?source:source.cloneNode(true),select=form.querySelector("select");
  select.value=stage;if(!form.isConnected){form.hidden=true;c.append(form);}form.requestSubmit();
 }
 // CRM leads use a distinct archive form. Content cards keep their existing end stages.
@@ -286,7 +291,7 @@ const bin=document.createElement("div");
 bin.className="pipe-trash";bin.hidden=true;bin.setAttribute("data-trash","");bin.setAttribute("role","button");bin.setAttribute("aria-label","Archive card: drop here");
 bin.innerHTML='<span aria-hidden="true">\u{1F5D1}</span><span data-trash-label>Drop here to archive</span>';
 document.body.append(bin);
-const archiveStage=c=>{const o=Array.from(stageForm(c)?.querySelector("select")?.options||[]);return ARCHIVE_STAGES.find(v=>o.some(x=>x.value===v))||"";};
+const archiveStage=c=>{const o=stageOptions(stageSource(c));return ARCHIVE_STAGES.find(v=>o.some(x=>x.value===v))||"";};
 const leadBoard=board.hasAttribute?.("data-crm-lead-board");
 const leadArchiveForm=c=>c?.querySelector("[data-kanban-content]")?.content.querySelector("[data-lead-archive-form]")?.cloneNode(true);
 const canArchive=c=>leadBoard?Boolean(leadArchiveForm(c)):Boolean(archiveStage(c));
@@ -301,7 +306,7 @@ bin.addEventListener("dragleave",()=>bin.removeAttribute("data-over"));
 bin.addEventListener("drop",ev=>{if(!card||!canArchive(card))return;ev.preventDefault();archiveCard(card);card=null;hideBin();clear();});
 board.addEventListener("dragstart",ev=>{card=ev.target.closest("article[data-lead-card][draggable=true]");if(card){ev.dataTransfer.setData("text/plain","lead");ev.dataTransfer.effectAllowed="move";if(canArchive(card))bin.hidden=false;}});
 board.addEventListener("dragend",()=>{card=null;clear();hideBin();});
-board.addEventListener("dragover",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();clear();lane.dataset.over="yes";ev.dataTransfer.dropEffect="move";});
+board.addEventListener("dragover",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;clear();if(!allowsStage(stageSource(card),lane.dataset.dropStage)){ev.dataTransfer.dropEffect="none";return;}ev.preventDefault();lane.dataset.over="yes";ev.dataTransfer.dropEffect="move";});
 board.addEventListener("drop",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();moveCard(card,lane.dataset.dropStage);card=null;clear();});
 })();
 `;

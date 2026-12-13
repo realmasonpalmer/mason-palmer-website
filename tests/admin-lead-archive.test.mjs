@@ -27,9 +27,10 @@ const fixture=(t)=>{
  const jwt=claim("hello@masonpalmer.co"),env={PRACTICE_DB:db,PRACTICE_CHECKOUT_LEADS:"enabled",PRACTICE_BOOKING_LEAD_GATE:"enabled",PRACTICE_LEAD_PIPELINES:"enabled",ADMIN_ACCESS_ISSUER:issuer,ADMIN_ACCESS_AUD:aud};
  function get(path,auth=jwt){return worker.fetch(new Request(origin+path,{headers:auth?{"Cf-Access-Jwt-Assertion":auth}:{}}),env);}
  function submit(mode,proof,from=origin,auth=jwt){return worker.fetch(new Request(origin+archive,{method:"POST",headers:{"Cf-Access-Jwt-Assertion":auth,Origin:from},body:new URLSearchParams({mode,proof})}),env);}
+ function stage(path,proof,stage,auth=jwt){return worker.fetch(new Request(origin+path,{method:"POST",headers:{"Cf-Access-Jwt-Assertion":auth,Origin:origin},body:new URLSearchParams({proof,stage})}),env);}
  function checkout(id,name,email,phone,cta,date="now"){sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone,entry_cta,created_at) VALUES(?,'browse','',?,?,?,?,datetime(?))").run(id,name,email,phone,cta,date);}
  function business(id,name){sql.prepare("INSERT INTO practice_business_leads (id,name,company) VALUES(?,?,'Fixture Studio')").run(id,name);}
- return {sql,db,get,submit,checkout,business,claim};
+ return {sql,db,get,submit,stage,checkout,business,claim};
 };
 const proofFrom=html=>html.match(/<form[^>]*class="pipe-move lead-archive-form"[^>]*><input type="hidden" name="proof" value="([^"]+)"/)?.[1];
 const html=async response=>{const r=await response;assert.equal(r.status,200);return r.text();};
@@ -139,4 +140,38 @@ test("Archive gets a current proof after Access renews, including Kanban templat
  assert.match(await html(get(archive)),/Lead with an old form/);
  assert.doesNotMatch(await html(get(archive)),/Leave this lead alone/);
  assert.equal(sql.prepare("SELECT count(*) n FROM practice_business_leads").get().n,2);
+});
+
+test("a drag can move a lead after sign-in refresh without replacing an intervening stage change",async t=>{
+ const {sql,get,stage,business,claim}=fixture(t);
+ const id="5e57841aa79d427b8e924690728cd7eb",route="/admin/leads?segment=b2b&view=kanban";
+ business(id,"Drag fixture");
+ const moveFrom=html=>html.match(/data-lead-move-ref="([^"]+)"[^>]*><input type="hidden" name="proof" value="([^"]+)"/)?.slice(1);
+ const [ref,oldProof]=moveFrom(await html(get(route)));
+ const renewed=claim("hello@masonpalmer.co");
+ assert.equal((await stage(route,oldProof,"contacted",renewed)).status,403);
+ const outcome=[];
+ async function click(){
+  let handler;
+  const note={textContent:"",setAttribute(){}}, proof={value:oldProof};
+  const form={dataset:{leadMoveRef:ref},querySelector:s=>s.startsWith("input")?proof:null,after(){}};
+  runInNewContext(leadArchiveScript,{
+   document:{addEventListener:(type,fn)=>{handler=fn;},createElement:()=>note},
+   location:{pathname:"/admin/leads",search:"?segment=b2b&view=kanban"},fetch:path=>get(path,renewed),
+   DOMParser:class{parseFromString(s){
+    const [current,challenge]=moveFrom(s);
+    return {querySelector:()=>null,querySelectorAll:()=>[{content:{querySelector:selector=>selector.includes('data-lead-move-ref="'+current+'"')?{value:challenge}:null}}]};
+   }},
+   HTMLFormElement:class{submit(){outcome.push(stage(route,proof.value,"contacted",renewed));}}
+  });
+  await handler({target:form,preventDefault(){}});
+  return note.textContent;
+ }
+ assert.equal(await click(),"");
+ assert.equal((await outcome[0]).status,303);
+ assert.deepEqual({...sql.prepare("SELECT stage,revision FROM practice_lead_pipeline_stages WHERE lead_id=?").get(id)},{stage:"contacted",revision:1});
+ assert.match(await click(),/lead may have changed/i);
+ assert.equal(outcome.length,1);
+ assert.match(await html(get(route)),/Drag fixture/);
+ assert.doesNotMatch(await html(get(archive)),/Drag fixture/);
 });
