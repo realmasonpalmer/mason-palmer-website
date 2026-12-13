@@ -28,7 +28,7 @@ form.onsubmit=async event=>{
   const r=await fetch("/api/gift-card/redeem",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
   const result=await r.json();
   if(result.ok){
-   form.hidden=true;statusText.textContent="You’re booked for "+formatter.format(new Date(result.start))+" Pacific. No card was charged."+(!result.emailAccepted?" We haven’t confirmed the email delivery yet.":" Check your email for the confirmation.");
+   form.hidden=true;document.getElementById("booking-intake-next").hidden=false;statusText.textContent="You’re booked for "+formatter.format(new Date(result.start))+" Pacific. No card was charged."+(!result.emailAccepted?" We haven’t confirmed the email delivery yet.":" Check your email for the confirmation.");
    return;
   }
   uncertain=result.retry===true;

@@ -102,8 +102,9 @@ form.onsubmit=async e=>{
   try {
     const d=await run("book",{minutes:selected,start:$("time").value,name:$("name").value,email:$("email").value,phone:phone.value,...(promo?{smsOptIn:Boolean($("promo-sms-opt")?.checked&&!$("promo-sms-opt").disabled)}:{})});
     if(d.url){openPayment(d.url);return;}
+    if(!d.ok||!d.start)throw Error("We couldn’t confirm your appointment yet.");
     form.hidden=true;form.reset();
-    if(promo&&$("promo-intake-next"))$("promo-intake-next").hidden=false;
+    if($("promo-intake-next"))$("promo-intake-next").hidden=false;
     const when=new Date(d.start);
     notice.textContent="Your "+d.minutes+"-minute massage is booked for "+dayFmt.format(when)+" at "+timeFmt.format(when)+" Pacific. "+d.address+". "+
       (d.emailAccepted?"Check your inbox for your confirmation.":"Your appointment is confirmed, but the confirmation email may be delayed.");

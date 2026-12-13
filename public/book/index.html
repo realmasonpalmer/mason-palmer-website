@@ -98,7 +98,6 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .cta:disabled{opacity:.35;cursor:default}
 .msg{background:var(--card);border-radius:var(--r);padding:14px 16px;box-shadow:0 0 0 1px var(--line);margin:0 0 20px}
 .done{text-align:center;padding-top:40px}
-#intake-frame{display:block;width:100%;min-height:550px;border:1px solid var(--line);border-radius:var(--r);margin:24px 0 0}
 .check{width:72px;height:72px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;margin:0 auto 20px;font-size:34px}
 .card{background:var(--card);border-radius:var(--r);box-shadow:0 0 0 1px var(--line);padding:20px;text-align:left;margin:28px 0}
 .card p{margin:0 0 12px}.card p:last-child{margin:0}
@@ -316,17 +315,19 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 </div>
 
 <div id="confirmed" class="done" hidden>
-  <div class="check" aria-hidden="true">✓</div>
-  <h1>You're booked.</h1>
+  <div class="check" id="booking-complete-check" aria-hidden="true" hidden>✓</div>
+  <h1 id="booking-complete-title">Checking your booking…</h1>
   <p class="sub" id="cWho"></p>
-  <div class="card">
+  <div class="card" id="booking-complete-details" hidden>
     <p><small>When</small><b id="cWhen"></b></p>
     <p><small>Where</small><a id="cMap" target="_blank" rel="noopener"></a></p>
     <p><small>Session</small><span id="review-length">90 minutes</span></p>
   </div>
-  <a class="cta" id="ics" download="massage-session.ics">Add to calendar</a>
-  <iframe id="intake-frame" title="Optional massage intake" hidden></iframe>
-  <p class="note">Check your booking confirmation email for your appointment details.</p>
+  <div id="booking-complete-actions" hidden>
+    <p><a class="cta" href="/intake">Complete your intake form</a></p>
+    <p><a class="link" id="ics" download="massage-session.ics">Add to calendar</a></p>
+    <p class="note">Your appointment details are also in your confirmation email.</p>
+  </div>
 </div>
 <dialog class="booking-dialog" id="date-dialog" aria-labelledby="date-dialog-title">
   <h2 id="date-dialog-title">See more dates</h2>
@@ -808,19 +809,15 @@ async function showConfirmation(id) {
       $("#cMap").textContent = d.address;
       $("#cMap").href = "https://maps.apple.com/?q=" + encodeURIComponent(d.address);
       $("#ics").href = ics(d.start, d.address, planMinutes(d.plan));
-      if (typeof d.intake === "string") {
-        const url = new URL(d.intake, location.origin);
-        if (url.origin === location.origin && url.pathname === "/book/intake/" && url.hash) {
-          const frame = $("#intake-frame");
-          frame.src = url.href;
-          frame.hidden = false;
-        }
-      }
+      $("#review-length").textContent = planMinutes(d.plan) + " minutes";
+      $("#booking-complete-title").textContent = "You're booked.";
+      for (const id of ["check","details","actions"]) $("#booking-complete-"+id).hidden = false;
       history.replaceState(null, "", "/book/");
       return;
     }
     await new Promise(r => setTimeout(r, 1500));
   }
+  $("#booking-complete-title").textContent = "Booking not verified yet";
   $("#cWho").textContent = "We couldn’t verify your booking yet. If you paid, email hello@masonpalmer.co before trying again.";
 }
 

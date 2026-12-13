@@ -70,6 +70,7 @@ $("#confirm").onclick=async()=>{
    $("#booking").hidden=true;$("#status").hidden=false;$("#status").textContent="You’re booked for "+day.format(new Date(data.start))+" at "+time.format(new Date(data.start))+
     " Pacific. "+data.remaining+" "+(data.remaining===1?"session":"sessions")+" left. No card was charged.";
    $("#recovery").hidden=true;
+   $("#booking-intake-next").hidden=false;
    if(!data.emailAccepted)$("#status").textContent+=" Your appointment is confirmed, but the email hasn’t been confirmed yet.";
    return;
   }
