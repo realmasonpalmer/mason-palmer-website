@@ -56,7 +56,7 @@ import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verif
 import { applySchedulingAction } from "./src/admin-scheduling.mjs";
 import { prepareAdminRefund, confirmAdminRefund } from "./src/admin-refunds.mjs";
 import { confirmationTabs, confirmationTab, confirmationTabUrl, confirmationTabsCss, confirmationTabsScript, clearConfirmationDraftScript, bookingTextUrl, confirmationChannelCss, bookingTextPreviewScript } from "./src/admin-confirmation-tabs.mjs";
-import { bookingAppointment, bookingOpening, listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmailTemplate, renderEmailTemplate, renderGiftCardConfirmationPreview } from "./src/admin-templates.mjs";
+import { bookingEmailIntakeUrl, hasBookingEmailIntake, bookingAppointment, bookingOpening, listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmailTemplate, renderEmailTemplate, renderGiftCardConfirmationPreview } from "./src/admin-templates.mjs";
 const zone = "America/Los_Angeles";
 const calendar = "c_a46c051f3318a9c412dc4146b015d7b554b7957708f9e76133aa2635244e87a1@group.calendar.google.com";
 const ADDRESS = "1311 SE Miller St, Portland, OR 97202";
@@ -531,14 +531,14 @@ async function recordConfirmation(db, booking, key, status, providerId = null) {
     .bind(booking + ":" + key,booking,template,status,providerId).run();
 }
 
-const fullIntakeUrl=LIVE_ORIGIN+"/intake";
+const fullIntakeUrl=bookingEmailIntakeUrl;
 const bookingIntakeEditorNote=provider=>`<p class="muted"><strong>Added to the ${provider==="Twilio"?"text":"email"} sent through ${provider}:</strong> <a href="${fullIntakeUrl}" target="_blank" rel="noopener noreferrer">${fullIntakeUrl}</a></p>`;
 function appendVisitLinks(env,message,{paid}={}){
   const policy=LIVE_ORIGIN+"/massage-therapy-portland-oregon/#cancellation";
   const referral=referralsOn(env)?LIVE_ORIGIN+"/refer/":null;
   const notice=paid?"Cancel or reschedule at least 24 hours ahead. Late cancellations and no-shows are charged in full.":"If you need to cancel or reschedule, please give at least 24 hours’ notice.";
   const extra=[
-    {label:"Complete your intake before your visit",url:fullIntakeUrl},
+    ...(hasBookingEmailIntake(message.text)?[]:[{label:"Complete your intake before your visit",url:fullIntakeUrl}]),
     {label:"Cancellation and refund policy",url:policy,notice},
     ...(referral?[{label:"Refer a friend",url:referral}]:[]),
   ];
@@ -2259,7 +2259,7 @@ async function adminAutomations(req, db, env, view) {
       const editor=ownerForm("template-preview",await signAdminForm(req,{action:"template-preview",templateId:template.id}),
         `<details class="confirmation-help"><summary>Message fields</summary><p>${esc(template.placeholders.map(x=>"{{"+x+"}}").join(" · "))}</p></details>
         <label>Subject <input name="subject" maxlength="160" required value="${esc(template.subject)}"></label>
-        <p><label>Body<br><textarea rows="8" cols="60" maxlength="4000" name="body" required>${esc(template.body)}</textarea></label></p>${template.id==="booking_confirmation"?bookingIntakeEditorNote("Resend"):""}<button>Preview changes</button>`);
+        <p><label>Body<br><textarea rows="8" cols="60" maxlength="4000" name="body" required>${esc(template.body)}</textarea></label></p><button>Preview changes</button>`);
       const reset=!template.isDefault?ownerForm("template-reset",await signAdminForm(req,{action:"template-reset",templateId:template.id}),
         '<p><label><input type="checkbox" name="restore" value="yes" required> Restore the default wording</label> <button>Restore default</button></p>'):"";
       return `<section class="confirmation-editor" id="confirmation-panel-${esc(template.id)}" role="tabpanel" aria-labelledby="confirmation-tab-${esc(template.id)}"${template.id===current?"":" hidden"}><h2>${esc(template.name)}</h2>${template.id==="booking_confirmation"?channel():""}${template.draftOnly?'<p class="muted">Draft only · No gift card messages send yet.</p>':""}<div data-confirmation-preview>${editor}</div>${reset}</section>`;

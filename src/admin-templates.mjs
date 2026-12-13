@@ -5,8 +5,17 @@ export function bookingAppointment(minutes,{complimentary=false}={}){
    [30,60,90].includes(minutes)?"in-person "+minutes+"-minute massage":"in-person massage appointment";
 }
 export const bookingOpening=appointment=>bookingOpeningTemplate.replace("{{appointment}}",()=>appointment);
-const updateBookingOpening=(id,row)=>row&&id==="booking_confirmation"&&typeof row.body==="string"
- ? {...row,body:row.body.replace(oldBookingOpening,bookingOpeningTemplate)} : row;
+export const bookingEmailIntakeUrl="https://masonpalmer.co/intake";
+const intakeUrlPattern=/https:\/\/masonpalmer\.co\/intake(?![\w/?#=%&.-])/g;
+export const hasBookingEmailIntake=text=>typeof text==="string"&&text.search(intakeUrlPattern)>=0;
+const intakeLine="Complete your intake before your visit: "+bookingEmailIntakeUrl;
+function currentBookingTemplate(id,row){
+ if(id!=="booking_confirmation"||typeof row?.body!=="string")return row;
+ const body=row.body.replace(oldBookingOpening,bookingOpeningTemplate);
+ if(hasBookingEmailIntake(body))return {...row,body};
+ const afterLocation=/^Where: [^\n]+/m;
+ return {...row,body:afterLocation.test(body)?body.replace(afterLocation,line=>line+"\n\n"+intakeLine):body.trimEnd()+"\n\n"+intakeLine};
+}
 
 // Transactional message copy only. This module never sends mail and callers must
 // gate the admin entry points with owner authorization and CSRF protection.
@@ -17,7 +26,7 @@ const TEMPLATES = new Map(Object.entries({
     required: ["appointment_date","location"],
     missing: "missing_appointment_details",
     subject: "You're booked: {{appointment_date}}",
-    body: "Hi {{first_name}},\n\n"+bookingOpeningTemplate+"\n\nWhen: {{appointment_date}}\nWhere: {{location}}\n\nNeed to change your time? Reply to this email or contact {{support_email}}.\n\nSee you soon,\nMason",
+    body: "Hi {{first_name}},\n\n"+bookingOpeningTemplate+"\n\nWhen: {{appointment_date}}\nWhere: {{location}}\n\n"+intakeLine+"\n\nNeed to change your time? Reply to this email or contact {{support_email}}.\n\nSee you soon,\nMason",
   },
   reschedule_confirmation: {
     name: "Reschedule confirmation",
@@ -102,11 +111,11 @@ function render(template, context) {
   const subject = replace(template.subject).trim(), text = replace(template.body);
   if (!subject || subject.length > 250) throw new EmailTemplateError("invalid_rendered_subject");
   const html = '<div style="font-family:system-ui,sans-serif;font-size:16px;line-height:1.5;color:#1d1d1f">'
-    + escapeHtml(text).split(/\n{2,}/).map(part => "<p>"+part.replace(/\n/g,"<br>")+"</p>").join("") + "</div>";
+    + escapeHtml(text).split(/\n{2,}/).map(part => "<p>"+part.replace(intakeUrlPattern,()=>'<a href="'+bookingEmailIntakeUrl+'">'+bookingEmailIntakeUrl+"</a>").replace(/\n/g,"<br>")+"</p>").join("") + "</div>";
   return { subject, text, html };
 }
 function record(id, row) {
-  const base=definition(id), data=row ? checkTemplate(updateBookingOpening(id,row),base) : base;
+  const base=definition(id), data=row ? checkTemplate(currentBookingTemplate(id,row),base) : base;
   return { id, name: base.name, subject: data.subject, body: data.body,
     updatedAt: row?.updated_at ?? null, isDefault: !row, placeholders: [...base.placeholders],
     ...(base.draftOnly ? {draftOnly:true} : {}) };
@@ -123,10 +132,10 @@ export async function listEmailTemplates(db) {
   return await Promise.all(Array.from(TEMPLATES.keys(),id=>getEmailTemplate(db,id)));
 }
 export function previewEmailTemplate(id, input, context = SAMPLE) {
-  return render(checkTemplate(input,definition(id)), context);
+  return render(checkTemplate(currentBookingTemplate(id,input),definition(id)), context);
 }
 export async function saveEmailTemplate(db, id, input) {
-  const template = checkTemplate(input,definition(id));
+  const template = checkTemplate(currentBookingTemplate(id,input),definition(id));
   render(template, SAMPLE);
   checkDB(db);
   const updatedAt = new Date().toISOString();
@@ -148,7 +157,7 @@ export async function renderEmailTemplate(db, id, context, { onError } = {}) {
   try {
     checkDB(db);
     const row = await select(db, id);
-    return row ? render(checkTemplate(updateBookingOpening(id,row),template), context) : null;
+    return row ? render(checkTemplate(currentBookingTemplate(id,row),template), context) : null;
   } catch {
     if (typeof onError === "function") onError("email_template_fallback");
     return null;

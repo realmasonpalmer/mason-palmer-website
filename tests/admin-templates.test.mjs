@@ -120,3 +120,20 @@ test("booking email preview and saved template render the actual appointment typ
     assert.ok(html.includes(expected));assert.ok(text.includes("Looking forward to it"));
   }
 });
+
+test("booking intake is editable, backfilled in old templates, and linkified once",async()=>{
+ const db=store(),url="https://masonpalmer.co/intake";
+ const base=await getEmailTemplate(db,ID);
+ assert.equal(base.body.split(url).length,2);
+ db.rows.set(ID,{subject:base.subject,body:copy.body});
+ const legacy=await getEmailTemplate(db,ID);
+ assert.equal(legacy.body.split(url).length,2);
+ assert.match(legacy.body,/Hi {{first_name}}/);
+ const clean={...legacy,body:base.body.replace("Complete your intake before your visit: "+url+"\n\n","")+"\n\nIntake: "+url};
+ const saved=await saveEmailTemplate(db,ID,clean);
+ assert.equal(saved.body.split(url).length,2);
+ assert.ok(saved.body.endsWith("Intake: "+url));
+ const rendered=previewEmailTemplate(ID,saved);
+ assert.equal(rendered.text.split(url).length,2);
+ assert.ok(rendered.html.includes('href="'+url+'"'));
+});
