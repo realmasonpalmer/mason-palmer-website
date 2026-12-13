@@ -36,6 +36,24 @@ export async function saveBookingText(env,{body,enabled},now=Date.now()){
  ELSE COALESCE(practice_booking_sms_settings.enabled_at,excluded.enabled_at) END`,body.trim(),enabled?now:null);
  return true;
 }
+// An owner-requested rollout is applied once, using the actual activation
+// time. Future owner settings edits take precedence, including switching it off.
+export async function enableBookingTextRollout(env,now=Date.now()){
+ if(env.PRACTICE_BOOKING_SMS_ROLLOUT!=="2026-12-13"||!bookingTextReady(env))return false;
+ const db=env.PRACTICE_DB,key=env.PRACTICE_BOOKING_SMS_ROLLOUT;
+ const has=await read(db,"SELECT name FROM sqlite_schema WHERE type='table' AND name='practice_booking_sms_rollouts'");
+ if(has&&await read(db,"SELECT id FROM practice_booking_sms_rollouts WHERE id=?",key))return false;
+ await db.batch([
+  db.prepare(schema).bind(),
+  db.prepare("CREATE TABLE IF NOT EXISTS practice_booking_sms_rollouts (id TEXT PRIMARY KEY)").bind(),
+  db.prepare(`INSERT INTO practice_booking_sms_settings (id,body,enabled_at)
+    SELECT 1,?,? WHERE NOT EXISTS(SELECT 1 FROM practice_booking_sms_rollouts WHERE id=?)
+    ON CONFLICT(id) DO UPDATE SET enabled_at=COALESCE(practice_booking_sms_settings.enabled_at,excluded.enabled_at)`)
+   .bind(bookingSmsDefault,now,key),
+  db.prepare("INSERT INTO practice_booking_sms_rollouts(id) VALUES (?) ON CONFLICT(id) DO NOTHING").bind(key),
+ ]);
+ return true;
+}
 const when=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
 async function receiptId(bookingId){
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode("booking-confirmation-sms:"+bookingId))),b=>b.toString(16).padStart(2,"0")).join("");

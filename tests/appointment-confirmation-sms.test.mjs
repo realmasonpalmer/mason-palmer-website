@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {ensureCommunicationSchema} from "../src/admin-communications.mjs";
-import {bookingSmsDefault,readBookingText,renderBookingText,saveBookingText,sendBookingText} from "../src/appointment-confirmation-sms.mjs";
+import {enableBookingTextRollout,bookingSmsDefault,readBookingText,renderBookingText,saveBookingText,sendBookingText} from "../src/appointment-confirmation-sms.mjs";
 
 const now=Date.parse("2027-01-05T12:00:00Z");
 const start="2027-01-05T18:00:00.000Z";
@@ -12,7 +12,7 @@ async function fixture(){
  const sql=new DatabaseSync(":memory:");
  for(const name of ["0001_practice.sql","0004_single_booking_admin.sql","0009_booking_sms_consent.sql","0006_admin_scheduling.sql"])
   sql.exec(readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8"));
- const db={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args),all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>({meta:sql.prepare(query).run(...args)})};}};},batch:queries=>Promise.all(queries.map(q=>q.bind().run()))};
+ const db={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args),all:async()=>({results:sql.prepare(query).all(...args)}),run:async()=>({meta:sql.prepare(query).run(...args)})};}};},batch:queries=>Promise.all(queries.map(q=>q.run?.()??q.bind().run()))};
  await ensureCommunicationSchema(db);
  sql.prepare("INSERT INTO clients(id,email,name) VALUES('client','test@example.invalid','Test')").run();
  sql.prepare("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES('purchase','client','stripe','single',1)").run();
@@ -59,5 +59,18 @@ test("an uncertain send is visible for review and never retried automatically",a
  assert.equal(await sendBookingText(env,input,now,send),"review");
  assert.equal(await sendBookingText(env,input,now,send),"skipped");
  assert.equal(sql.prepare("SELECT status FROM practice_communications").get().status,"review");
+ sql.close();
+});
+
+test("booking texts activate once without replacing copy or undoing a subsequent owner choice",async()=>{
+ const {env,sql}=await fixture();
+ env.PRACTICE_BOOKING_SMS_ROLLOUT="2026-12-13";
+ const body="Appointment time: {{appointment_date}}";
+ await saveBookingText(env,{body,enabled:false},now-10);
+ assert.equal(await enableBookingTextRollout(env,now),true);
+ assert.deepEqual(await readBookingText(env.PRACTICE_DB),{body,enabledAt:now});
+ await saveBookingText(env,{body,enabled:false},now+1000);
+ assert.equal(await enableBookingTextRollout(env,now+2000),false);
+ assert.deepEqual(await readBookingText(env.PRACTICE_DB),{body,enabledAt:null});
  sql.close();
 });

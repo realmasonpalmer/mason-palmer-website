@@ -3,7 +3,7 @@ import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlock
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows} from "./src/booking-conflict-calendar.mjs";
 import {revenueActionsPath,revenueActionsApi} from "./src/admin-revenue-actions.mjs";
 import { adminIntake, adminIntakePath, adminIntakeCss } from "./src/admin-intake.mjs";
-import { bookingTextReady, bookingSmsFields, readBookingText, saveBookingText, sendBookingText, sendPromoBookingText, renderBookingText } from "./src/appointment-confirmation-sms.mjs";
+import { enableBookingTextRollout, bookingTextReady, bookingSmsFields, readBookingText, saveBookingText, sendBookingText, sendPromoBookingText, renderBookingText } from "./src/appointment-confirmation-sms.mjs";
 import {leadMagnetsPath,publicMagnetPrefix,leadMagnetsAdmin,leadMagnetPublic} from "./src/admin-lead-magnets.mjs";
 import {emailTrackingConfigured,readEmailTracking,resendTrackingWebhook} from "./src/admin-email-tracking.mjs";
 import {renderEmailTracking,trackingViewCss} from "./src/admin-email-tracking-view.mjs";
@@ -762,6 +762,7 @@ async function compedInviteRequest(req,env,u) {
   const time=Date.parse(a.start),name=clean(a.name,80),email=clean(a.email,120).toLowerCase(),phone=bookingPhone(a.phone);
   if(a.action==="book"&&(!name||!/^[-a-z0-9.!#$%&'*+/=?^_`{|}~]+@[-a-z0-9]+(?:\.[-a-z0-9]+)+$/i.test(email)||!phone||!Number.isFinite(time)||new Date(time).toISOString()!==a.start))
     return reply({error:"Choose a time and enter your name, email, and phone."},400);
+  if(promo)await enableBookingTextRollout(env,now).catch(()=>{});
   const optInEnabled=promo&&bookingTextReady(env)&&Boolean((await readBookingText(db).catch(()=>null))?.enabledAt);
   const wantsText=promo&&a.action==="book"&&a.smsOptIn===true;
   if(wantsText&&!smsPhone(a.phone))return reply({error:"Enter a valid US phone number for texts, or uncheck text updates."},400);
@@ -1218,6 +1219,7 @@ const routes = {
   "GET /api/booking/lead-entry": async (_req,env,u) => {
     if(u.origin!==LIVE_ORIGIN)return reply({enabled:false},404);
     const config=checkoutConfig(env);
+    await enableBookingTextRollout(env).catch(()=>{});
     return reply({enabled:leadGateEnabled(env),smsOptInEnabled:smsOptInEnabled(env,config),...(await shortReady(env,config)?{shortAvailable:true}:{})});
   },
   "POST /api/booking/lead-entry": async (req,env,u) => {
@@ -2921,6 +2923,7 @@ async function adminPageVerified(req,env) {
 
 export default {
   async scheduled(_event,env,ctx){
+    ctx.waitUntil(enableBookingTextRollout(env).catch(()=>console.error("Booking text activation could not be saved")));
     ctx.waitUntil(syncBusinessGmail(env).catch(()=>console.error("Gmail sync unavailable")));
     if(promoEnabled(env)&&env.BOOKING_LOCK)ctx.waitUntil((async()=>{
       const r=await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(new Request(retryPromoEmailUrl,{method:"POST"}));
