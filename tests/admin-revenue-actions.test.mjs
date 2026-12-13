@@ -56,7 +56,7 @@ test("successful owner stage changes count once; no-op, stale, and API moves don
  sql.exec("CREATE TABLE practice_business_leads(id TEXT PRIMARY KEY); CREATE TABLE practice_lead_pipeline_stages(segment,lead_id,stage,revision,updated_at, PRIMARY KEY(segment,lead_id))");
  const id="5e57841aa79d427b8e924690728cd7eb";
  sql.prepare("INSERT INTO practice_business_leads VALUES(?)").run(id);
- const move=(stage,revision,ownerFrom)=>movePipelineLead(db,{segment:"b2b",id,stage,revision,ownerFrom});
+ const move=(stage,revision,creditFrom)=>movePipelineLead(db,{segment:"b2b",id,stage,revision,creditFrom});
  assert.equal(await move("contacted",0,"new"),true);
  assert.equal(await move("contacted",1,"contacted"),true);
  assert.equal(await move("won",0,"new"),false);

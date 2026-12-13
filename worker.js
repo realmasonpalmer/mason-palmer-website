@@ -2577,7 +2577,7 @@ async function pipelinePage(req,env,u){
  if(req.method==="POST"){
    const f=await readForm(), p=f&&await verifyAdminForm(req,f.get("proof"),"lead-pipeline-move");
    if(!p||p.segment!==segment||p.view!==view)return page("This form expired. Reopen the view and try again.",403);
-   try{return await movePipelineLead(db,{segment,id:p.id,stage:f.get("stage"),revision:p.revision,ownerFrom:p.from})?redirect():page("That stage can’t be changed or the lead was updated. Reopen the view.",409);}
+   try{return await movePipelineLead(db,{segment,id:p.id,stage:f.get("stage"),revision:p.revision,creditFrom:view==="kanban"?p.from:undefined})?redirect():page("That stage can’t be changed or the lead was updated. Reopen the view.",409);}
    catch{return page("Could not move the lead. Try again.",503);}
  }
  if(!["GET","HEAD"].includes(req.method))return page("Method not allowed.",405);

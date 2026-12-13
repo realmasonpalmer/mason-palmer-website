@@ -1,4 +1,5 @@
 import {parseBusinessLead} from './admin-lead-pipelines.mjs';
+import {ensureRevenueActions,stageRevenueReceipt} from './admin-revenue-actions.mjs';
 const json=(status,body,headers={})=>Response.json(body,{status,headers:{'Cache-Control':'no-store',...headers}});
 const enc=new TextEncoder();
 async function sameSecret(a,b){
@@ -17,13 +18,13 @@ function web(v){
 }
 function parse(x){
  if(!x||Array.isArray(x)||typeof x!=='object')return null;
- const known=new Set(['name','company','email','phone','company_website','job_title','city','source_url','fit_reason']);
- if(Object.keys(x).some(k=>!known.has(k)))return null;
+ const known=new Set(['name','company','email','phone','company_website','job_title','city','source_url','fit_reason','stage']);
+ if(Object.keys(x).some(k=>!known.has(k))||(x.stage!==undefined&&!['new','contacted'].includes(x.stage)))return null;
  const lead=parseBusinessLead(x);
  const website=web(x.company_website??''), title=field(x.job_title??'',120), city=field(x.city??'',100);
  const source=web(x.source_url), fit=field(x.fit_reason,300);
  if(!lead||(!lead.email&&!lead.phone)||!source||!fit||[website,title,city].includes(null))return null;
- return {...lead,website,title,city,source,fit};
+ return {...lead,website,title,city,source,fit,contacted:x.stage==="contacted"};
 }
 async function boundedJSON(req){
  const limit=24_576;
@@ -60,12 +61,16 @@ export async function importB2BLeads(req,env){
  const db=env.PRACTICE_DB;
  try{
   const statements=[];
+  if(leads.some(l=>l.contacted))await ensureRevenueActions(db);
   for(const l of leads){
    const id=crypto.randomUUID();
    statements.push(db.prepare(`INSERT INTO practice_business_leads(id,name,company,email,phone)
     SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM practice_business_leads
     WHERE (?<>'' AND lower(trim(email))=?) OR (lower(trim(name))=lower(?) AND lower(trim(company))=lower(?)))`)
     .bind(id,l.name,l.company,l.email,l.phone,l.email,l.email,l.name,l.company));
+   if(l.contacted){
+    statements.push(db.prepare("INSERT INTO practice_lead_pipeline_stages(segment,lead_id,stage,revision) SELECT 'b2b',?,'contacted',1 WHERE changes()=1").bind(id),stageRevenueReceipt(db));
+   }
    statements.push(db.prepare(`INSERT INTO practice_business_lead_sources(lead_id,company_website,job_title,city,source_url,fit_reason)
     SELECT id,?,?,?,?,? FROM practice_business_leads WHERE id=?`).bind(l.website,l.title,l.city,l.source,l.fit,id));
   }

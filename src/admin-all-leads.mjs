@@ -46,8 +46,8 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
   if(!p||!Object.hasOwn(MOVES,p.kind))return fail("This form expired. Reopen the view and try again.",403);
   if(!MOVES[p.kind].includes(stage))return fail("That stage isn’t used for this kind of lead.",409);
   const ok=p.kind==="instagram"
-   ?await setInstagramStage(db,p.id,stage==="closed"?"not_now":stage,{owner:true,from:p.from==="closed"?"not_now":p.from})
-   :await movePipelineLead(db,{segment:p.kind,id:p.id,stage,revision:p.revision,ownerFrom:p.from});
+   ?await setInstagramStage(db,p.id,stage==="closed"?"not_now":stage,{owner:view==="kanban",from:p.from==="closed"?"not_now":p.from})
+   :await movePipelineLead(db,{segment:p.kind,id:p.id,stage,revision:p.revision,creditFrom:view==="kanban"?p.from:undefined});
   return ok?new Response(null,{status:303,headers:{Location:allUrl(view),"Cache-Control":"no-store"}}):fail("That stage can’t be changed or the lead was updated. Reopen the view.",409);
  }
  if(!["GET","HEAD"].includes(req.method))return fail("Method not allowed.",405);

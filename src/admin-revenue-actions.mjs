@@ -15,9 +15,15 @@ export async function ensureRevenueActions(db){
  ]).catch(err=>{ready.delete(db);throw err;}));
  await ready.get(db);
 }
-// Batch directly after the explicit owner stage write. Zero changed rows means no receipt.
+// Batch directly after an explicit outreach or owner stage write.
 export function stageRevenueReceipt(db,now=Date.now()){
  return db.prepare("INSERT INTO practice_revenue_actions(id,category,quantity,source,at) SELECT ?,'stage',1,'stage',? WHERE changes()=1").bind(crypto.randomUUID(),now);
+}
+// The API update batch still returns its regular update count. Credit only a
+// real transition into a stage that means a DM was already sent.
+export function instagramOutreachReceipt(db,handle,stage,now=Date.now()){
+ return db.prepare("INSERT INTO practice_revenue_actions(id,category,quantity,source,at) SELECT ?,'dm',1,'stage',? WHERE EXISTS(SELECT 1 FROM practice_instagram_leads WHERE handle=? AND stage<>?)")
+  .bind(crypto.randomUUID(),now,handle,stage);
 }
 
 export async function readRevenueActions(db,now=Date.now()){

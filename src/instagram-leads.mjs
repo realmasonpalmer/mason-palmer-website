@@ -1,4 +1,4 @@
-import {ensureRevenueActions,stageRevenueReceipt} from "./admin-revenue-actions.mjs";
+import {ensureRevenueActions,instagramOutreachReceipt,stageRevenueReceipt} from "./admin-revenue-actions.mjs";
 import {archiveLeadLink,leadArchiveBoard,leadMoveRef} from "./admin-lead-archive.mjs";
 import {kanbanCard} from "./kanban-inline.mjs";
 import {leadTableStyles} from "./lead-table.mjs";
@@ -158,9 +158,12 @@ export async function instagramApi(req,env,origin){
    return json(200,{ok:true,inserted,skipped:stmts.length-inserted});
   }
   const stmts=[],updateAt=[],missing=[];
+  const isSent=stage=>["dmed","followed_up"].includes(stage);
+  if(parsed.some(({fields})=>isSent(fields.stage)))await ensureRevenueActions(db);
   for(const {handle,fields} of parsed){
    const keys=Object.keys(fields);
    if(!keys.length)continue;
+   if(isSent(fields.stage))stmts.push(instagramOutreachReceipt(db,handle,fields.stage));
    updateAt.push([stmts.length,handle]);
    stmts.push(db.prepare(`UPDATE practice_instagram_leads SET ${keys.map(k=>k+"=?").join(",")},updated_at=CURRENT_TIMESTAMP WHERE handle=?`).bind(...keys.map(k=>fields[k]),handle));
    if(fields.stage)stmts.push(db.prepare("INSERT INTO practice_instagram_lead_events(handle,stage) SELECT ?,? WHERE EXISTS(SELECT 1 FROM practice_instagram_leads WHERE handle=?)").bind(handle,fields.stage,handle));
@@ -284,7 +287,7 @@ export async function instagramPage(req,env,origin,render){
   if(!p){const board=await verifyAdminForm(req,f.get("proof"),"ig-stage");if(board)p={handle:board.handle,stage:f.get("stage"),from:board.from};}
   if(!p||!cleanHandle(p.handle)||!STAGE_SET.has(p.stage))return render('<h1>Instagram leads</h1><p>This form expired. <a href="/admin/leads/instagram">Reload the list</a>.</p>',403);
   const reply=text(f.get("their_reply")||"",1000);
-  if(!await setInstagramStage(db,p.handle,p.stage,{owner:true,from:p.from,reply}))
+  if(!await setInstagramStage(db,p.handle,p.stage,{owner:view==="kanban",from:p.from,reply}))
    return render("<h1>Instagram leads</h1><p>The lead was updated. Reload the board and try again.</p>",409);
   return new Response(null,{status:303,headers:{Location:igUrl(view),"Cache-Control":"no-store"}});
  }

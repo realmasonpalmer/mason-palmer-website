@@ -12,9 +12,10 @@ import {importB2BLeads} from './b2b-lead-import.mjs';
 import {instagramApi,addInstagramLeads} from './instagram-leads.mjs';
 import {pipelineRows,movePipelineLead,isFacebookLead,isInstagramLead,INSTAGRAM_SOURCES,FACEBOOK_SOURCES} from './admin-lead-pipelines.mjs';
 import {parseAdminLead} from './admin-social-leads.mjs';
-import {insertBookingLead} from './booking-lead-gate.mjs';
+import {bookingLeadInsertStatement,insertBookingLead} from './booking-lead-gate.mjs';
 import {recordsList,recordsUpsert} from './job-records.mjs';
 import {socialUrl} from './social-url.mjs';
+import {ensureRevenueActions,stageRevenueReceipt} from './admin-revenue-actions.mjs';
 
 const json=(status,body,headers={})=>Response.json(body,{status,headers:{'Cache-Control':'no-store',...headers}});
 const enc=new TextEncoder();
@@ -46,7 +47,7 @@ async function move(db,segment,updates,only){
  for(const x of updates){
   const found=await db.prepare(`${SQL[segment]} WHERE l.id=?`).bind(String(x?.id||'')).all();
   const [row]=await pipelineRows(db,segment,only?(found.results||[]).filter(only):found.results||[]);
-  const ok=row&&row.stage!=='paid'&&(!x.from||row.stage===x.from)&&await movePipelineLead(db,{segment,id:row.id,stage:x.stage,revision:row.revision});
+  const ok=row&&row.stage!=='paid'&&(!x.from||row.stage===x.from)&&await movePipelineLead(db,{segment,id:row.id,stage:x.stage,revision:row.revision,creditFrom:x.stage==='contacted'?row.stage:undefined});
   (ok?moved:skipped).push(x?.id??null);
  }
  return {ok:true,moved,skipped};
@@ -96,15 +97,23 @@ async function importB2C(db,leads,phoneParser,drafts=[]){
   return done?json(200,{ok:true,funnel:'instagram',...done}):json(400,{error:'Instagram leads need instagram_url (or handle)'});
  }
  const parsed=leads.map(x=>parseAdminLead({...x,id:crypto.randomUUID()},phoneParser));
+ const contacted=leads.map(x=>x?.stage==="contacted");
+ if(contacted.some(Boolean))await ensureRevenueActions(db);
  const bad=parsed.flatMap((x,i)=>x?[]:[i+1]);
  if(bad.length)return json(400,{error:'Invalid lead fields',rows:bad});
  const inserted=[],skipped=[];
- for(const l of parsed){
+ for(const [index,l] of parsed.entries()){
   const name=l.first+' '+l.last;
   const {results=[]}=await db.prepare('SELECT id FROM practice_checkout_leads WHERE lower(name)=lower(?) LIMIT 1').bind(name).all();
   if(results.length){skipped.push({name,id:results[0].id});continue;}
-  await insertBookingLead(db,l);
-  const draft=drafts[parsed.indexOf(l)];
+  if(contacted[index]){
+   await db.batch([
+    bookingLeadInsertStatement(db,l),
+    db.prepare("INSERT INTO practice_lead_pipeline_stages(segment,lead_id,stage,revision) SELECT 'b2c',?,'contacted',1 WHERE changes()=1").bind(l.id),
+    stageRevenueReceipt(db)
+   ]);
+  }else await insertBookingLead(db,l);
+  const draft=drafts[index];
   if(draft)await db.prepare('UPDATE practice_checkout_leads SET dm_draft=? WHERE id=?').bind(draft,l.id).run();
   inserted.push({name,id:l.id});
  }

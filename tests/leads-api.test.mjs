@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
+import {readRevenueActions} from '../src/admin-revenue-actions.mjs';
 import {leadsApi} from '../src/leads-api.mjs';
 const O='https://masonpalmer.co',key='a'.repeat(64);
 function d1(){
@@ -59,4 +60,31 @@ test('facebook update saves a real profile link and rejects other hosts',async()
  assert.equal((await row.all()).results[0].facebook_url,'https://www.facebook.com/link.tester.1');
  const bad=await call('/api/leads',{segment:'facebook',action:'update',updates:[{name:'Link Tester',facebook_url:'https://evil.example/x'}]});
  assert.equal(bad.status,400);
+});
+
+test('API credits sent outreach imports and real contact transitions once, never ordinary imports or unrelated moves',async()=>{
+ const get=()=>readRevenueActions(env.PRACTICE_DB);
+ const baseline=(await get()).total;
+ const imported={segment:'facebook',action:'import',leads:[{first:'Contacted',last:'Fixture',stage:'contacted'}]};
+ const a=await call('/api/leads',imported);
+ assert.equal(a.inserted.length,1);
+ assert.equal((await call('/api/leads',imported)).skipped.length,1);
+ assert.equal((await call('/api/leads?segment=facebook&name=contacted%20fixture')).leads[0].stage,'contacted');
+ assert.equal((await get()).total,baseline+1);
+ const fresh=await call('/api/leads',{segment:'facebook',action:'import',leads:[{first:'Fresh',last:'Fixture'}]});
+ const id=fresh.inserted[0].id;
+ const move=(stage)=>call('/api/leads',{segment:'facebook',action:'move',updates:[{id,stage}]});
+ assert.equal((await get()).total,baseline+1);
+ assert.deepEqual((await move('contacted')).moved,[id]);
+ await move('contacted');
+ await move('closed');
+ assert.equal((await get()).total,baseline+2);
+ const b2b={segment:'b2b',action:'import',leads:[{name:'Paid Outreach',company:'Fixture',email:'fixture@x.invalid',source_url:'https://x.example',fit_reason:'Nearby',stage:'contacted'}]};
+ assert.equal((await call('/api/leads',b2b)).status,200);
+ assert.equal((await call('/api/leads',b2b)).status,200);
+ assert.equal((await get()).total,baseline+3);
+ await call('/api/leads',{segment:'instagram',action:'import',leads:[{handle:'sales.fixture'}]});
+ const ig=(stage)=>call('/api/leads',{segment:'instagram',action:'update',updates:[{handle:'sales.fixture',stage}]});
+ await ig('liked');await ig('dmed');await ig('dmed');await ig('followed_up');
+ assert.equal((await get()).total,baseline+5);
 });
