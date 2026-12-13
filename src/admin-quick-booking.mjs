@@ -120,7 +120,7 @@ function appointmentGrid(range,open,appointments,externalBusy,url){
   return `<div class="quick-scroll quick-grid-scroll" tabindex="0" aria-label="Appointment times, Pacific time"><div class="quick-time-grid${range.mode==="week"?' quick-is-week':''}" style="--quick-days:${range.days.length};--quick-hours:${max-min}"><div class="quick-clock-head">Pacific</div>${headers}<div class="quick-clock-axis" aria-hidden="true">${axis}</div>${canvas}</div></div>`;
 }
 
-export function quickBookingCalendar(range,open,proof,inSidebar=false,{appointments=[],busy=[]}={}){
+export function quickBookingCalendar(range,open,proof,inSidebar=false,{appointments=[],busy=[],blockControl=""}={}){
   const url=(day,view)=>"/admin?quickDate="+encodeURIComponent(day)+"&quickView="+view+"#quick-booking";
   const monthStart=range.first.slice(0,7)+"-01", monthStamp=new Date(monthStart+"T12:00:00Z");
   const monthFmt=new Intl.DateTimeFormat("en-US",{month:"long",year:"numeric",timeZone:"UTC"});
@@ -146,7 +146,7 @@ export function quickBookingCalendar(range,open,proof,inSidebar=false,{appointme
    ${monthStart>range.today?`<a href="${url(range.today,range.mode)}" aria-label="Previous month">‹</a>`:""}
    ${after<=range.max?`<a href="${url(after,range.mode)}" aria-label="Next month">›</a>`:""}</div>
    <div class="mini-dates" aria-label="Choose booking date">${titles}${days}</div></div>`;
-  const calendar=`<section id="quick-booking" aria-label="Quick booking" data-calendar-date="${esc(range.first)}" data-calendar-view="${esc(range.mode)}"><div class="quick-page-header"><h2>Book a client</h2><form class="admin-client-lookup" role="search" action="/admin/clients" method="post"><input type="search" name="q" placeholder="Search by client name" aria-label="Search by client name" maxlength="100" required autocomplete="off"><button>Search</button></form></div><p>Click an open start, then choose the session length and find or add a client. Pacific time. No card charge to reserve a package visit.</p>
+  const calendar=`<section id="quick-booking" aria-label="Quick booking" data-calendar-date="${esc(range.first)}" data-calendar-view="${esc(range.mode)}"><div class="quick-page-header"><h2>Book a client</h2><form class="admin-client-lookup" role="search" action="/admin/clients" method="post"><input type="search" name="q" placeholder="Search by client name" aria-label="Search by client name" maxlength="100" required autocomplete="off"><button>Search</button></form></div><p>Click an open start, then choose the session length and find or add a client. Pacific time. No card charge to reserve a package visit.</p>${blockControl}
    <div class="quick-layout${inSidebar?" quick-layout-sidebar":""}">${inSidebar?"":datePicker}
    <div class="quick-schedule"><div class="quick-toolbar"><div class="quick-title"><strong>${esc(corner)}</strong></div>
    <nav aria-label="Booking calendar controls" class="quick-nav">
