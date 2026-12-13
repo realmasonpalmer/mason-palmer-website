@@ -1,6 +1,7 @@
 import {ownerForm,signAdminForm} from "./admin-action-forms.mjs";
 import {dialPhone,ensureCommunicationSchema,loadContact,sendPracticeSms} from "./admin-communications.mjs";
 import {bookingTextReady,publicIntakeUrl,readBookingText,renderBookingText} from "./appointment-confirmation-sms.mjs";
+import {hasBookingEmailIntake} from "./admin-templates.mjs";
 
 export const resendConfirmationScope="resend-confirmation";
 const id=/^[A-Za-z0-9_-]{1,128}$/;
@@ -111,21 +112,22 @@ export async function resendAppointmentConfirmation(env,a,{compose,sendMail,orig
   }
  }
  // Isolate channel failures so the other channel can still be attempted exactly once.
- const past=Date.parse(visit.starts_at)<=now;
  let email="review",sms="review";
  try{
-  const message=await compose(visit,a.kind,past);
+  const message=await compose(visit,a.kind);
   email=await dispatch("email",visit.email,message,sendMail?()=>sendMail(env,"owner-confirmation/"+a.operation,message):null,a.operation);
  }catch{}
  await write(db,"UPDATE practice_confirmation_resends SET email_state=? WHERE id=?",email,a.operation);
  try{
   const phone=bookingTextReady(env)?await optedInPhone(db,a,visit):null;
   if(phone){
-   const template=past?"Mason Palmer: Your massage appointment was scheduled for {{appointment_date}} at {{location}}.":(await readBookingText(db)).body;
+   const template=(await readBookingText(db)).body;
    const copy=renderBookingText(template,{appointment_date:when(visit.starts_at),location});
    if(copy){
     const suffix="\nReply STOP to opt out.";
-    const body=copy.slice(0,-suffix.length)+"\nIntake: "+publicIntakeUrl+suffix;
+    const original=copy.slice(0,-suffix.length);
+    const withIntake=hasBookingEmailIntake(original)?original:original+"\nIntake: "+publicIntakeUrl;
+    const body=/\bReply STOP to opt out\.?(?=\s|$)/i.test(original)?withIntake:withIntake+suffix;
     const id=await channelId(a.operation);
     sms=await dispatch("sms",phone,{subject:"Booking confirmation",text:body},async()=>{
       const latest=await loadContact(db,"client",a.clientId);

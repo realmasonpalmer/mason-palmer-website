@@ -56,7 +56,7 @@ import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verif
 import { applySchedulingAction } from "./src/admin-scheduling.mjs";
 import { prepareAdminRefund, confirmAdminRefund } from "./src/admin-refunds.mjs";
 import { confirmationTabs, confirmationTab, confirmationTabUrl, confirmationTabsCss, confirmationTabsScript, clearConfirmationDraftScript, bookingTextUrl, confirmationChannelCss, bookingTextPreviewScript } from "./src/admin-confirmation-tabs.mjs";
-import { bookingEmailIntakeUrl, hasBookingEmailIntake, bookingAppointment, bookingOpening, listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmailTemplate, renderEmailTemplate, renderGiftCardConfirmationPreview } from "./src/admin-templates.mjs";
+import { bookingEmailIntakeUrl, hasBookingEmailIntake, bookingAppointment, bookingOpening, getEmailTemplate, listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmailTemplate, renderEmailTemplate, renderGiftCardConfirmationPreview } from "./src/admin-templates.mjs";
 const zone = "America/Los_Angeles";
 const calendar = "c_a46c051f3318a9c412dc4146b015d7b554b7957708f9e76133aa2635244e87a1@group.calendar.google.com";
 const ADDRESS = "1311 SE Miller St, Portland, OR 97202";
@@ -550,19 +550,14 @@ function appendVisitLinks(env,message,{paid}={}){
   }
   return {...message,text,html};
 }
-async function ownerConfirmationCopy(env,visit,kind,past=false){
+async function ownerConfirmationCopy(env,visit,kind){
   const manual=kind==="manual",minutes=manual?manualVisitMinutes(visit):serviceMinutes(visit.plan);
   const appointment=bookingAppointment(minutes,{complimentary:manual&&minutes===30});
   const when=adminWhen(visit.starts_at);
   const vars={first_name:firstName(visit.name),appointment,appointment_date:when,location:ADDRESS,support_email:SENDER};
-  if(past){
-    const text=`Hi ${vars.first_name},\n\nHere’s a copy of the details for your massage appointment that was scheduled with Mason.\n\nAppointment: ${appointment}\nWhen: ${when}\nWhere: ${ADDRESS}\n\nIntake form: ${fullIntakeUrl}`;
-    const html='<p>'+esc(text.split("\n\nIntake form:")[0]).replace(/\n/g,"<br>")+'</p><p><a href="'+esc(fullIntakeUrl)+'">Intake form</a></p>';
-    return {to:visit.email,ccOwner:true,subject:"Massage appointment details: "+when,text,html};
-  }
-  const fallback={subject:"You're booked: "+when,text:`Hi ${vars.first_name},\n\n${bookingOpening(appointment)}\n\nWhen: ${when}\nWhere: ${ADDRESS}\n\nReply to this email if you need to change your appointment.`};
-  const copy=await renderEmailTemplate(env.PRACTICE_DB,"booking_confirmation",vars).catch(()=>null);
-  return appendVisitLinks(env,{...(copy||fallback),to:visit.email,ccOwner:true},{paid:!manual});
+  const template=await getEmailTemplate(env.PRACTICE_DB,"booking_confirmation");
+  const copy=previewEmailTemplate("booking_confirmation",template,vars);
+  return {...copy,to:visit.email,ccOwner:true};
 }
 async function manualVisitMessage(env,visit,message,{appointment,notes=""}={}){
   if(ownerCopySince(env,Date.parse(visit.created_at)))message={...message,ccOwner:true};
@@ -2046,7 +2041,7 @@ async function adminAction(req,env,u){
   if(scope===resendConfirmationScope){
     const json=req.headers.get("Accept")==="application/json";
     try{
-      const result=await resendAppointmentConfirmation(env,a,{compose:(v,k,past)=>ownerConfirmationCopy(env,v,k,past),
+      const result=await resendAppointmentConfirmation(env,a,{compose:(v,k)=>ownerConfirmationCopy(env,v,k),
         sendMail:resendReady(env.RESEND_API_KEY)?sendMail:null,origin:LIVE_ORIGIN,location:ADDRESS,when:adminWhen});
       const message=result.error||confirmationResendStatus(result);
       if(json)return reply(result.error?{error:message}:{message},result.status);

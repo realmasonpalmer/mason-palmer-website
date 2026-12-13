@@ -5,6 +5,8 @@ import {DatabaseSync} from "node:sqlite";
 import test from "node:test";
 import {clientPhoneTable} from "../src/admin-client-phone.mjs";
 import {ensureCommunicationSchema} from "../src/admin-communications.mjs";
+import {saveEmailTemplate} from "../src/admin-templates.mjs";
+import {saveBookingText} from "../src/appointment-confirmation-sms.mjs";
 
 const source=readFileSync(new URL("../worker.js",import.meta.url),"utf8").replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL("../src/"+f,import.meta.url).href+'"');
 const {default:worker,BookingLock}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
@@ -71,6 +73,8 @@ test("staff client appointment row resends the exact complimentary visit once on
  assert.equal(emails.length,1);assert.equal(texts.length,1);
  assert.deepEqual(emails[0].to,["client@example.invalid"]);assert.deepEqual(emails[0].cc,["hello@masonpalmer.co"]);
  assert.match(emails[0].text,/introductory 30-minute massage/);
+ assert.match(emails[0].text,/See you soon,\nMason/);
+ assert.doesNotMatch(emails[0].text,/Cancellation and refund policy|Refer a friend/);
  assert.match(emails[0].text,/11:00 AM/);assert.match(emails[0].text,/https:\/\/masonpalmer.co\/intake/);
  assert.equal(texts[0].get("To"),"+15035550111");assert.match(texts[0].get("Body"),/https:\/\/masonpalmer.co\/intake.*Reply STOP/s);
  assert.deepEqual(sql.prepare("SELECT * FROM practice_manual_visits").get(),before);
@@ -128,22 +132,31 @@ test("paid booking resends to its own client and documented booking number with 
 });
 
 
-test("past confirmed appointments have the same action and resend neutral dated details without making a new booking",async t=>{
- const {sql,emails,texts,get,proof,post}=await setup(t);
+test("past confirmed appointments resend the exact saved Booking templates without making a new booking",async t=>{
+ const {env,sql,emails,texts,get,proof,post}=await setup(t);
  sql.exec("UPDATE practice_manual_visits SET starts_at='2026-12-09T19:00:00.000Z'");
+ await saveEmailTemplate(env.PRACTICE_DB,"booking_confirmation",{
+  subject:"My booking note: {{appointment_date}}",
+  body:"Hello {{first_name}},\n\nThis is my saved booking note.\nSession: {{appointment}}\nDate: {{appointment_date}}\nLocation: {{location}}",
+ });
+ assert.equal(await saveBookingText(env,{body:"My saved text: {{appointment_date}} at {{location}}.\nIntake form: https://masonpalmer.co/intake",enabled:true}),true);
  assert.match(await get(),/December 9.*Resend confirmation/s);
  const original=sql.prepare("SELECT * FROM practice_manual_visits").get(),token=await proof();
  assert.ok(token);
  const r=await post(token);assert.equal(r.status,200);assert.match((await r.json()).message,/Email sent.*Text sent/);
  assert.equal(emails.length,1);assert.equal(texts.length,1);
  const mail=emails[0],sms=texts[0].get("Body");
- assert.match(mail.subject,/Massage appointment details/);
+ assert.equal(mail.subject,"My booking note: Wednesday, December 9 at 11:00 AM Pacific");
  assert.match(mail.text,/introductory 30-minute massage/);
  assert.match(mail.text,/December 9 at 11:00 AM Pacific/);
- assert.match(sms,/was scheduled for.*December 9/);
+ assert.match(sms,/^My saved text: Wednesday, December 9 at 11:00 AM Pacific at /);
+ assert.match(sms,/Reply STOP to opt out\.$/);
  assert.match(mail.html,/href="https:\/\/masonpalmer.co\/intake"/);
  assert.match(sms,/https:\/\/masonpalmer.co\/intake/);
- assert.doesNotMatch(mail.text+" "+sms,/you.re booked|before your visit/i);
+ assert.match(mail.text,/This is my saved booking note\./);
+ assert.doesNotMatch(mail.text,/Cancellation and refund policy|Refer a friend|See you soon/i);
+ assert.equal((mail.text.match(/masonpalmer\.co\/intake/g)||[]).length,1);
+ assert.equal((sms.match(/masonpalmer\.co\/intake/g)||[]).length,1);
  assert.equal(mail.attachments,undefined);
  assert.deepEqual(mail.cc,["hello@masonpalmer.co"]);
  assert.deepEqual(sql.prepare("SELECT * FROM practice_manual_visits").get(),original);
