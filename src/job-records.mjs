@@ -125,14 +125,62 @@ const stageOf=(r,cfg=BOARDS.script)=>{
  const hit=cfg.stages.find(([k])=>k===norm||norm.startsWith(k+" "));
  return hit?hit[0]:cfg.stages[0][0];
 };
-async function recordCard(req,r,type){
+const DRAWER_METADATA=["script_id","source_hook_id","revision_note","quality_score","created_date"];
+const SCRIPT_FIELDS=["script","script_text","full_script","script_body","spoken_script","revised_script","draft_script","script_draft"];
+const HOOK_FIELDS=[
+ ["Original spoken hook","original_spoken_hook"],["Original on-screen hook","original_on_screen_hook"],
+ ["Original hook","original_hook"],
+];
+const savedText=(row,key)=>typeof row?.[key]==="string"?row[key].trim():"";
+const linkKey=value=>typeof value==="string"&&value.trim().length<=200?value.trim():"";
+const savedField=(row,keys)=>keys.find(key=>savedText(row,key));
+// Look up the exact saved keys, including older records no longer in the board’s
+// recent-record window. A missing reference never falls back to a name match.
+async function linkedContent(db,kind,keys){
+ const unique=[...new Set(keys.filter(Boolean))], found=new Map();
+ for(let i=0;i<unique.length;i+=90){
+  const group=unique.slice(i,i+90);
+  const {results=[]}=await db.prepare("SELECT key,data FROM practice_job_records WHERE kind=? AND key IN ("+group.map(()=>"?").join(",")+")").bind(kind,...group).all();
+  for(const r of results){try{found.set(r.key,JSON.parse(r.data));}catch{/* No usable source record. */}}
+ }
+ return found;
+}
+function drawerSections(r,type,cfg,sources){
+ const used=new Set(["key","created_at","updated_at",...DRAWER_METADATA,...cfg.hide]);
+ const top=[];
+ const add=(name,key,from=r)=>{
+  const value=savedText(from,key);
+  if(!value||top.some(([label,text])=>label===name||text===value))return;
+  top.push([name,value]);
+ };
+ const scriptField=savedField(r,SCRIPT_FIELDS);
+ const originalScript=sources.scripts.get(linkKey(r.script_id));
+ if(scriptField&&type==="script"){add("Script",scriptField);used.add(scriptField);}
+ for(const [name,key] of cfg.lead)add(name,key);
+ if(type==="script"){
+  add("Original script","original_script");used.add("original_script");
+ }
+ if(originalScript&&r.script_id!==r.key){
+  const key=savedField(originalScript,["original_script",...SCRIPT_FIELDS]);
+  if(key)add("Original script",key,originalScript);
+ }
+ const sourceHook=sources.hooks.get(linkKey(r.source_hook_id));
+ for(const [name,key] of HOOK_FIELDS){
+  if(type!=="creator"){
+   if(savedText(r,key))add(name,key);
+   else if(sourceHook)add(name,key,sourceHook);
+   used.add(key);
+  }
+ }
+ const extras=Object.entries(r).filter(([k,v])=>!used.has(k)&&v!=="").map(([k,v])=>[label(k),v]);
+ return [...top,...extras].map(([k,v])=>[k,String(v??"")]).filter(([,v])=>v);
+}
+async function recordCard(req,r,type,sources){
  const cfg=BOARDS[type];
  const proof=await signAdminForm(req,{action:"record-script",key:r.key,rec:type});
  const hidden=`<input type="hidden" name="proof" value="${e(proof)}">`;
  const stage=stageOf(r,cfg);
- const used=new Set(["key","created_at","updated_at",...cfg.hide]);
- const sections=[...cfg.lead.map(([l,k])=>[l,r[k]]),...Object.entries(r).filter(([k,v])=>!used.has(k)&&v!=="").map(([k,v])=>[label(k),v])]
-  .map(([k,v])=>[k,String(v??"")]).filter(([,v])=>v);
+ const sections=drawerSections(r,type,cfg,sources);
  const link=/^https:\/\/[^\s]+$/.test(r[cfg.url]||"")?r[cfg.url]:"";
  const next=typeof cfg.next==="string"?cfg.next:cfg.next[stage];
  const task={kind:"record",record:type,id:r.key,name:cfg.title(r),detail:cfg.detail(r)||"",stage,next,url:link,urlLabel:cfg.urlLabel||"",sections};
@@ -167,9 +215,14 @@ export async function contentPage(req,env,origin,render){
   return render(head+(type==="performance"?resultsPage(rows):type==="run"?jobLog(rows):table(rows,tab[1],"Nothing saved yet.")),200);
  }
  const rows=await load(db,type);
+ const [hooks,scripts]=await Promise.all([
+  linkedContent(db,"hook",rows.map(r=>linkKey(r.source_hook_id))).catch(()=>new Map()),
+  linkedContent(db,"script",rows.map(r=>r.script_id!==r.key?linkKey(r.script_id):"")).catch(()=>new Map()),
+ ]);
+ const sources={hooks,scripts};
  const lanes=await Promise.all(cfg.stages.map(async([key,name])=>{
   const column=rows.filter(r=>stageOf(r,cfg)===key);
-  const cards=await Promise.all(column.map(r=>recordCard(req,r,type)));
+  const cards=await Promise.all(column.map(r=>recordCard(req,r,type,sources)));
   return `<section class="pipe-lane" aria-label="${e(name)}" data-drop-stage="${e(key)}"><h2>${e(name)} <span class="pipe-count">${column.length}</span></h2>${cards.join("")||`<p class="pipe-empty">${e(cfg.empty)}</p>`}</section>`;
  }));
  return render(`${head}<p class="pipe-help">${e(cfg.help)}</p><div class="pipe-board rec-board" style="grid-template-columns:repeat(${cfg.stages.length},minmax(230px,1fr))" tabindex="0" aria-label="${e(cfg.label)} board">${lanes.join("")}</div>`,200,{script:pipelineScript});

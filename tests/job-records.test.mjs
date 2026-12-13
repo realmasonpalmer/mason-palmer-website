@@ -103,3 +103,33 @@ test("Instagram job can save and read its 20 sources and run log with query sele
  assert.equal((await api(source,{kind:"run",action:"upsert",items})).status,400);
  assert.equal((await api(source,{action:"upsert",items}, "b".repeat(64))).status,401);
 });
+
+test("content drawer hides metadata without deleting it and resolves exact saved source copy",async()=>{
+ const put=(kind,items)=>api("/api/leads",{segment:"records",kind,action:"upsert",items});
+ await put("hook",[
+   {key:"H-SOURCE",original_on_screen_hook:"Original on screen <strong>",original_spoken_hook:"Original audio line",adapted_hook:"Adapted line"},
+   {key:"H-OTHER",original_spoken_hook:"Wrong original"}
+ ]);
+ await put("script",[
+   {key:"S-SOURCE",title:"Source script",full_script:"Earlier saved script"},
+   {key:"S-DRAWER",title:"Drawer fixture",script_id:"S-SOURCE",source_hook_id:"H-SOURCE",script_text:"Draft script line",spoken_hook:"Adapted spoken line",revision_note:"Hidden QA",quality_score:84,created_date:"2026-12-13"},
+   {key:"S-MISSING",title:"Missing source",source_hook_id:"H-MISSING",script_id:"S-MISSING",script_body:"Still visible"}
+ ]);
+ const raw=await page("");
+ function drawer(id){
+   for(const [,attr] of raw.matchAll(/data-task="([^"]+)"/g)){
+    const obj=JSON.parse(attr.replace(/&(?:quot|amp|lt|gt|#39);/g,x=>({"&quot;":'"',"&amp;":"&","&lt;":"<","&gt;":">","&#39;":"'"}[x])));
+    if(obj.id===id)return obj.sections;
+   }
+ }
+ const sections=drawer("S-DRAWER");
+ assert.deepEqual(sections.map(x=>x[0]),["Script","Spoken hook","Original script","Original spoken hook","Original on-screen hook"]);
+ assert.equal(sections.find(([k])=>k==="Original spoken hook")[1],"Original audio line");
+ assert.equal(sections.find(([k])=>k==="Original on-screen hook")[1],"Original on screen <strong>");
+ assert.equal(sections.find(([k])=>k==="Original script")[1],"Earlier saved script");
+ assert.doesNotMatch(raw,/Hidden QA|Original on screen <strong>/);
+ assert.deepEqual(drawer("S-MISSING"),[["Script","Still visible"]]);
+ const stored=(await api("/api/leads?segment=records&kind=script&key=S-DRAWER")).items[0];
+ assert.equal(stored.script_id,"S-SOURCE");assert.equal(stored.source_hook_id,"H-SOURCE");
+ assert.equal(stored.revision_note,"Hidden QA");assert.equal(stored.quality_score,84);assert.equal(stored.created_date,"2026-12-13");
+});
