@@ -56,8 +56,8 @@ async function smsConsentState(db,a,visit){
  const table=a.kind==="manual"?"practice_promo_sms_consent":"practice_booking_sms_consent";
  if(await exists(db,table)){
   const consent=a.kind==="manual"
-   ?await first(db,"SELECT 1 AS opted_in FROM practice_promo_sms_consent WHERE visit_id=? AND phone_e164=? AND disclosure_version='booking-sms-v2' AND consented_at>0",a.visitId,phone)
-   :await first(db,"SELECT 1 AS opted_in FROM practice_booking_sms_consent WHERE booking_id=? AND phone_e164=? AND disclosure_version IN ('booking-sms-v1','booking-sms-v2')",a.visitId,phone);
+   ?await first(db,"SELECT 1 AS opted_in FROM practice_promo_sms_consent WHERE visit_id=? AND phone_e164=? AND disclosure_version IN ('booking-sms-v2','promo-reminders-v1') AND consented_at>0",a.visitId,phone)
+   :await first(db,"SELECT 1 AS opted_in FROM practice_booking_sms_consent WHERE booking_id=? AND phone_e164=? AND disclosure_version IN ('booking-sms-v1','booking-sms-v2','promo-reminders-v1')",a.visitId,phone);
   if(consent&&(a.kind!=="manual"||visit.phone_e164===phone))return "ready";
  }
  const explicit=await first(db,"SELECT 1 AS opted_in FROM practice_contact_sms_consent WHERE phone=? AND consented_at>0 AND revoked_at IS NULL AND length(trim(evidence))>=12",phone);

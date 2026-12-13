@@ -29,12 +29,12 @@ export function instagramOutreachReceipt(db,handle,stage,now=Date.now()){
 export async function readRevenueActions(db,now=Date.now()){
  const {day,start,end}=dashboardDay(now),iso=x=>new Date(x).toISOString();
  const tables=new Set((await db.prepare(`SELECT name FROM sqlite_schema WHERE type='table' AND name IN
- ('practice_revenue_actions','practice_communications','practice_lead_touches','practice_lead_social_receipts','practice_confirmation_resends')`).all()).results.map(r=>r.name));
+ ('practice_revenue_actions','practice_communications','practice_lead_touches','practice_lead_social_receipts','practice_confirmation_resends','practice_appointment_reminder_receipts')`).all()).results.map(r=>r.name));
  const parts=[],args=[], groups=(table,timeClause,sql,values)=>{
   if(tables.has(table)){parts.push(sql+" FROM "+table+" WHERE "+timeClause+" GROUP BY 1");args.push(...values);}
  };
  groups("practice_revenue_actions","at>=? AND at<?","SELECT category,SUM(quantity) n",[start,end]);
- groups("practice_communications",`created_at>=? AND created_at<? AND
+ groups("practice_communications",`created_at>=? AND created_at<? AND ${tables.has("practice_appointment_reminder_receipts")?"NOT EXISTS(SELECT 1 FROM practice_appointment_reminder_receipts r WHERE r.id=practice_communications.id) AND":""}
  ((channel='email' AND status='accepted' ${tables.has("practice_confirmation_resends")?"AND NOT EXISTS(SELECT 1 FROM practice_confirmation_resends r WHERE r.id=practice_communications.id)":""}) OR
   (channel='sms' AND status IN ('accepted','sent','delivered') AND COALESCE(subject,'')<>'Booking confirmation') OR
   (channel='call' AND provider_id GLOB 'CA*' AND status IN ('initiated','ringing','in-progress','completed','busy','no-answer','canceled')))`,

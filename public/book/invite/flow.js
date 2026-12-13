@@ -100,7 +100,7 @@ form.onsubmit=async e=>{
   if(!phone.value.trim()){notice.textContent="Enter your phone number to book.";phone.focus();return;}
   submit.disabled=true;$("invite-length").disabled=true;notice.textContent="Confirming your appointment…";
   try {
-    const d=await run("book",{minutes:selected,start:$("time").value,name:$("name").value,email:$("email").value,phone:phone.value,...(promo?{smsOptIn:Boolean($("promo-sms-opt")?.checked&&!$("promo-sms-opt").disabled)}:{})});
+    const d=await run("book",{minutes:selected,start:$("time").value,name:$("name").value,email:$("email").value,phone:phone.value,...(promo?{smsOptIn:Boolean($("promo-sms-opt")?.checked&&!$("promo-sms-opt").disabled),smsConsentVersion:$("promo-sms-opt")?.dataset?.consentVersion}:{})});
     if(d.url){openPayment(d.url);return;}
     if(!d.ok||!d.start)throw Error("We couldn’t confirm your appointment yet.");
     form.hidden=true;form.reset();

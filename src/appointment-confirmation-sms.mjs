@@ -73,8 +73,8 @@ async function receiptId(bookingId){
 export async function sendBookingText(env,{bookingId,sessionId,createdAt,start,location,origin},now=Date.now(),transport=sendPracticeSms){
  return dispatchBookingText(env,{bookingId,sessionId,createdAt,start,location,origin},now,transport);
 }
-export async function sendPromoBookingText(env,{bookingId,createdAt,start,location,origin,phone},now=Date.now(),transport=sendPracticeSms){
- if(!bookingTextReady(env)||!phone||dialPhone(phone)!==phone||!Number.isSafeInteger(createdAt)||createdAt>now)return "skipped";
+export async function sendPromoBookingText(env,{bookingId,createdAt,start,location,origin,phone,disclosureVersion="booking-sms-v2"},now=Date.now(),transport=sendPracticeSms){
+ if(!["booking-sms-v2","promo-reminders-v1"].includes(disclosureVersion)||!bookingTextReady(env)||!phone||dialPhone(phone)!==phone||!Number.isSafeInteger(createdAt)||createdAt>now)return "skipped";
  const db=env.PRACTICE_DB;
  const settings=await readBookingText(db);
  if(!Number.isSafeInteger(settings.enabledAt)||createdAt<settings.enabledAt)return "skipped";
@@ -82,9 +82,9 @@ export async function sendPromoBookingText(env,{bookingId,createdAt,start,locati
    visit_id TEXT PRIMARY KEY REFERENCES practice_manual_visits(id), phone_e164 TEXT NOT NULL,
    consented_at INTEGER NOT NULL, disclosure_version TEXT NOT NULL)`);
  await write(db,`INSERT INTO practice_promo_sms_consent(visit_id,phone_e164,consented_at,disclosure_version)
-   SELECT v.id,?,?,'booking-sms-v2' FROM practice_manual_visits v
+   SELECT v.id,?,?,? FROM practice_manual_visits v
    WHERE v.id=? AND v.phone_e164=? AND v.starts_at=? AND v.state='confirmed' AND v.cancelled_at IS NULL
-   ON CONFLICT(visit_id) DO NOTHING`,phone,createdAt,bookingId,phone,start);
+   ON CONFLICT(visit_id) DO NOTHING`,phone,createdAt,disclosureVersion,bookingId,phone,start);
  return dispatchBookingText(env,{bookingId,createdAt,start,location,origin,manual:true},now,transport);
 }
 async function dispatchBookingText(env,{bookingId,sessionId,createdAt,start,location,origin,manual=false},now,transport){
@@ -97,11 +97,11 @@ async function dispatchBookingText(env,{bookingId,sessionId,createdAt,start,loca
  const row=manual?await read(db,`SELECT v.client_id,s.phone_e164 FROM practice_manual_visits v
  JOIN practice_promo_sms_consent s ON s.visit_id=v.id AND s.phone_e164=v.phone_e164
  WHERE v.id=? AND v.state='confirmed' AND v.cancelled_at IS NULL AND v.starts_at=?
- AND s.disclosure_version='booking-sms-v2'`,bookingId,start):await read(db,`SELECT b.client_id,s.phone_e164 FROM practice_bookings b
+ AND s.disclosure_version IN ('booking-sms-v2','promo-reminders-v1')`,bookingId,start):await read(db,`SELECT b.client_id,s.phone_e164 FROM practice_bookings b
  JOIN purchases p ON p.id=b.purchase_id JOIN practice_payments q ON q.booking_id=b.id
  JOIN practice_booking_sms_consent s ON s.booking_id=b.id
  WHERE b.id=? AND p.stripe_session_id=? AND b.calendar_status='confirmed' AND b.cancelled_at IS NULL
- AND b.starts_at=? AND s.disclosure_version IN ('booking-sms-v1','booking-sms-v2')`,bookingId,sessionId,start);
+ AND b.starts_at=? AND s.disclosure_version IN ('booking-sms-v1','booking-sms-v2','promo-reminders-v1')`,bookingId,sessionId,start);
  if(!row?.client_id||dialPhone(row.phone_e164)!==row.phone_e164||!row.phone_e164)return "skipped";
  const id=await receiptId(bookingId), phone=row.phone_e164;
  const claim=await write(db,`INSERT INTO practice_communications(id,kind,contact_id,channel,destination,subject,body,status,created_at)

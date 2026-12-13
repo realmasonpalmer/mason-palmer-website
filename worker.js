@@ -1,3 +1,4 @@
+import {promoReminderConsentVersion,reminderScope,remindersInternalUrl,remindersInternalOrigin,remindersInternalPath,remindersEnabled,readReminder,saveReminder,renderReminderEditor,reminderNavigation,reminderPreviewScript,reminderHref,runAppointmentReminders} from "./src/appointment-reminders.mjs";
 import {appointmentPaymentFlow,appointmentCheckoutEnabled,readAppointmentCheckouts,giftCoveredVisits,appointmentCheckoutForm,beginAppointmentCheckout,acceptAppointmentCheckout,recordAppointmentRefund,appointmentCheckoutStatus,closeUnpaidAppointmentCheckout} from "./src/admin-appointment-checkout.mjs";
 import {resendConfirmationScope,confirmationResendForm,resendAppointmentConfirmation,confirmationResendStatus,confirmationResendCss,confirmationResendScript} from "./src/admin-resend-confirmation.mjs";
 import {fullIntakePublic,readFullIntakes,renderFullIntakes} from "./src/public-full-intake.mjs";
@@ -483,7 +484,7 @@ function bookingPhone(value) {
 }
 
 function heldSmsConsent(state, createdAt) {
-  if (!["booking-sms-v1",SMS_DISCLOSURE_VERSION].includes(state?.smsVersion) || !state.smsPhone || smsPhone(state.smsPhone) !== state.smsPhone) return null;
+  if (!["booking-sms-v1",SMS_DISCLOSURE_VERSION,promoReminderConsentVersion].includes(state?.smsVersion) || !state.smsPhone || smsPhone(state.smsPhone) !== state.smsPhone) return null;
   const when = Date.parse(state.smsAt);
   // Stripe Checkout's creation timestamp is rounded down to seconds.
   if (!Number.isFinite(when) || new Date(when).toISOString() !== state.smsAt || when > createdAt + 999) return null;
@@ -786,7 +787,7 @@ async function compedInviteRequest(req,env,u) {
   const optInEnabled=promo&&bookingTextReady(env)&&Boolean((await readBookingText(db).catch(()=>null))?.enabledAt);
   const wantsText=promo&&a.action==="book"&&a.smsOptIn===true;
   if(wantsText&&!smsPhone(a.phone))return reply({error:"Enter a valid US phone number for texts, or uncheck text updates."},400);
-  const promoConsent=wantsText&&optInEnabled?{smsPhone:smsPhone(a.phone),smsVersion:SMS_DISCLOSURE_VERSION,smsAt:new Date(now).toISOString()}:null;
+  const promoConsent=wantsText&&optInEnabled?{smsPhone:smsPhone(a.phone),smsVersion:a.smsConsentVersion===promoReminderConsentVersion?promoReminderConsentVersion:SMS_DISCLOSURE_VERSION,smsAt:new Date(now).toISOString()}:null;
   let accessDigest=null, operationId=null;
   if(promo){
     if(typeof a.access==="string"&&/^[0-9a-f]{64}$/.test(a.access))accessDigest=await hexSha("promo-browser-v1:"+a.access);
@@ -850,7 +851,7 @@ async function compedInviteRequest(req,env,u) {
   try {
     const booked=await confirmInviteVisit(env,{operationId,start:a.start,client,phone,minutes:30,cashTerms:null,now,customer:true,promo});
     if(promoConsent&&booked.phone_e164===promoConsent.smsPhone){
-      await sendPromoBookingText(env,{bookingId:booked.id,createdAt:now,start:booked.starts_at,location:ADDRESS,origin:LIVE_ORIGIN,phone:promoConsent.smsPhone})
+      await sendPromoBookingText(env,{bookingId:booked.id,createdAt:now,start:booked.starts_at,location:ADDRESS,origin:LIVE_ORIGIN,phone:promoConsent.smsPhone,disclosureVersion:promoConsent.smsVersion})
         .catch(()=>console.error("Promo confirmation text could not be processed"));
     }
     return reply({ok:true,start:booked.starts_at,address:ADDRESS,minutes:30,emailAccepted:booked.mail_state==="accepted"});
@@ -1573,6 +1574,10 @@ export class BookingLock {
   fetch(req) {
     const u = new URL(req.url);
     const route = req.method==="POST"&&req.url===retryPromoEmailUrl ? async()=>{await retryPromoConfirmations(this.env);return new Response(null,{status:204});}
+      : req.method==="POST"&&u.origin===remindersInternalOrigin&&u.pathname===remindersInternalPath
+      ? async()=>{await runAppointmentReminders(this.env,Number(u.searchParams.get("at")),{
+        describe:visit=>{const manual=visit.kind==="manual",minutes=manual?manualVisitMinutes(visit):serviceMinutes(visit.plan);return bookingAppointment(minutes,{complimentary:manual&&minutes===30});},
+        sendMail:resendReady(this.env.RESEND_API_KEY)?sendMail:null,when:adminWhen,location:ADDRESS,origin:LIVE_ORIGIN});return new Response(null,{status:204});}
       : u.pathname.startsWith("/admin/actions/") ? adminAction : routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
     const task = this.tail.then(() => route(req, this.env, u));
@@ -2040,12 +2045,26 @@ async function quickAction(req,env,scope,f,a){
 async function adminAction(req,env,u){
   if (!actionsEnabled(env)||!safeAdminPost(req,LIVE_ORIGIN)||!await adminIdentity(req,env)) return ownerFailure("Admin access required.",403);
   const scope=u.pathname.slice("/admin/actions/".length);
-  if(!["appointment-checkout","prepare","confirm","template-preview","template-save","template-reset","booking-sms-save","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry","day-block","day-unblock","time-block","time-unblock",resendConfirmationScope].includes(scope)) return ownerFailure("Action not found.",404);
+  if(!["appointment-checkout","prepare","confirm","template-preview","template-save","template-reset","booking-sms-save","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry","day-block","day-unblock","time-block","time-unblock",resendConfirmationScope,reminderScope].includes(scope)) return ownerFailure("Action not found.",404);
   if(Number(req.headers.get("Content-Length")||0)>22500) return ownerFailure("This form is too long.",413);
   const raw=await req.text();
   if(raw.length>22500) return ownerFailure("This form is too long.",413);
   const f=new URLSearchParams(raw), a=await verifyAdminForm(req,f.get("proof"),scope);
   if(!a) return ownerFailure("This form expired. Reopen the dashboard and try again.",400);
+  if(scope===reminderScope){
+    const id=a.reminder;
+    if(!await readReminder(env.PRACTICE_DB,id))return ownerFailure("Reminder not found.",404);
+    const input={minutes:f.get("minutes"),subject:f.get("subject"),email:f.get("email_body"),sms:f.get("sms_body"),
+      sendEmail:f.get("send_email")==="yes",sendSms:f.get("send_sms")==="yes"};
+    try{
+      const error=await saveReminder(env.PRACTICE_DB,id,input);
+      if(error){
+        const draft={id,minutes:input.minutes,email_subject:input.subject,email_body:input.email,sms_body:input.sms,send_email:input.sendEmail,send_sms:input.sendSms};
+        return practiceHtml('<h1>Confirmations</h1>'+reminderNavigation(id)+await renderReminderEditor(req,draft,{canEdit:true,smsReady:bookingTextReady(env),enabled:remindersEnabled(env),error}),400,"automations-confirmations","",{css:confirmationChannelCss,script:reminderPreviewScript});
+      }
+      return new Response(null,{status:303,headers:{Location:reminderHref(id)+"&saved=1","Cache-Control":"private, no-store"}});
+    }catch{return ownerFailure("Couldn’t save reminder settings. Try again.",503);}
+  }
   if(scope==="appointment-checkout"){
     try{
       const result=await beginAppointmentCheckout(env,a,f.get("amount"),{stripe,origin:LIVE_ORIGIN});
@@ -2246,6 +2265,10 @@ async function adminAutomations(req, db, env, view) {
   const editing=actionsEnabled(env);
   if(view==="templates")return practiceHtml('<h1>Templates</h1><section><h2>No reusable templates yet</h2><p>The booking confirmation has its own editor in <a href="/admin/automations/confirmations">Confirmations</a>.</p></section>',200,active);
   const query=new URL(req.url).searchParams,current=confirmationTab(query.get("template"));
+  const reminderId=query.get("reminder"),reminder=reminderId?await readReminder(db,reminderId):null;
+  if(reminder)return practiceHtml('<h1>Confirmations</h1><p><a href="'+confirmationTabUrl("booking_confirmation")+'">← Booking confirmation</a></p>'+reminderNavigation(reminderId)+
+    await renderReminderEditor(req,reminder,{canEdit:editing,smsReady:bookingTextReady(env),enabled:remindersEnabled(env),saved:query.get("saved")==="1"}),200,active,"",
+    {css:confirmationTabsCss+confirmationChannelCss,script:reminderPreviewScript});
   const smsView=current==="booking_confirmation"&&query.get("channel")==="sms";
   const channel=(sms=false)=>`<nav class="confirmation-channel" aria-label="Booking confirmation channel"><a href="${confirmationTabUrl("booking_confirmation")}"${sms?"":' aria-current="page"'}>Email</a><a href="${bookingTextUrl}"${sms?' aria-current="page"':""}>Text</a></nav>`;
   const tabs=confirmationTabs.map(([id,label])=>{
@@ -2254,7 +2277,7 @@ async function adminAutomations(req, db, env, view) {
     return smsView?`<a href="${href}"${selected?' aria-current="page"':""}>${label}</a>`:
       `<a role="tab" id="confirmation-tab-${id}" data-template="${id}" href="${href}" aria-controls="confirmation-panel-${id}" aria-selected="${selected}" tabindex="${selected?0:-1}">${label}</a>`;
   }).join("");
-  const tabBar=`<nav class="confirmation-tabs" ${smsView?'aria-label="Confirmation types"':'role="tablist" aria-label="Confirmation templates" data-confirmation-tabs'}>${tabs}</nav>`;
+  const tabBar=`<nav class="confirmation-tabs" ${smsView?'aria-label="Confirmation types"':'role="tablist" aria-label="Confirmation templates" data-confirmation-tabs'}>${tabs}</nav>${reminderNavigation()}`;
   if(editing&&smsView){
     const sms=await readBookingText(db), ready=bookingTextReady(env), on=sms.enabledAt!==null;
     const status=on&&ready?"On · Opted-in online bookings only":ready?"Off · Email still sends as usual":"Unavailable · Booking opt-in or texting is off";
@@ -3018,9 +3041,13 @@ async function adminPageVerified(req,env) {
 }
 
 export default {
-  async scheduled(_event,env,ctx){
+  async scheduled(event,env,ctx){
     ctx.waitUntil(enableBookingTextRollout(env).catch(()=>console.error("Booking text activation could not be saved")));
     ctx.waitUntil(syncBusinessGmail(env).catch(()=>console.error("Gmail sync unavailable")));
+    if(remindersEnabled(env)&&env.BOOKING_LOCK&&Number.isSafeInteger(event?.scheduledTime))ctx.waitUntil((async()=>{
+      const r=await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(new Request(remindersInternalUrl+"?at="+event.scheduledTime,{method:"POST"}));
+      if(!r.ok)throw new Error("Appointment reminders unavailable");
+    })().catch(()=>console.error("Appointment reminders unavailable")));
     if(promoEnabled(env)&&env.BOOKING_LOCK)ctx.waitUntil((async()=>{
       const r=await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(new Request(retryPromoEmailUrl,{method:"POST"}));
       if(!r.ok)throw new Error("Promo confirmation retry unavailable");
