@@ -34,7 +34,7 @@ const kinds=["client","b2b","b2c"];
 const enc=new TextEncoder();
 const escape=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const run=(db,sql,...args)=>db.prepare(sql).bind(...args).run();
-const first=(db,sql,...args)=>db.prepare(sql).bind(...args).first();
+const first=async(db,sql,...args)=>db.prepare(sql).bind(...args).first();
 const all=async(db,sql,...args)=>(await db.prepare(sql).bind(...args).all()).results||[];
 const j=(o,status=200)=>Response.json(o,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
 const sid=(value,prefix)=>new RegExp("^"+prefix+"[A-Fa-f0-9]{32}$").test(value||"");

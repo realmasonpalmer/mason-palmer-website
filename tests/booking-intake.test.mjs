@@ -189,9 +189,10 @@ test('paid client reschedules from email without paying again; original visit in
  const view=await profile.text();
  assert.match(view,/Paid \$250\.00/);
  assert.match(view,/Moved from/);
- assert.match(view,/name="kind" value="reschedule"/);
- assert.match(view,/name="kind" value="cancel"/);
- assert.match(view,/name="kind" value="refund"/);
+ assert.match(view,/>Resend confirmation<\/button>/);
+ assert.doesNotMatch(view,/name="kind" value="(?:reschedule|cancel|refund)"/);
+ const billing=await worker.fetch(new Request(origin+'/admin/clients/'+client+'?tab=billing',{headers:token}),{...env,PRACTICE_ADMIN_REFUNDS:"enabled"});
+ assert.match(await billing.text(),/name="kind" value="refund"/);
  const forms=await worker.fetch(new Request(origin+'/admin/clients/'+client+'?tab=intake',{headers:token}),env);
  assert.match(await forms.text(),/Submitted intake forms.*No, this is my first visit.*Relaxation.*Light/s);
  const otherForms=await worker.fetch(new Request(origin+'/admin/clients/another-client?tab=intake',{headers:token}),env);

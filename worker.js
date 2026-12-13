@@ -1,3 +1,4 @@
+import {resendConfirmationScope,confirmationResendForm,resendAppointmentConfirmation,confirmationResendStatus,confirmationResendCss,confirmationResendScript} from "./src/admin-resend-confirmation.mjs";
 import {fullIntakePublic,readFullIntakes,renderFullIntakes} from "./src/public-full-intake.mjs";
 import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList} from "./src/admin-calendar-blocks.mjs";
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows} from "./src/booking-conflict-calendar.mjs";
@@ -548,6 +549,15 @@ function appendVisitLinks(env,message,{paid}={}){
   }
   return {...message,text,html};
 }
+async function ownerConfirmationCopy(env,visit,kind){
+  const manual=kind==="manual",minutes=manual?manualVisitMinutes(visit):serviceMinutes(visit.plan);
+  const appointment=bookingAppointment(minutes,{complimentary:manual&&minutes===30});
+  const when=adminWhen(visit.starts_at);
+  const vars={first_name:firstName(visit.name),appointment,appointment_date:when,location:ADDRESS,support_email:SENDER};
+  const fallback={subject:"You're booked: "+when,text:`Hi ${vars.first_name},\n\n${bookingOpening(appointment)}\n\nWhen: ${when}\nWhere: ${ADDRESS}\n\nReply to this email if you need to change your appointment.`};
+  const copy=await renderEmailTemplate(env.PRACTICE_DB,"booking_confirmation",vars).catch(()=>null);
+  return appendVisitLinks(env,{...(copy||fallback),to:visit.email,ccOwner:true},{paid:!manual});
+}
 async function manualVisitMessage(env,visit,message,{appointment,notes=""}={}){
   if(ownerCopySince(env,Date.parse(visit.created_at)))message={...message,ccOwner:true};
   const db=env.PRACTICE_DB;
@@ -730,6 +740,7 @@ async function retryPromoConfirmations(env,now=Date.now()){
   await db.prepare(`CREATE TABLE IF NOT EXISTS practice_promo_mail_retries (
     visit_id TEXT PRIMARY KEY REFERENCES practice_manual_visits(id) ON DELETE CASCADE,
     attempts INTEGER NOT NULL, last_at INTEGER NOT NULL)`).run();
+  const resends=await db.prepare("SELECT 1 AS present FROM sqlite_schema WHERE type='table' AND name='practice_confirmation_resends'").bind().first();
   // Do not send again outside Resend's idempotency window. Only retry
   // confirmed free promo bookings that already have the exact original payload.
   const {results=[]}=await db.prepare(`SELECT v.id,v.starts_at,c.email,m.payload FROM practice_manual_visits v
@@ -738,7 +749,9 @@ async function retryPromoConfirmations(env,now=Date.now()){
     WHERE v.state='confirmed' AND v.cancelled_at IS NULL AND v.mail_state='pending'
       AND v.duration_minutes=30 AND v.package_id IS NULL AND v.mail_attempted_at>?
       AND v.mail_attempted_at<=? AND datetime(v.starts_at)>datetime(?)
-      AND (r.visit_id IS NULL OR (r.attempts<3 AND r.last_at<=?)) ORDER BY v.mail_attempted_at LIMIT 30`)
+      AND (r.visit_id IS NULL OR (r.attempts<3 AND r.last_at<=?))
+      ${resends?.present?"AND NOT EXISTS(SELECT 1 FROM practice_confirmation_resends x WHERE x.booking_kind='manual' AND x.visit_id=v.id AND x.client_id=v.client_id AND x.starts_at=v.starts_at AND x.email_state IN ('pending','accepted','review'))":""}
+      ORDER BY v.mail_attempted_at LIMIT 30`)
     .bind(now-20*3600000,now-5*60000,new Date(now).toISOString(),now-15*60000).all();
   let attempted=0;
   for(const row of results){
@@ -2013,12 +2026,26 @@ async function quickAction(req,env,scope,f,a){
 async function adminAction(req,env,u){
   if (!actionsEnabled(env)||!safeAdminPost(req,LIVE_ORIGIN)||!await adminIdentity(req,env)) return ownerFailure("Admin access required.",403);
   const scope=u.pathname.slice("/admin/actions/".length);
-  if(!["prepare","confirm","template-preview","template-save","template-reset","booking-sms-save","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry","day-block","day-unblock","time-block","time-unblock"].includes(scope)) return ownerFailure("Action not found.",404);
+  if(!["prepare","confirm","template-preview","template-save","template-reset","booking-sms-save","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry","day-block","day-unblock","time-block","time-unblock",resendConfirmationScope].includes(scope)) return ownerFailure("Action not found.",404);
   if(Number(req.headers.get("Content-Length")||0)>22500) return ownerFailure("This form is too long.",413);
   const raw=await req.text();
   if(raw.length>22500) return ownerFailure("This form is too long.",413);
   const f=new URLSearchParams(raw), a=await verifyAdminForm(req,f.get("proof"),scope);
   if(!a) return ownerFailure("This form expired. Reopen the dashboard and try again.",400);
+  if(scope===resendConfirmationScope){
+    const json=req.headers.get("Accept")==="application/json";
+    try{
+      const result=await resendAppointmentConfirmation(env,a,{compose:(v,k)=>ownerConfirmationCopy(env,v,k),
+        sendMail:resendReady(env.RESEND_API_KEY)?sendMail:null,origin:LIVE_ORIGIN,location:ADDRESS,when:adminWhen});
+      const message=result.error||confirmationResendStatus(result);
+      if(json)return reply(result.error?{error:message}:{message},result.status);
+      const back=clientProfileId.test(a.clientId||"")?profileUrl("/admin/clients/"+encodeURIComponent(a.clientId),"appointments"):"/admin/clients";
+      return practiceHtml('<h1>Resend confirmation</h1><p role="status">'+esc(message)+'</p><p><a href="'+esc(back)+'">Back to appointments</a></p>',result.status,"clients");
+    }catch{
+      const message="Confirmation could not be verified. Check Activity before trying again.";
+      return json?reply({error:message},503):practiceHtml('<h1>Resend confirmation</h1><p>'+esc(message)+'</p>',503,"clients");
+    }
+  }
   if(scope==="time-block"||scope==="time-unblock"){
     try{
       const day=scope==="time-block"?await saveTimeBlock(env,gcal,f,a.id):a.day;
@@ -2378,7 +2405,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   }
   const hasCancellation = cols.some(c=>c.name==="cancelled_at");
   const [bookings,intake,payments,refunds,confirmationEmails,refundEmails,scheduleEmails,scheduleHistory,nextAppointment] = await Promise.all([
-    run(`SELECT b.id,b.starts_at,b.calendar_status,${hasCancellation?"b.cancelled_at":"NULL AS cancelled_at"},p.plan
+    run(`SELECT b.id,b.starts_at,b.calendar_status,b.updated_at,${hasCancellation?"b.cancelled_at":"NULL AS cancelled_at"},p.plan
       FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id WHERE b.client_id=? ORDER BY datetime(b.starts_at) DESC LIMIT 100`,id),
     has.has("practice_booking_intake") ? run(`SELECT b.id,b.starts_at,i.schema_version,i.visit,i.focus,i.pressure,i.submitted_at FROM practice_bookings b
       JOIN practice_booking_intake i ON i.booking_id=b.id WHERE b.client_id=? ORDER BY datetime(b.starts_at) DESC LIMIT 100`,id) : [],
@@ -2427,16 +2454,20 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   const intakeByBooking=new Map(intake.map(x=>[x.id,x]));
   const nextIntake=next&&(intakeByBooking.get(next.id)||(!next.manual&&has.has("practice_booking_intake")&&
     (await run("SELECT schema_version,visit,focus,pressure,submitted_at FROM practice_booking_intake WHERE booking_id=?",next.id))[0]));
-  const rowActions=new Map();
+  const rowActions=new Map(),refundActions=new Map();
+  if(profileTab(req)==="billing"&&actionsEnabled(env)&&env.PRACTICE_ADMIN_REFUNDS==="enabled"){
+    for(const p of payments){
+      const b=bookings.find(b=>b.id===p.id),refunded=refunds.filter(r=>r.payment_key===p.payment_key&&r.stripe_status==="succeeded").reduce((n,r)=>n+r.amount_cents,0);
+      if(b&&bookingFormat.test(b.id)&&singlePlan(b.plan)&&p.amount_cents>refunded)
+        refundActions.set(p.id,ownerForm("prepare",await signAdminForm(req,{action:"prepare",bookingId:b.id,expectedStart:b.starts_at}),
+          '<label>Refund amount (optional) <input name="amount" inputmode="decimal" placeholder="Full remaining"></label> <button name="kind" value="refund">Review refund</button>'));
+    }
+  }
   if(profileTab(req)==="appointments"&&actionsEnabled(env)){
-    for(const b of bookings){
-      if(!bookingFormat.test(b.id)||!singlePlan(b.plan))continue;
-      const canMove=!b.cancelled_at&&b.calendar_status==="confirmed"&&Date.parse(b.starts_at)>Date.now();
-      const payment=payments.find(x=>x.id===b.id);
-      const refunded=payment?refunds.filter(r=>r.payment_key===payment.payment_key&&r.stripe_status==="succeeded").reduce((n,r)=>n+r.amount_cents,0):0;
-      const canRefund=env.PRACTICE_ADMIN_REFUNDS==="enabled"&&payment&&payment.amount_cents>refunded;
-      const controls=(canMove?'<button name="kind" value="reschedule">Reschedule</button> <button name="kind" value="cancel">Cancel</button> ':"")+(canRefund?'<label>Refund amount (optional) <input name="amount" inputmode="decimal" placeholder="Full remaining"></label> <button name="kind" value="refund">Review refund</button>':"");
-      if(controls) rowActions.set(b.id,ownerForm("prepare",await signAdminForm(req,{action:"prepare",bookingId:b.id,expectedStart:b.starts_at}),controls));
+    const contact=await loadContact(db,"client",id);
+    for(const b of allAppointments){
+      const form=await confirmationResendForm(req,client,b,contact);
+      if(form)rowActions.set(b.id,form);
     }
   }
   let prepaid=[];
@@ -2453,13 +2484,13 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   }
   const fullIntakeCopies=profileTab(req)==="intake"?renderFullIntakes(await readFullIntakes(db,id),{esc,when:profileTime}):"";
   return renderClientProfile(req,client,{fullIntakeCopies,comm,commRows,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
-    payments,refunds,scheduleHistory,rowActions,manualIntakeEnabled:has.has("practice_manual_visit_intake"),emails:[...confirmationEmails,...refundEmails,...scheduleEmails]});
+    payments,refunds,scheduleHistory,rowActions,refundActions,manualIntakeEnabled:has.has("practice_manual_visit_intake"),emails:[...confirmationEmails,...refundEmails,...scheduleEmails]});
 }
 const refundLabel=x=>({succeeded:"Succeeded",pending:"Pending",requires_action:"Needs Stripe review",failed:"Failed",canceled:"Canceled"})[x.stripe_status]||(x.attempted_ms?"Needs Stripe review":"Not submitted");
 const scheduleLabel=x=>({completed:"Completed",pending:"Needs verification",rejected:"Rejected"})[x.status]||"Unknown";
 const recordedMs=t=>typeof t==="number"?t:Date.parse(t?.replace(" ","T")+(t?.includes(" ")?"Z":""))||0;
 const profileSection=(title,body)=>`<section class="client-section"><h2>${title}</h2>${body}</section>`;
-function renderBilling(payments,refunds){
+function renderBilling(payments,refunds,refundActions=new Map()){
   const matched=new Set();
   const refundLine=x=>`<li><span class="money">${esc(profileMoney(x.amount_cents,x.currency))}</span> · ${esc(refundLabel(x))} · ${esc(profileTime(x.created_ms))}</li>`;
   const list=payments.map(p=>{
@@ -2469,7 +2500,7 @@ function renderBilling(payments,refunds){
     const amount=n=>`<span class="money">${esc(profileMoney(n,p.currency))}</span>`;
     return `<li><strong>${esc(PLANS[p.plan]?.name||p.plan)}</strong> · ${esc(profileTime(p.starts_at))}<br>
       Paid ${amount(p.amount_cents)}${related.length?` · Refunded ${amount(refunded)} · Net paid ${amount(p.amount_cents-refunded)}`:""}
-      ${related.length?`<ul>${related.map(refundLine).join("")}</ul>`:""}</li>`;
+      ${related.length?`<ul>${related.map(refundLine).join("")}</ul>`:""}${refundActions.get(p.id)||""}</li>`;
   });
   const unmatched=refunds.filter(x=>!matched.has(x));
   return profileSection("Billing",`${list.length?`<ul class="record-list">${list.join("")}</ul>`:"<p>No paid checkouts recorded.</p>"}
@@ -2498,7 +2529,7 @@ function renderIntake(req,client,visit,{base,storage,demo=false}){
     ${demo?'<p class="muted">Demo record · Fictional data.</p>':""}
     <h1>Client intake</h1><p>${esc(client.name)} · ${esc(profileTime(visit.starts_at))}</p><section aria-label="Answers for ${esc(heading)}"><h2>Visit answers</h2>${answers}</section>`,200,"clients","",new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin"?{embedded:true,css:clientProfileEmbedCss}:{});
 }
-function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[],fullIntakeCopies=""}){
+function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),refundActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[],fullIntakeCopies=""}){
   const tab=profileTab(req);
   const embeddedClient=!demo&&new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
   const tabs=Object.entries(profileTabs).map(([key,label])=>`<a href="${profileUrl(base,key)}"${tab===key?' aria-current="page"':''}>${label}</a>`).join("");
@@ -2534,12 +2565,13 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
        ${nextIntake?`<a class="primary" href="${intakeHref(base,next.id,"overview")}">View intake</a>`:""}${demo?"":next.manual?'<a href="/admin#quick-booking">Open scheduling</a>':`<a href="/admin/appointments#booking-${encodeURIComponent(next.id)}">Manage appointment</a>`}`)
        :profileSection("Next appointment","<p>No upcoming appointment.</p>"),
     appointments:profileSection("Appointments",bookings.length?`<table class="booking-records" role="table"><thead><tr><th scope="col">Appointment</th><th scope="col">Status</th><th scope="col">Payment</th><th scope="col">Intake</th>${demo?"":'<th scope="col">Actions</th>'}</tr></thead><tbody>${bookings.map(x=>appointment(x,"appointments")).join("")}</tbody></table>`:"<p>No appointments recorded.</p>"),
-    billing:renderBilling(payments,refunds)+paidPackages,
+    billing:renderBilling(payments,refunds,refundActions)+paidPackages,
     activity:(comm?profileSection("Calls, texts, and emails",renderCommunications(commRows,adminWhen).replace("<h2>Communication activity</h2>","")):"")+renderActivity(scheduleHistory,emails),
   };
-  if(embeddedClient)return practiceHtml(content[tab],200,"clients","",{embedded:true,css:clientProfileEmbedCss});
+  const resendUI=tab==="appointments"&&!demo?{css:confirmationResendCss,script:confirmationResendScript}:{};
+  if(embeddedClient)return practiceHtml(content[tab],200,"clients","",{...resendUI,embedded:true,css:clientProfileEmbedCss+(resendUI.css||"")});
   return practiceHtml(`<p><a href="/admin/clients" data-resume-clients>← All clients</a></p><h1 class="client-name">${esc(client.name)}</h1><p>${comm?contactLink("client",client.id,client.email,"email")+(comm.phone?" · "+contactLink("client",client.id,comm.phone):""):esc(client.email)+(client.phone?" · "+esc(client.phone):"")}</p>${notice}
-    <nav class="profile-nav" aria-label="Client record">${tabs}</nav>${content[tab]}`,200,"clients");
+    <nav class="profile-nav" aria-label="Client record">${tabs}</nav>${content[tab]}`,200,"clients","",resendUI);
 }
 function demoClientProfile(req,bookingId){
   if(!clientReadOnly(req))return practiceHtml("<p>Method not allowed.</p>",405);
