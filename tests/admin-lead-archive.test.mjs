@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
 import {generateKeyPairSync,sign} from "node:crypto";
 import {DatabaseSync} from "node:sqlite";
 import worker from "../worker.js";
-import {leadArchiveBoard} from "../src/admin-lead-archive.mjs";
+import {leadArchiveBoard,leadArchiveScript} from "../src/admin-lead-archive.mjs";
 
 const origin="https://masonpalmer.co", archive="/admin/leads/archived";
 const migrations=["0001_practice","0004_single_booking_admin","0013_checkout_leads","0018_public_booking_lead_gate","0021_lead_pipelines","0022_b2b_lead_import","0031_instagram_leads","0032_instagram_warm_leads","0033_checkout_lead_social_urls","0034_business_lead_social_urls","0036_facebook_lead_dm_draft","0044_lead_archive"];
@@ -25,7 +26,7 @@ const fixture=(t)=>{
  });
  const jwt=claim("hello@masonpalmer.co"),env={PRACTICE_DB:db,PRACTICE_CHECKOUT_LEADS:"enabled",PRACTICE_BOOKING_LEAD_GATE:"enabled",PRACTICE_LEAD_PIPELINES:"enabled",ADMIN_ACCESS_ISSUER:issuer,ADMIN_ACCESS_AUD:aud};
  function get(path,auth=jwt){return worker.fetch(new Request(origin+path,{headers:auth?{"Cf-Access-Jwt-Assertion":auth}:{}}),env);}
- function submit(mode,proof,from=origin){return worker.fetch(new Request(origin+archive,{method:"POST",headers:{"Cf-Access-Jwt-Assertion":jwt,Origin:from},body:new URLSearchParams({mode,proof})}),env);}
+ function submit(mode,proof,from=origin,auth=jwt){return worker.fetch(new Request(origin+archive,{method:"POST",headers:{"Cf-Access-Jwt-Assertion":auth,Origin:from},body:new URLSearchParams({mode,proof})}),env);}
  function checkout(id,name,email,phone,cta,date="now"){sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone,entry_cta,created_at) VALUES(?,'browse','',?,?,?,?,datetime(?))").run(id,name,email,phone,cta,date);}
  function business(id,name){sql.prepare("INSERT INTO practice_business_leads (id,name,company) VALUES(?,?,'Fixture Studio')").run(id,name);}
  return {sql,db,get,submit,checkout,business,claim};
@@ -97,4 +98,45 @@ test("an older archived checkout remains discoverable, and paid rows cannot be h
  const rows=[{id:"new-paid",name:"Paid row",email:"old@example.test",phone:"+15035550110",stage:"paid"}];
  const checked=await leadArchiveBoard(new Request(origin),db,rows,r=>({...r,kind:"b2c"}));
  assert.equal(checked.rows.length,1);assert.equal(checked.rows[0].archiveMarkup,undefined);
+});
+
+test("Archive gets a current proof after Access renews, including Kanban templates, and never submits a different lead",async t=>{
+ const {sql,get,submit,business,claim}=fixture(t);
+ business("old-open", "Lead with an old form");
+ business("leave-untouched", "Leave this lead alone");
+ const route="/admin/leads?segment=b2b&view=kanban";
+ const old=await html(get(route));
+ const card=old.match(/<article[^>]*>[\s\S]*?<\/article>/g).find(s=>s.includes("Lead with an old form"));
+ const oldProof=proofFrom(card),ref=card.match(/data-archive-ref="([^"]+)"/)[1];
+ const renewed=claim("hello@masonpalmer.co");
+ assert.equal((await submit("archive",oldProof,origin,renewed)).status,403);
+
+ async function click(nextRef){
+  const button={disabled:false},proof={value:oldProof},note={textContent:"",setAttribute(){}};
+  let handler,posted=[];
+  const form={dataset:{archiveRef:ref},querySelector:s=>s.startsWith("button")?button:proof,after(n){assert.equal(n,note);}};
+  runInNewContext(leadArchiveScript,{
+   document:{addEventListener:(type,fn)=>{assert.equal(type,"submit");handler=fn;},createElement:()=>note},
+   location:{pathname:"/admin/leads",search:"?segment=b2b&view=kanban"},
+   fetch:(path,opts)=>{assert.equal(path,route);assert.equal(opts.cache,"no-store");return get(path,renewed);},
+   DOMParser:class{parseFromString(markup){return {querySelector:()=>null,querySelectorAll:s=>{
+    assert.equal(s,"template[data-kanban-content]");
+    return markup.match(/<article[^>]*>[\s\S]*?<\/article>/g).map(row=>({content:{querySelector:selector=>row.includes('data-archive-ref="'+nextRef+'"')&&selector.includes(nextRef)?{value:proofFrom(row)}:null}}));
+   }};}},
+   HTMLFormElement:class{submit(){posted.push(submit("archive",this.querySelector('input[name="proof"]').value,origin,renewed));}}
+  });
+  let prevented=false;
+  const event={target:form,preventDefault:()=>{prevented=true;}};
+  await Promise.all([handler(event),handler(event)]);
+  assert.equal(prevented,true);
+  return {posted,note,button};
+ }
+ const unavailable=await click("archive-"+"0".repeat(64));
+ assert.equal(unavailable.posted.length,0);assert.match(unavailable.note.textContent,/may have changed/);
+ assert.equal(unavailable.button.disabled,false);
+ const actual=await click(ref);
+ assert.equal(actual.posted.length,1);assert.equal((await actual.posted[0]).status,303);
+ assert.match(await html(get(archive)),/Lead with an old form/);
+ assert.doesNotMatch(await html(get(archive)),/Leave this lead alone/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM practice_business_leads").get().n,2);
 });

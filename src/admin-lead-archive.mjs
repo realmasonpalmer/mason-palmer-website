@@ -28,9 +28,9 @@ async function identity({kind,id,email,phone}){
  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(value)));
  return Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
 }
-function form(proof,label,mode){
+function form(proof,label,mode,reference){
  const drop=mode==="archive"?' data-lead-archive-form':'';
- return '<form class="pipe-move lead-archive-form" method="post" action="'+leadArchivePath+'"'+drop+'><input type="hidden" name="proof" value="'+e(proof)+'"><input type="hidden" name="mode" value="'+mode+'"><button type="submit">'+label+'</button></form>';
+ return '<form class="pipe-move lead-archive-form" method="post" action="'+leadArchivePath+'"'+drop+' data-archive-ref="'+e(reference)+'"><input type="hidden" name="proof" value="'+e(proof)+'"><input type="hidden" name="mode" value="'+mode+'"><button type="submit">'+label+'</button></form>';
 }
 
 export async function leadArchiveBoard(req,db,rows,info){
@@ -53,7 +53,7 @@ export async function leadArchiveBoard(req,db,rows,info){
   if(row.stage==="paid")return row;
   if(archived.has(key))return null;
   const token=key&&await signAdminForm(req,{action:"lead-archive",key,name:String(fields.name||"Unnamed lead").slice(0,120),source:fields.source,stage:String(fields.stage||"").slice(0,80),back:safeReturn(fields.back)});
-  return {...row,archiveMarkup:token?form(token,"Archive","archive"):""};
+  return {...row,archiveMarkup:token?form(token,"Archive","archive","archive-"+key):""};
  }));
  return {rows:mapped.filter(Boolean),archive:true};
 }
@@ -90,10 +90,59 @@ export async function leadArchivePage(req,{db,origin,render}){
  const {results=[]}=await db.prepare("SELECT archive_key,lead_name,lead_source,stage_label,archived_at FROM practice_lead_archive ORDER BY archived_at DESC,archive_key LIMIT ? OFFSET ?").bind(maxPageSize+1,(page-1)*maxPageSize).all();
  const lines=await Promise.all(results.slice(0,maxPageSize).map(async r=>{
   const proof=await signAdminForm(req,{action:"lead-restore",key:r.archive_key,archivedAt:r.archived_at});
-  return '<tr><th scope="row">'+e(r.lead_name)+'</th><td>'+e(r.lead_source)+'</td><td>'+e(r.stage_label||"—")+'</td><td>'+form(proof,"Restore","restore")+'</td></tr>';
+  return '<tr><th scope="row">'+e(r.lead_name)+'</th><td>'+e(r.lead_source)+'</td><td>'+e(r.stage_label||"—")+'</td><td>'+form(proof,"Restore","restore","restore-"+r.archive_key+"-"+r.archived_at)+'</td></tr>';
  }));
  const pages=(page>1?'<a href="'+listPath(page-1)+'">Previous</a> ':"")+(results.length>maxPageSize?'<a href="'+listPath(page+1)+'">Next</a>':"");
  return render(back+'<h1>Archived leads</h1><p>These leads are hidden from List and Kanban. Restoring a lead does not change its stage or history.</p>'+
   (lines.length?'<div class="table-scroll"><table><thead><tr><th>Lead</th><th>Source</th><th>Stage when archived</th><th>Action</th></tr></thead><tbody>'+lines.join("")+'</tbody></table></div>':'<p>'+(page===1?"No archived leads.":"No more archived leads.")+'</p>')+
   (pages?'<nav aria-label="Archived lead pages">'+pages+'</nav>':""),200);
 }
+
+// A board can stay open across the ten-minute proof lifetime or an Access
+// session renewal. Read the current view without reloading the open drawer,
+// then submit only a fresh proof for this exact lead (and archive cycle).
+export const leadArchiveScript=`
+(()=>{
+ const pending=new WeakSet();
+ document.addEventListener("submit",async event=>{
+  const form=event.target,ref=form?.dataset?.archiveRef;
+  if(!/^(?:archive-[a-f0-9]{64}|restore-[a-f0-9]{64}-[0-9]+)$/.test(ref||""))return;
+  event.preventDefault();
+  if(pending.has(form))return;
+  pending.add(form);
+  const button=form.querySelector("button[type=submit]");
+  const proof=form.querySelector('input[name="proof"]');
+  let note=form.nextElementSibling;
+  if(!note?.hasAttribute("data-archive-status")){
+   note=document.createElement("p");
+   note.setAttribute("data-archive-status","");
+   note.setAttribute("role","status");
+   form.after(note);
+  }
+  note.textContent="";
+  if(button)button.disabled=true;
+  let submitting=false;
+  try{
+   const res=await fetch(location.pathname+location.search,{cache:"no-store",credentials:"same-origin",redirect:"error"});
+   if(!res.ok)throw Error("Archive view unavailable");
+   const view=new DOMParser().parseFromString(await res.text(),"text/html");
+   const selector='form[data-archive-ref="'+ref+'"] input[name="proof"]';
+   let fresh=view.querySelector(selector);
+   if(!fresh)for(const template of view.querySelectorAll("template[data-kanban-content]")){
+    fresh=template.content.querySelector(selector);if(fresh)break;
+   }
+   if(!fresh?.value||!proof){
+    note.textContent="This lead may have changed. Reload this view before trying again.";
+    return;
+   }
+   proof.value=fresh.value;
+   HTMLFormElement.prototype.submit.call(form);
+   submitting=true;
+  }catch{
+   note.textContent="Couldn’t refresh this form. Reload this view and try again.";
+  }finally{
+   if(!submitting){pending.delete(form);if(button)button.disabled=false;}
+  }
+ });
+})();
+`;

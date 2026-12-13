@@ -31,7 +31,7 @@ import { contentPage } from "./src/job-records.mjs";
 import { leadLogApi } from "./src/lead-log.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
 import {allLeadsPage} from "./src/admin-all-leads.mjs";
-import {archiveLeadLink,leadArchiveBoard,leadArchivePage,leadArchivePath} from "./src/admin-lead-archive.mjs";
+import {archiveLeadLink,leadArchiveBoard,leadArchivePage,leadArchivePath,leadArchiveScript} from "./src/admin-lead-archive.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
 import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src/admin-sequence-editor.mjs";
 import {sequenceId,parseSequenceDraft,listSequenceDrafts,loadSequenceDraft,saveSequenceDraft} from "./src/admin-sequence-drafts.mjs";
@@ -1612,6 +1612,8 @@ const dialDrawerScript = `
 })();
 `;
 function practiceHtml(body, status = 200, active = "", datePicker = "", extra = {}) {
+  if(active.startsWith("leads-")&&body.includes("data-archive-ref="))
+    extra={...extra,script:(extra.script||"")+"\n"+leadArchiveScript};
   const leadBoard=active.startsWith("leads-")&&!extra.embedded&&/<div class="pipe-board[^"]*" data-crm-lead-board/.test(body);
   if(leadBoard){
     body=body.replace(/<div class="pipe-board[^"]*" data-crm-lead-board/,match=>kanbanDashboardMarkup+match);
