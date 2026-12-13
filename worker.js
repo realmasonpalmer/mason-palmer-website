@@ -1,3 +1,4 @@
+import {appointmentPaymentFlow,appointmentCheckoutEnabled,readAppointmentCheckouts,giftCoveredVisits,appointmentCheckoutForm,beginAppointmentCheckout,acceptAppointmentCheckout,recordAppointmentRefund,appointmentCheckoutStatus,closeUnpaidAppointmentCheckout} from "./src/admin-appointment-checkout.mjs";
 import {resendConfirmationScope,confirmationResendForm,resendAppointmentConfirmation,confirmationResendStatus,confirmationResendCss,confirmationResendScript} from "./src/admin-resend-confirmation.mjs";
 import {fullIntakePublic,readFullIntakes,renderFullIntakes} from "./src/public-full-intake.mjs";
 import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList} from "./src/admin-calendar-blocks.mjs";
@@ -20,7 +21,7 @@ import {INVITE_PLANS,invitePlan,validInviteSession,prepareInviteStripe} from "./
 import {SHORT_PRICES,SHORT_CENTS,SHORT_TERMS,shortPlan,singlePlan,serviceMinutes,shortPackageId,enableShortPackageLedger} from "./src/short-booking.mjs";
 import {readInviteCash,manualVisitMinutes,inviteCashDue,inviteCashLabel} from "./src/invite-cash.mjs";
 import {ensureCommunicationSchema,contactLink,dialPhone,loadContact,incomingActivity,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback,verifyTwilio,twilioIncomingToken,unassignedInboundSmsView} from "./src/admin-communications.mjs";
-import {clientDrawerMarkup,clientDrawerCss,clientDrawerScript,clientProfileEmbedCss} from "./src/admin-client-drawer.mjs";
+import {clientDrawerMarkup,clientDrawerCss,clientDrawerScript,clientProfileEmbedCss,appointmentCheckoutCss} from "./src/admin-client-drawer.mjs";
 import {contactScript,contactCss,fullContactDrawerCss,voiceSdkUrl,voiceSdkIntegrity} from "./src/admin-contact-ui.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.mjs";
 import {OFFER_ID,DISCOUNT_CENTS,SHORT_OFFER_ID,SHORT_DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer,WELCOME_ID,WELCOME_CENTS,welcomeReady,welcomeEmail,welcomeMatch,knownOffer,requestWelcome} from "./src/first-visit-offer.mjs";
@@ -1512,6 +1513,11 @@ const routes = {
   "POST /api/gift-card/redeem":giftRedemption,
   "POST /api/stripe/webhook": async (req, env) => {
     const evt = await verifyWebhook(req, env), s = evt.data?.object;
+    if(evt.livemode===true&&s?.livemode===true&&s.metadata?.flow===appointmentPaymentFlow){
+      if(["checkout.session.completed","checkout.session.async_payment_succeeded"].includes(evt.type)&&s.payment_status==="paid"&&
+        !await acceptAppointmentCheckout(env.PRACTICE_DB,s))throw new Fail("appointment_checkout_reconciliation_pending");
+      return reply({received:true});
+    }
     if(evt.livemode===true&&evt.type==="invoice.payment_succeeded"){
       await notifyInstallmentOwner(env,s,evt.created);
       return reply({received:true});
@@ -1521,6 +1527,7 @@ const routes = {
         await fulfillGift(env,s);
       return reply({received:true});
     }
+    if(evt.livemode===true&&evt.type==="charge.refunded")await recordAppointmentRefund(env.PRACTICE_DB,s);
     if(["refund.created","refund.updated","charge.refunded","charge.dispute.created"].includes(evt.type)&&evt.livemode===true
       &&providerId(typeof s?.payment_intent==="string"?s.payment_intent:s?.payment_intent?.id,"pi_")&&env.PRACTICE_DB){
       const intent=typeof s.payment_intent==="string"?s.payment_intent:s.payment_intent.id;
@@ -1716,7 +1723,7 @@ a{color:#69452e;text-underline-offset:.25em}a:focus-visible,button:focus-visible
 ${quickBookingCalendarCss}
 .quick-page-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0}.quick-page-header h2{margin:0}.admin-client-lookup{display:flex;gap:6px;align-items:center;min-width:0}.admin-client-lookup input{width:clamp(12rem,25vw,22rem);min-width:0;border:1px solid #d3c8b9;border-radius:7px;padding:9px 11px;background:#fffdf8;font:inherit}.admin-client-lookup button{border:1px solid #c8b8a3;border-radius:7px;background:#efe8dd;color:#493524;cursor:pointer;padding:9px 12px;font:inherit}@media(max-width:580px){.quick-page-header{align-items:stretch;flex-direction:column}.admin-client-lookup input{flex:1}}
 .confirmation-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,25rem),1fr));gap:1rem}.confirmation-editor{margin:0;min-width:0}.confirmation-editor textarea,.confirmation-editor input:not([type=checkbox]){width:100%;font:inherit}.confirmation-editor textarea{resize:vertical}
-${extra.css||""}${workspace?clientDrawerCss:""}${dialer?dialDrawerCss:""}
+${extra.css||""}${workspace?clientDrawerCss+appointmentCheckoutCss:""}${dialer?dialDrawerCss:""}
 </style>
 ${extra.embedded?"":`<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong>${datePicker}<nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside>`}<main id="admin-content">${body}</main>${workspaceMarkup}${workspace?`<script nonce="${nonce}">${clientDrawerScript}</script>`:""}${dialer?dialDrawerMarkup+`<script nonce="${nonce}">${dialDrawerScript}</script>`:""}${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}${extra.voice?`<script nonce="${nonce}" src="${voiceSdkUrl}" crossorigin="anonymous" integrity="${voiceSdkIntegrity}"></script>`:""}${extra.script?`<script nonce="${nonce}">${extra.script}</script>`:""}${!extra.embedded?`<script nonce="${nonce}">${adminResumeScript}${active==="clients"?clientResumeScript:""}</script>`:""}</html>`, { status, headers });
 }
@@ -1900,6 +1907,8 @@ async function quickChangeAction(req,env,scope,f,a){
       (action.kind==="move"?" Location: "+ADDRESS+"."+(cash?" "+inviteCashDue(cash.cents)+".":""):"")+" Reply to this email if you need help.",ics};
   };
   try{
+    if(scope==="quick-change-apply"&&!await closeUnpaidAppointmentCheckout(env,visit.id,stripe))
+      return ownerFailure("This appointment has an unfinished Stripe checkout. Verify it in Stripe before changing the appointment.",409);
     const outcome=await changeManualVisit({...context,sendMail,emailFactory:notice},a);
     const mail=outcome.stale?"A newer change exists. No old notice was sent.":outcome.action.mail_state==="accepted"?"The confirmation was accepted by Resend.":"The notice needs review; the Calendar change is saved.";
     const credit=a.kind==="cancel"&&outcome.visit.package_id?" One package credit was restored.":"";
@@ -2032,12 +2041,23 @@ async function quickAction(req,env,scope,f,a){
 async function adminAction(req,env,u){
   if (!actionsEnabled(env)||!safeAdminPost(req,LIVE_ORIGIN)||!await adminIdentity(req,env)) return ownerFailure("Admin access required.",403);
   const scope=u.pathname.slice("/admin/actions/".length);
-  if(!["prepare","confirm","template-preview","template-save","template-reset","booking-sms-save","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry","day-block","day-unblock","time-block","time-unblock",resendConfirmationScope].includes(scope)) return ownerFailure("Action not found.",404);
+  if(!["appointment-checkout","prepare","confirm","template-preview","template-save","template-reset","booking-sms-save","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry","day-block","day-unblock","time-block","time-unblock",resendConfirmationScope].includes(scope)) return ownerFailure("Action not found.",404);
   if(Number(req.headers.get("Content-Length")||0)>22500) return ownerFailure("This form is too long.",413);
   const raw=await req.text();
   if(raw.length>22500) return ownerFailure("This form is too long.",413);
   const f=new URLSearchParams(raw), a=await verifyAdminForm(req,f.get("proof"),scope);
   if(!a) return ownerFailure("This form expired. Reopen the dashboard and try again.",400);
+  if(scope==="appointment-checkout"){
+    try{
+      const result=await beginAppointmentCheckout(env,a,f.get("amount"),{stripe,origin:LIVE_ORIGIN});
+      if(result.url)return practiceHtml('<h1>Open Stripe checkout</h1><p><a class="primary" href="'+esc(result.url)+'">Continue in Stripe</a></p><p>Card details are entered only on Stripe.</p>',200,"clients","",
+        {script:"location.replace("+JSON.stringify(result.url).replaceAll("<","\\u003c")+");"});
+      return ownerFailure(result.error,result.status);
+    }catch{
+      console.error("Appointment checkout could not be verified");
+      return ownerFailure("Couldn’t verify Stripe checkout. Check Stripe before trying again.",503);
+    }
+  }
   if(scope===resendConfirmationScope){
     const json=req.headers.get("Accept")==="application/json";
     try{
@@ -2459,6 +2479,19 @@ async function adminClientProfile(req, db, id, bookingId, env) {
       ORDER BY v.starts_at DESC LIMIT 100`,id);
     intake.push(...manualAnswers);
   }
+  let visitPayments=null;
+  try{visitPayments=await readAppointmentCheckouts(db,id);}catch{}
+  const visitPaymentsById=new Map((visitPayments||[]).map(x=>[x.visit_id,x]));
+  const checkoutForms=new Map();
+  if(visitPayments&&profileTab(req)==="appointments"&&actionsEnabled(env)&&appointmentCheckoutEnabled(env)&&manualVisits.length){
+    try{
+      const gifts=await giftCoveredVisits(db,id);
+      await Promise.all(manualVisits.map(async v=>{
+        const block=await appointmentCheckoutForm(req,v,visitPaymentsById.get(v.id),adminWhen,env,gifts.has(v.id));
+        if(block)checkoutForms.set(v.id,block);
+      }));
+    }catch{}
+  }
   const intakeByBooking=new Map(intake.map(x=>[x.id,x]));
   const nextIntake=next&&(intakeByBooking.get(next.id)||(!next.manual&&has.has("practice_booking_intake")&&
     (await run("SELECT schema_version,visit,focus,pressure,submitted_at FROM practice_booking_intake WHERE booking_id=?",next.id))[0]));
@@ -2491,7 +2524,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
     try{comm=await loadContact(db,"client",id);if(comm&&profileTab(req)==="activity")commRows=await communicationHistory(db,comm);}catch{}
   }
   const fullIntakeCopies=profileTab(req)==="intake"?renderFullIntakes(await readFullIntakes(db,id),{esc,when:profileTime}):"";
-  return renderClientProfile(req,client,{fullIntakeCopies,comm,commRows,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
+  return renderClientProfile(req,client,{checkoutForms,visitPaymentsById,fullIntakeCopies,comm,commRows,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
     payments,refunds,scheduleHistory,rowActions,refundActions,manualIntakeEnabled:has.has("practice_manual_visit_intake"),emails:[...confirmationEmails,...refundEmails,...scheduleEmails]});
 }
 const refundLabel=x=>({succeeded:"Succeeded",pending:"Pending",requires_action:"Needs Stripe review",failed:"Failed",canceled:"Canceled"})[x.stripe_status]||(x.attempted_ms?"Needs Stripe review":"Not submitted");
@@ -2538,7 +2571,7 @@ function renderIntake(req,client,visit,{base,storage,demo=false}){
     ${demo?'<p class="muted">Demo record · Fictional data.</p>':""}
     <h1>Client intake</h1><p>${esc(client.name)} · ${esc(profileTime(visit.starts_at))}</p><section aria-label="Answers for ${esc(heading)}"><h2>Visit answers</h2>${answers}</section>`,200,"clients","",embedded?{embedded:true,css:clientProfileEmbedCss}:{});
 }
-function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),refundActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[],fullIntakeCopies=""}){
+function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),refundActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[],fullIntakeCopies="",checkoutForms=new Map(),visitPaymentsById=new Map()}){
   const tab=profileTab(req);
   const embeddedClient=!demo&&new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
   const tabs=Object.entries(profileTabs).map(([key,label])=>`<a href="${profileUrl(base,key)}"${tab===key?' aria-current="page"':''}>${label}</a>`).join("");
@@ -2549,13 +2582,14 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     const submitted=intakeByBooking.has(x.id);
     const intakeStatus=submitted?"Intake submitted":x.manual?(manualIntakeEnabled?"Intake pending":"Not collected"):!storage?"Intake unavailable":"Intake pending";
     const state=x.cancelled_at?"Canceled":x.calendar_status==="confirmed"?"Confirmed":"Needs calendar review";
-    const paid=payments.find(p=>p.id===x.id), change=scheduleHistory.find(h=>h.booking_id===x.id&&h.status==="completed");
+    const visitPayment=visitPaymentsById.get(x.id);
+    const paid=payments.find(p=>p.id===x.id)||(visitPayment?.status==="paid"?{...visitPayment,currency:"usd"}:null), change=scheduleHistory.find(h=>h.booking_id===x.id&&h.status==="completed");
     const history=change?`<br><span class="muted">${change.kind==="cancel"?"Canceled":"Moved from "+esc(profileTime(change.expected_start))}</span>`:"";
-    return `<tr id="client-appointment-${esc(x.id)}"><td data-label="Appointment"><strong>${esc(profileTime(x.starts_at))}</strong><br>${esc(PLANS[x.plan]?.name||x.plan||"Appointment")}</td>
+    return `<tr id="client-appointment-${esc(x.id)}"><td data-label="Appointment"><strong>${demo?esc(profileTime(x.starts_at)):`<a href="${profileUrl(base,"appointments")}#client-appointment-${esc(x.id)}" data-client-appointment="${esc(x.id)}" data-client-name="${esc(client.name)}">${esc(profileTime(x.starts_at))}</a>`}</strong><br>${esc(visitPayment?.status==="paid"?manualVisitMinutes(x)+"-minute massage":PLANS[x.plan]?.name||x.plan||"Appointment")}</td>
       <td data-label="Status"><span class="tag">${state}</span>${history}</td>
-      <td data-label="Payment">${paid?`Paid ${esc(profileMoney(paid.amount_cents,paid.currency))}`:x.package_id?"Package credit":"No payment recorded"}</td>
+      <td data-label="Payment">${paid?`${paid.refunded_cents===paid.amount_cents?"Refunded":"Paid"} ${esc(profileMoney(paid.amount_cents,paid.currency))}${paid.refunded_cents>0&&paid.refunded_cents<paid.amount_cents?" · Partly refunded":""}`:x.package_id?"Package credit":"No payment recorded"}</td>
       <td data-label="Intake">${submitted?`<a href="${intakeHref(base,x.id,from)}" aria-label="View intake for ${esc(profileTime(x.starts_at))}">View intake</a>`:esc(intakeStatus)}</td>
-      ${demo?"":`<td data-label="Actions">${rowActions.get(x.id)||"—"}</td>`}</tr>`;
+      ${demo?"":`<td data-label="Actions">${rowActions.get(x.id)||"—"}${checkoutForms.get(x.id)||""}</td>`}</tr>`;
   };
   const paidPackages=prepaid.length?profileSection("Prepaid packages",`<ul>${prepaid.map(p=>`<li>${esc(PLANS[p.plan]?.name||p.plan)} · ${esc(p.remaining)} credits after recorded reservations · First appointment: ${esc(profileTime(p.starts_at))}${p.cancelled_at?" (canceled; review credits)":""}</li>`).join("")}</ul><p class="muted">Confirm usage and any refunds before redeeming subsequent sessions.</p>`):"";
   const summary=nextIntake?.schema_version===1
@@ -2574,11 +2608,13 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
        ${nextIntake?`<a class="primary" href="${intakeHref(base,next.id,"overview")}">View intake</a>`:""}${demo?"":next.manual?'<a href="/admin#quick-booking">Open scheduling</a>':`<a href="/admin/appointments#booking-${encodeURIComponent(next.id)}">Manage appointment</a>`}`)
        :profileSection("Next appointment","<p>No upcoming appointment.</p>"),
     appointments:profileSection("Appointments",bookings.length?`<table class="booking-records" role="table"><thead><tr><th scope="col">Appointment</th><th scope="col">Status</th><th scope="col">Payment</th><th scope="col">Intake</th>${demo?"":'<th scope="col">Actions</th>'}</tr></thead><tbody>${bookings.map(x=>appointment(x,"appointments")).join("")}</tbody></table>`:"<p>No appointments recorded.</p>"),
-    billing:renderBilling(payments,refunds,refundActions)+paidPackages,
+    billing:renderBilling(payments,refunds,refundActions)+paidPackages+
+      ([...visitPaymentsById.values()].some(p=>p.status==="paid")?profileSection("Stripe appointment payments",'<ul class="record-list">'+[...visitPaymentsById.values()].filter(p=>p.status==="paid").map(p=>'<li><strong>'+esc(profileMoney(p.amount_cents,"usd"))+'</strong> · '+esc(profileTime(p.starts_at))+
+        (/^pi_[a-zA-Z0-9]+$/.test(p.stripe_intent_id||"")?' · <a target="_blank" rel="noopener noreferrer" href="https://dashboard.stripe.com/payments/'+esc(p.stripe_intent_id)+'">View in Stripe</a>':"")+'</li>').join("")+'</ul>'):""),
     activity:(comm?profileSection("Calls, texts, and emails",renderCommunications(commRows,adminWhen).replace("<h2>Communication activity</h2>","")):"")+renderActivity(scheduleHistory,emails),
   };
   const resendUI=tab==="appointments"&&!demo?{css:confirmationResendCss,script:confirmationResendScript}:{};
-  if(embeddedClient)return practiceHtml(content[tab],200,"clients","",{...resendUI,embedded:true,css:clientProfileEmbedCss+(resendUI.css||"")});
+  if(embeddedClient)return practiceHtml(content[tab],200,"clients","",{...resendUI,embedded:true,css:clientProfileEmbedCss+appointmentCheckoutCss+(resendUI.css||"")});
   return practiceHtml(`<p><a href="/admin/clients" data-resume-clients>← All clients</a></p><h1 class="client-name">${esc(client.name)}</h1><p>${comm?contactLink("client",client.id,client.email,"email")+(comm.phone?" · "+contactLink("client",client.id,comm.phone):""):esc(client.email)+(client.phone?" · "+esc(client.phone):"")}</p>${notice}
     <nav class="profile-nav" aria-label="Client record">${tabs}</nav>${content[tab]}`,200,"clients","",{...resendUI,clientCommunications:Boolean(comm)});
 }
@@ -2920,6 +2956,17 @@ async function adminPageVerified(req,env) {
       formatDate:adminWhen,planName:key=>Object.hasOwn(PLANS,key)?PLANS[key].name:null,
     }),200,"payments","",{clientCommunications:communicationsOn(env)});}
     catch{console.error("Practice payments unavailable");return practiceHtml(paymentsUnavailable(),503,"payments");}
+  }
+  if(path==="/admin/appointment-payment"){
+    if(req.method!=="GET")return ownerFailure("Method not allowed.",405);
+    try{
+      const payment=await appointmentCheckoutStatus(env,new URL(req.url).searchParams.get("session_id"),stripe);
+      if(!payment)return ownerFailure("This appointment payment couldn’t be verified. Check Stripe before trying again.",404);
+      const back="/admin/clients/"+encodeURIComponent(payment.client_id)+"?tab=appointments";
+      return practiceHtml('<h1>'+(payment.status==="paid"?"Payment recorded":"Check payment status")+'</h1><p>'+
+        (payment.status==="paid"?esc(profileMoney(payment.amount_cents,"usd"))+" paid through Stripe. No appointment was changed.":"Stripe has not confirmed a payment. Don’t start a second charge while the checkout is being checked.")+
+        '</p><p><a href="'+esc(back)+'">Back to appointments</a></p>',200,"clients");
+    }catch{return ownerFailure("This payment needs verification. Check Stripe before trying again.",503);}
   }
   if(path==="/admin/clients"||path==="/admin/clients/"){
     if(!["GET","HEAD","POST"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"clients");

@@ -1,7 +1,11 @@
 const tabs={activity:"Activity",overview:"Overview",appointments:"Appointments",intake:"Intake",billing:"Billing"};
-export const clientDrawerMarkup='<dialog id="client-workspace" aria-labelledby="client-workspace-name"><div class="client-workspace-top"><header><strong id="client-workspace-name">Client</strong><button type="button" id="client-workspace-close" aria-label="Close client drawer">×</button></header><nav aria-label="Client sections">'+Object.entries(tabs).map(([key,label])=>'<button type="button" data-client-section="'+key+'">'+label+'</button>').join("")+'</nav><p id="client-workspace-status" role="status" hidden></p></div><iframe title="Client details" allow="microphone \'self\'"></iframe></dialog>';
+export const clientDrawerMarkup='<dialog id="client-workspace" aria-labelledby="client-workspace-name"><div class="client-workspace-top"><header><strong id="client-workspace-name">Client</strong><button type="button" id="client-workspace-close" aria-label="Close client drawer">×</button></header><nav aria-label="Client sections">'+Object.entries(tabs).map(([key,label])=>'<button type="button" data-client-section="'+key+'">'+label+'</button>').join("")+'</nav><p id="client-workspace-status" role="status" hidden></p></div><div id="client-workspace-scroll"><iframe title="Client details" allow="microphone \'self\'"></iframe></div><div id="client-workspace-payment" hidden></div></dialog>';
 export const clientDrawerCss=`
 #client-workspace{position:fixed;inset:0 0 0 auto;margin:0;width:min(42rem,100vw);max-width:100vw;height:100dvh;max-height:100dvh;box-sizing:border-box;padding:0 1.15rem 1.15rem;border:1px solid #ded5c9;border-radius:14px 0 0 14px;background:#fffdf8;overflow:auto}
+#client-workspace[open]{display:flex;flex-direction:column;overflow:hidden}
+#client-workspace-scroll{flex:1;min-height:0;overflow:auto;scroll-padding-top:.5rem}
+#client-workspace-payment{flex:none;padding:.6rem 0 0;border-top:1px solid #ded5c9;background:#fffdf8}
+#client-workspace-payment[hidden]{display:none}
 #client-workspace::backdrop{background:#29241f42}
 #client-workspace .client-workspace-top{position:sticky;top:0;z-index:1;background:#fffdf8;padding:.5rem 0}
 #client-workspace header{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:1.2rem}
@@ -18,6 +22,8 @@ export const clientDrawerScript=String.raw`
  if(!box)return;
  const frame=box.querySelector("iframe"),close=document.getElementById("client-workspace-close"),name=document.getElementById("client-workspace-name"),note=document.getElementById("client-workspace-status");
  const buttons=[...box.querySelectorAll("[data-client-section]")];
+ const footer=document.getElementById("client-workspace-payment"),scroll=document.getElementById("client-workspace-scroll")||box;
+ const clearPayment=()=>{if(footer){footer.replaceChildren();footer.hidden=true;}};
  let id=null,originLink=null,observer=null;
  const drafts=new Map();
  const status=msg=>{note.textContent=msg;note.hidden=!msg;};
@@ -48,7 +54,7 @@ export const clientDrawerScript=String.raw`
    if(u.pathname!==clientPath&&!u.pathname.startsWith(clientPath+"/intake/"))return;
    u.searchParams.set("tab",section);u.searchParams.set("panel","client");
   }
-  status("");box.scrollTop=0;frame.src=u.href;
+  status("");clearPayment();scroll.scrollTop=0;frame.src=u.href;
  };
  frame.addEventListener("load",()=>{
   const d=frame.contentDocument,root=d?.getElementById("admin-content");
@@ -61,6 +67,11 @@ export const clientDrawerScript=String.raw`
    const row=d.getElementById(hash.slice(1));
    row?.setAttribute("data-current-appointment","");
    row?.scrollIntoView({block:"nearest"});
+   const payment=row?.querySelector('form[data-appointment-checkout][action="/admin/actions/appointment-checkout"]');
+   if(footer&&payment){
+    footer.replaceChildren(payment.cloneNode(true));
+    footer.hidden=false;payment.hidden=true;
+   }
   }
   const f=currentForm(),saved=f&&drafts.get(f.id);
   if(saved){if(f.elements.subject)f.elements.subject.value=saved.subject;f.elements.body.value=saved.body;drafts.delete(f.id);}
@@ -78,7 +89,7 @@ export const clientDrawerScript=String.raw`
  const requestClose=()=>{const msg=blocked();if(msg)status(msg);else box.close();};
  close.onclick=requestClose;
  box.addEventListener("cancel",e=>{e.preventDefault();requestClose();});
- box.addEventListener("close",()=>{id=null;observer?.disconnect();observer=null;drafts.clear();frame.removeAttribute("src");originLink?.focus({preventScroll:true});originLink=null;});
+ box.addEventListener("close",()=>{id=null;observer?.disconnect();observer=null;drafts.clear();clearPayment();frame.removeAttribute("src");originLink?.focus({preventScroll:true});originLink=null;});
  buttons.forEach(b=>b.addEventListener("click",()=>show(b.dataset.clientSection)));
  document.addEventListener("click",e=>{
   if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey)return;
@@ -106,4 +117,15 @@ export const clientDrawerScript=String.raw`
   close.focus({preventScroll:true});
  });
 })();
+`;
+
+export const appointmentCheckoutCss=`
+form[data-appointment-checkout][hidden]{display:none!important}
+form[data-appointment-checkout]{display:flex;flex-wrap:wrap;align-items:end;column-gap:.75rem;row-gap:.25rem;padding:.4rem 0}
+form[data-appointment-checkout] strong{white-space:nowrap}
+form[data-appointment-checkout] label{display:grid;font-size:.83rem}
+form[data-appointment-checkout] input[name="amount"]{width:7rem;border:1px solid #a8927b;border-radius:6px;background:#fff;font:inherit;padding:.55rem}
+form[data-appointment-checkout] small{display:block;color:#655d51;font-size:.8rem;white-space:normal}
+form[data-appointment-checkout]>small{flex-basis:100%}
+#client-workspace form[data-appointment-checkout] button,form[data-appointment-checkout] button{background:#4b3526;color:#fff;border:1px solid #4b3526;border-radius:7px;font-weight:650;min-height:44px;padding:.45rem .65rem;white-space:nowrap}
 `;

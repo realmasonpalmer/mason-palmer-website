@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import {runInNewContext} from "node:vm";
 import {clientDrawerMarkup,clientDrawerScript} from "../src/admin-client-drawer.mjs";
 function fixture(){
- const docEvents={},boxEvents={},buttons=[...clientDrawerMarkup.matchAll(/data-client-section="([^"]+)"/g)].map(([,key])=>({dataset:{clientSection:key},addEventListener(_,cb){this.click=cb},setAttribute(k,v){this[k]=v}}));
+ const docEvents={},boxEvents={},frameEvents={},footer={hidden:true,replaceChildren(...children){this.children=children;}},buttons=[...clientDrawerMarkup.matchAll(/data-client-section="([^"]+)"/g)].map(([,key])=>({dataset:{clientSection:key},addEventListener(_,cb){this.click=cb},setAttribute(k,v){this[k]=v}}));
  let active;
- const frame={contentDocument:null,style:{},addEventListener(){},removeAttribute(){this.src=""}};
+ const frame={contentDocument:null,style:{},addEventListener:(k,f)=>frameEvents[k]=f,removeAttribute(){this.src=""}};
  const box={dataset:{communications:"enabled"},querySelector:()=>frame,querySelectorAll:()=>buttons,addEventListener:(k,f)=>boxEvents[k]=f,
   showModal(){this.open=true},close(){this.open=false;boxEvents.close()}};
  const node=()=>({focus(opts){active={node:this,opts}}});
  const close=node(),title=node(),note=node();
- const doc={getElementById:k=>({"client-workspace":box,"client-workspace-close":close,"client-workspace-name":title,"client-workspace-status":note})[k],addEventListener:(k,f)=>docEvents[k]=f};
+ const doc={getElementById:k=>({"client-workspace":box,"client-workspace-close":close,"client-workspace-name":title,"client-workspace-status":note,"client-workspace-payment":footer})[k],addEventListener:(k,f)=>docEvents[k]=f};
  runInNewContext(clientDrawerScript,{document:doc,location:{origin:"https://masonpalmer.co"},URL,URLSearchParams});
  const click=(href,extra={})=>{
   const {data,...flags}=extra;
@@ -19,7 +19,7 @@ function fixture(){
   docEvents.click({target:{closest:()=>link},button:0,preventDefault:()=>result.prevented=true,...flags});
   return result;
  };
- return {frame,box,close,buttons,click,title,active:()=>active};
+ return {frame,box,close,buttons,click,title,footer,load:()=>frameEvents.load(),active:()=>active};
 }
 test("client name, email and phone open a single in-place workspace",()=>{
  const t=fixture(),base="https://masonpalmer.co";
@@ -62,4 +62,16 @@ test("Calendar and Payments open the same drawer in Appointments and preserve th
  for(const path of ["/admin/clients","/admin/clients/phone","/admin/appointments","/admin/contact?kind=b2c&id=lead-1","/admin/contact?kind=client&id=ex&activity=gmail"]){
   assert.equal(t.click(origin+path).prevented,false,path);
  }
+});
+
+test("an eligible selected visit puts checkout in the pinned footer and clears it on close",()=>{
+ const t=fixture(),owner="https://masonpalmer.co";
+ const clone={action:"/admin/actions/appointment-checkout"}, form={cloneNode:()=>clone};
+ const row={querySelector:()=>form,setAttribute(){},scrollIntoView(){}};
+ t.click(owner+"/admin/clients/ex?tab=appointments",{data:{clientAppointment:"visit-7"}});
+ assert.equal(t.footer.hidden,true);
+ t.frame.contentDocument={URL:t.frame.src,querySelector:()=>null,addEventListener(){},getElementById:k=>({"admin-content":{getBoundingClientRect:()=>({height:420})},"client-appointment-visit-7":row})[k]};
+ t.load();
+ assert.equal(t.footer.hidden,false);assert.deepEqual(t.footer.children,[clone]);assert.equal(form.hidden,true);
+ t.close.onclick();assert.equal(t.footer.hidden,true);assert.deepEqual(t.footer.children,[]);
 });

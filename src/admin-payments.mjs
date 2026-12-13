@@ -19,7 +19,7 @@ export function paymentsUnavailable(){
 
 export async function renderAdminPayments(db,{formatDate,planName}){
   const read=async(sql,...params)=>(await db.prepare(sql).bind(...params).run()).results||[];
-  const tables=new Set((await read("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('practice_admin_refunds','practice_gift_cards')")).map(row=>row.name));
+  const tables=new Set((await read("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('practice_admin_refunds','practice_gift_cards','practice_appointment_checkouts')")).map(row=>row.name));
   const gifts=tables.has("practice_gift_cards");
   const refunds=tables.has("practice_admin_refunds")
     ? "COALESCE((SELECT SUM(r.amount_cents) FROM practice_admin_refunds r WHERE r.stripe_intent_id=p.stripe_intent_id AND r.booking_id=p.booking_id AND lower(r.currency)=lower(p.currency) AND r.livemode=1 AND r.stripe_status='succeeded'),0)"
@@ -36,7 +36,11 @@ export async function renderAdminPayments(db,{formatDate,planName}){
     NULL,NULL,NULL,NULL,1,g.gift_refunded_cents,g.refund_review OR g.refund_hold
     FROM practice_gift_cards g WHERE g.booking_cents=0 AND NOT EXISTS
     (SELECT 1 FROM practice_payments p WHERE p.stripe_intent_id=g.stripe_intent_id)`:"";
-  const rows=await read(`SELECT * FROM (${bookings}${giftOnly}) ORDER BY datetime(recorded_at) DESC,stripe_intent_id DESC LIMIT ?`,pageLimit);
+  const staffPayments=tables.has("practice_appointment_checkouts")?` UNION ALL
+    SELECT x.stripe_intent_id,x.session_id,x.amount_cents,'usd',x.paid_at,c.id,c.name,x.starts_at,
+    'staff-appointment',0,x.refunded_cents,0
+    FROM practice_appointment_checkouts x JOIN clients c ON c.id=x.client_id WHERE x.status='paid'`:"";
+  const rows=await read(`SELECT * FROM (${bookings}${giftOnly}${staffPayments}) ORDER BY datetime(recorded_at) DESC,stripe_intent_id DESC LIMIT ?`,pageLimit);
   const limits='<p class="muted">Latest '+pageLimit+' recorded checkouts at most. Appointment payments show the time checkout started; standalone gifts show the time they were recorded. Check Stripe for other purchases, later installments, or the current refund status.</p>';
   if(!rows.length)return header(false)+'<section id="payments"><h2>No website payments yet</h2><p>Paid website checkouts will appear here.</p>'+
     '<details class="payment-scope"><summary>What appears here</summary><p>Complimentary visits and gift redemptions aren’t charges.</p>'+limits+'</details></section>';
