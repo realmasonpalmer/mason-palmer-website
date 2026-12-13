@@ -1,3 +1,4 @@
+import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows} from "./src/booking-conflict-calendar.mjs";
 import {revenueActionsPath,revenueActionsApi} from "./src/admin-revenue-actions.mjs";
 import { adminIntake, adminIntakePath, adminIntakeCss } from "./src/admin-intake.mjs";
 import { bookingTextReady, bookingSmsFields, readBookingText, saveBookingText, sendBookingText, renderBookingText } from "./src/appointment-confirmation-sms.mjs";
@@ -227,15 +228,8 @@ async function gcal(env, path, method = "GET", body, {ifMatch} = {}) {
 }
 
 async function busyTimes(env, from, to) {
-  const id = env.GOOGLE_CALENDAR_ID || calendar;
-  const r = await fetch("https://www.googleapis.com/calendar/v3/freeBusy", {
-    method: "POST", headers: { Authorization: "Bearer " + await googleToken(env), "Content-Type": "application/json" },
-    body: JSON.stringify({ timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(), items: [{ id }] }),
-  });
-  if (!r.ok) throw new Fail("calendar_http_" + r.status);
-  const c = (await r.json()).calendars?.[id];
-  if (!c || c.errors?.length || !Array.isArray(c.busy)) throw new Fail("calendar_access_or_response");
-  return c.busy.map(b => [Date.parse(b.start), Date.parse(b.end)]);
+  const id=env.GOOGLE_CALENDAR_ID||calendar,extra=await configuredConflictCalendar(env.PRACTICE_DB);
+  return googleBusyWindows(env,googleToken,extra?[id,extra]:[id],from,to,{privateRead:Boolean(extra)});
 }
 
 const partsFmt = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -1724,8 +1718,9 @@ async function formatQuickCalendar(req,env){
     }),busy);
     const view=quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}),true,{appointments,busy:external});
     view.calendar+=await dayBlockControls(req,env,range).catch(()=>"");
+    view.calendar+='<p><a href="'+conflictCalendarPath+'">Conflict calendar</a></p>';
     return view;
-  }catch{return '<section id="quick-booking"><h2>Book a client</h2><p>Availability isn’t ready. <a href="/admin#quick-booking">Try again</a>.</p></section>';}
+  }catch{return '<section id="quick-booking"><h2>Book a client</h2><p>Availability isn’t ready. <a href="/admin#quick-booking">Try again</a> or <a href="'+conflictCalendarPath+'">check the conflict calendar</a>.</p></section>';}
 }
 // Day off: an all-day, busy Google Calendar event. Every booking path reads
 // Google free/busy, so the whole day stops offering times everywhere.
@@ -2742,6 +2737,10 @@ async function readKanbanDashboard(req,env) {
 async function adminPageVerified(req,env) {
   const path = new URL(req.url).pathname;
   if(path===kanbanDashboardPath)return readKanbanDashboard(req,env);
+  if(path===conflictCalendarPath){
+    try{return await conflictCalendarSettings(req,env,{origin:LIVE_ORIGIN,bookingCalendar:env.GOOGLE_CALENDAR_ID||calendar,googleToken,render:(body,status)=>practiceHtml(body,status,"today")});}
+    catch{return practiceHtml('<h1>Conflict calendar</h1><p>Settings are temporarily unavailable.</p><p><a href="/admin">Back to Calendar</a></p>',503,"today");}
+  }
   if(path===revenueActionsPath){
     try{return await revenueActionsApi(req,env.PRACTICE_DB,LIVE_ORIGIN);}
     catch{return reply({error:"Revenue actions are unavailable."},503);}
