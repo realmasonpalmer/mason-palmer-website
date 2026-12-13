@@ -49,29 +49,36 @@ async function exactAppointment(db,a){
   :"SELECT 1 AS pending FROM practice_schedule_actions WHERE booking_id=? AND status='pending' LIMIT 1",a.visitId))return null;
  return current;
 }
-async function optedInPhone(db,a,visit){
+async function smsConsentState(db,a,visit){
  const phone=a.phone;
- if(!phone||dialPhone(phone)!==phone)return null;
- if(await first(db,"SELECT 1 AS blocked FROM practice_contact_sms_consent WHERE phone=? AND revoked_at IS NOT NULL",phone))return null;
+ if(!phone||dialPhone(phone)!==phone)return "no_number";
+ if(await first(db,"SELECT 1 AS blocked FROM practice_contact_sms_consent WHERE phone=? AND revoked_at IS NOT NULL",phone))return "opted_out";
  // No booking is permitted to imply consent, and a different number cannot inherit any historical opt-in.
  const table=a.kind==="manual"?"practice_promo_sms_consent":"practice_booking_sms_consent";
  if(await exists(db,table)){
   const consent=a.kind==="manual"
    ?await first(db,"SELECT 1 AS opted_in FROM practice_promo_sms_consent WHERE visit_id=? AND phone_e164=? AND disclosure_version='booking-sms-v2' AND consented_at>0",a.visitId,phone)
    :await first(db,"SELECT 1 AS opted_in FROM practice_booking_sms_consent WHERE booking_id=? AND phone_e164=? AND disclosure_version IN ('booking-sms-v1','booking-sms-v2')",a.visitId,phone);
-  if(consent&&(a.kind!=="manual"||visit.phone_e164===phone))return phone;
+  if(consent&&(a.kind!=="manual"||visit.phone_e164===phone))return "ready";
  }
  const explicit=await first(db,"SELECT 1 AS opted_in FROM practice_contact_sms_consent WHERE phone=? AND consented_at>0 AND revoked_at IS NULL AND length(trim(evidence))>=12",phone);
- return explicit?phone:null;
+ return explicit?"ready":"no_consent";
 }
 const channelId=async nonce=>{
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode("manual-resend-sms:"+nonce))),b=>b.toString(16).padStart(2,"0")).join("");
  return hash.slice(0,8)+"-"+hash.slice(8,12)+"-4"+hash.slice(13,16)+"-8"+hash.slice(17,20)+"-"+hash.slice(20,32);
 };
-const recent=(db,a,from)=>first(db,`SELECT email_state,sms_state FROM practice_confirmation_resends
+const recent=(db,a,from)=>first(db,`SELECT id,email_state,sms_state FROM practice_confirmation_resends
  WHERE booking_kind=? AND visit_id=? AND client_id=? AND created_ms>? ORDER BY created_ms DESC LIMIT 1`,a.kind,a.visitId,a.clientId,from);
-const prior=(db,a)=>first(db,"SELECT email_state,sms_state FROM practice_confirmation_resends WHERE id=? AND client_id=? AND booking_kind=? AND visit_id=?",a.operation,a.clientId,a.kind,a.visitId);
-const result=(r,replay=false)=>({status:200,email:r?.email_state??"pending",sms:r?.sms_state??"pending",replay});
+const prior=(db,a)=>first(db,"SELECT id,email_state,sms_state FROM practice_confirmation_resends WHERE id=? AND client_id=? AND booking_kind=? AND visit_id=?",a.operation,a.clientId,a.kind,a.visitId);
+async function result(db,r,replay=false){
+ let sms=r?.sms_state??"pending";
+ if(r?.id&&["accepted","review","pending"].includes(sms)){
+  const carrier=await first(db,"SELECT status FROM practice_communications WHERE id=? AND channel='sms'",await channelId(r.id)).catch(()=>null);
+  if(["sent","delivered","undelivered","failed"].includes(carrier?.status))sms=carrier.status;
+ }
+ return {status:200,email:r?.email_state??"pending",sms,replay};
+}
 export async function resendAppointmentConfirmation(env,a,{compose,sendMail,origin,location,when,now=Date.now(),transport=sendPracticeSms}){
  if(!id.test(a?.clientId||"")||!id.test(a.visitId||"")||!requestId.test(a.operation||"")||!["paid","manual"].includes(a.kind)||
    typeof a.revision!=="string"||a.revision.length>128||!emailOk(a.recipient)||
@@ -79,7 +86,7 @@ export async function resendAppointmentConfirmation(env,a,{compose,sendMail,orig
  const db=env.PRACTICE_DB;
  if(!db)return {status:503,error:"Confirmation sending is temporarily unavailable."};
  if(await exists(db,"practice_confirmation_resends")){
-  const existing=await prior(db,a);if(existing)return result(existing,true);
+  const existing=await prior(db,a);if(existing)return result(db,existing,true);
  }
  if(!dateOk(a.expectedStart))return {status:409,error:"Only confirmed appointments can be resent."};
  const visit=await exactAppointment(db,a);
@@ -95,7 +102,7 @@ export async function resendAppointmentConfirmation(env,a,{compose,sendMail,orig
  SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM practice_confirmation_resends
   WHERE booking_kind=? AND visit_id=? AND client_id=? AND created_ms>?) ON CONFLICT(id) DO NOTHING`,
  a.operation,a.clientId,a.kind,a.visitId,a.expectedStart,now,a.kind,a.visitId,a.clientId,from);
- if(claim.meta?.changes!==1)return result(await prior(db,a)||await recent(db,a,from),true);
+ if(claim.meta?.changes!==1)return result(db,await prior(db,a)||await recent(db,a,from),true);
  async function dispatch(channel,destination,message,provider,id){
   if(!destination||!message||!provider)return "skipped";
   await write(db,`INSERT INTO practice_communications(id,kind,contact_id,channel,destination,subject,body,status,created_at)
@@ -119,8 +126,12 @@ export async function resendAppointmentConfirmation(env,a,{compose,sendMail,orig
  }catch{}
  await write(db,"UPDATE practice_confirmation_resends SET email_state=? WHERE id=?",email,a.operation);
  try{
-  const phone=bookingTextReady(env)?await optedInPhone(db,a,visit):null;
-  if(phone){
+  const phone=a.phone;
+  sms=await smsConsentState(db,a,visit);
+  if(sms==="ready"&&env.PRACTICE_SMS_OPT_IN!=="enabled")sms="booking_sms_off";
+  if(sms==="ready"&&!bookingTextReady(env))sms="twilio_not_ready";
+  if(sms==="ready"){
+   sms="review";
    const template=(await readBookingText(db)).body;
    const copy=renderBookingText(template,{appointment_date:when(visit.starts_at),location});
    if(copy){
@@ -131,19 +142,34 @@ export async function resendAppointmentConfirmation(env,a,{compose,sendMail,orig
     const id=await channelId(a.operation);
     sms=await dispatch("sms",phone,{subject:"Booking confirmation",text:body},async()=>{
       const latest=await loadContact(db,"client",a.clientId);
-      if(latest?.phone!==phone||(latest?.phoneRevision||0)!==a.phoneRevision||!await optedInPhone(db,a,visit))throw Error("destination changed");
+      if(latest?.phone!==phone||(latest?.phoneRevision||0)!==a.phoneRevision||await smsConsentState(db,a,visit)!=="ready")throw Error("destination changed");
       return transport(env,{destination:phone,body,origin,id});
     },id);
-   }else sms="skipped";
-  }else sms="skipped";
+   }else sms="invalid_copy";
+  }
  }catch{}
  await write(db,"UPDATE practice_confirmation_resends SET sms_state=? WHERE id=?",sms,a.operation);
- return result({email_state:email,sms_state:sms});
+ return result(db,{id:a.operation,email_state:email,sms_state:sms});
 }
 
 export function confirmationResendStatus({email,sms,replay}){
  const a={accepted:"Email sent.",review:"Email could not be verified. Check Activity.",skipped:"Email wasn’t sent.",pending:"Email is pending."}[email];
- const b={accepted:"Text sent.",review:"Text could not be verified. Check Activity.",skipped:"Text wasn’t sent. A current opt-in or texting connection is required.",pending:"Text is pending."}[sms];
+ const b={
+  accepted:"Twilio accepted the text. Delivery isn’t confirmed yet.",
+  sent:"Twilio sent the text. Delivery isn’t confirmed yet.",
+  delivered:"Text delivered.",
+  undelivered:"Twilio marked the text undelivered. Check Text history.",
+  failed:"Twilio marked the text failed. Check Text history.",
+  review:"Text delivery couldn’t be verified. Check Text history before retrying.",
+  no_number:"Text wasn’t sent. No usable US or Canadian phone is on file.",
+  no_consent:"Text wasn’t sent. This number has no recorded opt-in.",
+  opted_out:"Text wasn’t sent. This number opted out.",
+  booking_sms_off:"Text wasn’t sent. Booking text opt-in is off in settings.",
+  twilio_not_ready:"Text wasn’t sent. The Twilio texting connection isn’t ready.",
+  invalid_copy:"Text wasn’t sent. Check the saved Booking text template.",
+  skipped:"Text wasn’t sent. Check the number, opt-in, and texting connection.",
+  pending:"Text is pending.",
+ }[sms]||"Text status is unavailable. Check Text history.";
  return (replay?"No duplicate sent. ":"")+a+" "+b;
 }
 

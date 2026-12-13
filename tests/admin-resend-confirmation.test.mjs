@@ -65,7 +65,7 @@ test("staff client appointment row resends the exact complimentary visit once on
  sql.prepare("INSERT INTO practice_manual_confirmation_copy VALUES(?,?)").run(id,JSON.stringify({to:"client@example.invalid",subject:"Old pending copy",text:"fixture",html:"<p>fixture</p>",ics:"DTSTART:20261215T190000Z"}));
  const outcomes=await Promise.all([post(token),post(token)]);
  for(const r of outcomes)assert.equal(r.status,200);
- assert.match((await outcomes[0].json()).message,/Email sent.*Text sent/);
+ assert.match((await outcomes[0].json()).message,/Email sent.*Twilio accepted the text.*Delivery isn’t confirmed/);
  assert.match((await outcomes[1].json()).message,/No duplicate sent/);
  const reload=await proof();assert.notEqual(reload,token);
  assert.match((await (await post(reload)).json()).message,/No duplicate sent/);
@@ -77,9 +77,14 @@ test("staff client appointment row resends the exact complimentary visit once on
  assert.doesNotMatch(emails[0].text,/Cancellation and refund policy|Refer a friend/);
  assert.match(emails[0].text,/11:00 AM/);assert.match(emails[0].text,/https:\/\/masonpalmer.co\/intake/);
  assert.equal(texts[0].get("To"),"+15035550111");assert.match(texts[0].get("Body"),/https:\/\/masonpalmer.co\/intake.*Reply STOP/s);
+ sql.exec("UPDATE practice_communications SET status='delivered' WHERE channel='sms'");
+ assert.match((await (await post(token)).json()).message,/No duplicate sent.*Text delivered/);
+ sql.exec("UPDATE practice_communications SET status='undelivered' WHERE channel='sms'");
+ assert.match((await (await post(token)).json()).message,/No duplicate sent.*Twilio marked the text undelivered/);
+ assert.equal(texts.length,1);
  assert.deepEqual(sql.prepare("SELECT * FROM practice_manual_visits").get(),before);
  assert.equal(sql.prepare("SELECT COUNT(*) n FROM practice_payments").get().n,0);
- assert.equal(sql.prepare("SELECT COUNT(*) n FROM practice_communications WHERE status='accepted'").get().n,2);
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM practice_communications WHERE status IN ('accepted','undelivered')").get().n,2);
 });
 
 test("a changed phone invalidates an open row; the fresh row never inherits opt-in for a replacement number",async t=>{
@@ -90,12 +95,12 @@ test("a changed phone invalidates an open row; the fresh row never inherits opt-
  assert.equal((await post(old)).status,409);
  assert.equal(emails.length,0);
  const result=await (await post(await proof())).json();
- assert.match(result.message,/Email sent.*Text wasn’t sent/);
+ assert.match(result.message,/Email sent.*This number has no recorded opt-in/);
  assert.equal(emails.length,1);assert.equal(texts.length,0);
  t.mock.timers.tick(61_000);
  sql.exec("INSERT INTO practice_contact_sms_consent VALUES('+15035550144','Documented agreement from client',1,NULL)");
  const explicit=await (await post(await proof())).json();
- assert.match(explicit.message,/Email sent.*Text sent/);
+ assert.match(explicit.message,/Email sent.*Twilio accepted the text.*Delivery isn’t confirmed/);
  assert.equal(texts[0].get("To"),"+15035550144");
 });
 
@@ -109,7 +114,7 @@ test("STOP blocks even documented consent; an appointment or email change invali
  assert.equal((await post(current)).status,409);
  sql.exec("INSERT INTO practice_contact_sms_consent VALUES('+15035550111','Twilio opt-out',0,1)");
  const valid=await (await post(await proof())).json();
- assert.match(valid.message,/Email sent.*Text wasn’t sent/);
+ assert.match(valid.message,/Email sent.*This number opted out/);
  assert.equal(emails.length,1);assert.equal(texts.length,0);
  sql.exec("UPDATE practice_manual_visits SET state='released',cancelled_at='2026-12-13T20:00:00.000Z'");
  assert.equal(await proof(),undefined);
@@ -124,7 +129,7 @@ test("paid booking resends to its own client and documented booking number with 
    INSERT INTO practice_payments VALUES('pi-fixture','paid-fixture',25000,'usd','2026-12-13T20:00:00Z');
    INSERT INTO practice_booking_sms_consent VALUES('paid-fixture','+15035550111','booking-sms-v2','2026-12-13T20:00:00.000Z');`);
  const prior=sql.prepare("SELECT * FROM practice_bookings").get(),r=await post(await proof());
- assert.equal(r.status,200);assert.match((await r.json()).message,/Email sent.*Text sent/);
+ assert.equal(r.status,200);assert.match((await r.json()).message,/Email sent.*Twilio accepted the text.*Delivery isn’t confirmed/);
  assert.equal(emails.length,1);assert.equal(texts.length,1);
  assert.match(emails[0].text,/in-person 90-minute massage/);
  assert.match(emails[0].text,/1:00 PM/);
@@ -143,7 +148,7 @@ test("past confirmed appointments resend the exact saved Booking templates witho
  assert.match(await get(),/December 9.*Resend confirmation/s);
  const original=sql.prepare("SELECT * FROM practice_manual_visits").get(),token=await proof();
  assert.ok(token);
- const r=await post(token);assert.equal(r.status,200);assert.match((await r.json()).message,/Email sent.*Text sent/);
+ const r=await post(token);assert.equal(r.status,200);assert.match((await r.json()).message,/Email sent.*Twilio accepted the text.*Delivery isn’t confirmed/);
  assert.equal(emails.length,1);assert.equal(texts.length,1);
  const mail=emails[0],sms=texts[0].get("Body");
  assert.equal(mail.subject,"My booking note: Wednesday, December 9 at 11:00 AM Pacific");
@@ -165,4 +170,23 @@ test("past confirmed appointments resend the exact saved Booking templates witho
  sql.exec("UPDATE practice_manual_visits SET state='pending'");
  assert.equal(await proof(),undefined);
  assert.match(await get(),/disabled>Resend confirmation<\/button><small>Appointment not confirmed<\/small>/);
+});
+
+
+test("email still sends when no phone is on file, booking SMS is off or Twilio is disabled",async t=>{
+ const {env,sql,emails,texts,proof,post}=await setup(t);
+ sql.exec("UPDATE practice_manual_visits SET phone_e164=NULL");
+ const missing=await (await post(await proof())).json();
+ assert.match(missing.message,/Email sent.*No usable US or Canadian phone is on file/);
+ t.mock.timers.tick(61_000);
+ sql.exec("UPDATE practice_manual_visits SET phone_e164='+15035550111'");
+ env.PRACTICE_SMS_OPT_IN="disabled";
+ const off=await (await post(await proof())).json();
+ assert.match(off.message,/Email sent.*Booking text opt-in is off in settings/);
+ t.mock.timers.tick(61_000);
+ env.PRACTICE_SMS_OPT_IN="enabled";env.PRACTICE_TWILIO_SMS="disabled";
+ const provider=await (await post(await proof())).json();
+ assert.match(provider.message,/Email sent.*The Twilio texting connection isn’t ready/);
+ assert.equal(emails.length,3);
+ assert.equal(texts.length,0);
 });
