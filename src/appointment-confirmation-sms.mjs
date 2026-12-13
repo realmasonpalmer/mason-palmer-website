@@ -2,6 +2,7 @@ import {dialPhone, smsReady, sendPracticeSms} from "./admin-communications.mjs";
 
 export const bookingSmsDefault="Mason Palmer: You're booked for {{appointment_date}} at {{location}}.";
 export const bookingSmsFields=Object.freeze(["appointment_date","location"]);
+export const publicIntakeUrl="https://masonpalmer.co/intake";
 const suffix="\nReply STOP to opt out.";
 const sample={appointment_date:"Tue, Jan 5 at 10:00 AM PT",location:"Your appointment address"};
 const token=/\{\{([a-z_]+)\}\}/g;
@@ -40,18 +41,36 @@ async function receiptId(bookingId){
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode("booking-confirmation-sms:"+bookingId))),b=>b.toString(16).padStart(2,"0")).join("");
  return hash.slice(0,8)+"-"+hash.slice(8,12)+"-4"+hash.slice(13,16)+"-8"+hash.slice(17,20)+"-"+hash.slice(20,32);
 }
-// Only call from the verified, paid booking webhook path. Atomic claim uses
-// the exact consented number, and an uncertain Twilio outcome is not retried.
-export async function sendBookingText(env,{bookingId,sessionId,createdAt,start,location,origin,intakeUrl},now=Date.now(),transport=sendPracticeSms){
+// Only verified paid webhooks or a newly confirmed, explicitly opted-in promo
+// may enter this path. The ledger claim prevents duplicate sends.
+export async function sendBookingText(env,{bookingId,sessionId,createdAt,start,location,origin},now=Date.now(),transport=sendPracticeSms){
+ return dispatchBookingText(env,{bookingId,sessionId,createdAt,start,location,origin},now,transport);
+}
+export async function sendPromoBookingText(env,{bookingId,createdAt,start,location,origin,phone},now=Date.now(),transport=sendPracticeSms){
+ if(!bookingTextReady(env)||!phone||dialPhone(phone)!==phone||!Number.isSafeInteger(createdAt)||createdAt>now)return "skipped";
+ const db=env.PRACTICE_DB;
+ const settings=await readBookingText(db);
+ if(!Number.isSafeInteger(settings.enabledAt)||createdAt<settings.enabledAt)return "skipped";
+ await write(db,`CREATE TABLE IF NOT EXISTS practice_promo_sms_consent (
+   visit_id TEXT PRIMARY KEY REFERENCES practice_manual_visits(id), phone_e164 TEXT NOT NULL,
+   consented_at INTEGER NOT NULL, disclosure_version TEXT NOT NULL)`);
+ await write(db,`INSERT INTO practice_promo_sms_consent(visit_id,phone_e164,consented_at,disclosure_version)
+   SELECT v.id,?,?,'booking-sms-v2' FROM practice_manual_visits v
+   WHERE v.id=? AND v.phone_e164=? AND v.starts_at=? AND v.state='confirmed' AND v.cancelled_at IS NULL
+   ON CONFLICT(visit_id) DO NOTHING`,phone,createdAt,bookingId,phone,start);
+ return dispatchBookingText(env,{bookingId,createdAt,start,location,origin,manual:true},now,transport);
+}
+async function dispatchBookingText(env,{bookingId,sessionId,createdAt,start,location,origin,manual=false},now,transport){
  if(!bookingTextReady(env)||!Number.isSafeInteger(createdAt)||createdAt>now||!Number.isFinite(Date.parse(start))||Date.parse(start)<=now)return "skipped";
  const db=env.PRACTICE_DB, settings=await readBookingText(db);
  if(!Number.isSafeInteger(settings.enabledAt)||createdAt<settings.enabledAt)return "skipped";
  const body=renderBookingText(settings.body,{appointment_date:when.format(new Date(start)),location});
  if(!body)return "skipped";
- // The private link is sent to the opted-in number, not retained in the text log.
- const appendix=intakeUrl&&origin==="https://masonpalmer.co"&&/^https:\/\/masonpalmer\.co\/book\/intake\/#v1\.[0-9a-f]{32}\.\d{10}\.[0-9a-f]{64}$/.test(intakeUrl);
- const outbound=appendix?body.slice(0,-suffix.length)+"\nFill out your intake: "+intakeUrl+suffix:body;
- const row=await read(db,`SELECT b.client_id,s.phone_e164 FROM practice_bookings b
+ const outbound=origin==="https://masonpalmer.co"?body.slice(0,-suffix.length)+"\nIntake: "+publicIntakeUrl+suffix:body;
+ const row=manual?await read(db,`SELECT v.client_id,s.phone_e164 FROM practice_manual_visits v
+ JOIN practice_promo_sms_consent s ON s.visit_id=v.id AND s.phone_e164=v.phone_e164
+ WHERE v.id=? AND v.state='confirmed' AND v.cancelled_at IS NULL AND v.starts_at=?
+ AND s.disclosure_version='booking-sms-v2'`,bookingId,start):await read(db,`SELECT b.client_id,s.phone_e164 FROM practice_bookings b
  JOIN purchases p ON p.id=b.purchase_id JOIN practice_payments q ON q.booking_id=b.id
  JOIN practice_booking_sms_consent s ON s.booking_id=b.id
  WHERE b.id=? AND p.stripe_session_id=? AND b.calendar_status='confirmed' AND b.cancelled_at IS NULL
@@ -61,10 +80,12 @@ export async function sendBookingText(env,{bookingId,sessionId,createdAt,start,l
  const claim=await write(db,`INSERT INTO practice_communications(id,kind,contact_id,channel,destination,subject,body,status,created_at)
  SELECT ?,'client',?,'sms',?,'Booking confirmation',?,'dispatching',?
  WHERE EXISTS(SELECT 1 FROM practice_booking_sms_settings WHERE id=1 AND enabled_at=? AND body=?)
- AND EXISTS(SELECT 1 FROM practice_bookings WHERE id=? AND client_id=? AND starts_at=? AND calendar_status='confirmed' AND cancelled_at IS NULL)
- AND EXISTS(SELECT 1 FROM practice_booking_sms_consent WHERE booking_id=? AND phone_e164=?)
+ AND EXISTS(${manual?`SELECT 1 FROM practice_manual_visits WHERE id=? AND client_id=? AND starts_at=? AND state='confirmed' AND cancelled_at IS NULL`:
+  `SELECT 1 FROM practice_bookings WHERE id=? AND client_id=? AND starts_at=? AND calendar_status='confirmed' AND cancelled_at IS NULL`})
+ AND EXISTS(${manual?`SELECT 1 FROM practice_promo_sms_consent WHERE visit_id=? AND phone_e164=?`:
+  `SELECT 1 FROM practice_booking_sms_consent WHERE booking_id=? AND phone_e164=?`})
  AND NOT EXISTS(SELECT 1 FROM practice_contact_sms_consent WHERE phone=? AND revoked_at IS NOT NULL)
- ON CONFLICT(id) DO NOTHING`,id,row.client_id,phone,body,now,settings.enabledAt,settings.body,bookingId,row.client_id,start,bookingId,phone,phone);
+ ON CONFLICT(id) DO NOTHING`,id,row.client_id,phone,outbound,now,settings.enabledAt,settings.body,bookingId,row.client_id,start,bookingId,phone,phone);
  if(claim.meta?.changes!==1)return "skipped";
  try{
   const provider=await transport(env,{destination:phone,body:outbound,origin,id});

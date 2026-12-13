@@ -51,6 +51,11 @@ function renderView(data){
   $("resume").hidden=true;
   if(promo&&data.resetAccess){access=accessNonce();try{sessionStorage.removeItem(promoStore);}catch{}}
   const {slots,offers,minutes}=data;
+  if(promo&&$("promo-sms")){
+    $("promo-sms").hidden=!data.smsOptInEnabled;
+    $("promo-sms-opt").disabled=!data.smsOptInEnabled;
+    if(!data.smsOptInEnabled)$("promo-sms-opt").checked=false;
+  }
   selected=minutes;
   choices(offers);
   dates.clear();
@@ -86,15 +91,19 @@ $("cancel-pay").onclick=async e=>{
   finally{button.disabled=false;}
 };
 $("date").onchange=showTimes;
+if(promo&&$("promo-sms-opt"))$("phone").addEventListener("input",()=>{$("promo-sms-opt").checked=false;});
 $("invite-choices").onchange=e=>{if(e.target.name==="session-length")loadView(Number(e.target.value));};
 form.onsubmit=async e=>{
   e.preventDefault();
   if(submit.disabled)return;
+  const phone=$("phone");
+  if(!phone.value.trim()){notice.textContent="Enter your phone number to book.";phone.focus();return;}
   submit.disabled=true;$("invite-length").disabled=true;notice.textContent="Confirming your appointment…";
   try {
-    const d=await run("book",{minutes:selected,start:$("time").value,name:$("name").value,email:$("email").value,phone:$("phone").value});
+    const d=await run("book",{minutes:selected,start:$("time").value,name:$("name").value,email:$("email").value,phone:phone.value,...(promo?{smsOptIn:Boolean($("promo-sms-opt")?.checked&&!$("promo-sms-opt").disabled)}:{})});
     if(d.url){openPayment(d.url);return;}
     form.hidden=true;form.reset();
+    if(promo&&$("promo-intake-next"))$("promo-intake-next").hidden=false;
     const when=new Date(d.start);
     notice.textContent="Your "+d.minutes+"-minute massage is booked for "+dayFmt.format(when)+" at "+timeFmt.format(when)+" Pacific. "+d.address+". "+
       (d.emailAccepted?"Check your inbox for your confirmation.":"Your appointment is confirmed, but the confirmation email may be delayed.");

@@ -5,6 +5,8 @@ import {readFileSync} from "node:fs";
 import {createHmac,generateKeyPairSync} from "node:crypto";
 import {selfPackageProof,readSelfPackageProof,claimRecovery,goodPackagePayment} from "../src/package-self-booking.mjs";
 import {createIntakeToken} from "../src/booking-intake.mjs";
+import {ensureCommunicationSchema} from "../src/admin-communications.mjs";
+import {saveBookingText,bookingSmsDefault} from "../src/appointment-confirmation-sms.mjs";
 import {INVITE_PLANS} from "../src/invite-stripe.mjs";
 import {monthAfter} from "../src/fixed-installments.mjs";
 import {SHORT_CENTS,SHORT_PRICES,SHORT_TERMS,enableShortPackageLedger} from "../src/short-booking.mjs";
@@ -295,14 +297,18 @@ test("Stripe installment events notify the owner once for a matching paid websit
 
 test("shareable promo serves multiple guests, deduplicates emails, and isolates paid checkouts",async t=>{
  t.mock.timers.enable({apis:["Date"],now});
- const {env,sql}=fixture();
+ const {env,sql,db}=fixture();
  Object.assign(env,{PRACTICE_QUICK_BOOKING:"enabled",PRACTICE_QUICK_CHANGES:"enabled",STRIPE_BOOKING_MODE:"live",
-   STRIPE_WEBHOOK_SECRET:"whsec_fixture",PRACTICE_INVITE_STRIPE:"enabled",PRACTICE_MASSAGE_PROMO:"enabled"});
- for(const f of ["0026_comped_admin_visits.sql","0027_admin_visit_phone.sql"])
+   STRIPE_WEBHOOK_SECRET:"whsec_fixture",PRACTICE_INVITE_STRIPE:"enabled",PRACTICE_MASSAGE_PROMO:"enabled",PRACTICE_SMS_OPT_IN:"enabled",PRACTICE_TWILIO_SMS:"enabled",
+   TWILIO_ACCOUNT_SID:"AC"+"a".repeat(32),TWILIO_MESSAGING_SERVICE_SID:"MG"+"b".repeat(32),TWILIO_AUTH_TOKEN:"test-only"});
+ for(const f of ["0009_booking_sms_consent.sql","0026_comped_admin_visits.sql","0027_admin_visit_phone.sql"])
   sql.exec(readFileSync(new URL("../migrations/"+f,import.meta.url),"utf8"));
  const {events,messages}=calendarMock(t), original=globalThis.fetch;
- const sessions=new Map();
+ const sessions=new Map(), texts=[];
+ await ensureCommunicationSchema(db);
+ await saveBookingText(env,{body:bookingSmsDefault,enabled:true},now-1000);
  t.mock.method(globalThis,"fetch",async(url,opts={})=>{
+   if(url.startsWith("https://api.twilio.com/")){texts.push(opts.body);return Response.json({sid:"SM"+"1".repeat(32)});}
    if(url.includes("/v1/prices/")){
      const id=url.split("/").at(-1), o=Object.values(INVITE_PLANS).find(p=>p.price===id);
      return Response.json({id,livemode:true,currency:"usd",type:"one_time",active:true,unit_amount:o.cents});
@@ -332,17 +338,26 @@ test("shareable promo serves multiple guests, deduplicates emails, and isolates 
  const parsed=async r=>{const d=await r.json();assert.equal(r.status,200,JSON.stringify(d));return d;};
  assert.equal((await send("view",guest(1),{},"https://other.invalid")).status,404);
  const available=await parsed(await send("view",guest(1)));
- assert.ok(available.slots.includes(slot));assert.equal(available.offers.length,3);
+ assert.ok(available.slots.includes(slot));assert.equal(available.offers.length,3);assert.equal(available.smsOptInEnabled,true);
+ for(const invalid of [{phone:""},{email:""}]){
+   assert.equal((await send("book",guest(1),{...payload("bad@example.invalid",30,slot),...invalid})).status,400);
+   const checkout=await worker.fetch(req(null,{...payload("bad@example.invalid",30,slot),plan:"single",...invalid},origin,"/api/booking/checkout"),env);
+   assert.equal(checkout.status,400);
+ }
+ assert.equal(events.size,0);
  const [free1,free2]=await Promise.all([
-   send("book",guest(1),payload("first@example.invalid",30,slot)),
+   send("book",guest(1),{...payload("first@example.invalid",30,slot),smsOptIn:true}),
    send("book",guest(2),payload("second@example.invalid",30,"2026-12-14T19:00:00.000Z"))
  ]);
  assert.equal((await parsed(free1)).minutes,30);
  assert.equal((await parsed(free2)).minutes,30);
  assert.equal((await send("book",guest(3),payload("FIRST@example.invalid",60,"2026-12-15T18:00:00.000Z"))).status,409);
  assert.equal(messages.length,2);
+ assert.equal(texts.length,1);assert.equal(texts[0].get("To"),"+15035550123");
+ assert.match(texts[0].get("Body"),/https:\/\/masonpalmer\.co\/intake/);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM practice_promo_sms_consent").get().n,1);
  const pay1=await parsed(await send("book",guest(4),payload("paid1@example.invalid",60,"2026-12-15T18:00:00.000Z")));
- const pay2=await parsed(await send("book",guest(5),payload("paid2@example.invalid",90,"2026-12-15T20:00:00.000Z")));
+ const pay2=await parsed(await send("book",guest(5),{...payload("paid2@example.invalid",90,"2026-12-15T20:00:00.000Z"),smsOptIn:true}));
  assert.notEqual(pay1.url,pay2.url);
  assert.equal((await parsed(await send("view",guest(4)))).url,pay1.url);
  assert.equal((await parsed(await send("cancel",guest(6)))).url,undefined);
@@ -356,6 +371,8 @@ test("shareable promo serves multiple guests, deduplicates emails, and isolates 
  const sig=createHmac("sha256",env.STRIPE_WEBHOOK_SECRET).update(ts+"."+body).digest("hex");
  const webhook=()=>worker.fetch(new Request(origin+"/api/stripe/webhook",{method:"POST",body,headers:{"stripe-signature":"t="+ts+",v1="+sig}}),env);
  await parsed(await webhook());await parsed(await webhook());
+ assert.equal(texts.length,2,"one free and one paid text; no duplicate on webhook replay");
+ assert.match(texts[1].get("Body"),/https:\/\/masonpalmer\.co\/intake/);
  assert.equal(sql.prepare("SELECT amount_cents FROM practice_payments WHERE stripe_intent_id=?").get(s.payment_intent).amount_cents,15000);
  assert.equal(events.get(s.metadata.event).status,"confirmed");
  assert.equal((await parsed(await send("view",guest(5)))).resetAccess,true);
@@ -365,4 +382,42 @@ test("shareable promo serves multiple guests, deduplicates emails, and isolates 
 test("legacy landing page redirects to the canonical promo and preserves a Stripe return",async()=>{
  const r=await worker.fetch(new Request(origin+"/book/promo/?returned=1"),{});
  assert.equal(r.status,302);assert.equal(r.headers.get("Location"),origin+"/promo?returned=1");
+});
+
+test("free promo confirmation recovers one provider failure without booking twice",async t=>{
+ t.mock.timers.enable({apis:["Date"],now});
+ const {env,sql}=fixture();
+ Object.assign(env,{PRACTICE_QUICK_BOOKING:"enabled", PRACTICE_QUICK_CHANGES:"enabled",
+   PRACTICE_MASSAGE_PROMO:"enabled",PRACTICE_OWNER_CC_SINCE:"2026-12-08T20:00:00Z"});
+ for(const file of ["0026_comped_admin_visits.sql","0027_admin_visit_phone.sql","0028_manual_visit_intake.sql"])
+   sql.exec(readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
+ const {events,postPaths}=calendarMock(t),original=globalThis.fetch,mail=[];
+ t.mock.method(globalThis,"fetch",async (url,opts)=>{
+    if(url==="https://api.resend.com/emails"){
+      mail.push({payload:JSON.parse(opts.body),key:opts.headers["Idempotency-Key"]});
+      return mail.length===1?new Response("temporarily unavailable",{status:503}):Response.json({id:"mail-recovered"});
+    }
+    return original(url,opts);
+ });
+ const request=()=>req(null,{action:"book",access:"1".repeat(64),minutes:30,start:slot,name:"Fixture",
+    email:"promo@example.invalid",phone:"5035550123"},origin,"/api/booking/promo");
+ const first=await worker.fetch(request(),env);
+ assert.equal(first.status,200,await first.clone().text());
+ assert.equal((await first.json()).emailAccepted,false);
+ assert.equal(sql.prepare("SELECT mail_state FROM practice_manual_visits").get().mail_state,"pending");
+ assert.equal((await worker.fetch(request(),env)).status,409);
+ assert.equal(events.size,1);assert.equal(postPaths.length,1);assert.equal(mail.length,1);
+ assert.deepEqual(mail[0].payload.cc,["hello@masonpalmer.co"]);
+ assert.match(mail[0].payload.text,/https:\/\/masonpalmer.co\/intake/);
+ assert.match(mail[0].payload.html,/href="https:\/\/masonpalmer.co\/intake"/);
+ assert.match(mail[0].payload.text,/complimentary 30-minute massage/);
+ assert.equal((await worker.fetch(new Request(origin+"/api/booking/retry-promo-email",{method:"POST"}),env)).status,404);
+ const wake=async()=>{
+   const tasks=[];await worker.scheduled(null,env,{waitUntil:p=>tasks.push(p)});await Promise.all(tasks);
+ };
+ await wake();assert.equal(mail.length,1);
+ t.mock.timers.tick(5*60000);await wake();await wake();
+ assert.equal(mail.length,2);assert.deepEqual(mail[0],mail[1]);
+ assert.equal(sql.prepare("SELECT mail_state FROM practice_manual_visits").get().mail_state,"accepted");
+ assert.equal(events.size,1);assert.equal(postPaths.length,1);
 });

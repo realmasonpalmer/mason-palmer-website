@@ -46,7 +46,7 @@ test("sends at most once for new verified, confirmed and explicitly opted-in che
  assert.deepEqual(results.sort(),["accepted","skipped"]);
  assert.equal(attempted.length,1);
  assert.equal(attempted[0].destination,phone);
- assert.match(attempted[0].body,/10:00 AM PST.*Example Street\.\nReply STOP/);
+ assert.match(attempted[0].body,/10:00 AM PST.*Example Street\.\nIntake: https:\/\/masonpalmer\.co\/intake\nReply STOP/);
  assert.match(attempted[0].id,/^[\da-f-]{36}$/);
  assert.equal(sql.prepare("SELECT status FROM practice_communications").get().status,"accepted");
  sql.close();

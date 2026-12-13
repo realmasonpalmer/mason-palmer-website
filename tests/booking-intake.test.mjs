@@ -19,7 +19,7 @@ function dbMock(){
  return {sql,prepare(q){const st=sql.prepare(q);return {first:async()=>st.get(),exec:()=>run(st,[]),bind(...a){return {run:async()=>run(st,a),first:async()=>st.get(...a),exec:()=>run(st,a)};}};},async batch(q){return q.map(x=>x.exec());}};
 }
 const answers={visit:'first',focus:'relaxation',pressure:'light'};
-test('complimentary confirmation has policy, referral and private write-only intake at no charge',async()=>{
+test('complimentary confirmation has policy, referral and the public full intake at no charge',async()=>{
  const db=dbMock();
  for(const file of ['0015_admin_quick_booking.sql','0016_admin_manual_changes.sql','0028_manual_visit_intake.sql'])
     db.sql.exec(await readFile(new URL('../migrations/'+file,import.meta.url),'utf8'));
@@ -31,8 +31,10 @@ test('complimentary confirmation has policy, referral and private write-only int
  const msg=await manualVisitMessage(env,v,base);
  assert.match(msg.text,/24 hours’ notice/);assert.match(msg.text,/Cancellation and refund policy: https:\/\/masonpalmer.co\/massage-therapy-portland-oregon\/#cancellation/);
  assert.match(msg.text,/Refer a friend: https:\/\/masonpalmer.co\/refer\//);
- const proof=msg.text.match(/\/book\/intake\/#([^\s]+)/)?.[1];assert.ok(proof);
- assert.ok(msg.html.includes(proof)); assert.equal(await verifyIntakeToken(env,proof,now,'manual-intake'),v.id);
+ assert.match(msg.text,/Complete your intake before your visit: https:\/\/masonpalmer.co\/intake/);
+ assert.match(msg.html,/href="https:\/\/masonpalmer.co\/intake"/);
+ assert.doesNotMatch(msg.text,/\/book\/intake\/#/);
+ const proof=await createIntakeToken(env,v.id,now,now,'manual-intake');
  assert.equal(await verifyIntakeToken(env,proof),null);
  assert.equal(await verifyIntakeToken(env,proof,now,'reschedule'),null);
  assert.equal(msg.ics,base.ics);
@@ -100,9 +102,10 @@ test('paid client reschedules from email without paying again; original visit in
  const x=await r.json();
  assert.equal(x.status,'confirmed');
  assert.match(x.intake,/\/book\/intake\/#v1\./);
- assert.ok(mail[0].text.includes(x.intake));assert.ok(mail[0].html.includes(x.intake));
+ assert.ok(mail[0].text.includes(origin+'/intake'));assert.ok(mail[0].html.includes(origin+'/intake'));
+ assert.ok(!mail[0].text.includes(x.intake));assert.ok(!mail[0].html.includes(x.intake));
  assert.equal(sms.length,1);
- assert.ok(sms[0].includes(x.intake));
+ assert.ok(sms[0].includes(origin+'/intake'));
  assert.doesNotMatch(db.sql.prepare("SELECT body FROM practice_communications WHERE channel='sms'").get().body,/book\/intake\/|v1\./);
  assert.doesNotMatch(mail[0].text,/cs_live/);
  assert.doesNotMatch(mail[1].text,/\/book\/intake/);

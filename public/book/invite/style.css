@@ -250,3 +250,5 @@ button[data-jump]{cursor:pointer;font-family:inherit}
 #invite-details{display:grid;gap:1rem}
 .invite-due{margin:.4rem 0 0;color:#674a35;font-weight:650}
 @media(max-width:540px){.invite-choices{grid-template-columns:1fr}#booking .invite-choice{grid-template-columns:1.15rem 1fr auto;align-items:center;gap:.55rem}}
+
+#promo-sms label{display:flex;align-items:flex-start;gap:.65rem;font-weight:600} #promo-sms input{width:18px;height:18px;flex:none;margin:.15rem 0 0} #promo-sms-disclosure{font-size:.85rem;margin:.25rem 0 .75rem}

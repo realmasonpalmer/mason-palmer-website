@@ -3,7 +3,7 @@ import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlock
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows} from "./src/booking-conflict-calendar.mjs";
 import {revenueActionsPath,revenueActionsApi} from "./src/admin-revenue-actions.mjs";
 import { adminIntake, adminIntakePath, adminIntakeCss } from "./src/admin-intake.mjs";
-import { bookingTextReady, bookingSmsFields, readBookingText, saveBookingText, sendBookingText, renderBookingText } from "./src/appointment-confirmation-sms.mjs";
+import { bookingTextReady, bookingSmsFields, readBookingText, saveBookingText, sendBookingText, sendPromoBookingText, renderBookingText } from "./src/appointment-confirmation-sms.mjs";
 import {leadMagnetsPath,publicMagnetPrefix,leadMagnetsAdmin,leadMagnetPublic} from "./src/admin-lead-magnets.mjs";
 import {emailTrackingConfigured,readEmailTracking,resendTrackingWebhook} from "./src/admin-email-tracking.mjs";
 import {renderEmailTracking,trackingViewCss} from "./src/admin-email-tracking-view.mjs";
@@ -529,13 +529,13 @@ async function recordConfirmation(db, booking, key, status, providerId = null) {
     .bind(booking + ":" + key,booking,template,status,providerId).run();
 }
 
-function appendVisitLinks(env,message,{intake,paid}={}){
+const fullIntakeUrl=LIVE_ORIGIN+"/intake";
+function appendVisitLinks(env,message,{paid}={}){
   const policy=LIVE_ORIGIN+"/massage-therapy-portland-oregon/#cancellation";
   const referral=referralsOn(env)?LIVE_ORIGIN+"/refer/":null;
   const notice=paid?"Cancel or reschedule at least 24 hours ahead. Late cancellations and no-shows are charged in full.":"If you need to cancel or reschedule, please give at least 24 hours’ notice.";
-  // Keep private tokens in the email body, not the calendar invite.
   const extra=[
-    ...(intake?[{label:"Complete your intake before your visit",url:intake}]:[]),
+    {label:"Complete your intake before your visit",url:fullIntakeUrl},
     {label:"Cancellation and refund policy",url:policy,notice},
     ...(referral?[{label:"Refer a friend",url:referral}]:[]),
   ];
@@ -557,10 +557,7 @@ async function manualVisitMessage(env,visit,message){
     if(!previous){
       // Pre-rollout retries must keep their original provider payload.
       if(visit.mail_attempted_at)return message;
-      const table=await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='practice_manual_visit_intake'").first();
-      const stamp=Date.parse(visit.created_at);
-      const proof=table?await createIntakeToken(env,visit.id,stamp,Date.now(),"manual-intake"):null;
-      const enriched=appendVisitLinks(env,message,{intake:proof?LIVE_ORIGIN+"/book/intake/#"+proof:null,paid:false});
+      const enriched=appendVisitLinks(env,message,{paid:false});
       await db.prepare("INSERT INTO practice_manual_confirmation_copy(visit_id,payload) VALUES(?,?) ON CONFLICT(visit_id) DO NOTHING").bind(visit.id,JSON.stringify(enriched)).run();
       previous=await get();
     }
@@ -570,7 +567,6 @@ async function manualVisitMessage(env,visit,message){
 }
 
 async function clientMessageForDelivery(env,m,when,fallback) {
-  const link = await intakeLink(env,m).catch(()=>null);
   const reschedule = await rescheduleLink(env,m).catch(()=>null);
   const packageLink=packagePlan(m.plan)?await selfPackageLink(env,m.event,m.createdAt).catch(()=>null):null;
   const withIntake = message => {
@@ -585,7 +581,7 @@ async function clientMessageForDelivery(env,m,when,fallback) {
       text+="\n\nBook your next session using a package credit: "+packageLink;
       html+=`<p><a href="${esc(packageLink)}">Book your next session</a> using a package credit. No payment needed.</p>`;
     }
-    return appendVisitLinks(env,{...message,text,html},{intake:link,paid:true});
+    return appendVisitLinks(env,{...message,text,html},{paid:true});
   };
   const db=env.PRACTICE_DB;
   if(!actionsEnabled(env)||!db)return withIntake(fallback);
@@ -676,7 +672,7 @@ async function clearInviteCheckout(env,claim){
   if(access)await db.batch([db.prepare("DELETE FROM practice_massage_promo_access WHERE event_id=?").bind(claim.event_id),del]);
   else await del.run();
 }
-async function newInviteCheckout(env,invite,plan,m,now,accessDigest=null){
+async function newInviteCheckout(env,invite,plan,m,now,accessDigest=null,consent=null){
   const offer=INVITE_PLANS[plan], db=env.PRACTICE_DB, start=Date.parse(m.start);
   const price=await stripe(env,"prices/"+offer.price);
   if(price?.id!==offer.price||!validStripePrice(price,plan,{live:true}))throw new Fail("private_upgrade_price_unavailable");
@@ -690,6 +686,7 @@ async function newInviteCheckout(env,invite,plan,m,now,accessDigest=null){
   try{
     const hold=eventBody(m,"tentative");
     hold.extendedProperties.private.invite=invite;
+    if(consent)Object.assign(hold.extendedProperties.private,consent);
     const saved=await gcal(env,"","POST",{id:m.event,...hold});
     if(saved?.id!==m.event)throw new Fail("calendar_hold_not_created");
     const params={
@@ -708,7 +705,7 @@ async function newInviteCheckout(env,invite,plan,m,now,accessDigest=null){
     if(!validInviteSession({...claim,session_id:session.id,plan,starts_at:m.start},session)
       ||session.status!=="open"||session.payment_status!=="unpaid"||!/^https:\/\/checkout\.stripe\.com\//.test(session.url||""))
       throw new Fail("private_checkout_mismatch");
-    const linked=await gcal(env,"/"+m.event,"PATCH",{extendedProperties:{private:{booking:"hold",stripe:session.id,invite}}});
+    const linked=await gcal(env,"/"+m.event,"PATCH",{extendedProperties:{private:{booking:"hold",stripe:session.id,invite,...(consent||{})}}});
     if(!linked)throw new Fail("calendar_hold_missing");
     await db.prepare("UPDATE practice_invite_checkout SET session_id=? WHERE invite_id=? AND event_id=?").bind(session.id,invite,m.event).run();
     return reply({url:session.url});
@@ -721,6 +718,41 @@ async function newInviteCheckout(env,invite,plan,m,now,accessDigest=null){
     throw e;
   }
 }
+const promoVisitId=async email=>(await hexSha("promo-visit-v1:"+email)).slice(0,32);
+const retryPromoEmailUrl="https://booking-lock.invalid/retry-promo-email";
+async function retryPromoConfirmations(env,now=Date.now()){
+  const db=env.PRACTICE_DB;
+  if(!promoEnabled(env)||!db||!resendReady(env.RESEND_API_KEY))return;
+  await db.prepare(`CREATE TABLE IF NOT EXISTS practice_promo_mail_retries (
+    visit_id TEXT PRIMARY KEY REFERENCES practice_manual_visits(id) ON DELETE CASCADE,
+    attempts INTEGER NOT NULL, last_at INTEGER NOT NULL)`).run();
+  // Do not send again outside Resend's idempotency window. Only retry
+  // confirmed free promo bookings that already have the exact original payload.
+  const {results=[]}=await db.prepare(`SELECT v.id,v.starts_at,c.email,m.payload FROM practice_manual_visits v
+    JOIN clients c ON c.id=v.client_id JOIN practice_manual_confirmation_copy m ON m.visit_id=v.id
+    LEFT JOIN practice_promo_mail_retries r ON r.visit_id=v.id
+    WHERE v.state='confirmed' AND v.cancelled_at IS NULL AND v.mail_state='pending'
+      AND v.duration_minutes=30 AND v.package_id IS NULL AND v.mail_attempted_at>?
+      AND v.mail_attempted_at<=? AND datetime(v.starts_at)>datetime(?)
+      AND (r.visit_id IS NULL OR (r.attempts<3 AND r.last_at<=?)) ORDER BY v.mail_attempted_at LIMIT 30`)
+    .bind(now-20*3600000,now-5*60000,new Date(now).toISOString(),now-15*60000).all();
+  let attempted=0;
+  for(const row of results){
+    if(await promoVisitId(row.email)!==row.id)continue;
+    let message;
+    try{message=JSON.parse(row.payload);}catch{continue;}
+    const calendarStart=new Date(row.starts_at).toISOString().replace(/[-:]|\.\d{3}/g,"");
+    if(message?.to!==row.email||typeof message.subject!=="string"||typeof message.text!=="string"||
+      typeof message.html!=="string"||typeof message.ics!=="string"||!message.ics.split("\r\n").includes("DTSTART:"+calendarStart))continue;
+    const claim=await db.prepare(`INSERT INTO practice_promo_mail_retries(visit_id,attempts,last_at) VALUES(?,1,?)
+      ON CONFLICT(visit_id) DO UPDATE SET attempts=attempts+1,last_at=excluded.last_at WHERE attempts<3 AND last_at<=?`)
+      .bind(row.id,now,now-15*60000).run();
+    if(claim.meta?.changes!==1)continue;
+    const receipt=await sendMail(env,"quick-booking/"+row.id,message).catch(()=>null);
+    if(receipt)await db.prepare("UPDATE practice_manual_visits SET mail_state='accepted' WHERE id=? AND state='confirmed' AND cancelled_at IS NULL AND mail_state='pending'").bind(row.id).run();
+    if(++attempted>=3)break;
+  }
+}
 async function compedInviteRequest(req,env,u) {
   const promo=u.pathname==="/api/booking/promo";
   const unavailable=()=>reply({error:promo?"This promotion isn’t available.":"This invitation isn’t available."},404);
@@ -730,11 +762,15 @@ async function compedInviteRequest(req,env,u) {
   const time=Date.parse(a.start),name=clean(a.name,80),email=clean(a.email,120).toLowerCase(),phone=bookingPhone(a.phone);
   if(a.action==="book"&&(!name||!/^[-a-z0-9.!#$%&'*+/=?^_`{|}~]+@[-a-z0-9]+(?:\.[-a-z0-9]+)+$/i.test(email)||!phone||!Number.isFinite(time)||new Date(time).toISOString()!==a.start))
     return reply({error:"Choose a time and enter your name, email, and phone."},400);
+  const optInEnabled=promo&&bookingTextReady(env)&&Boolean((await readBookingText(db).catch(()=>null))?.enabledAt);
+  const wantsText=promo&&a.action==="book"&&a.smsOptIn===true;
+  if(wantsText&&!smsPhone(a.phone))return reply({error:"Enter a valid US phone number for texts, or uncheck text updates."},400);
+  const promoConsent=wantsText&&optInEnabled?{smsPhone:smsPhone(a.phone),smsVersion:SMS_DISCLOSURE_VERSION,smsAt:new Date(now).toISOString()}:null;
   let accessDigest=null, operationId=null;
   if(promo){
     if(typeof a.access==="string"&&/^[0-9a-f]{64}$/.test(a.access))accessDigest=await hexSha("promo-browser-v1:"+a.access);
     if(a.action==="book"&&!accessDigest)return reply({error:"Reload this page and try again."},400);
-    if(a.action==="book")operationId=(await hexSha("promo-visit-v1:"+email)).slice(0,32);
+    if(a.action==="book")operationId=await promoVisitId(email);
   }else{
     operationId=await compedInviteId(a.proof,now);
     if(!operationId)return unavailable();
@@ -782,16 +818,20 @@ async function compedInviteRequest(req,env,u) {
     if(visit)slots.push(visit.starts_at);
     else for(let t=Math.ceil(now/SLOT)*SLOT;t+length<=stop;t+=SLOT)
       if(onlineFlexibleSlot(t,busy,now,length))slots.push(new Date(t).toISOString());
-    return reply({slots,timeZone:zone,offers,minutes,...(resetAccess?{resetAccess:true}:{})});
+    return reply({slots,timeZone:zone,offers,minutes,...(promo?{smsOptInEnabled:optInEnabled}:{}),...(resetAccess?{resetAccess:true}:{})});
   }
   if(!visit&&!onlineNoticeOk(time,now))return reply({error:onlineNoticeError(time,now)},409);
   const client=await prepareQuickClient(db,{name,email});
   if(!client)return reply({error:"Check your contact details and try again."},400);
   if(chosen.cents)return newInviteCheckout(env,operationId,"invite-"+minutes,{
     plan:"invite-"+minutes,start:a.start,name,email:client.email,phone,event:crypto.randomUUID().replaceAll("-","")
-  },now,accessDigest);
+  },now,accessDigest,promoConsent);
   try {
     const booked=await confirmInviteVisit(env,{operationId,start:a.start,client,phone,minutes:30,cashTerms:null,now,customer:true,promo});
+    if(promoConsent&&booked.phone_e164===promoConsent.smsPhone){
+      await sendPromoBookingText(env,{bookingId:booked.id,createdAt:now,start:booked.starts_at,location:ADDRESS,origin:LIVE_ORIGIN,phone:promoConsent.smsPhone})
+        .catch(()=>console.error("Promo confirmation text could not be processed"));
+    }
     return reply({ok:true,start:booked.starts_at,address:ADDRESS,minutes:30,emailAccepted:booked.mail_state==="accepted"});
   }catch(e){
     if(e?.code==="slot_changed")return reply({error:"That time is no longer free. Reload and choose another time."},409);
@@ -1066,10 +1106,9 @@ async function confirm(env, session, { notifyClient = true } = {}) {
       catch{ledgerError=new Fail("referral_ledger_write_pending");console.error("Referral attribution pending");}
     }
     const emailPending=notifyClient&&await notify(env,m,event);
-    if(notifyClient&&!ledgerError&&consent&&singlePlan(m.plan)){
+    if(notifyClient&&!ledgerError&&consent&&(singlePlan(m.plan)||invitePlan(m.plan))){
       try {
-        const intakeUrl=await intakeLink(env,m).catch(()=>null);
-        await sendBookingText(env,{bookingId:m.event,sessionId:session.id,createdAt:m.createdAt,start:m.start,location:ADDRESS,origin:LIVE_ORIGIN,intakeUrl});
+        await sendBookingText(env,{bookingId:m.event,sessionId:session.id,createdAt:m.createdAt,start:m.start,location:ADDRESS,origin:LIVE_ORIGIN});
       }
       catch { console.error("Booking text could not be processed"); }
     }
@@ -1504,7 +1543,8 @@ export class BookingLock {
   }
   fetch(req) {
     const u = new URL(req.url);
-    const route = u.pathname.startsWith("/admin/actions/") ? adminAction : routes[`${req.method} ${u.pathname}`];
+    const route = req.method==="POST"&&req.url===retryPromoEmailUrl ? async()=>{await retryPromoConfirmations(this.env);return new Response(null,{status:204});}
+      : u.pathname.startsWith("/admin/actions/") ? adminAction : routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
     const task = this.tail.then(() => route(req, this.env, u));
     this.tail = task.then(() => undefined, () => undefined);
@@ -2882,6 +2922,10 @@ async function adminPageVerified(req,env) {
 export default {
   async scheduled(_event,env,ctx){
     ctx.waitUntil(syncBusinessGmail(env).catch(()=>console.error("Gmail sync unavailable")));
+    if(promoEnabled(env)&&env.BOOKING_LOCK)ctx.waitUntil((async()=>{
+      const r=await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(new Request(retryPromoEmailUrl,{method:"POST"}));
+      if(!r.ok)throw new Error("Promo confirmation retry unavailable");
+    })().catch(()=>console.error("Promo confirmation retry unavailable")));
   },
   async fetch(req, env, ctx) {
     const u = new URL(req.url);
