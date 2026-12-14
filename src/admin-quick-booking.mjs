@@ -63,6 +63,21 @@ export const quickBookingCalendarCss=`
 .quick-time-grid .quick-event.is-busy{background:#efebe4;border-color:#dfd7cb;color:#555047}
 .quick-time-grid :is(a,button):focus-visible{outline:2px solid #634323;outline-offset:-2px;z-index:3}
 @media(max-width:700px){.quick-time-grid{--quick-hour:52px}.quick-toolbar .quick-nav{margin-bottom:.35rem}}
+.quick-agenda-heading{display:none}
+@media(max-width:680px){
+ .quick-grid-scroll{overflow:visible}
+ .quick-time-grid.quick-is-week,.quick-time-grid{display:block;min-width:0}
+ .quick-time-grid :is(.quick-clock-head,.quick-clock-axis,.quick-day-head){display:none}
+ .quick-time-grid .quick-hour-canvas{height:auto;min-height:0;border:0;background:none;padding:.55rem .7rem .75rem;display:grid;gap:.4rem}
+ .quick-time-grid .quick-hour-canvas+.quick-hour-canvas{border-top:1px solid #e9e2d8}
+ .quick-agenda-heading{display:block;margin:0;font-size:1rem;line-height:1.3}
+ .quick-time-grid .quick-entry{position:static;width:100%;height:auto;min-height:44px;padding:.5rem .65rem;font-size:.9rem;overflow-wrap:anywhere}
+ .quick-time-grid .quick-entry strong,.quick-time-grid .quick-entry small{white-space:normal}
+ .quick-time-grid .quick-entry small{font-size:.78rem}
+ .quick-time-grid .quick-no-times{position:static;text-align:left}
+ .quick-toolbar .quick-nav a{display:inline-grid;place-items:center;min-height:44px}
+}
+
 `;
 
 function appointmentGrid(range,open,appointments,externalBusy,url){
@@ -115,7 +130,7 @@ function appointmentGrid(range,open,appointments,externalBusy,url){
         return e.href?`<a ${attrs} href="${esc(e.href)}"${e.appointmentId?` data-client-appointment="${esc(e.appointmentId)}" data-client-name="${esc(e.clientName||e.name)}"`:""}>${content}</a>`:`<div ${attrs}>${content}</div>`;
       }).join("");
     }).join("");
-    return `<div class="quick-hour-canvas${closed?' quick-closed':''}" role="group" aria-label="${esc(labelDay.format(utcDate(d)))}">${blocks||`<span class="quick-no-times">${closed?"Closed":"No openings"}</span>`}</div>`;
+    return `<div class="quick-hour-canvas${closed?' quick-closed':''}" role="group" aria-label="${esc(labelDay.format(utcDate(d)))}"><h3 class="quick-agenda-heading">${esc(labelDay.format(utcDate(d)))}</h3>${blocks||`<span class="quick-no-times">${closed?"Closed":"No openings"}</span>`}</div>`;
   }).join("");
   return `<div class="quick-scroll quick-grid-scroll" tabindex="0" aria-label="Appointment times, Pacific time"><div class="quick-time-grid${range.mode==="week"?' quick-is-week':''}" style="--quick-days:${range.days.length};--quick-hours:${max-min}"><div class="quick-clock-head">Pacific</div>${headers}<div class="quick-clock-axis" aria-hidden="true">${axis}</div>${canvas}</div></div>`;
 }

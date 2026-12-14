@@ -216,6 +216,18 @@ export const pipelineStyles=taskStyles+`.pipe-dm{margin:6px 0}.pipe-dm .ig-draft
 .pipe-tabs a{padding:.45rem .85rem;text-decoration:none;color:#292723;border-radius:6px;font-size:.9rem;font-weight:600}
 .pipe-tabs a[aria-current="page"]{background:#292723;color:white}
 .pipe-board{display:grid;grid-template-columns:repeat(5,minmax(202px,1fr));gap:.7rem;overflow:auto;padding:0 .15rem .9rem;align-items:start}
+@media(max-width:680px){
+ .pipe-board{grid-template-columns:minmax(0,1fr)!important;overflow:visible;padding-inline:0}
+ .pipe-board .pipe-lane[aria-label]{min-height:0}
+ .pipe-board[data-crm-lead-board] .pipe-lane:not(:has(.pipe-card:not([hidden]))){display:none}
+ .pipe-board .pipe-card :is(a,button,select,summary){min-height:44px}
+ .pipe-board .pipe-card :is(a,summary){align-content:center}
+ .pipe-help{display:none}
+ main .lead-finder{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.5rem}
+ main .lead-finder :is(input,select){width:100%;min-width:0;min-height:44px;font-size:16px}
+ main .lead-finder [role=status]{grid-column:1/-1;padding:0}
+}
+
 .pipe-board .pipe-lane{background:#eee8de;padding:.7rem;border-radius:10px;margin:0;min-height:160px}
 .pipe-lane h2{display:flex;align-items:center;justify-content:space-between;gap:.35rem;font-size:.95rem;margin:.1rem 0 .75rem}
 .pipe-count,.pipe-tag{font-size:.72rem;padding:.15rem .4rem;border-radius:9px;background:#e5dac9;color:#4a3b30}

@@ -73,6 +73,17 @@ ${phoneSurfaceCss}
 #contact-email .compose-message textarea,#contact-sms .compose-message textarea{min-height:5.3rem}
 
 @media(max-width:280px){.phone-controls{gap:.35rem}.phone-controls button{width:66px}.phone-avatar{width:56px;height:56px}}
+@media(max-width:680px){
+ .contact-tabs a{min-height:44px}
+ .contact-pane:has(#contact-email,#contact-sms){overflow:visible}
+ #contact-email .compose-row input,#contact-email .compose-message textarea,#contact-sms .compose-message textarea{font-size:16px}
+ #contact-email .compose-message,#contact-sms .compose-message{padding:.55rem .7rem .35rem}
+ #contact-email .compose-message textarea,#contact-sms .compose-message textarea{min-height:4.75rem;scroll-margin-block:.65rem 4.25rem}
+ .compose-actions{padding:.5rem .7rem max(.55rem,env(safe-area-inset-bottom))}
+ .compose-actions button{flex:1 1 7rem}
+ .phone-controls button{min-height:44px}
+}
+
 `;
 export const fullContactDrawerCss=`
 html,body{overflow:hidden}
