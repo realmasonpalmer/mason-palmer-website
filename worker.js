@@ -47,7 +47,7 @@ import {renderAdminPayments,paymentsUnavailable} from "./src/admin-payments.mjs"
 import {renderAdminClientDirectory} from "./src/admin-client-directory.mjs";
 import {clientPhonePath,clientPhoneAdmin,clientPhoneCss,clientPhoneScript,clientPhoneOverride} from "./src/admin-client-phone.mjs";
 import {ADMIN_LEAD_SOURCES,adminSourceLabel,parseAdminLead} from "./src/admin-social-leads.mjs";
-import {leadGateEnabled,entryOption,parseBookingLead,insertBookingLead,chooseBookingLead,linkBookingLead} from "./src/booking-lead-gate.mjs";
+import {leadGateEnabled,entryOption,parseBookingNames,parseBookingLead,insertBookingLead,chooseBookingLead,linkBookingLead} from "./src/booking-lead-gate.mjs";
 import {leadCaptureReady,saveCheckoutLead,attachCheckoutLead,checkoutLeads} from "./src/checkout-leads.mjs";
 import { quickDialogMarkup, quickDialogScript } from "./src/admin-quick-dialog.mjs";
 import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION,NEW_TERMS,TWELVE_TERMS,STRIPE_SCHEDULE_API_VERSION} from "./src/fixed-installments.mjs";
@@ -780,7 +780,8 @@ async function compedInviteRequest(req,env,u) {
   if ((promo&&!promoEnabled(env))||!quickBookingEnabled(env)||!resendReady(env.RESEND_API_KEY)||!env.GOOGLE_SERVICE_ACCOUNT_JSON) return unavailable();
   const a=await selfPayload(req,u),now=Date.now(),db=env.PRACTICE_DB;
   if(!a||!["view","book","cancel"].includes(a.action))return unavailable();
-  const time=Date.parse(a.start),name=clean(a.name,80),email=clean(a.email,120).toLowerCase(),phone=bookingPhone(a.phone);
+  const time=Date.parse(a.start),name=promo?parseBookingNames(a)?.name:clean(a.name,80),email=clean(a.email,120).toLowerCase(),phone=bookingPhone(a.phone);
+  if(promo&&a.action==="book"&&!name)return reply({error:"Enter your first and last name to book."},400);
   if(a.action==="book"&&(!name||!/^[-a-z0-9.!#$%&'*+/=?^_`{|}~]+@[-a-z0-9]+(?:\.[-a-z0-9]+)+$/i.test(email)||!phone||!Number.isFinite(time)||new Date(time).toISOString()!==a.start))
     return reply({error:"Choose a time and enter your name, email, and phone."},400);
   if(promo)await enableBookingTextRollout(env,now).catch(()=>{});
@@ -1317,9 +1318,10 @@ const routes = {
     return discount?reply({discount}):reply({error:"That discount code isn’t valid."},400);
   },
   "POST /api/booking/checkout": async (req, env, u, staffAttempt = null) => {
-    const b = await req.json().catch(() => ({}));
+    const b = await req.json().catch(() => null) || {};
     const plan = typeof b.plan === "string" && Object.hasOwn(PLANS, b.plan) && offer(b.plan,PLAN_PRICING_CURRENT);
-    const start = Date.parse(b.start), now = Date.now(), name = clean(b.name, 80), email = clean(b.email, 120);
+    const start = Date.parse(b.start), now = Date.now(), name = staffAttempt ? clean(b.name,80) : parseBookingNames(b)?.name, email = clean(b.email, 120);
+    if(!staffAttempt&&!name)return reply({error:"Enter your first and last name to book."},400);
     if (!plan || invitePlan(b.plan) || !name || !/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email) || !Number.isFinite(start)) return reply({ error: "Please check your details." }, 400);
     const phoneNumber=bookingPhone(b.phone);
     if(!phoneNumber)return reply({error:"Enter a valid phone number. For international numbers, include the country code."},400);

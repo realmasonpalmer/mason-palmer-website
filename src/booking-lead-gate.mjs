@@ -15,10 +15,16 @@ const labels=Object.freeze({
 export const leadGateEnabled=env=>env.PRACTICE_BOOKING_LEAD_GATE==="enabled"&&env.PRACTICE_CHECKOUT_LEADS==="enabled"&&Boolean(env.PRACTICE_DB);
 export const entryOption=key=>typeof key==="string"&&Object.hasOwn(labels,key)?labels[key]:null;
 const trim=(v,max)=>typeof v==="string"&&v.length<=max?v.trim().replace(/\s+/g," "):"";
+export function parseBookingNames(input){
+ const first=trim(input?.first,39),last=trim(input?.last,39);
+ const valid=s=>/\p{L}/u.test(s)&&/^[\p{L}\p{M} .’'\-]+$/u.test(s);
+ return valid(first)&&valid(last)?{first,last,name:first+" "+last}:null;
+}
 export function parseBookingLead(input,phoneParser){
  if(!input||!ID.test(input.id||"")||!entryOption(input.source))return null;
- const first=trim(input.first,39),last=trim(input.last,39),email=trim(input.email,120).toLowerCase(),phone=phoneParser(input.phone);
- if(!first||!last||!phone||/[^\p{L}\p{M} .’'\-]/u.test(first+last)||!/^([^\s@<>,;]+)@([^\s@<>,;]+)\.([^\s@<>,;]+)$/.test(email))return null;
+ const names=parseBookingNames(input),email=trim(input.email,120).toLowerCase(),phone=phoneParser(input.phone);
+ if(!names||!phone||!/^([^\s@<>,;]+)@([^\s@<>,;]+)\.([^\s@<>,;]+)$/.test(email))return null;
+ const {first,last}=names;
  return {id:input.id.toLowerCase(),source:input.source,first,last,email,phone,plan:entryOption(input.source)[1]};
 }
 export function bookingLeadInsertStatement(db,l){

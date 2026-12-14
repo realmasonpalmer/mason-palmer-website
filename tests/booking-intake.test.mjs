@@ -235,7 +235,7 @@ for(const legacy of [false,true])test(`prepaid checkout finalizes a signed ${leg
  assert.deepEqual(av.plans.filter(x=>x.available).map(x=>x.id),['single','6-full','12-full']);
  assert.ok(!av.plans.some(p=>p.id==="3-full"));
  const request=plan=>new Request(origin+"/api/booking/checkout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
-   pricingVersion:av.pricingVersion,plan,start:av.slots[0],name:"Sample Package",email:"package@example.invalid",phone:"5035550123"
+   pricingVersion:av.pricingVersion,plan,start:av.slots[0],first:"Sample",last:"Package",email:"package@example.invalid",phone:"5035550123"
  })});
  assert.equal((await worker.fetch(request("3-full"),env)).status,400);
  assert.equal(checkout,null);

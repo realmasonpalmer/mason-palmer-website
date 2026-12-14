@@ -66,7 +66,7 @@ test("owner can activate a verified free/busy calendar; conflict hides public sl
  assert.doesNotMatch(visible,/owner@example|private title/);
  assert.equal(queries.at(-1)[1],conflict);
  const checkout=await worker.fetch(new Request(origin+"/api/booking/checkout",{method:"POST",body:JSON.stringify({
-  plan:"single",name:"Calendar Fixture",email:"fixture@example.invalid",phone:"5035550112",start:slot
+  plan:"single",first:"Calendar",last:"Fixture",email:"fixture@example.invalid",phone:"5035550112",start:slot
  })}),env);
  assert.equal(checkout.status,409);
  assert.deepEqual(await checkout.json(),{error:"taken"});

@@ -24,7 +24,7 @@ test("a stale under-24-hour request cannot open Stripe checkout even if it submi
  const env={BOOKING_LOCK:{},STRIPE_BOOKING_MODE:"live",STRIPE_SECRET_KEY:"sk_live_fixture",STRIPE_WEBHOOK_SECRET:"whsec_fixture",GOOGLE_SERVICE_ACCOUNT_JSON:"{}",RESEND_API_KEY:"re_fixture"};
  const lock=new BookingLock(null,env);
  for(const plan of ["single","short-single","6-full","12-3"]){
-  const r=await lock.fetch(new Request(origin+"/api/booking/checkout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({plan,start:new Date(start).toISOString(),name:"Fixture Visitor",email:"fixture@example.invalid",phone:"5035550123"})}));
+  const r=await lock.fetch(new Request(origin+"/api/booking/checkout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({plan,start:new Date(start).toISOString(),first:"Fixture",last:"Visitor",email:"fixture@example.invalid",phone:"5035550123"})}));
   assert.equal(r.status,409);assert.equal((await r.json()).reason,"minimum_notice");
  }
 });
@@ -47,7 +47,7 @@ test("a previously displayed time during the closure is rejected before checkout
  t.mock.timers.enable({apis:["Date"],now});
  t.mock.method(globalThis,"fetch",()=>{assert.fail("closed dates must not make provider calls");});
  const env={BOOKING_LOCK:{},STRIPE_BOOKING_MODE:"live",STRIPE_SECRET_KEY:"sk_live_fixture",STRIPE_WEBHOOK_SECRET:"whsec_fixture",GOOGLE_SERVICE_ACCOUNT_JSON:"{}",RESEND_API_KEY:"re_fixture"};
- const r=await new BookingLock(null,env).fetch(new Request(origin+"/api/booking/checkout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({plan:"single",start:"2026-12-21T18:00:00.000Z",name:"Fixture Visitor",email:"fixture@example.invalid",phone:"5035550123"})}));
+ const r=await new BookingLock(null,env).fetch(new Request(origin+"/api/booking/checkout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({plan:"single",start:"2026-12-21T18:00:00.000Z",first:"Fixture",last:"Visitor",email:"fixture@example.invalid",phone:"5035550123"})}));
  assert.equal(r.status,409);
  assert.match((await r.json()).error,/unavailable for these dates/);
 });

@@ -251,7 +251,7 @@ test("all three public 60-minute Stripe prices are verified and each checkout ho
  const ids=Object.keys(SHORT_PRICES);
  for(let i=0;i<ids.length;i++){
    const plan=ids[i],start=data.slots[i];
-   const request=new Request(origin+"/api/booking/checkout",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body:JSON.stringify({plan,start,name:"Fixture Name",email:"fixture@example.invalid",phone:"5035550123",pricingVersion:data.pricingVersion,installmentTerms:SHORT_TERMS})});
+   const request=new Request(origin+"/api/booking/checkout",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body:JSON.stringify({plan,start,first:"Fixture",last:"Name",email:"fixture@example.invalid",phone:"5035550123",pricingVersion:data.pricingVersion,installmentTerms:SHORT_TERMS})});
    const result=await worker.fetch(request,env);
    assert.equal(result.status,200,await result.clone().text());
    const params=checkouts[i], event=events.get(params["metadata[event]"]);
@@ -334,12 +334,12 @@ test("shareable promo serves multiple guests, deduplicates emails, and isolates 
  });
  const guest=(i)=>String(i).repeat(64);
  const send=(action,access,body={},site=origin)=>worker.fetch(req(null,{action,access,...body},site,"/api/booking/promo"),env);
- const payload=(email,minutes,start)=>({email,minutes,start,name:"Promo Guest",phone:"5035550123"});
+ const payload=(email,minutes,start)=>({email,minutes,start,first:"Promo",last:"Guest",phone:"5035550123"});
  const parsed=async r=>{const d=await r.json();assert.equal(r.status,200,JSON.stringify(d));return d;};
  assert.equal((await send("view",guest(1),{},"https://other.invalid")).status,404);
  const available=await parsed(await send("view",guest(1)));
  assert.ok(available.slots.includes(slot));assert.equal(available.offers.length,3);assert.equal(available.smsOptInEnabled,true);
- for(const invalid of [{phone:""},{email:""}]){
+ for(const invalid of [{phone:""},{email:""},{first:" "},{last:""},{first:null,last:null,name:"Legacy Name"}]){
    assert.equal((await send("book",guest(1),{...payload("bad@example.invalid",30,slot),...invalid})).status,400);
    const checkout=await worker.fetch(req(null,{...payload("bad@example.invalid",30,slot),plan:"single",...invalid},origin,"/api/booking/checkout"),env);
    assert.equal(checkout.status,400);
@@ -399,7 +399,7 @@ test("free promo confirmation recovers one provider failure without booking twic
     }
     return original(url,opts);
  });
- const request=()=>req(null,{action:"book",access:"1".repeat(64),minutes:30,start:slot,name:"Fixture",
+ const request=()=>req(null,{action:"book",access:"1".repeat(64),minutes:30,start:slot,first:"Fixture",last:"Client",
     email:"promo@example.invalid",phone:"5035550123"},origin,"/api/booking/promo");
  const first=await worker.fetch(request(),env);
  assert.equal(first.status,200,await first.clone().text());

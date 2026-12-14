@@ -56,7 +56,7 @@ test("a date past 30 days checks out once and an overlapping or out-of-range hol
   const now=Date.now();
   const la=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"short",hour:"numeric",hourCycle:"h23"});
   const start=Array.from({length:8*24},(_,i)=>new Date(Math.floor(now/3600000)*3600000+45*24*3600000+i*3600000)).find(t=>{const p=Object.fromEntries(la.formatToParts(t).map(x=>[x.type,x.value]));return ["Mon","Tue","Wed"].includes(p.weekday)&&p.hour==="10";});
-  const req=(ms,plan="single",phone="(503) 555-0123")=>new Request(origin+"/api/booking/checkout",{method:"POST",body:JSON.stringify({plan,name:"Sample",email:"sample@example.invalid",phone,note:"Private calendar note",start:new Date(+start+ms).toISOString()})});
+  const req=(ms,plan="single",phone="(503) 555-0123")=>new Request(origin+"/api/booking/checkout",{method:"POST",body:JSON.stringify({plan,first:"Sample",last:"Client",email:"sample@example.invalid",phone,note:"Private calendar note",start:new Date(+start+ms).toISOString()})});
   try {
     const lock=new BookingLock(null,env);
     assert.equal((await lock.fetch(req(0,"6-full"))).status,400);

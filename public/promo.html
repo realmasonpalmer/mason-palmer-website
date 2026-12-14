@@ -14,7 +14,7 @@
 <meta name="theme-color" content="#f5f1e9">
 <link rel="stylesheet" href="/site.css">
 <link rel="stylesheet" href="/book/invite/style.css?v=promo-sms1">
-<script src="/book/invite/flow.js?v=promo-reminders1" defer></script>
+<script src="/book/invite/flow.js?v=promo-names1" defer></script>
 </head>
 <body>
 <header class="bar"><div class="wrap"><span class="wordmark brand-lockup">Mason Palmer</span><div class="header-right"><button class="btn primary header-book" type="button" data-jump="reserve">Choose a time</button></div></div></header>
@@ -40,7 +40,8 @@
 <div id="invite-details" hidden>
 <label>Choose a day <select id="date" required></select></label>
 <label>Choose a time (Pacific) <select id="time" required></select></label>
-<label>Full name <input id="name" autocomplete="name" maxlength="80" required></label>
+<label>First name <input id="first-name" name="first" autocomplete="given-name" maxlength="39" required></label>
+<label>Last name <input id="last-name" name="last" autocomplete="family-name" maxlength="39" required></label>
 <label>Email <input id="email" type="email" autocomplete="email" maxlength="120" required></label>
 <label>Phone number <input id="phone" type="tel" autocomplete="tel" maxlength="30" required></label>
 <div id="promo-sms" hidden>

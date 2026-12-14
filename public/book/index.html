@@ -282,7 +282,8 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
     <div id="installment-terms" hidden>
       <p class="note" id="installment-disclosure"></p>
     </div>
-    <div id="booking-contact-fields"><label class="field"><span>Name</span><input id="name" autocomplete="name" required></label>
+    <div id="booking-contact-fields"><label class="field"><span>First name</span><input id="first-name" name="first" autocomplete="given-name" maxlength="39" required></label>
+    <label class="field"><span>Last name</span><input id="last-name" name="last" autocomplete="family-name" maxlength="39" required></label>
     <label class="field"><span>Email</span><input id="email" type="email" autocomplete="email" inputmode="email" required></label>
     <label class="field"><span>Phone number</span><input id="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="phone-hint"></label>
     <p class="note" id="phone-hint">Required for your booking. Text updates are optional.</p></div>
@@ -621,7 +622,7 @@ function renderTimes() {
       state.start = t; press(box, b); update();
       if (first && !mobileBooking.matches) setTimeout(() => {
         $("#details").scrollIntoView({ behavior: "smooth", block: "start" });
-        const target = $("#booking-contact-fields").hidden ? $("#review-title") : $("#name");
+        const target = $("#booking-contact-fields").hidden ? $("#review-title") : $("#first-name");
         target.focus({ preventScroll: true });
       }, 50);
     };
@@ -634,7 +635,7 @@ function validPhone(value){
   const number=value.replace(/[(). -]/g,"");
   return /^(?:(?:\+1|1)?[2-9]\d{2}[2-9]\d{6}|\+(?!1)[2-9]\d{7,14})$/.test(number);
 }
-function valid() { return $("#name").value.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test($("#email").value.trim()) && validPhone($("#phone").value); }
+function valid() { return $("#first-name").value.trim() && $("#last-name").value.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test($("#email").value.trim()) && validPhone($("#phone").value); }
 
 function setSmsAvailable(visible){
   $("#smsConsent").hidden=!visible;$("#smsOptIn").disabled=!visible;
@@ -779,7 +780,7 @@ $("#pay").onclick = async () => {
   try {
     const r = await fetch("/api/booking/checkout", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leadId:entryId, referral:bookingReferral, offerCode:isSingle(plan.id)?state.appliedOffer?.code:null, giftSku:state.giftSku, plan: state.plan, start: state.start, name: $("#name").value, email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, pricingVersion:state.pricingVersion, installmentTerms:$("#installment-ack")?.checked?(state.plans.find(x=>x.id===state.plan)?.terms||"fixed-monthly-v1"):null }),
+      body: JSON.stringify({ leadId:entryId, referral:bookingReferral, offerCode:isSingle(plan.id)?state.appliedOffer?.code:null, giftSku:state.giftSku, plan: state.plan, start: state.start, first: $("#first-name").value.trim(), last: $("#last-name").value.trim(), email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, pricingVersion:state.pricingVersion, installmentTerms:$("#installment-ack")?.checked?(state.plans.find(x=>x.id===state.plan)?.terms||"fixed-monthly-v1"):null }),
     });
     const d = await r.json();
     if (r.ok && d.url) return location.assign(d.url);
@@ -891,7 +892,7 @@ $("#entry-form").onsubmit=async e=>{
       form.hidden=true;$("#entry-done-back").hidden=false;$("#entry-title").tabIndex=-1;$("#entry-title").focus();
       return;
     }
-    $("#name").value=(fields.first.trim()+" "+fields.last.trim()).replace(/\s+/g," ");
+    $("#first-name").value=fields.first.trim();$("#last-name").value=fields.last.trim();
     $("#email").value=fields.email.trim();$("#phone").value=fields.phone.trim();
     $("#booking-contact-fields").hidden=true;
     $("#review-sms-slot").append($("#smsConsent"));
