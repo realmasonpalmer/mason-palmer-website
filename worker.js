@@ -1856,7 +1856,7 @@ async function quickClientPanel(req,env,slot,q,durations){
   const choose=rows.length?ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot}),
    quickDurationSelect+'<p><label>Phone (optional) <input type="tel" name="phone" maxlength="30" autocomplete="off"></label></p><ul class="record-list">'+rows.map(c=>'<li><button name="'+(c.kind==="Lead"?"leadId":"clientId")+'" value="'+esc(c.id)+'">'+esc(c.name)+'</button> <small class="muted">'+esc(c.kind)+' · '+esc(c.email)+'</small></li>').join("")+'</ul>'):(q?"<p>No matching clients or leads.</p>":"");
   const create=ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot}),
-   '<p><label>Name <input required name="name" maxlength="100" autocomplete="off"></label></p><p><label>Email <input required name="email" maxlength="254" type="email" autocomplete="off"></label></p><p><label>Phone <input required type="tel" name="phone" maxlength="30" autocomplete="off"></label></p>'+
+   '<p><label>Name <input required name="name" maxlength="100" autocomplete="off"></label></p><p><label>Email <input required name="email" maxlength="254" type="email" autocomplete="off"></label></p><p><label>Phone (optional) <input type="tel" name="phone" maxlength="30" autocomplete="off"></label></p>'+
    quickDurationSelect+(durations.includes(90)?quickPurchaseSelect(env):"")+'<button>Review booking</button>');
   return practiceHtml('<h1 class="quick-picker-fallback">Choose a client</h1><p class="muted">'+esc(adminWhen(slot))+'</p>'+search+'<div id="quick-client-results" aria-live="polite">'+choose+'</div><details><summary>Add a client</summary>'+create+'</details><p class="quick-picker-fallback">'+quickReturn()+'</p>',200,"today");
 }
@@ -1996,8 +1996,8 @@ async function quickAction(req,env,scope,f,a){
     if(leadId&&!lead)return ownerFailure("That lead is no longer available. Search again.",404);
     const client=await prepareQuickClient(db,lead||{clientId,name:f.get("name"),email:f.get("email")});
     if(!client)return ownerFailure("Choose a client or enter a valid name and email.",400);
-    const plan=String(f.get("plan")||""), phoneRaw=f.get("phone"), phone=bookingPhone(phoneRaw||lead?.phone);
-    if((phoneRaw||(!leadId&&!clientId))&&!phone)return ownerFailure("Enter a valid phone number.",400);
+    const plan=String(f.get("plan")||""), phoneRaw=String(f.get("phone")||"").trim(), phone=bookingPhone(phoneRaw||lead?.phone);
+    if((phoneRaw||plan)&&!phone)return ownerFailure("Enter a valid phone number.",400);
     if(plan){
       if(f.get("clientId")||!quickPayOptions(env).includes(plan)||!phone||client.name.length>80||client.email.length>120)
         return ownerFailure("Check the product and contact information and try again.",400);

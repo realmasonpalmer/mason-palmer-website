@@ -109,9 +109,9 @@ test("owner Worker route requires access and signed review before writing",async
    if(u.includes("/events/")){
      if(i.method==="PATCH"){if(i.headers["If-Match"])assert.equal(i.headers["If-Match"],'"calendar-v1"');event={...event,...JSON.parse(i.body),etag:'"calendar-v2"'};return Response.json(event);}
      if(i.method==="DELETE"){assert.equal(i.headers["If-Match"],'"calendar-v2"');event=null;return new Response(null,{status:204});}
-     return event?Response.json(event):new Response(null,{status:404});
+     return event&&u.endsWith("/"+event.id)?Response.json(event):new Response(null,{status:404});
    }
-   if(u==="https://api.resend.com/emails"){lastMail=JSON.parse(i.body);assert.equal(lastMail.to[0],"jordan@example.test");sent++;return Response.json({id:"mock-receipt"});}
+   if(u==="https://api.resend.com/emails"){lastMail=JSON.parse(i.body);assert.ok(["jordan@example.test","no-phone@example.test"].includes(lastMail.to[0]));sent++;return Response.json({id:"mock-receipt"});}
    if(u.includes("api.stripe.com/v1/prices"))return Response.json({active:true,livemode:true,currency:"usd",unit_amount:25000,type:"one_time"});
    if(u.endsWith("/v1/checkout/sessions")&&i.method==="POST"){
      assert.match(i.headers["Idempotency-Key"],/^admin-checkout-[a-f0-9]{32}$/);
@@ -174,6 +174,7 @@ test("owner Worker route requires access and signed review before writing",async
  const lastHour=await post("quick-client",{slot:nearClosing,proof:await signed({action:"quick-client"})});
  assert.equal(lastHour.status,200);
  const lastHourHtml=await lastHour.text();
+ assert.match(lastHourHtml,/<label>Phone \(optional\) <input type="tel"/);
  assert.match(lastHourHtml,/<option value="30">Complimentary 30-minute massage<\/option>/);
  assert.doesNotMatch(lastHourHtml,/<option value="90">/);
  const compProof=await signed({action:"quick-review",slot:flexibleStart});
@@ -222,6 +223,7 @@ test("owner Worker route requires access and signed review before writing",async
  env.PRACTICE_ADMIN_HOSTED_CHECKOUT="enabled";
  const launch=await post("quick-client",{slot:start,proof:await signed({action:"quick-client"})});
  assert.match(await launch.text(),/type="tel".*name="plan"/s);
+ assert.equal((await post("quick-review",{...details,phone:""})).status,400);
  const review=(await post("quick-review",details));assert.equal(review.status,200);
  const html=await review.text();
  assert.match(html,/Single session · \$250/);
@@ -233,6 +235,18 @@ test("owner Worker route requires access and signed review before writing",async
  assert.equal((await post("quick-pay",{proof:pp})).status,200);
  assert.equal(checkoutCalls,1);assert.equal(sent,6);
  assert.equal(sql.prepare("SELECT count(*) n FROM practice_payments").get().n,1);
+ const noPhone={name:"New Client",email:"no-phone@example.test",durationMinutes:"30",proof:await signed({action:"quick-review",slot:nearClosing})};
+ assert.equal((await post("quick-review",{...noPhone,phone:"123"})).status,400);
+ const noPhoneReview=await post("quick-review",{...noPhone,phone:""});
+ assert.equal(noPhoneReview.status,200);
+ const noPhoneProof=(await noPhoneReview.text()).match(/name="proof" value="([^"]+)"/)[1];
+ const noPhoneBooking=await post("quick-confirm",{proof:noPhoneProof,package:"none"});
+ assert.equal(noPhoneBooking.status,200);
+ assert.match(await noPhoneBooking.text(),/Appointment confirmed/);
+ assert.equal(lastMail.to[0],"no-phone@example.test");
+ assert.equal(sql.prepare("SELECT phone_e164 FROM practice_manual_visits WHERE id=?").get(event.id).phone_e164,null);
+ assert.equal(sent,7);
+
 });
 const changeId="a".repeat(32), cancelId="b".repeat(32);
 const contact={reviewedName:"Jordan Sample",reviewedEmail:"jordan@example.test"};
