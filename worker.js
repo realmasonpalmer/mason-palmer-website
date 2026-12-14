@@ -255,7 +255,7 @@ const ONLINE_CLOSURE_START=Date.parse("2026-12-10T17:28:00Z");
 const ONLINE_CLOSURE_END=Date.parse("2026-12-24T17:28:00Z");
 // One public exception to the December closure: Tuesday, December 15, Pacific.
 const TUESDAY_WINDOW_START=Date.parse("2026-12-15T19:30:00Z");
-const TUESDAY_WINDOW_END=Date.parse("2026-12-16T01:00:00Z");
+const TUESDAY_WINDOW_END=Date.parse("2026-12-16T02:00:00Z");
 const inTuesdayWindow=(start,duration)=>start>=TUESDAY_WINDOW_START&&start+duration<=TUESDAY_WINDOW_END;
 const onlineClosure=(start,now,duration=LENGTH)=>now>=ONLINE_CLOSURE_START&&start>=ONLINE_CLOSURE_START&&start<ONLINE_CLOSURE_END&&!inTuesdayWindow(start,duration);
 const onlineNoticeOk=(start,now,duration=LENGTH)=>start>=now+ONLINE_BOOKING_NOTICE&&!onlineClosure(start,now,duration);

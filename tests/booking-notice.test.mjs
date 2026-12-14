@@ -56,7 +56,7 @@ test("the one-day exception offers only sessions contained in Tuesday's Pacific 
  const now=Date.parse("2026-12-14T18:00:00Z");
  const t=s=>Date.parse(s);
  const before=t("2026-12-15T19:00:00Z"), open=t("2026-12-15T19:30:00Z");
- const last90=t("2026-12-15T23:30:00Z"), last30=t("2026-12-16T00:30:00Z");
+ const last90=t("2026-12-16T00:00:00Z"), last30=t("2026-12-16T01:00:00Z");
  const wednesday=t("2026-12-16T20:00:00Z");
  assert.equal(onlineSlotOk(before,[],now,90),false);
  assert.equal(onlineSlotOk(open,[],now,90),true);
