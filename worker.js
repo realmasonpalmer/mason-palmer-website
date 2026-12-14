@@ -253,11 +253,18 @@ const ONLINE_BOOKING_NOTICE=24*60*60*1000;
 // stops applying automatically; existing reservations and staff are unaffected.
 const ONLINE_CLOSURE_START=Date.parse("2026-12-10T17:28:00Z");
 const ONLINE_CLOSURE_END=Date.parse("2026-12-24T17:28:00Z");
-const onlineClosure=(start,now)=>now>=ONLINE_CLOSURE_START&&start>=ONLINE_CLOSURE_START&&start<ONLINE_CLOSURE_END;
-const onlineNoticeOk=(start,now)=>start>=now+ONLINE_BOOKING_NOTICE&&!onlineClosure(start,now);
-const onlineSlotOk=(t,busy,now,days,duration)=>onlineNoticeOk(t,now)&&slotOk(t,busy,now,days,duration);
-const onlineFlexibleSlot=(t,busy,now,duration)=>onlineNoticeOk(t,now)&&adminFlexibleSlot(t,busy,now,duration);
-const onlineNoticeError=(start,now)=>onlineClosure(start,now)
+// One public exception to the December closure: Tuesday, December 15, Pacific.
+const TUESDAY_WINDOW_START=Date.parse("2026-12-15T19:30:00Z");
+const TUESDAY_WINDOW_END=Date.parse("2026-12-16T01:00:00Z");
+const inTuesdayWindow=(start,duration)=>start>=TUESDAY_WINDOW_START&&start+duration<=TUESDAY_WINDOW_END;
+const onlineClosure=(start,now,duration=LENGTH)=>now>=ONLINE_CLOSURE_START&&start>=ONLINE_CLOSURE_START&&start<ONLINE_CLOSURE_END&&!inTuesdayWindow(start,duration);
+const onlineNoticeOk=(start,now,duration=LENGTH)=>start>=now+ONLINE_BOOKING_NOTICE&&!onlineClosure(start,now,duration);
+const onlineSlotOk=(t,busy,now,days=DAYS,duration=LENGTH)=>onlineNoticeOk(t,now,duration)&&
+ (now>=ONLINE_CLOSURE_START&&inTuesdayWindow(t,duration)
+  ?t+duration<=now+days*86400000&&adminFlexibleSlot(t,busy,now,duration)
+  :slotOk(t,busy,now,days,duration));
+const onlineFlexibleSlot=(t,busy,now,duration=LENGTH)=>onlineNoticeOk(t,now,duration)&&adminFlexibleSlot(t,busy,now,duration);
+const onlineNoticeError=(start,now,duration=LENGTH)=>onlineClosure(start,now,duration)
   ?"Online appointments are unavailable for these dates. Choose a later time."
   :"Online bookings need at least 24 hours’ notice. Choose a later time.";
 
@@ -843,7 +850,7 @@ async function compedInviteRequest(req,env,u) {
       if(onlineFlexibleSlot(t,busy,now,length))slots.push(new Date(t).toISOString());
     return reply({slots,timeZone:zone,offers,minutes,...(promo?{smsOptInEnabled:optInEnabled}:{}),...(resetAccess?{resetAccess:true}:{})});
   }
-  if(!visit&&!onlineNoticeOk(time,now))return reply({error:onlineNoticeError(time,now)},409);
+  if(!visit&&!onlineNoticeOk(time,now,length))return reply({error:onlineNoticeError(time,now,length)},409);
   const client=await prepareQuickClient(db,{name,email});
   if(!client)return reply({error:"Check your contact details and try again."},400);
   if(chosen.cents)return newInviteCheckout(env,operationId,"invite-"+minutes,{
@@ -1327,7 +1334,7 @@ const routes = {
     if(!phoneNumber)return reply({error:"Enter a valid phone number. For international numbers, include the country code."},400);
     const config = checkoutConfig(env);
     if (!config || u.origin !== LIVE_ORIGIN) throw new Fail("checkout_not_configured");
-    if(!staffAttempt&&!onlineNoticeOk(start,now))return reply({error:onlineNoticeError(start,now),reason:"minimum_notice"},409);
+    if(!staffAttempt&&!onlineNoticeOk(start,now,serviceMinutes(b.plan)*60000))return reply({error:onlineNoticeError(start,now,serviceMinutes(b.plan)*60000),reason:"minimum_notice"},409);
     if(shortPlan(b.plan)&&(staffAttempt||!await shortReady(env,config)))return reply({error:"This option is unavailable. Please pick another."},400);
     const version=config.version;
     const discounted=b.offerCode!=null&&b.offerCode!=="";

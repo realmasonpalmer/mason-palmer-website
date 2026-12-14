@@ -51,3 +51,20 @@ test("a previously displayed time during the closure is rejected before checkout
  assert.equal(r.status,409);
  assert.match((await r.json()).error,/unavailable for these dates/);
 });
+
+test("the one-day exception offers only sessions contained in Tuesday's Pacific window",()=>{
+ const now=Date.parse("2026-12-14T18:00:00Z");
+ const t=s=>Date.parse(s);
+ const before=t("2026-12-15T19:00:00Z"), open=t("2026-12-15T19:30:00Z");
+ const last90=t("2026-12-15T23:30:00Z"), last30=t("2026-12-16T00:30:00Z");
+ const wednesday=t("2026-12-16T20:00:00Z");
+ assert.equal(onlineSlotOk(before,[],now,90),false);
+ assert.equal(onlineSlotOk(open,[],now,90),true);
+ assert.equal(onlineSlotOk(open,[],open-day+1,90),false);
+ assert.equal(onlineSlotOk(open,[[open,open+1800000]],now,90),false);
+ assert.equal(onlineSlotOk(last90,[],now,90),true);
+ assert.equal(onlineSlotOk(last90+1800000,[],now,90),false);
+ assert.equal(onlineFlexibleSlot(last30,[],now,1800000),true);
+ assert.equal(onlineFlexibleSlot(last30,[],now,3600000),false);
+ assert.equal(onlineFlexibleSlot(wednesday,[],now,1800000),false);
+});
