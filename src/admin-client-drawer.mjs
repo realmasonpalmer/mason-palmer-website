@@ -14,6 +14,14 @@ export const clientDrawerCss=`
 #client-workspace button[aria-pressed=true]{background:#ede5d8;border-radius:7px;color:#292723;font-weight:700}
 #client-workspace iframe{display:block;width:100%;min-height:14rem;height:auto;border:0;margin-top:.5rem}
 #client-workspace{scroll-padding-top:8rem}
+@media(max-width:680px){
+ #client-workspace{border-radius:0;padding-inline:.75rem}
+ #client-workspace .client-workspace-top{padding-top:max(.35rem,env(safe-area-inset-top))}
+ #client-workspace nav{gap:.15rem}
+ #client-workspace nav button{padding-inline:.45rem;font-size:.84rem}
+ #client-workspace-payment{padding-bottom:env(safe-area-inset-bottom)}
+}
+
 `;
 export const clientProfileEmbedCss=`html,body{overflow:hidden}main#admin-content{margin:0;padding:0;background:transparent;min-height:0}.booking-records tr[data-current-appointment]{background:#f1e7d9}`;
 export const clientDrawerScript=String.raw`
