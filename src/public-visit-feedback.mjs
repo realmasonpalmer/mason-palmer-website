@@ -4,7 +4,6 @@ const PATHS = new Set(["/feedback","/feedback/review","/feedback/contact"]);
 const emailPattern = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const escape = (s) => String(s || "").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const reviewAction = `<a class="button" href="${REVIEW_LINK}" rel="noreferrer">Leave a Google review</a>`;
-const privateAction = '<a class="button" href="/feedback/contact">Send private feedback</a>';
 const back = '<a class="back" href="/feedback">Back to feedback</a>';
 
 export function isVisitFeedbackPath(path) {
@@ -31,11 +30,11 @@ function contact(req, {name="",email="",message="",token=crypto.randomUUID(),err
       <label>Your feedback<textarea name="message" rows="5" required maxlength="3000" aria-describedby="privacy-note">${escape(message)}</textarea></label>
       <small id="privacy-note">Please leave out medical or other sensitive details.</small>
       <button class="button primary" type="submit">Send feedback</button>
-    </form><div class="options">${reviewAction}</div>${back}`,status);
+    </form>${back}`,status);
 }
 
 function received(req) {
-  return page(req,"Thank you for telling me","Your note was sent privately to Mason.",`<div class="options">${reviewAction}</div>${back}`);
+  return page(req,"Thank you for telling me","Your note was sent privately to Mason.",back);
 }
 
 async function boundedForm(req) {
@@ -57,7 +56,7 @@ export async function visitFeedback(req,env,{origin,sendMail}) {
   const path=new URL(req.url).pathname.replace(/\/$/,"");
   if(req.method==="GET"||req.method==="HEAD"){
     if(path==="/feedback/contact")return contact(req);
-    if(path==="/feedback/review")return page(req,"Thank you for coming in","If you’d like, share an honest review of your visit or send me a private note.",`<div class="options">${reviewAction}${privateAction}</div>${back}`);
+    if(path==="/feedback/review")return page(req,"Thank you for coming in","If you’d like, share an honest review of your visit on Google.",`<div class="options">${reviewAction}</div>${back}`);
     return page(req,"Did you enjoy your visit?","I’d love to hear how your massage went.",`<div class="options answers"><a class="button" href="/feedback/review">Yes, I enjoyed it</a><a class="button" href="/feedback/contact">No, not quite</a></div>`);
   }
   if(req.method!=="POST"||path!=="/feedback/contact")return new Response(null,{status:405,headers:{Allow:path==="/feedback/contact"?"GET, HEAD, POST":"GET, HEAD"}});
