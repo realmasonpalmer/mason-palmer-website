@@ -58,7 +58,7 @@ export async function visitFeedback(req,env,{origin,sendMail}) {
   if(req.method==="GET"||req.method==="HEAD"){
     if(path==="/feedback/contact")return contact(req);
     if(path==="/feedback/review")return page(req,"Thank you for coming in","If you’d like, share an honest review of your visit or send me a private note.",`<div class="options">${reviewAction}${privateAction}</div>${back}`);
-    return page(req,"Did you enjoy your visit?","I’d love to hear how your massage went.",`<div class="options answers"><a class="button" href="/feedback/review">Yes, I enjoyed it</a><a class="button" href="/feedback/contact">No, not quite</a></div><div class="options alternate">${reviewAction}${privateAction}</div>`);
+    return page(req,"Did you enjoy your visit?","I’d love to hear how your massage went.",`<div class="options answers"><a class="button" href="/feedback/review">Yes, I enjoyed it</a><a class="button" href="/feedback/contact">No, not quite</a></div>`);
   }
   if(req.method!=="POST"||path!=="/feedback/contact")return new Response(null,{status:405,headers:{Allow:path==="/feedback/contact"?"GET, HEAD, POST":"GET, HEAD"}});
   if(new URL(req.url).origin!==origin||req.headers.get("Origin")!==origin)return new Response(null,{status:403});
