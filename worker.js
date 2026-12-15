@@ -7,7 +7,7 @@ import {promoReminderConsentVersion,reminderScope,remindersInternalUrl,reminders
 import {appointmentPaymentFlow,appointmentCheckoutEnabled,readAppointmentCheckouts,giftCoveredVisits,appointmentCheckoutForm,beginAppointmentCheckout,acceptAppointmentCheckout,recordAppointmentRefund,appointmentCheckoutStatus,closeUnpaidAppointmentCheckout} from "./src/admin-appointment-checkout.mjs";
 import {resendConfirmationScope,confirmationResendForm,resendAppointmentConfirmation,confirmationResendStatus,confirmationResendCss,confirmationResendScript} from "./src/admin-resend-confirmation.mjs";
 import {fullIntakePublic,readFullIntakes,renderFullIntakes} from "./src/public-full-intake.mjs";
-import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList} from "./src/admin-calendar-blocks.mjs";
+import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList,wallTime} from "./src/admin-calendar-blocks.mjs";
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows} from "./src/booking-conflict-calendar.mjs";
 import {revenueActionsPath,revenueActionsApi} from "./src/admin-revenue-actions.mjs";
 import { adminIntake, adminIntakePath, adminIntakeCss } from "./src/admin-intake.mjs";
@@ -299,6 +299,16 @@ function adminFlexibleSlot(t,busy,now,duration=LENGTH) {
   return PRACTICE_DAYS.includes(p.weekday)&&m>=PRACTICE_OPEN&&m+(duration+BUFFER)/60000<=PRACTICE_CLOSE
     &&!busy.some(([s,e])=>s<t+duration+BUFFER&&e>t-BUFFER);
 }
+// Staff may choose any future minute, outside public hours and notice rules.
+function staffSlotOk(t,busy,now,duration=LENGTH){
+  return Number.isSafeInteger(t)&&t%60000===0&&t>now&&t+duration<=now+DAYS*86400000&&
+    !busy.some(([start,end])=>start<t+duration+BUFFER&&end>t-BUFFER);
+}
+const staffSchedulingSlot=(t,busy,now,_days,duration)=>staffSlotOk(t,busy,now,duration);
+const customTimeFields=(day="")=>'<label>Date (Pacific) <input type="date" name="customDay"'+(day?' value="'+esc(day)+'"':'')+' required></label> '
+  +'<label>Start time (Pacific) <input type="time" name="customTime" required></label>';
+const customTimeSelected=f=>f.has("customDay")||f.has("customTime");
+const customStart=f=>wallTime(f.get("customDay"),f.get("customTime"));
 async function invitePaidWindows(db,from,to){
   try{
     const {results=[]}=await db.prepare(`SELECT COALESCE(b.starts_at,r.starts_at) AS start,r.plan FROM practice_invite_checkout r
@@ -1436,7 +1446,7 @@ const routes = {
       ?await adminOccupied(env,start-LENGTH-BUFFER,start+2*LENGTH,staffAttempt)
       :await busyTimes(env,start-LENGTH,start+2*LENGTH);
     if(!staffAttempt)checkoutBusy.push(...await publicManualProtection(env,start-LENGTH,start+2*LENGTH,{moves:true}));
-    if (!(staffAttempt?adminFlexibleSlot(start,checkoutBusy,now):onlineSlotOk(start,checkoutBusy,now,BOOKING_HORIZON,serviceMinutes(b.plan)*60000))) return reply({ error: "taken" }, 409);
+    if (!(staffAttempt?staffSlotOk(start,checkoutBusy,now):onlineSlotOk(start,checkoutBusy,now,BOOKING_HORIZON,serviceMinutes(b.plan)*60000))) return reply({ error: "taken" }, 409);
 
     if(discounted&&!await reserveOffer(env.PRACTICE_DB,email.toLowerCase(),m.event,now,id=>stripe(env,"checkout/sessions/"+id)))
       return reply({error:"This code is for a first visit only. If you have another checkout open, close it before trying again."},400);
@@ -1860,7 +1870,9 @@ async function formatQuickCalendar(req,env){
     }),busy);
     const blockResult=query.get("block"),notice=blockResult==="saved"?'<p role="status">Time blocked.</p>':blockResult==="removed"?'<p role="status">Block removed.</p>':"";
     const blockControl=actionsEnabled(env)?'<style>'+timeBlockStyles+'</style>'+notice+await timeBlockControl(req,range):"";
-    const view=quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}),true,{appointments,busy:external,blockControl,now});
+    const customForm=actionsEnabled(env)?'<details class="quick-time-block"><summary>Book a custom time</summary>'+
+      ownerForm("quick-client",await signAdminForm(req,{action:"quick-client"}),customTimeFields(range.first)+'<button>Choose client</button><p>Staff only. Existing bookings and blocks still apply.</p>')+'</details>':"";
+    const view=quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}),true,{appointments,busy:external,blockControl,customForm,now});
     if(blockControl&&range.mode==="day")view.calendar+=await timeBlockList(req,env,gcal,range.first).catch(()=>"");
     view.calendar+=await dayBlockControls(req,env,range).catch(()=>"");
     view.calendar+='<p><a href="'+conflictCalendarPath+'">Conflict calendar</a></p>';
@@ -1896,7 +1908,7 @@ const quickPurchaseSelect=env=>{
   return options.length?'<p><label>Product <select name="plan"><option value="">Appointment only · no charge</option>'+
     options.map(id=>'<option value="'+esc(id)+'">'+esc(PLANS[id].name+' · '+PLANS[id].amount)+'</option>').join("")+'</select></label></p>':"";
 };
-async function quickClientPanel(req,env,slot,q,durations){
+async function quickClientPanel(req,env,slot,q,durations,custom=false){
   const quickDurationSelect='<p><label>Session <select name="durationMinutes">'+
     (durations.includes(90)?'<option value="90">90-minute massage</option>':'')+
     (durations.includes(30)?'<option value="30">Complimentary 30-minute massage</option>':'')+'</select></label></p>';
@@ -1905,11 +1917,11 @@ async function quickClientPanel(req,env,slot,q,durations){
   ]):[[],[]];
   const knownEmails=new Set(clients.map(c=>c.email.toLowerCase()));
   const rows=[...clients.map(c=>({...c,kind:"Client"})),...leads.filter(l=>!knownEmails.has(l.email.toLowerCase()))].slice(0,12);
-  const search=ownerForm("quick-client",await signAdminForm(req,{action:"quick-client",slot}),
+  const search=ownerForm("quick-client",await signAdminForm(req,{action:"quick-client",slot,custom}),
    '<label class="quick-search-label" for="quick-search">Search clients and leads</label> <input id="quick-search" placeholder="Search clients and leads" required name="q" maxlength="100" type="search" value="'+esc(q)+'"> <button>Search</button>');
-  const choose=rows.length?ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot}),
+  const choose=rows.length?ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot,custom}),
    quickDurationSelect+'<p><label>Phone (optional) <input type="tel" name="phone" maxlength="30" autocomplete="off"></label></p><ul class="record-list">'+rows.map(c=>'<li><button name="'+(c.kind==="Lead"?"leadId":"clientId")+'" value="'+esc(c.id)+'">'+esc(c.name)+'</button> <small class="muted">'+esc(c.kind)+' · '+esc(c.email)+'</small></li>').join("")+'</ul>'):(q?"<p>No matching clients or leads.</p>":"");
-  const create=ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot}),
+  const create=ownerForm("quick-review",await signAdminForm(req,{action:"quick-review",slot,custom}),
    '<p><label>Name <input required name="name" maxlength="100" autocomplete="off"></label></p><p><label>Email <input required name="email" maxlength="254" type="email" autocomplete="off"></label></p><p><label>Phone (optional) <input type="tel" name="phone" maxlength="30" autocomplete="off"></label></p>'+
    quickDurationSelect+(durations.includes(90)?quickPurchaseSelect(env):"")+'<button>Review booking</button>');
   return practiceHtml('<h1 class="quick-picker-fallback">Choose a client</h1><p class="muted">'+esc(adminWhen(slot))+'</p>'+search+'<div id="quick-client-results" aria-live="polite">'+choose+'</div><details><summary>Add a client</summary>'+create+'</details><p class="quick-picker-fallback">'+quickReturn()+'</p>',200,"today");
@@ -1927,7 +1939,7 @@ async function quickChangeAction(req,env,scope,f,a){
   const visit=await loadManualVisit(db,a.visitId);
   if(!visit)return ownerFailure("Booking not found.",404);
   const duration=manualVisitMinutes(visit)*60000;
-  const moveSlotOk=(time,busy,now,length=duration)=>adminFlexibleSlot(time,busy,now,length);
+  const moveSlotOk=(time,busy,now,length=duration)=>staffSlotOk(time,busy,now,length);
   const context={db,env,gcal,busyTimes,slotOk:moveSlotOk,length:LENGTH,buffer:BUFFER,now};
   const format=iso=>esc(adminWhen(iso));
   if(scope==="quick-edit"||scope==="quick-change-review"){
@@ -1944,14 +1956,16 @@ async function quickChangeAction(req,env,scope,f,a){
       }
       for(let t=Math.ceil(from/SLOT)*SLOT;t<end;t+=SLOT){
         const iso=new Date(t).toISOString();
-        if(iso!==visit.starts_at&&moveSlotOk(t,blocked,now)&&(!pkg||iso>pkg.first_visit&&iso.slice(0,10)<pkg.expires_on))open.push(iso);
+        if(iso!==visit.starts_at&&adminFlexibleSlot(t,blocked,now,duration)&&(!pkg||iso>pkg.first_visit&&iso.slice(0,10)<pkg.expires_on))open.push(iso);
       }
       const signed=await signAdminForm(req,{action:"quick-change-review",visitId:visit.id,expectedStart:visit.starts_at,kind});
       return practiceHtml('<h1>Move a staff booking</h1><p>'+esc(visit.name)+' · currently '+format(visit.starts_at)+'</p>'+
         (open.length?ownerForm("quick-change-review",signed,'<label for="quick-next">New time (Pacific)</label> <select name="target" id="quick-next" required><option value="">Choose a time</option>'+
-         open.map(iso=>'<option value="'+esc(iso)+'">'+format(iso)+'</option>').join("")+'</select> <button>Review new time</button>'):"<p>No eligible times in the next 30 days.</p>")+'<p>'+quickReturn()+'</p>',200,"today");
+         open.map(iso=>'<option value="'+esc(iso)+'">'+format(iso)+'</option>').join("")+'</select> <button>Review new time</button>'):"")+
+        '<details open><summary>Enter a custom time</summary>'+ownerForm("quick-change-review",signed,customTimeFields()+'<button>Review custom time</button>')+'</details><p>'+quickReturn()+'</p>',200,"today");
     }
-    const target=kind==="move"?f.get("target"):null;
+    const target=kind==="move"?(customTimeSelected(f)?customStart(f):f.get("target")):null;
+    if(kind==="move"&&!target)return ownerFailure("Enter a valid Pacific date and time.",400);
     if(kind==="move"&&!await canMoveManualVisit(context,visit.id,target))return ownerFailure("That time is no longer available to this booking.",409);
     const operationId=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");
     const signed=await signAdminForm(req,{action:"quick-change-apply",operationId,visitId:visit.id,expectedStart:visit.starts_at,kind,targetStart:target,reviewedEmail:visit.email,reviewedName:visit.name});
@@ -2010,14 +2024,16 @@ async function quickAction(req,env,scope,f,a){
       packages:visit.package_id?[{id:visit.package_id,remaining:visit.credits_before}]:[]};
     f.set("package",visit.package_id||"none");
   }
-  const slot=a.slot||f.get("slot"),t=Date.parse(slot||"");
+  const custom=a.custom===true||scope==="quick-retry"||scope==="quick-client"&&!a.slot&&customTimeSelected(f);
+  const checkSlot=custom?staffSlotOk:adminFlexibleSlot;
+  const slot=a.slot||(scope==="quick-client"&&custom?customStart(f):f.get("slot")),t=Date.parse(slot||"");
   if(!Number.isFinite(t)||new Date(t).toISOString()!==slot)return ownerFailure("Choose an available appointment time.",400);
   if(scope==="quick-client"){
-    if(!adminFlexibleSlot(t,[],now,30*60000))return ownerFailure("That appointment time is no longer available.",409);
+    if(!checkSlot(t,[],now,30*60000))return ownerFailure("That appointment time is no longer available.",409);
     const occupied=await adminOccupied(env,t-LENGTH-BUFFER,t+LENGTH+BUFFER);
-    const durations=[90,30].filter(n=>adminFlexibleSlot(t,occupied,now,n*60000));
+    const durations=[90,30].filter(n=>checkSlot(t,occupied,now,n*60000));
     if(!durations.length)return ownerFailure("That appointment time is no longer available.",409);
-    return quickClientPanel(req,env,slot,clean(f.get("q"),100),durations);
+    return quickClientPanel(req,env,slot,clean(f.get("q"),100),durations,custom);
   }
   if(scope==="quick-pay"){
     if(!quickPayOptions(env).includes(a.plan)||!bookingFormat.test(a.operationId||""))return ownerFailure("That product is not available for admin checkout.",409);
@@ -2042,7 +2058,7 @@ async function quickAction(req,env,scope,f,a){
     if(!["30","90"].includes(rawDuration))return ownerFailure("Choose a valid session duration.",400);
     const durationMinutes=Number(rawDuration),comped=durationMinutes===30;
     if(comped&&f.get("plan"))return ownerFailure("Complimentary 30-minute visits cannot include a purchase.",400);
-    if(!adminFlexibleSlot(t,await adminOccupied(env,t-LENGTH-BUFFER,t+LENGTH+BUFFER),now,durationMinutes*60000))return ownerFailure("That time was taken. Choose another.",409);
+    if(!checkSlot(t,await adminOccupied(env,t-LENGTH-BUFFER,t+LENGTH+BUFFER),now,durationMinutes*60000))return ownerFailure("That time was taken. Choose another.",409);
     const leadId=f.get("leadId"),clientId=f.get("clientId");
     if(leadId&&(clientId||f.get("name")||f.get("email")||f.get("plan")))
       return ownerFailure("Choose one client or lead from the search results.",400);
@@ -2065,7 +2081,7 @@ async function quickAction(req,env,scope,f,a){
     const packages=comped?[]:await quickPackages(db,client.id,slot);
     const op=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");
     const proof=await signAdminForm(req,{action:"quick-confirm",operationId:op,slot,clientId:client.id||null,name:client.name,email:client.email,
-      reviewedName:client.name,reviewedEmail:client.email,durationMinutes,phone:phone||null,packages:packages.slice(0,20).map(p=>({id:p.id,remaining:p.remaining}))});
+      reviewedName:client.name,reviewedEmail:client.email,durationMinutes,custom,phone:phone||null,packages:packages.slice(0,20).map(p=>({id:p.id,remaining:p.remaining}))});
     const choice=packages.slice(0,20).map((p,i)=>'<p><label><input type="radio" name="package" value="'+esc(p.id)+'"'+(i?"":" checked")+
       '> Use a '+esc(p.sessions)+'-session package credit · '+esc(p.remaining)+' → '+esc(p.remaining-1)+' available <small>(expires '+esc(p.expires_on)+')</small></label></p>').join("");
     return practiceHtml('<h1>Review appointment</h1>'+(lead&&!client.id?'<p>This lead is not a client yet. Confirming will start a booking without taking a payment or using a package credit.</p>':'')+'<p><strong>'+esc(client.name)+'</strong> · '+esc(client.email)+(phone?' · '+esc(phone):'')+'<br>'+esc(adminWhen(slot))+(comped?' · Complimentary 30 minutes':' · 90 minutes')+'</p>'+
@@ -2079,7 +2095,7 @@ async function quickAction(req,env,scope,f,a){
   if(picked!=="none"&&!p)return ownerFailure("Choose a package shown in the review or book without a package.",400);
   const guardedBusy=(e,from,to)=>adminOccupied(e,from,to,a.operationId);
   const attempt=()=>confirmQuickBooking({
-    db,env,gcal,busyTimes:guardedBusy,slotOk:(time,busy,when)=>adminFlexibleSlot(time,busy,when,durationMinutes*60000),length:LENGTH,buffer:BUFFER,sendMail,now,sendConfirmationText:manualConfirmationText,
+    db,env,gcal,busyTimes:guardedBusy,slotOk:(time,busy,when)=>checkSlot(time,busy,when,durationMinutes*60000),length:LENGTH,buffer:BUFFER,sendMail,now,sendConfirmationText:manualConfirmationText,
     eventFactory(visit){return {id:visit.id,summary:(comped?"Complimentary 30-minute massage · ":"Massage · ")+visit.name,visibility:"private",status:"confirmed",location:ADDRESS,
       description:comped?"Booked by Practice Admin · complimentary 30-minute session":visit.package_id?"Booked by Practice Admin · package session":"Booked by Practice Admin · no online charge",
       start:{dateTime:visit.starts_at,timeZone:zone},end:{dateTime:new Date(Date.parse(visit.starts_at)+durationMinutes*60000).toISOString(),timeZone:zone},
@@ -2215,7 +2231,7 @@ async function adminAction(req,env,u){
         return practiceHtml(`<h2>Refund</h2><p>Stripe status: ${esc(result.status||"Check Stripe for the current status")}.</p><p>The appointment was not canceled.</p>${mail}<a href="/admin/payments">Back to Payments</a>`);
       }
       if(a.kind==="cancel"||a.kind==="reschedule"){
-        const result=await applySchedulingAction({db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes,slotOk,now:Date.now(),length:LENGTH},{
+        const result=await applySchedulingAction({db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes:(e,from,to)=>adminOccupied(e,from,to),slotOk:staffSchedulingSlot,now:Date.now(),length:LENGTH},{
           actionId:a.actionId,action:a.kind,bookingId:a.bookingId,expectedStart:a.expectedStart,nextStart:a.nextStart,actor});
         if(result?.status!=="completed") return ownerFailure(result?.status==="pending"?"Calendar change is pending. Check the result before retrying.":"The appointment was not changed. Check the booking and choose an available time.",409);
         const mail=await actionEmailOutcome(req,await actionEmail(env,a.kind,a.actionId),a.kind,a.actionId);
@@ -2247,13 +2263,14 @@ async function adminAction(req,env,u){
       return practiceHtml(`<h2>Review cancellation</h2><p>Cancel ${esc(book.name)}’s appointment on ${esc(adminWhen(book.starts_at))}.</p><p>This releases the time without issuing a refund. ${discloseEmail}</p>${confirmForm(proof,"Cancel appointment")}`);
     }
     if(kind==="reschedule"){
-      if(!f.get("nextStart")){
+      if(!f.get("nextStart")&&!customTimeSelected(f)){
         const now=Date.now(), end=now+DAYS*86400000, busy=await busyTimes(env,now,end), options=[];
-        for(let t=Math.ceil(now/SLOT)*SLOT;t+LENGTH<=end;t+=SLOT)if(slotOk(t,busy,now))options.push(new Date(t).toISOString());
-        return practiceHtml(`<h2>Choose a new time</h2><p>Currently ${esc(adminWhen(book.starts_at))}.</p>${options.length?ownerForm("prepare",f.get("proof"),`<input name="kind" type="hidden" value="reschedule"><label for="nextStart">Available times (Pacific)</label> <select id="nextStart" name="nextStart" required><option value="">Choose a time</option>${options.map(x=>`<option value="${esc(x)}">${esc(adminWhen(x))}</option>`).join("")}</select> <button>Review new time</button>`):"<p>No open times in the next 30 days.</p>"}`);
+        for(let t=Math.ceil(now/SLOT)*SLOT;t+LENGTH<=end;t+=SLOT)if(slotOk(t,busy,now,DAYS,serviceMinutes(book.plan)*60000))options.push(new Date(t).toISOString());
+        return practiceHtml(`<h2>Choose a new time</h2><p>Currently ${esc(adminWhen(book.starts_at))}.</p>${options.length?ownerForm("prepare",f.get("proof"),`<input name="kind" type="hidden" value="reschedule"><label for="nextStart">Available times (Pacific)</label> <select id="nextStart" name="nextStart" required><option value="">Choose a time</option>${options.map(x=>`<option value="${esc(x)}">${esc(adminWhen(x))}</option>`).join("")}</select> <button>Review new time</button>`):""}<details open><summary>Enter a custom time</summary>${ownerForm("prepare",f.get("proof"),'<input name="kind" type="hidden" value="reschedule">'+customTimeFields()+' <button>Review custom time</button>')}</details>`);
       }
-      const time=Date.parse(f.get("nextStart")), now=Date.now();
-      if(!Number.isFinite(time)||!slotOk(time,await busyTimes(env,time-LENGTH,time+LENGTH+BUFFER),now))return ownerFailure("That time is no longer available.",409);
+      const time=Date.parse(customTimeSelected(f)?customStart(f):f.get("nextStart")), now=Date.now(),duration=serviceMinutes(book.plan)*60000;
+      if(!staffSlotOk(time,[],now,duration))return ownerFailure("Choose a valid future Pacific date and time.",400);
+      if(!staffSlotOk(time,await adminOccupied(env,time-duration-BUFFER,time+duration+BUFFER),now,duration))return ownerFailure("That time overlaps an appointment or calendar block.",409);
       const nextStart=new Date(time).toISOString(), proof=await signAdminForm(req,{action:"confirm",kind,bookingId:book.id,actionId:crypto.randomUUID(),expectedStart:book.starts_at,nextStart});
       return practiceHtml(`<h2>Review reschedule</h2><p>Move ${esc(book.name)} from ${esc(adminWhen(book.starts_at))} to <b>${esc(adminWhen(nextStart))}</b>.</p><p>The original payment stays with this appointment. ${discloseEmail}</p>${confirmForm(proof,"Reschedule appointment")}`);
     }

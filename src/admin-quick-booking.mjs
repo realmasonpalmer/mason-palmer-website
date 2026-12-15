@@ -163,7 +163,7 @@ function appointmentGrid(range,open,appointments,externalBusy,url){
   return `<div class="quick-scroll quick-grid-scroll" tabindex="0" aria-label="Appointment times, Pacific time"><div class="quick-time-grid${range.mode==="week"?' quick-is-week':''}" style="--quick-days:${range.days.length};--quick-hours:${max-min}"><div class="quick-clock-head">Pacific</div>${headers}<div class="quick-clock-axis" aria-hidden="true">${axis}</div>${canvas}</div></div>`;
 }
 
-export function quickBookingCalendar(range,open,proof,inSidebar=false,{appointments=[],busy=[],blockControl="",now=Date.now()}={}){
+export function quickBookingCalendar(range,open,proof,inSidebar=false,{appointments=[],busy=[],blockControl="",customForm="",now=Date.now()}={}){
   const url=(day,view)=>"/admin?quickDate="+encodeURIComponent(day)+"&quickView="+view+"#quick-booking";
   const monthStart=range.first.slice(0,7)+"-01", monthStamp=new Date(monthStart+"T12:00:00Z");
   const monthFmt=new Intl.DateTimeFormat("en-US",{month:"long",year:"numeric",timeZone:"UTC"});
@@ -200,7 +200,7 @@ export function quickBookingCalendar(range,open,proof,inSidebar=false,{appointme
   const mobileNext=nextAppointment?`<div class="quick-mobile-next"><strong>Next appointment in this view</strong>${nextLink}</div>`:"";
   const calendar=`<section id="quick-booking" aria-label="Quick booking" data-calendar-date="${esc(range.first)}" data-calendar-view="${esc(range.mode)}"><div class="quick-page-header"><h2>Book a client</h2>${searchForm}</div><p class="quick-booking-intro">Click an open start, then choose the session length and find or add a client. Pacific time. No card charge to reserve a package visit.</p>
    <h2 class="quick-mobile-heading">${range.first===range.today?"Today’s agenda":"Calendar agenda"}</h2>
-   <div class="quick-agenda-controls"><details class="quick-mobile-date"><summary>Choose date</summary>${datePicker("day")}</details>${blockControl}</div>${mobileNext}
+   <div class="quick-agenda-controls"><details class="quick-mobile-date"><summary>Choose date</summary>${datePicker("day")}</details>${blockControl}${customForm}</div>${mobileNext}
    <div class="quick-layout${inSidebar?" quick-layout-sidebar":""}">${inSidebar?"":datePicker(range.mode)}
    <div class="quick-schedule"><div class="quick-toolbar"><div class="quick-title"><strong>${esc(corner)}</strong></div>
    <nav aria-label="Booking calendar controls" class="quick-nav">

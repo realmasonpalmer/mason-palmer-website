@@ -100,11 +100,11 @@ test("owner Worker route requires access and signed review before writing",async
  const env={PRACTICE_DB:db,PRACTICE_QUICK_BOOKING:"enabled",PRACTICE_QUICK_CHANGES:"enabled",PRACTICE_ADMIN_ACTIONS:"enabled",ADMIN_ACCESS_ISSUER:issuer,ADMIN_ACCESS_AUD:aud,
    GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:"mock@example.test"}),RESEND_API_KEY:"re_fixture"};
  const lock=new BookingLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
- let event=null, sent=0, checkoutCalls=0, hostedSession, lastMail;
+ let event=null, sent=0, checkoutCalls=0, hostedSession, lastMail, busyFixture=[];
  t.mock.method(globalThis,"fetch",async(u,i={})=>{
    if(u===issuer+"/cdn-cgi/access/certs")return Response.json({keys:[{...createPublicKey(publicKey).export({format:"jwk"}),kid:"t"}]});
    if(u.includes("oauth2.googleapis.com"))return Response.json({access_token:"fake"});
-   if(u.includes("/freeBusy")){const c=JSON.parse(i.body).items[0].id;return Response.json({calendars:{[c]:{busy:[]}}});}
+   if(u.includes("/freeBusy")){const c=JSON.parse(i.body).items[0].id;return Response.json({calendars:{[c]:{busy:busyFixture}}});}
    if(u.endsWith("/events")&&i.method==="POST"){event={...JSON.parse(i.body),etag:'"calendar-v1"'};return Response.json(event);}
    if(u.includes("/events/")){
      if(i.method==="PATCH"){if(i.headers["If-Match"])assert.equal(i.headers["If-Match"],'"calendar-v1"');event={...event,...JSON.parse(i.body),etag:'"calendar-v2"'};return Response.json(event);}
@@ -247,6 +247,50 @@ test("owner Worker route requires access and signed review before writing",async
  assert.equal(sql.prepare("SELECT phone_e164 FROM practice_manual_visits WHERE id=?").get(event.id).phone_e164,null);
  assert.equal(sent,7);
 
+ // Use the same signed forms as the CRM, with a minute outside the public grid and hours.
+ const custom={customDay:"2026-12-15",customTime:"17:43"};
+ const customIso="2026-12-16T01:43:00.000Z";
+ const customProof=await signed({action:"quick-client"});
+ const customPicker=await post("quick-client",{...custom,proof:customProof});
+ assert.equal(customPicker.status,200);
+ const pickerText=await customPicker.text();
+ assert.match(pickerText,/<option value="90">/);
+ const customReviewProof=pickerText.match(/action="\/admin\/actions\/quick-review" method="post"><input type="hidden" name="proof" value="([^"]+)"/)[1];
+ const customReview=await post("quick-review",{proof:customReviewProof,name:"Jordan Sample",email:"jordan@example.test",durationMinutes:"90"});
+ assert.equal(customReview.status,200);
+ const customConfirm=(await customReview.text()).match(/name="proof" value="([^"]+)"/)[1];
+ assert.match(await (await post("quick-confirm",{proof:customConfirm,package:"none"})).text(),/Appointment confirmed/);
+ assert.equal(event.start.dateTime,customIso);
+ assert.equal(event.end.dateTime,"2026-12-16T03:13:00.000Z");
+ assert.ok(!(await publicSlots()).slots.includes(customIso));
+
+ const old="2026-12-29T20:00:00.000Z",paidId="c".repeat(32),target="2026-12-16T01:30:00.000Z";
+ sql.exec(`INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES('paid60','alpha','cs_paid60','invite-60',1);
+   INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) VALUES('${paidId}','alpha','paid60','${old}','confirmed');
+   INSERT INTO practice_payments VALUES('pi_paid60','${paidId}',7500,'usd','2026-12-09T15:00:00.000Z');`);
+ // Move the fixture's 90-minute booking to a different day so there is no overlap.
+ sql.prepare("UPDATE practice_manual_visits SET starts_at=? WHERE id=?").run("2026-12-17T01:43:00.000Z",event.id);
+ event={id:paidId,etag:'"calendar-v1"',status:"confirmed",start:{dateTime:old},extendedProperties:{private:{stripe:"cs_paid60",booking:"paid"}}};
+ const paidProof=await signed({action:"prepare",bookingId:paidId,expectedStart:old});
+ const form={kind:"reschedule",customDay:"2026-12-15",customTime:"17:30",proof:paidProof};
+ const list=await post("prepare",{kind:"reschedule",proof:paidProof});
+ assert.match(await list.text(),/Review custom time/);
+ busyFixture=[{start:"2026-12-16T02:00:00.000Z",end:"2026-12-16T02:15:00.000Z"}];
+ assert.equal((await post("prepare",form)).status,409);
+ busyFixture=[];
+ const paidReview=await post("prepare",form);
+ assert.equal(paidReview.status,200);
+ const paidApply=(await paidReview.text()).match(/name="proof" value="([^"]+)"/)[1];
+ busyFixture=[{start:"2026-12-16T02:00:00.000Z",end:"2026-12-16T02:15:00.000Z"}];
+ assert.equal((await post("confirm",{proof:paidApply,confirm:"yes"})).status,409);
+ assert.equal(event.start.dateTime,old);
+ busyFixture=[];
+ assert.match(await (await post("confirm",{proof:paidApply,confirm:"yes"})).text(),/Appointment rescheduled/);
+ assert.equal(event.id,paidId);
+ assert.equal(event.start.dateTime,target);
+ assert.equal(event.end.dateTime,"2026-12-16T02:30:00.000Z");
+ assert.equal(sql.prepare("SELECT starts_at FROM practice_bookings WHERE id=?").get(paidId).starts_at,target);
+ assert.equal(sql.prepare("SELECT amount_cents FROM practice_payments WHERE booking_id=?").get(paidId).amount_cents,7500);
 });
 const changeId="a".repeat(32), cancelId="b".repeat(32);
 const contact={reviewedName:"Jordan Sample",reviewedEmail:"jordan@example.test"};

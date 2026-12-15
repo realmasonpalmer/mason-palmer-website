@@ -10,8 +10,8 @@ const atNoon=d=>Date.parse(d+"T12:00:00Z");
 const shift=(d,n)=>new Date(atNoon(d)+n*86400000).toISOString().slice(0,10);
 const validDay=d=>typeof d==="string"&&dayPattern.test(d)&&Number.isFinite(atNoon(d))&&shift(d,0)===d;
 // Reject repeated or nonexistent wall times rather than silently shifting a block.
-function wallTime(day,time){
- if(!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(time||""))return null;
+export function wallTime(day,time){
+ if(!validDay(day)||typeof time!=="string"||!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(time))return null;
  const base=Date.parse(day+"T"+time+":00Z");
  const matches=[7,8].map(h=>new Date(base+h*3600000)).filter(t=>pacificDay(t)===day&&clock.format(t)===time);
  return matches.length===1?matches[0].toISOString():null;
