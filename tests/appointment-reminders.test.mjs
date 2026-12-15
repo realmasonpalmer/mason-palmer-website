@@ -198,3 +198,27 @@ test("Calendar deletions, canceled events, changed times and lookup failures sup
  assert.deepEqual(sql.prepare("SELECT DISTINCT visit_id FROM practice_appointment_reminder_receipts").all().map(r=>r.visit_id),["calendar-confirmed"]);
  assert.equal(sql.prepare("SELECT cancelled_at FROM practice_manual_visits WHERE id='calendar-deleted'").get().cancelled_at,null,"no appointment or billing mutation");
 });
+
+test("post-visit cron sends at most once per channel and respects STOP, reminder-only consent and calendar no-shows",async t=>{
+ const {sql,env,email,sms,tick,manual,calendar}=fixture(t);
+ const at=Date.now(), start=at-150*M;
+ env.PRACTICE_VISIT_FEEDBACK="enabled";
+ env.PRACTICE_VISIT_FEEDBACK_SINCE=when(at-5*H);
+ env.PRACTICE_APPOINTMENT_REMINDERS="disabled";
+ for(const [i,id] of ["eligible","stopped","reminders-only","no-show","deleted","moved","pre-rollout"].entries()){
+  const phone="+150355501"+(60+i);
+  const starts=id==="pre-rollout"?at-6*H:start-i*M;
+  manual(id,starts,phone,promoReminderConsentVersion);
+  if(id!=="reminders-only")sql.prepare("INSERT INTO practice_contact_sms_consent VALUES(?,?,?,?)")
+    .run(phone,"Appointment messaging opt-in: post-visit feedback SMS agreed in person",at-7*H,id==="stopped"?at-10*M:null);
+  calendar.set(id,()=>id==="deleted"?new Response(null,{status:404}):Response.json({id,status:"confirmed",
+   start:{dateTime:when(starts+(id==="moved"?30*M:0))},end:{dateTime:when(starts+30*M)},
+   extendedProperties:{private:{attendance:id==="no-show"?"no-show":""}}}));
+ }
+ await tick();await tick();
+ assert.deepEqual(email.map(x=>x.to[0]).sort(),["eligible","reminders-only","stopped"].map(x=>x+"@example.invalid"));
+ assert.deepEqual(sms.map(x=>x.get("To")),["+15035550160"]);
+ assert.ok([...email.map(x=>x.text),...sms.map(x=>x.get("Body"))].every(x=>x.includes("https://masonpalmer.co/feedback")));
+ assert.equal(sql.prepare("SELECT count(*) n FROM practice_visit_feedback_claims").get().n,4);
+ assert.equal(sql.prepare("SELECT count(*) n FROM practice_communications WHERE status='accepted'").get().n,4);
+});
