@@ -1830,7 +1830,7 @@ async function formatQuickCalendar(req,env){
     }),busy);
     const blockResult=query.get("block"),notice=blockResult==="saved"?'<p role="status">Time blocked.</p>':blockResult==="removed"?'<p role="status">Block removed.</p>':"";
     const blockControl=actionsEnabled(env)?'<style>'+timeBlockStyles+'</style>'+notice+await timeBlockControl(req,range):"";
-    const view=quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}),true,{appointments,busy:external,blockControl});
+    const view=quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}),true,{appointments,busy:external,blockControl,now});
     if(blockControl&&range.mode==="day")view.calendar+=await timeBlockList(req,env,gcal,range.first).catch(()=>"");
     view.calendar+=await dayBlockControls(req,env,range).catch(()=>"");
     view.calendar+='<p><a href="'+conflictCalendarPath+'">Conflict calendar</a></p>';

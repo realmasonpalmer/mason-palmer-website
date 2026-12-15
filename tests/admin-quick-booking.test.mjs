@@ -35,7 +35,7 @@ test("calendar aligns to Monday and shows only supplied bookable hours",()=>{
  assert.match(h,/Mon, Dec 7/);assert.doesNotMatch(h,/name="slot" value="2026-12-07/);assert.match(h,/name="slot" value="2026-12-09/);assert.match(h,/9:00 AM/);assert.match(h,/No card charge/);assert.match(h,/&lt;&quot;/);
  const sidebar=quickBookingCalendar(range,[start],"proof",true);
  assert.match(sidebar.datePicker,/Choose booking date/);
- assert.doesNotMatch(sidebar.calendar,/Choose booking date/);
+ assert.match(sidebar.calendar,/<details class="quick-mobile-date"><summary>Choose date<\/summary>/);
  assert.match(sidebar.calendar,/quick-layout-sidebar/);
  assert.equal(quickRange(base,"stale","day").days.length,1);
 });

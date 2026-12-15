@@ -84,6 +84,13 @@ ${phoneSurfaceCss}
  .phone-controls button{min-height:44px}
 }
 
+.composer-mobile #contact-email .compose-row input{scroll-margin-block:.65rem 4.25rem}
+.composer-mobile .compose-actions{position:sticky;bottom:var(--composer-bottom,0px);z-index:1;background:#fffdf8}
+.composer-mobile #contact-confirm[open]{display:flex;flex-direction:column;max-height:var(--composer-review-height,calc(100dvh - 2rem));bottom:var(--composer-bottom,0px)}
+.composer-mobile #contact-confirm #send-body{min-height:0;overflow:auto;overscroll-behavior:contain}
+.composer-mobile .confirm-actions{display:flex;flex-wrap:wrap;gap:.4rem}
+.composer-mobile .confirm-actions button{min-height:44px}
+
 `;
 export const fullContactDrawerCss=`
 html,body{overflow:hidden}
@@ -96,6 +103,36 @@ export const contactScript=`
 (() => {
 const el=id=>document.getElementById(id), status=el("contact-status"), dialog=el("contact-confirm");
 const note=text=>{status.textContent=text;};
+// Safari leaves the layout viewport at full height while its keyboard
+// shrinks the visual viewport, including when the composer is in a drawer.
+if(typeof window.matchMedia==="function"&&(el("contact-email")||el("contact-sms"))){
+ let host=window,frame=null;
+ try{if(window.parent!==window&&window.frameElement){host=window.parent;frame=window.frameElement;}}catch{}
+ const mobile=host.matchMedia("(max-width:680px)"), view=host.visualViewport;
+ const style=document.documentElement.style;
+ let pending=0;
+ const update=()=>{
+  pending=0;
+  document.documentElement.classList.toggle("composer-mobile",mobile.matches);
+  if(!mobile.matches){
+   style.removeProperty("--composer-bottom");style.removeProperty("--composer-review-height");return;
+  }
+  const visibleTop=view?.offsetTop||0, visibleBottom=visibleTop+(view?.height||host.innerHeight);
+  const rect=frame?.getBoundingClientRect(), top=rect?.top||0;
+  const height=frame?window.innerHeight:host.innerHeight;
+  style.setProperty("--composer-bottom",Math.round(Math.max(0,Math.min(height,top+height-visibleBottom+2)))+"px");
+  style.setProperty("--composer-review-height",Math.floor(Math.max(0,Math.min(top+height,visibleBottom)-Math.max(top,visibleTop)-24))+"px");
+ };
+ const schedule=()=>{if(!pending)pending=requestAnimationFrame(update);};
+ const events=[[host,"resize"],[host,"scroll",true],[mobile,"change"],[view,"resize"],[view,"scroll"],[window,"resize"]];
+ for(const [target,type,options] of events)target?.addEventListener(type,schedule,options);
+ window.addEventListener("pagehide",event=>{
+  if(event.persisted)return;
+  for(const [target,type,options] of events)target?.removeEventListener(type,schedule,options);
+  cancelAnimationFrame(pending);
+ });
+ update();
+}
 const query=new URLSearchParams(location.search), route="/admin/contact?kind="+encodeURIComponent(query.get("kind")||"")+"&id="+encodeURIComponent(query.get("id")||"");
 const request=async payload=>{
   const response=await fetch(route,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});

@@ -25,3 +25,24 @@ test("phone layout keeps touch sizing and composer styles in phone-only rules",(
  assert.match(contactCss,/@media\(max-width:680px\)[\s\S]*textarea\{font-size:16px\}/);
  assert.match(clientDrawerCss,/@media\(max-width:680px\)[\s\S]*safe-area-inset-bottom/);
 });
+
+test("phone's collapsed date picker targets the chosen day and next appointment points to the same drawer",()=>{
+ const now=Date.parse("2026-12-16T17:00:00Z"),range=quickRange(now,null,"week");
+ const entry=(start,end,name,status,id)=>({start,end,name,status,href:"/admin/clients/fixture",appointmentId:id});
+ const appointments=[
+  entry("2026-12-16T18:00:00Z","2026-12-16T18:30:00Z","Pending appointment","pending","hold"),
+  entry("2026-12-17T19:00:00Z","2026-12-17T19:30:00Z","Later appointment","confirmed","later"),
+  entry("2026-12-16T16:00:00Z","2026-12-16T16:30:00Z","Finished appointment","confirmed","finished"),
+  entry("2026-12-16T19:00:00Z","2026-12-16T19:30:00Z","Next <fixture>","confirmed","exact-visit")
+ ];
+ const blockControl='<details class="quick-time-block"><summary>Block time</summary></details>';
+ const {calendar,datePicker}=quickBookingCalendar(range,[],"fixture",true,{appointments,blockControl,now});
+ assert.match(calendar,/<h2 class="quick-mobile-heading">Today’s agenda<\/h2>/);
+ assert.match(calendar,/<details class="quick-mobile-date"><summary>Choose date<\/summary>[\s\S]*quickDate=2026-12-17&quickView=day/);
+ assert.match(datePicker,/quickDate=2026-12-17&quickView=week/);
+ const next=calendar.match(/<div class="quick-mobile-next">.*?<\/div>/)?.[0];
+ assert.match(next,/data-client-appointment="exact-visit".*Next &lt;fixture&gt;.*Wed, Dec 16 at 11:00 AM/);
+ assert.doesNotMatch(next,/Pending|Later|Finished/);
+ assert.ok(calendar.indexOf(blockControl)<calendar.indexOf(next));
+ assert.ok(calendar.indexOf('class="quick-mobile-search"')>calendar.indexOf('class="quick-grid-scroll'));
+});
