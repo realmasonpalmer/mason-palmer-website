@@ -117,8 +117,31 @@ export async function incomingActivity(db,c,when,gmailOnly=false){
  const entries=(await communicationHistory(db,c,50)).filter(r=>liveIncoming(r)&&(!gmailOnly||r.channel==="email"));
  return j({items:entries.map(r=>({id:r.id,channel:r.channel,at:r.created_at,when:when(new Date(r.created_at).toISOString()),subject:r.subject,body:r.body}))});
 }
+// Automatic booking email has separate ledgers. Read them directly so
+// historical confirmations appear without writing or resending messages.
+async function bookingEmailEntries(db,c,entries){
+ if(c.kind!=="client")return [];
+ const tables=new Set((await all(db,"SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('email_attempts','practice_bookings','practice_manual_visits')")).map(r=>r.name));
+ const sources=[];
+ if(tables.has("email_attempts")&&tables.has("practice_bookings"))sources.push(all(db,
+  `SELECT 'booking-email:'||e.id AS id,e.status,e.provider_message_id AS provider_id,unixepoch(e.created_at)*1000 AS created_at
+   FROM practice_bookings b JOIN email_attempts e ON e.booking_id=b.id
+   WHERE b.client_id=? AND e.template_id='booking_confirmation' AND e.status IN ('accepted','pending','failed')
+   ORDER BY e.created_at DESC LIMIT 100`,c.id));
+ if(tables.has("practice_manual_visits"))sources.push(all(db,
+  `SELECT 'visit-email:'||id AS id,
+     CASE mail_state WHEN 'accepted' THEN 'accepted' WHEN 'pending' THEN 'queued' ELSE 'review' END AS status,
+     COALESCE(mail_attempted_at,unixepoch(booked_at)*1000) AS created_at
+   FROM practice_manual_visits WHERE client_id=? AND mail_state IN ('accepted','pending','needs_review')
+   ORDER BY created_at DESC LIMIT 100`,c.id));
+ const providers=new Set(entries.filter(x=>x.channel==="email"&&x.direction==="outbound"&&x.provider_id).map(x=>x.provider_id));
+ return (await Promise.all(sources)).flat().filter(x=>Number.isFinite(x.created_at)&&!providers.has(x.provider_id)).map(x=>({
+  ...x,status:x.status==="pending"?"queued":x.status,channel:"email",direction:"outbound",subject:"Booking confirmation"
+ }));
+}
 export async function conversationEntries(db,c,env=null){
  const entries=(await communicationHistory(db,c,100)).map(row=>({...row,direction:row.status==="received"?"inbound":"outbound"}));
+ entries.push(...await bookingEmailEntries(db,c,entries));
  if(env&&inboundVoiceReady(env))entries.push(...await inboundVoiceHistory(db,c,true).catch(()=>[]));
  if(c.kind==="b2b"||c.kind==="b2c"){
   if(await first(db,"SELECT name FROM sqlite_schema WHERE type='table' AND name='practice_lead_touches'")){
@@ -139,7 +162,7 @@ export function renderConversation(entries,when){
    const meta=[label,direction,state,time].filter(Boolean).map(escape).join(" · ");
    const body=String(r.body||"");
    const playback=/^\/admin\/communications\/voicemail\?call=CA[0-9a-f]{32}$/i.test(r.voicemail_url||"")?'<audio controls preload="none" aria-label="Play voicemail" src="'+escape(r.voicemail_url)+'"></audio>':"";
-   const content=body?(r.channel==="email"||body.length>220?'<details><summary>'+escape(r.subject||"View full message")+'</summary><p>'+escape(body)+'</p></details>':'<p>'+escape(body)+'</p>'):"";
+   const content=body?(r.channel==="email"||body.length>220?'<details><summary>'+escape(r.subject||"View full message")+'</summary><p>'+escape(body)+'</p></details>':'<p>'+escape(body)+'</p>'):(r.channel==="email"&&r.subject?'<p>'+escape(r.subject)+'</p>':"");
    return '<li class="conversation-entry'+(r.direction==="outbound"?' conversation-outbound':'')+'" data-thread-entry'+(i<entries.length-12?' hidden':'')+' data-message-at="'+escape(r.created_at)+'"'+(liveIncoming(r)?' data-inbound-id="'+escape(r.id)+'"':"")+'><p class="conversation-meta">'+meta+(r.duration_seconds!=null?' · '+escape(r.duration_seconds)+' sec':'')+'</p>'+content+playback+'</li>';
   }).join("")+'</ol>'+(!entries.length?'<p data-thread-empty>No communication activity yet.</p>':"")+'</div></section>';
 }

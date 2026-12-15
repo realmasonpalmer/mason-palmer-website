@@ -10,7 +10,7 @@ const other={...contact,id:"other"};
 const ac="AC"+"a".repeat(32), sk="SK"+"1".repeat(32), ap="AP"+"2".repeat(32), ca="CA"+"3".repeat(32), mg="MG"+"4".repeat(32);
 async function fixture(){
  const sql=new DatabaseSync(":memory:");
- for(const f of ["0001_practice.sql","0004_single_booking_admin.sql","0009_booking_sms_consent.sql","0013_checkout_leads.sql","0015_admin_quick_booking.sql","0021_lead_pipelines.sql","0027_admin_visit_phone.sql","0030_contact_activity.sql","0041_inbound_sms_receipts.sql"])sql.exec(await readFile(new URL("../migrations/"+f,import.meta.url),"utf8"));
+ for(const f of ["0001_practice.sql","0004_single_booking_admin.sql","0005_admin_refunds.sql","0006_admin_scheduling.sql","0009_booking_sms_consent.sql","0013_checkout_leads.sql","0015_admin_quick_booking.sql","0021_lead_pipelines.sql","0027_admin_visit_phone.sql","0030_contact_activity.sql","0041_inbound_sms_receipts.sql"])sql.exec(await readFile(new URL("../migrations/"+f,import.meta.url),"utf8"));
  sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES(?, 'browse', '', ?, ?, ?)").run(contact.id,contact.name,contact.email,contact.phone);
  const db={batch:async statements=>{
   sql.exec("BEGIN");
@@ -300,4 +300,31 @@ test("call outcome requires an explicit choice and a terminal call on this conta
  assert.match((await contactView(env.PRACTICE_DB,env,contact,"call",()=>"Today")).body,/Outgoing · Left voicemail/);
  assert.match((await contactView(env.PRACTICE_DB,env,contact,"call",()=>"Today")).body,/<form id="call-outcome" hidden>/);
  assert.equal(env.sql.prepare("SELECT count(*) AS n FROM practice_communications").get().n,3);
+});
+
+test("client activity shows automatic visit and paid-booking confirmations without sending again",async()=>{
+ const {sql,PRACTICE_DB:db}=await fixture();
+ const c={id:"mail-client",kind:"client",email:"mail@example.invalid"};
+ sql.exec(`
+  INSERT INTO clients(id,email,name) VALUES ('mail-client','mail@example.invalid','Recipient'),('different','other@example.invalid','Different');
+  INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES ('purchase','mail-client','cs_fixture','single',1);
+  INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) VALUES ('booking','mail-client','purchase','2026-12-30T20:00:00Z','confirmed');
+  INSERT INTO email_attempts(id,booking_id,template_id,status,provider_message_id,created_at)
+   VALUES ('booking:clientSent','booking','booking_confirmation','accepted','paid-resend-receipt','2026-12-15 04:00:00'),
+          ('booking:ownerSent','booking','owner_booking_notice','accepted','owner-receipt','2026-12-15 04:00:00');
+  INSERT INTO practice_manual_visits(id,client_id,starts_at,state,mail_state,mail_attempted_at,created_at)
+   VALUES ('manual','mail-client','2026-12-30T01:00:00Z','confirmed','accepted',1797307210000,'2026-12-15 04:00:10'),
+          ('private-other','different','2026-12-30T02:00:00Z','confirmed','accepted',1797307210000,'2026-12-15 04:00:10');
+ `);
+ const entries=await conversationEntries(db,c);
+ assert.deepEqual(entries.map(x=>[x.id,x.direction,x.status,x.subject]),[
+  ['booking-email:booking:clientSent','outbound','accepted','Booking confirmation'],
+  ['visit-email:manual','outbound','accepted','Booking confirmation']
+ ]);
+ const rendered=await contactView(db,{},c,"email",s=>s);
+ assert.match(rendered.body,/Accepted by provider/);
+ assert.match(rendered.body,/>Booking confirmation<\/p>/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM practice_communications").get().n,0);
+ sql.exec("INSERT INTO practice_communications(id,kind,contact_id,channel,destination,provider_id,status,created_at) VALUES ('existing','client','mail-client','email','mail@example.invalid','paid-resend-receipt','accepted',1797307200000)");
+ assert.deepEqual((await conversationEntries(db,c)).map(x=>x.id).sort(),["existing","visit-email:manual"]);
 });
