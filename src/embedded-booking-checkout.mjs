@@ -1,0 +1,23 @@
+export const embeddedStripeVersion="2025-02-24.acacia";
+
+// Missing configuration or an old frontend continues to use hosted checkout.
+export function bookingPublishableKey(env, origin, liveOrigin) {
+  const key=String(env.STRIPE_PUBLISHABLE_KEY||"");
+  return origin===liveOrigin&&env.PRACTICE_EMBEDDED_BOOKING==="enabled"&&
+    env.STRIPE_BOOKING_MODE==="live"&&/^pk_live_[A-Za-z0-9_]{30,}$/.test(key)?key:null;
+}
+
+export function makeEmbeddedCheckout(params) {
+  const {success_url,cancel_url,...rest}=params;
+  return {...rest,ui_mode:"embedded",redirect_on_completion:"always",return_url:success_url};
+}
+
+export function embeddedCheckoutReply(session,key) {
+  if(!key||session?.livemode!==true||session.ui_mode!=="embedded"||
+    session.status!=="open"||session.payment_status!=="unpaid"||
+    !/^cs_live_[A-Za-z0-9]+$/.test(session.id||"")||
+    typeof session.client_secret!=="string"||
+    !session.client_secret.startsWith(session.id+"_secret_")||
+    !/^[A-Za-z0-9_]+$/.test(session.client_secret))return null;
+  return {checkout:{publishableKey:key,clientSecret:session.client_secret}};
+}

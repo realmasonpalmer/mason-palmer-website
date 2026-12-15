@@ -1,3 +1,4 @@
+import {bookingPublishableKey, makeEmbeddedCheckout, embeddedCheckoutReply, embeddedStripeVersion} from "./src/embedded-booking-checkout.mjs";
 import {promoReminderConsentVersion,reminderScope,remindersInternalUrl,remindersInternalOrigin,remindersInternalPath,remindersEnabled,readReminder,saveReminder,renderReminderEditor,reminderNavigation,reminderPreviewScript,reminderHref,runAppointmentReminders} from "./src/appointment-reminders.mjs";
 import {appointmentPaymentFlow,appointmentCheckoutEnabled,readAppointmentCheckouts,giftCoveredVisits,appointmentCheckoutForm,beginAppointmentCheckout,acceptAppointmentCheckout,recordAppointmentRefund,appointmentCheckoutStatus,closeUnpaidAppointmentCheckout} from "./src/admin-appointment-checkout.mjs";
 import {resendConfirmationScope,confirmationResendForm,resendAppointmentConfirmation,confirmationResendStatus,confirmationResendCss,confirmationResendScript} from "./src/admin-resend-confirmation.mjs";
@@ -697,7 +698,7 @@ async function clearInviteCheckout(env,claim){
   if(access)await db.batch([db.prepare("DELETE FROM practice_massage_promo_access WHERE event_id=?").bind(claim.event_id),del]);
   else await del.run();
 }
-async function newInviteCheckout(env,invite,plan,m,now,accessDigest=null,consent=null){
+async function newInviteCheckout(env,invite,plan,m,now,accessDigest=null,consent=null,embeddedKey=null){
   const offer=INVITE_PLANS[plan], db=env.PRACTICE_DB, start=Date.parse(m.start);
   const price=await stripe(env,"prices/"+offer.price);
   if(price?.id!==offer.price||!validStripePrice(price,plan,{live:true}))throw new Fail("private_upgrade_price_unavailable");
@@ -726,14 +727,15 @@ async function newInviteCheckout(env,invite,plan,m,now,accessDigest=null,consent
     };
     for(const k of ["plan","start","name","email","event"])params["metadata["+k+"]"]=m[k];
     creating=true;
-    session=await stripe(env,"checkout/sessions",params,"POST","private-upgrade-"+m.event);
+    session=await stripe(env,"checkout/sessions",embeddedKey?makeEmbeddedCheckout(params):params,"POST","private-upgrade-"+m.event,embeddedKey?embeddedStripeVersion:undefined);
+    const inline=embeddedCheckoutReply(session,embeddedKey);
     if(!validInviteSession({...claim,session_id:session.id,plan,starts_at:m.start},session)
-      ||session.status!=="open"||session.payment_status!=="unpaid"||!/^https:\/\/checkout\.stripe\.com\//.test(session.url||""))
+      ||session.status!=="open"||session.payment_status!=="unpaid"||(embeddedKey?!inline:!/^https:\/\/checkout\.stripe\.com\//.test(session.url||"")))
       throw new Fail("private_checkout_mismatch");
     const linked=await gcal(env,"/"+m.event,"PATCH",{extendedProperties:{private:{booking:"hold",stripe:session.id,invite,...(consent||{})}}});
     if(!linked)throw new Fail("calendar_hold_missing");
     await db.prepare("UPDATE practice_invite_checkout SET session_id=? WHERE invite_id=? AND event_id=?").bind(session.id,invite,m.event).run();
-    return reply({url:session.url});
+    return reply(inline||{url:session.url});
   }catch(e){
     if(!creating || (!session && /^stripe_4\d\d$/.test(e?.message||"")))await clearInviteCheckout(env,claim);
     else if(providerId(session?.id,"cs_live_")){
@@ -826,8 +828,13 @@ async function compedInviteRequest(req,env,u) {
     if(a.action==="cancel"&&canManage&&session.status==="open"&&session.payment_status==="unpaid")
       session=await stripe(env,"checkout/sessions/"+claim.session_id+"/expire",{});
     if(session.status==="expired"&&session.payment_status==="unpaid")await clearInviteCheckout(env,claim);
-    else if(session.status==="open"&&session.payment_status==="unpaid"&&/^https:\/\/checkout\.stripe\.com\//.test(session.url||""))
-      return canManage?reply({pending:true,url:session.url}):reply({error:"A checkout is already open for those details. Use the original browser tab or try again when it expires."},409);
+    else if(session.status==="open"&&session.payment_status==="unpaid"){
+      if(!canManage)return reply({error:"A checkout is already open for those details. Use the original browser tab or try again when it expires."},409);
+      const inline=promo?embeddedCheckoutReply(session,bookingPublishableKey(env,u.origin,LIVE_ORIGIN)):null;
+      if(inline)return reply({pending:true,...inline});
+      if(/^https:\/\/checkout\.stripe\.com\//.test(session.url||""))return reply({pending:true,url:session.url});
+      return reply({error:"Cancel the unpaid checkout before trying again."},409);
+    }
     else if(session.payment_status==="paid"){
       if(promo&&a.action!=="book")resetAccess=true;
       else return used();
@@ -855,7 +862,7 @@ async function compedInviteRequest(req,env,u) {
   if(!client)return reply({error:"Check your contact details and try again."},400);
   if(chosen.cents)return newInviteCheckout(env,operationId,"invite-"+minutes,{
     plan:"invite-"+minutes,start:a.start,name,email:client.email,phone,event:crypto.randomUUID().replaceAll("-","")
-  },now,accessDigest,promoConsent);
+  },now,accessDigest,promoConsent,promo&&a.embedded===true?bookingPublishableKey(env,u.origin,LIVE_ORIGIN):null);
   try {
     const booked=await confirmInviteVisit(env,{operationId,start:a.start,client,phone,minutes:30,cashTerms:null,now,customer:true,promo});
     if(promoConsent&&booked.phone_e164===promoConsent.smsPhone){
@@ -1293,7 +1300,7 @@ const routes = {
        ...(p.total?{terms:paymentTerms(id,version),disclosure:installmentDisclosure(id,paymentTerms(id,version))}:{}),
        available:shortPlan(id)?shortAvailable:id==="single"?Boolean(config?.priceIds[id]):validPackages.has(id)};
     });
-    return reply({ slots, timeZone: zone, durationMinutes: duration, shortAvailable, address: ADDRESS, plans, bookingEnabled: Boolean(config), pricingVersion: version, smsOptInEnabled: smsOptInEnabled(env, config), firstVisitOffer:Boolean(config)&&(offerEnabled(env)||welcomeReady(env)), giftPurchaseEnabled: Boolean(config)&&await giftCheckoutReady(env) });
+    return reply({ slots, timeZone: zone, durationMinutes: duration, shortAvailable, address: ADDRESS, plans, bookingEnabled: Boolean(config), ...(bookingPublishableKey(env,u.origin,LIVE_ORIGIN)?{embeddedBooking:true}:{}), pricingVersion: version, smsOptInEnabled: smsOptInEnabled(env, config), firstVisitOffer:Boolean(config)&&(offerEnabled(env)||welcomeReady(env)), giftPurchaseEnabled: Boolean(config)&&await giftCheckoutReady(env) });
   },
 
   "GET /api/booking/welcome": async (_req,env,u)=>reply({enabled:u.origin===LIVE_ORIGIN&&Boolean(checkoutConfig(env))&&welcomeReady(env)}),
@@ -1348,6 +1355,7 @@ const routes = {
       return reply({error:"This gift card is not available. Remove it to continue booking."},400);
     if(!staffAttempt&&b.plan!=="single"&&version!==b.pricingVersion)
       return reply({error:"The plan prices changed. Refresh to review the current prices."},409);
+    const embeddedKey=!staffAttempt&&b.plan==="single"&&b.embedded===true?bookingPublishableKey(env,u.origin,LIVE_ORIGIN):null;
     const terms=paymentTerms(b.plan,version);
     const priceId = config.priceIds[b.plan];
     if (!priceId) return reply({ error: "This option opens soon. Please pick another." }, 400);
@@ -1439,8 +1447,10 @@ const routes = {
         params["payment_intent_data[metadata][practice_mixed_gift]"]="yes";
         params["custom_text[submit][message]"]+=` A $${gift.sku} gift card is paid in full today.`;
       }
-      session = await stripe(env, "checkout/sessions", params,"POST",staffAttempt?"admin-checkout-"+staffAttempt:undefined);
+      session = await stripe(env, "checkout/sessions", embeddedKey?makeEmbeddedCheckout(params):params,"POST",staffAttempt?"admin-checkout-"+staffAttempt:undefined,embeddedKey?embeddedStripeVersion:undefined);
+      const inline=embeddedCheckoutReply(session,embeddedKey);
       try {
+        if(embeddedKey&&!inline)throw new Fail("embedded_checkout_mismatch");
         if(discounted){await bindOffer(env.PRACTICE_DB,m.event,session.id);offerBound=true;}
         const updated = await gcal(env, "/" + m.event, "PATCH", { extendedProperties: { private: { booking: "hold", stripe: session.id, ...consent } } });
         if (!updated) throw new Fail("calendar_hold_missing");
@@ -1457,7 +1467,7 @@ const routes = {
         }
         catch { console.error("Checkout lead linking unavailable"); }
       }
-      return reply({ url: session.url });
+      return reply(inline?{...inline,event:m.event}:{ url: session.url });
     } catch (e) {
       if(held?.id===m.event)await gcal(env, "/" + m.event, "DELETE").catch(() => {});
       if(discounted&&!session)await clearOffer(env.PRACTICE_DB,m.event).catch(()=>{});

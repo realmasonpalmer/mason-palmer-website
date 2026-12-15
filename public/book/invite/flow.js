@@ -27,6 +27,26 @@ function openPayment(url){
   else sessionStorage.setItem("practice-invite-return",key);
   location.assign(url);
 }
+let inlineTeardown;
+async function showInline(checkout) {
+  try{sessionStorage.setItem(promoStore,access);}catch{}
+  form.hidden=true;$("resume").hidden=true;$("promo-payment").hidden=false;
+  $("promo-payment-title").focus({preventScroll:true});
+  $("promo-payment").scrollIntoView({block:"start",behavior:"instant"});
+  notice.textContent="Your time is held while you finish payment.";
+  try{inlineTeardown=await window.mountPracticeCheckout(checkout,$("promo-card"));}
+  catch{notice.textContent="The card form didn’t load. Cancel this payment before trying again.";}
+}
+if(promo)$("cancel-inline-promo").onclick=async e=>{
+  const b=e.currentTarget;b.disabled=true;
+  try{
+    const d=await run("cancel");
+    if(d.pending)throw Error("Couldn’t cancel the open checkout yet.");
+    inlineTeardown?.();inlineTeardown=null;$("promo-payment").hidden=true;
+    renderView(d);submit.disabled=false;$("invite-length").disabled=false;
+  }catch(error){notice.textContent=error.message;}
+  finally{b.disabled=false;}
+};
 function showPending(url){
   form.hidden=true;$("resume").hidden=false;$("resume-pay").href=url;
   notice.textContent="Your time is held while you finish payment.";
@@ -76,6 +96,7 @@ async function loadView(minutes){
   try {
     const result=await run("view",minutes===undefined?{}:{minutes});
     if(sequence!==viewSequence)return;
+    if(result.checkout&&promo){await showInline(result.checkout);return;}
     if(result.pending){showPending(result.url);return;}
     renderView(result);submit.disabled=false;
   }catch(e){if(sequence===viewSequence)notice.textContent=e.message;}
@@ -104,7 +125,8 @@ form.onsubmit=async e=>{
   if(!phone.value.trim()){notice.textContent="Enter your phone number to book.";phone.focus();return;}
   submit.disabled=true;$("invite-length").disabled=true;notice.textContent="Confirming your appointment…";
   try {
-    const d=await run("book",{minutes:selected,start:$("time").value,...(promo?{first:$("first-name").value.trim(),last:$("last-name").value.trim()}:{name:$("name").value}),email:$("email").value,phone:phone.value,...(promo?{smsOptIn:Boolean($("promo-sms-opt")?.checked&&!$("promo-sms-opt").disabled),smsConsentVersion:$("promo-sms-opt")?.dataset?.consentVersion}:{})});
+    const d=await run("book",{...(promo?{embedded:true}:{}),minutes:selected,start:$("time").value,...(promo?{first:$("first-name").value.trim(),last:$("last-name").value.trim()}:{name:$("name").value}),email:$("email").value,phone:phone.value,...(promo?{smsOptIn:Boolean($("promo-sms-opt")?.checked&&!$("promo-sms-opt").disabled),smsConsentVersion:$("promo-sms-opt")?.dataset?.consentVersion}:{})});
+    if(d.checkout&&promo){await showInline(d.checkout);return;}
     if(d.url){openPayment(d.url);return;}
     if(!d.ok||!d.start)throw Error("We couldn’t confirm your appointment yet.");
     form.hidden=true;form.reset();

@@ -204,6 +204,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 @media(max-width:379px){#booking.mobile-scheduled .times{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #entry-sms-slot:has(#smsConsent:not([hidden]))~#entry-phone,#details:has(#smsConsent:not([hidden]))>#review-policy-links{display:none}
 .sms-consent>.note{margin:.12rem 0 .25rem 27px;font-size:.77rem}
+#inline-payment{margin-top:1rem;min-width:0}.paying-inline #bar{visibility:hidden}.paying-inline #close-inline{min-height:44px}
 </style>
 </head>
 <body>
@@ -273,6 +274,11 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
   <section class="step" id="timeStep" hidden>
     <h2 id="choose-time-heading" tabindex="-1">Choose a time <span class="note">Pacific time</span></h2>
     <div class="times" id="times"></div>
+    <section id="inline-payment" hidden aria-labelledby="inline-payment-title">
+      <h2 id="inline-payment-title" tabindex="-1">Pay for your appointment</h2>
+      <div id="inline-card"></div>
+      <button id="close-inline" type="button" class="link">Cancel payment and change time</button>
+    </section>
     <div id="mobile-payment"></div>
   </section>
 
@@ -382,6 +388,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
   </div>
 </div>
 
+<script src="/book/embedded-payment.js"></script>
 <script>
 const $ = s => document.querySelector(s), zone = "America/Los_Angeles";
 const fmt = o => new Intl.DateTimeFormat("en-US", { timeZone: zone, ...o });
@@ -603,7 +610,7 @@ function renderDays() {
     b.innerHTML = `<small>${wk.format(d)}</small><b>${dnum.format(d)}</b><small class="tile-month">${mon.format(d)}</small>`;
     b.setAttribute("aria-pressed", String(k === state.day));
     b.setAttribute("aria-label", long.format(d));
-    b.onclick = () => { if(state.day!==k){state.day=k;state.start=null;state.review=false;} press(box,b);renderTimes();update(); };
+    b.onclick = () => { if(state.submitting)return; if(state.day!==k){state.day=k;state.start=null;state.review=false;} press(box,b);renderTimes();update(); };
     box.append(b);
   }
 }
@@ -617,6 +624,7 @@ function renderTimes() {
     b.className = "time"; b.type = "button"; b.textContent = tfmt.format(new Date(t));
     b.setAttribute("aria-pressed", String(t === state.start));
     b.onclick = () => {
+      if(state.submitting)return;
       const first = $("#details").hidden;
       if (state.start !== t) state.review = false;
       state.start = t; press(box, b); update();
@@ -641,6 +649,7 @@ function setSmsAvailable(visible){
   $("#smsConsent").hidden=!visible;$("#smsOptIn").disabled=!visible;
   if(!visible)$("#smsOptIn").checked=false;
 }
+let inlineTeardown=null, inlineEvent=null;
 function update() {
   const plan = state.plans.find(p => p.id === state.plan);
   const bar = $("#bar"), mobile = mobileBooking.matches;
@@ -649,7 +658,8 @@ function update() {
   if (bar.parentNode !== destination) destination.append(bar);
   bar.hidden = !hasSlot;
   bar.classList.toggle("show", hasSlot);
-  $("#details").hidden = !hasSlot || (mobile && !state.review);
+  const embedded=state.embeddedBooking&&plan?.id==="single";
+  $("#details").hidden = !hasSlot || (mobile && !state.review&&!embedded);
   if($("#review-sms-slot").contains($("#smsConsent"))){
     setSmsAvailable(state.smsAvailable&&isSingle(plan?.id));
   }
@@ -673,7 +683,7 @@ function update() {
   }
   const ack=$("#installment-ack"), terms=$("#installment-terms");
   const installments=open&&plan.installments>1;
-  const needsReview=mobile&&!state.review;
+  const needsReview=mobile&&!state.review&&!embedded;
   $("#payment-auth").hidden=!installments||needsReview;
   if(ack&&terms){
     terms.hidden=!installments;
@@ -691,7 +701,7 @@ function update() {
       installments&&!ack?.checked?"Check the authorization box to continue.":"";
     $("#pay-hint").textContent=hint;$("#pay-hint").hidden=!hint;
     $("#pay").disabled = !open || Boolean(hint);
-    $("#pay").textContent = open ? (needsReview ? "Review booking" : "Continue to Stripe · "+money(dueToday)+" due today") : "Booking opens soon";
+    $("#pay").textContent = open ? (needsReview ? "Review booking" : (embedded?"Enter card · ":"Continue to Stripe · ")+money(dueToday)+" due today") : "Booking opens soon";
   }
 }
 
@@ -699,6 +709,7 @@ async function load(keepChoice) {
   const r = await fetch("/api/booking/availability?view=booking"+durationQuery());
   if (!r.ok) throw Error();
   const d = await r.json();
+  state.embeddedBooking=d.embeddedBooking===true;
   state.shortAvailable=d.shortAvailable===true;
   if(state.minutes===60&&d.durationMinutes!==60)throw Error("60-minute booking is unavailable.");
   state.giftPurchase=d.giftPurchaseEnabled===true;
@@ -767,7 +778,8 @@ $("#pay").onclick = async () => {
   const btn = $("#pay");
   const plan = state.plans.find(p => p.id === state.plan);
   if (!state.start || !plan || !state.enabled || plan.available === false || state.submitting) return;
-  if (mobileBooking.matches && !state.review) {
+  const embedded=state.embeddedBooking&&plan.id==="single";
+  if (mobileBooking.matches && !state.review&&!embedded) {
     state.review = true;
     update();
     $("#review-title").focus({preventScroll:true});
@@ -780,15 +792,38 @@ $("#pay").onclick = async () => {
   try {
     const r = await fetch("/api/booking/checkout", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leadId:entryId, referral:bookingReferral, offerCode:isSingle(plan.id)?state.appliedOffer?.code:null, giftSku:state.giftSku, plan: state.plan, start: state.start, first: $("#first-name").value.trim(), last: $("#last-name").value.trim(), email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, pricingVersion:state.pricingVersion, installmentTerms:$("#installment-ack")?.checked?(state.plans.find(x=>x.id===state.plan)?.terms||"fixed-monthly-v1"):null }),
+      body: JSON.stringify({ embedded, leadId:entryId, referral:bookingReferral, offerCode:isSingle(plan.id)?state.appliedOffer?.code:null, giftSku:state.giftSku, plan: state.plan, start: state.start, first: $("#first-name").value.trim(), last: $("#last-name").value.trim(), email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, pricingVersion:state.pricingVersion, installmentTerms:$("#installment-ack")?.checked?(state.plans.find(x=>x.id===state.plan)?.terms||"fixed-monthly-v1"):null }),
     });
     const d = await r.json();
+    if (r.ok && d.checkout) {
+      inlineEvent=d.event;
+      $("#inline-payment").hidden=false;
+      $("main").classList.add("paying-inline");
+      $("#inline-payment-title").focus({preventScroll:true});
+      $("#inline-payment").scrollIntoView({block:"start",behavior:"instant"});
+      try{inlineTeardown=await window.mountPracticeCheckout(d.checkout,$("#inline-card"));}
+      catch{notice("The card form didn’t load. Cancel this payment before trying again.");}
+      return;
+    }
     if (r.ok && d.url) return location.assign(d.url);
     if (r.status === 409) { notice(d.reason==="minimum_notice"?d.error:"That time is no longer available. Here are the latest openings."); await load(true); scrollTo({ top: 0, behavior: "smooth" }); }
     else notice(d.error || "Something went wrong. Please try again.");
   } catch { notice("Something went wrong. Please try again."); }
   state.submitting = false;
   update();
+};
+
+$("#close-inline").onclick=async()=>{
+  if(!inlineEvent)return;
+  const button=$("#close-inline");button.disabled=true;
+  try{
+    const r=await fetch("/api/booking/release",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({event:inlineEvent})});
+    if(!r.ok)throw Error();
+    inlineTeardown?.();inlineTeardown=null;inlineEvent=null;
+    $("#inline-payment").hidden=true;$("main").classList.remove("paying-inline");
+    state.submitting=false;await load(true);update();
+  }catch{notice("Couldn’t release this checkout. Please try again.");}
+  finally{button.disabled=false;}
 };
 
 function ics(start, address, minutes=90) {
