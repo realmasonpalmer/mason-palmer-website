@@ -1,4 +1,4 @@
-import {dialPhone, smsReady, sendPracticeSms} from "./admin-communications.mjs";
+import {dialPhone, loadContact, smsReady, sendPracticeSms} from "./admin-communications.mjs";
 import {bookingEmailIntakeUrl,hasBookingEmailIntake} from "./admin-templates.mjs";
 
 export const publicIntakeUrl=bookingEmailIntakeUrl;
@@ -87,14 +87,28 @@ export async function sendPromoBookingText(env,{bookingId,createdAt,start,locati
    ON CONFLICT(visit_id) DO NOTHING`,phone,createdAt,disclosureVersion,bookingId,phone,start);
  return dispatchBookingText(env,{bookingId,createdAt,start,location,origin,manual:true},now,transport);
 }
-async function dispatchBookingText(env,{bookingId,sessionId,createdAt,start,location,origin,manual=false},now,transport){
+// These records must explicitly cover appointment confirmations, not just general texting or reminders.
+const confirmationConsentFilter=`phone=? AND consented_at>0 AND revoked_at IS NULL
+ AND ((lower(evidence) LIKE 'appointment confirmation opt-in:%' AND length(trim(substr(evidence,length('appointment confirmation opt-in:')+1)))>=12)
+   OR (lower(evidence) LIKE 'appointment messaging opt-in:%' AND length(trim(substr(evidence,length('appointment messaging opt-in:')+1)))>=12))`;
+export async function sendManualBookingText(env,{visit,location,origin},now=Date.now(),transport=sendPracticeSms){
+ if(!bookingTextReady(env)||visit?.state!=="confirmed"||visit.cancelled_at||!visit.mail_attempted_at)return "skipped";
+ const db=env.PRACTICE_DB,contact=await loadContact(db,"client",visit.client_id),phone=contact?.phone;
+ if(!phone||(visit.phone_e164&&visit.phone_e164!==phone))return "skipped";
+ const consent=await read(db,`SELECT 1 AS valid FROM practice_contact_sms_consent WHERE ${confirmationConsentFilter} AND consented_at<=?`,phone,visit.mail_attempted_at).catch(()=>null);
+ if(!consent)return "skipped";
+ return dispatchBookingText(env,{bookingId:visit.id,createdAt:Date.parse(visit.created_at),start:visit.starts_at,location,origin,manual:true,explicitPhone:phone},now,transport);
+}
+async function dispatchBookingText(env,{bookingId,sessionId,createdAt,start,location,origin,manual=false,explicitPhone=null},now,transport){
  if(!bookingTextReady(env)||!Number.isSafeInteger(createdAt)||createdAt>now||!Number.isFinite(Date.parse(start))||Date.parse(start)<=now)return "skipped";
  const db=env.PRACTICE_DB, settings=await readBookingText(db,{raw:true});
  if(!Number.isSafeInteger(settings.enabledAt)||createdAt<settings.enabledAt)return "skipped";
  const body=renderBookingText(settings.body,{appointment_date:when.format(new Date(start)),location});
  if(!body)return "skipped";
  const outbound=body;
- const row=manual?await read(db,`SELECT v.client_id,s.phone_e164 FROM practice_manual_visits v
+ const row=explicitPhone?await read(db,`SELECT v.client_id,? AS phone_e164 FROM practice_manual_visits v
+ WHERE v.id=? AND v.state='confirmed' AND v.cancelled_at IS NULL AND v.starts_at=?
+ AND (v.phone_e164 IS NULL OR v.phone_e164=?)`,explicitPhone,bookingId,start,explicitPhone):manual?await read(db,`SELECT v.client_id,s.phone_e164 FROM practice_manual_visits v
  JOIN practice_promo_sms_consent s ON s.visit_id=v.id AND s.phone_e164=v.phone_e164
  WHERE v.id=? AND v.state='confirmed' AND v.cancelled_at IS NULL AND v.starts_at=?
  AND s.disclosure_version IN ('booking-sms-v2','promo-reminders-v1')`,bookingId,start):await read(db,`SELECT b.client_id,s.phone_e164 FROM practice_bookings b
@@ -109,12 +123,16 @@ async function dispatchBookingText(env,{bookingId,sessionId,createdAt,start,loca
  WHERE EXISTS(SELECT 1 FROM practice_booking_sms_settings WHERE id=1 AND enabled_at=? AND body=?)
  AND EXISTS(${manual?`SELECT 1 FROM practice_manual_visits WHERE id=? AND client_id=? AND starts_at=? AND state='confirmed' AND cancelled_at IS NULL`:
   `SELECT 1 FROM practice_bookings WHERE id=? AND client_id=? AND starts_at=? AND calendar_status='confirmed' AND cancelled_at IS NULL`})
- AND EXISTS(${manual?`SELECT 1 FROM practice_promo_sms_consent WHERE visit_id=? AND phone_e164=?`:
+ AND EXISTS(${explicitPhone?`SELECT 1 FROM practice_contact_sms_consent WHERE ${confirmationConsentFilter} AND consented_at<=(SELECT mail_attempted_at FROM practice_manual_visits WHERE id=?)`:manual?`SELECT 1 FROM practice_promo_sms_consent WHERE visit_id=? AND phone_e164=?`:
   `SELECT 1 FROM practice_booking_sms_consent WHERE booking_id=? AND phone_e164=?`})
  AND NOT EXISTS(SELECT 1 FROM practice_contact_sms_consent WHERE phone=? AND revoked_at IS NOT NULL)
- ON CONFLICT(id) DO NOTHING`,id,row.client_id,phone,outbound,now,settings.enabledAt,settings.body,bookingId,row.client_id,start,bookingId,phone,phone);
+ ON CONFLICT(id) DO NOTHING`,id,row.client_id,phone,outbound,now,settings.enabledAt,settings.body,bookingId,row.client_id,start,...(explicitPhone?[phone,bookingId]:[bookingId,phone]),phone);
  if(claim.meta?.changes!==1)return "skipped";
  try{
+  if(explicitPhone){
+   const latest=await loadContact(db,"client",row.client_id);
+   if(latest?.phone!==phone||!await read(db,`SELECT 1 AS valid FROM practice_contact_sms_consent WHERE ${confirmationConsentFilter}`,phone))throw Error("destination changed");
+  }
   const provider=await transport(env,{destination:phone,body:outbound,origin,id});
   await write(db,`UPDATE practice_communications SET provider_id=COALESCE(provider_id,?),
    status=CASE WHEN status='dispatching' THEN 'accepted' ELSE status END WHERE id=?`,provider,id);

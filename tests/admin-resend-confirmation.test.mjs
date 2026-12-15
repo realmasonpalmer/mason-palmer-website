@@ -60,7 +60,7 @@ test("staff client appointment row resends the exact complimentary visit once on
  assert.doesNotMatch(html,/name="kind" value="(?:reschedule|cancel|refund)"/);
  const token=await proof();assert.ok(token);
  assert.equal((await post(token,{Origin:"https://outside.invalid"})).status,403);
- assert.equal((await post(token.slice(0,-1)+"x")).status,400);
+ assert.equal((await post(token.slice(0,token.lastIndexOf(".")+1)+(token[token.lastIndexOf(".")+1]==="x"?"y":"x")+token.slice(token.lastIndexOf(".")+2))).status,400);
  const before=sql.prepare("SELECT * FROM practice_manual_visits").get();
  sql.prepare("INSERT INTO practice_manual_confirmation_copy VALUES(?,?)").run(id,JSON.stringify({to:"client@example.invalid",subject:"Old pending copy",text:"fixture",html:"<p>fixture</p>",ics:"DTSTART:20261215T190000Z"}));
  const outcomes=await Promise.all([post(token),post(token)]);

@@ -5,6 +5,8 @@ import {DatabaseSync} from "node:sqlite";
 import test from "node:test";
 import {promoReminderConsentVersion,readReminder,saveReminder} from "../src/appointment-reminders.mjs";
 
+import {bookingSmsDefault,saveBookingText,sendManualBookingText} from "../src/appointment-confirmation-sms.mjs";
+
 const source=readFileSync(new URL("../worker.js",import.meta.url),"utf8").replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL("../src/"+f,import.meta.url).href+'"');
 const {default:worker,BookingLock}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
 const origin="https://masonpalmer.co",issuer="https://fixture.cloudflareaccess.com",aud="fixture";
@@ -121,4 +123,44 @@ test("private editors expose both reminders and save editable timing and templat
  assert.equal(email.length,0);assert.equal(sms.length,0);
  assert.equal((await worker.fetch(new Request(origin+"/api/send-appointment-reminders",{method:"POST"}),env)).status,404);
  assert.match(readFileSync(new URL("../public/promo.html",import.meta.url),"utf8"),/data-consent-version="promo-reminders-v1"[^>]*> Text me booking confirmations and appointment reminders/);
+});
+
+test("existing email-only reminders also send one text when eligible, independently of email success",async t=>{
+ const {sql,email,sms,tick,manual}=fixture(t);
+ await tick();
+ sql.exec("UPDATE practice_appointment_reminders SET send_sms=0 WHERE send_email=1");
+ manual("one-hour",now+H-30_000,"+15035550131",promoReminderConsentVersion);
+ manual("day-before",now+24*H-30_000,"+15035550132",promoReminderConsentVersion);
+ manual("no-opt-in",now+H-60_000,"+15035550133",null);
+ manual("opted-out",now+H-90_000,"+15035550134",promoReminderConsentVersion);
+ sql.exec("INSERT INTO practice_contact_sms_consent VALUES('+15035550134','Twilio opt-out',0,1)");
+ const fetchFixture=globalThis.fetch;
+ t.mock.method(globalThis,"fetch",async(url,init)=>url==="https://api.resend.com/emails"&&
+  JSON.parse(init.body).to[0]==="one-hour@example.invalid"?new Response(null,{status:500}):fetchFixture(url,init));
+ t.mock.timers.tick(10*M);
+ await tick();await tick();
+ assert.deepEqual(sms.map(x=>x.get("To")).sort(),["+15035550131","+15035550132"]);
+ assert.deepEqual(email.map(x=>x.to[0]).sort(),["day-before","no-opt-in","opted-out"].map(x=>x+"@example.invalid"));
+});
+
+test("manual booking texts require scoped consent for the exact number and send only once",async t=>{
+ const {sql,env,manual}=fixture(t);
+ assert.ok(await saveBookingText(env,{body:bookingSmsDefault,enabled:true},now-8*H));
+ for(const [i,name,evidence] of [
+  [41,"yes","Appointment messaging opt-in: confirmed in person on Monday"],
+  [42,"reminder-only","Appointment reminder opt-in: confirmed in person on Monday"],
+  [43,"stopped","Appointment confirmation opt-in: confirmed in person on Monday"],
+  [44,"generic","General consent: confirmed in person on Monday"],
+ ]){
+  const phone="+150355501"+i;
+  manual(name,now+H+i*M,phone,null);
+  sql.prepare("UPDATE practice_manual_visits SET mail_attempted_at=? WHERE id=?").run(now-10*M,name);
+  sql.prepare("INSERT INTO practice_contact_sms_consent VALUES(?,?,?,?)").run(phone,evidence,now-2*H,name==="stopped"?now-60_000:null);
+ }
+ const calls=[],transport=async(_env,msg)=>{calls.push(msg);return "SM"+"1".repeat(32);};
+ const send=name=>sendManualBookingText(env,{visit:sql.prepare("SELECT * FROM practice_manual_visits WHERE id=?").get(name),location:"Fixture address",origin},now,transport);
+ assert.equal(await send("yes"),"accepted");
+ for(const name of ["yes","reminder-only","stopped","generic"])assert.equal(await send(name),"skipped");
+ assert.deepEqual(calls.map(x=>x.destination),["+15035550141"]);
+ assert.match(calls[0].body,/masonpalmer.co\/intake/);
 });

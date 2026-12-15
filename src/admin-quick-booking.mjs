@@ -253,7 +253,7 @@ function matchesEvent(event,visit,start,length){
  return event?.id===visit.id&&event.status==="confirmed"&&Date.parse(event.start?.dateTime)===start&&Date.parse(event.end?.dateTime)===start+length
   &&event.extendedProperties?.private?.manualBooking===visit.id;
 }
-export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,buffer,sendMail,emailFactory,eventFactory,now,packagesForSlot=quickPackages}, input){
+export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,buffer,sendMail,emailFactory,eventFactory,now,sendConfirmationText,packagesForSlot=quickPackages}, input){
   const {operationId,slot,selectedPackage,creditsBefore}=input,t=canonical(slot),phone=input.phone??null;
   assert(phone===null||/^\+[1-9][0-9]{7,14}$/.test(phone),"invalid");
   const minutes=input.durationMinutes??90, cash=input.inviteCashTerms??null;
@@ -337,7 +337,12 @@ export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,b
       if(receipt)await db.prepare("UPDATE practice_manual_visits SET mail_state='accepted' WHERE id=?").bind(visit.id).run();
     }
   }
-  return await loadVisit(db,operationId);
+  const confirmed=await loadVisit(db,operationId);
+  if(sendConfirmationText&&confirmed?.state==="confirmed"&&confirmed.mail_attempted_at&&now-confirmed.mail_attempted_at<20*3600000){
+    try{await sendConfirmationText(env,confirmed,now);}
+    catch{console.error("Manual booking text could not be processed");}
+  }
+  return confirmed;
 }
 
 export const quickChangesEnabled=env=>quickBookingEnabled(env)&&env.PRACTICE_QUICK_CHANGES==="enabled";

@@ -7,7 +7,7 @@ import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlock
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows} from "./src/booking-conflict-calendar.mjs";
 import {revenueActionsPath,revenueActionsApi} from "./src/admin-revenue-actions.mjs";
 import { adminIntake, adminIntakePath, adminIntakeCss } from "./src/admin-intake.mjs";
-import { enableBookingTextRollout, bookingTextReady, bookingSmsFields, readBookingText, saveBookingText, sendBookingText, sendPromoBookingText, renderBookingText } from "./src/appointment-confirmation-sms.mjs";
+import { enableBookingTextRollout, bookingTextReady, bookingSmsFields, readBookingText, saveBookingText, sendBookingText, sendPromoBookingText, sendManualBookingText, renderBookingText } from "./src/appointment-confirmation-sms.mjs";
 import {leadMagnetsPath,publicMagnetPrefix,leadMagnetsAdmin,leadMagnetPublic} from "./src/admin-lead-magnets.mjs";
 import {emailTrackingConfigured,readEmailTracking,resendTrackingWebhook} from "./src/admin-email-tracking.mjs";
 import {renderEmailTracking,trackingViewCss} from "./src/admin-email-tracking-view.mjs";
@@ -421,6 +421,7 @@ async function freshGiftRefundState(env,intent){
   }
   throw new Fail("gift_refund_source_invalid");
 }
+const manualConfirmationText=(env,visit,now)=>sendManualBookingText(env,{visit,location:ADDRESS,origin:LIVE_ORIGIN},now);
 async function giftRedemption(req,env,u){
   const unavailable=(status=409)=>reply({error:"This gift card can’t be used for that time. Check the code or try another time."},status);
   if(!await giftRedemptionReady(env))return reply({error:"Gift-card redemption is not available."},404);
@@ -449,7 +450,7 @@ async function giftRedemption(req,env,u){
   const credit=await reserveGiftRedemption(db,{...identity,code,amountCents:EXPECTED_CENTS.single});
   if(!["reserved","redeemed"].includes(credit.status))return unavailable();
   try{
-    const visit=await confirmQuickBooking({db,env,gcal,busyTimes:busyGuard,slotOk:giftSlot,length:LENGTH,buffer:BUFFER,now,
+    const visit=await confirmQuickBooking({db,env,gcal,busyTimes:busyGuard,slotOk:giftSlot,length:LENGTH,buffer:BUFFER,now,sendConfirmationText:manualConfirmationText,
       async sendMail(e,key,message){
         if((await finishGiftRedemption(db,{...identity,outcome:"redeemed"})).status!=="redeemed")return null;
         return sendMail(e,key,message);
@@ -678,7 +679,7 @@ async function confirmInviteVisit(env,options){
   const service=cash?`${minutes}-minute massage`:"complimentary 30-minute massage";
   return confirmQuickBooking({db:env.PRACTICE_DB,env,gcal,
     busyTimes:(e,from,to)=>adminOccupied(e,from,to,operationId),
-    slotOk:(t,busy,when)=>(customer?onlineFlexibleSlot:adminFlexibleSlot)(t,busy,when,length),length,buffer:BUFFER,now,sendMail,
+    slotOk:(t,busy,when)=>(customer?onlineFlexibleSlot:adminFlexibleSlot)(t,busy,when,length),length,buffer:BUFFER,now,sendMail,sendConfirmationText:promo?undefined:manualConfirmationText,
     eventFactory(v){return {id:v.id,summary:service+" · "+v.name,visibility:"private",status:"confirmed",
       location:ADDRESS,description:(promo?"Massage promotion · ":"Private invitation · ")+desc,
       start:{dateTime:v.starts_at,timeZone:zone},end:{dateTime:new Date(Date.parse(v.starts_at)+length).toISOString(),timeZone:zone},
@@ -930,7 +931,7 @@ async function packageRequest(req,env,u){
         WHERE package_id=excluded.package_id AND starts_at=excluded.starts_at
         AND NOT EXISTS (SELECT 1 FROM practice_manual_visits WHERE id=excluded.id)`).bind(operationId,pkg.id,a.slot,writtenAt).run();
     }
-    const visit=await confirmQuickBooking({db,env,gcal,busyTimes:busyGuard,slotOk:fits,length,buffer:BUFFER,now,sendMail,
+    const visit=await confirmQuickBooking({db,env,gcal,busyTimes:busyGuard,slotOk:fits,length,buffer:BUFFER,now,sendMail,sendConfirmationText:manualConfirmationText,
       packagesForSlot:async(_db,client,slot)=>{
         const current=await eligiblePackage(db,bookingId);
         return current?.client_id===client&&availableForPackage(current,slot)?[current]:[];
@@ -2032,7 +2033,7 @@ async function quickAction(req,env,scope,f,a){
   if(picked!=="none"&&!p)return ownerFailure("Choose a package shown in the review or book without a package.",400);
   const guardedBusy=(e,from,to)=>adminOccupied(e,from,to,a.operationId);
   const attempt=()=>confirmQuickBooking({
-    db,env,gcal,busyTimes:guardedBusy,slotOk:(time,busy,when)=>adminFlexibleSlot(time,busy,when,durationMinutes*60000),length:LENGTH,buffer:BUFFER,sendMail,now,
+    db,env,gcal,busyTimes:guardedBusy,slotOk:(time,busy,when)=>adminFlexibleSlot(time,busy,when,durationMinutes*60000),length:LENGTH,buffer:BUFFER,sendMail,now,sendConfirmationText:manualConfirmationText,
     eventFactory(visit){return {id:visit.id,summary:(comped?"Complimentary 30-minute massage · ":"Massage · ")+visit.name,visibility:"private",status:"confirmed",location:ADDRESS,
       description:comped?"Booked by Practice Admin · complimentary 30-minute session":visit.package_id?"Booked by Practice Admin · package session":"Booked by Practice Admin · no online charge",
       start:{dateTime:visit.starts_at,timeZone:zone},end:{dateTime:new Date(Date.parse(visit.starts_at)+durationMinutes*60000).toISOString(),timeZone:zone},

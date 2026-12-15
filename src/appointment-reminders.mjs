@@ -83,14 +83,14 @@ export function reminderNavigation(current=""){
 export async function renderReminderEditor(req,setting,{canEdit,smsReady,enabled,saved=false,error=""}){
  const option=reminderOptions[setting.id],preview=actionsFor(setting,sample);
  const proof=canEdit?await signAdminForm(req,{action:reminderScope,reminder:setting.id}):null;
- const body=`<p class="confirmation-ready">${enabled?(setting.active_since===null?"Ready to start. No missed reminders will be sent.":"Automatic · Confirmed appointments only"):"Automatic sending is unavailable."} ${smsReady?"Texts require a recorded opt-in for appointment reminders.":"Texting isn’t connected."}</p>
+ const body=`<p class="confirmation-ready">${enabled?(setting.active_since===null?"Ready to start. No missed reminders will be sent.":"Automatic · Confirmed appointments only"):"Automatic sending is unavailable."} ${smsReady?"Email reminders also send a text when the client has opted in for appointment reminders.":"Texting isn’t connected."}</p>
  ${saved?'<p role="status">Reminder saved.</p>':""}${error?'<p role="alert">'+esc(error)+'</p>':""}
  <label>Minutes before the appointment <input type="number" name="minutes" min="15" max="10080" required value="${esc(setting.minutes)}"></label>
  <details class="confirmation-help"><summary>Message fields</summary><p>${fields.map(k=>'<code>{{'+k+'}}</code>').join(" · ")}. The appointment time is required.</p></details>
  <h3>Email</h3><label><input type="checkbox" name="send_email" value="yes"${setting.send_email?" checked":""}> Send email</label>
  <label>Subject <input type="text" name="subject" required maxlength="160" value="${esc(setting.email_subject)}"></label>
  <label class="confirmation-message">Email message <textarea name="email_body" required maxlength="3000" rows="5">${esc(setting.email_body)}</textarea></label>
- <h3>Text</h3><label><input type="checkbox" name="send_sms" value="yes"${setting.send_sms?" checked":""}> Send text</label>
+ <h3>Text</h3><label><input type="checkbox" name="send_sms" value="yes"${setting.send_sms?" checked":""}> Send text even when email is off</label>
  <label class="confirmation-message">Text message <textarea name="sms_body" required maxlength="300" rows="3">${esc(setting.sms_body)}</textarea></label>
  <details class="confirmation-help"><summary>Preview both channels</summary><p class="muted">Sample appointment. No message will be sent.</p>
  <strong id="reminder-preview-subject">${esc(preview.subject)}</strong><pre class="confirmation-text-example" id="reminder-preview-email">${esc(preview.text)}</pre>
@@ -141,7 +141,8 @@ async function reminderPhone(db,visit){
  }
  // Only an explicit, independently recorded reminder-specific consent field qualifies.
  return (await first(db,`SELECT 1 AS valid FROM practice_contact_sms_consent WHERE phone=? AND consented_at>0 AND revoked_at IS NULL
-  AND lower(evidence) LIKE 'appointment reminder opt-in:%' AND length(trim(substr(evidence,length('appointment reminder opt-in:')+1)))>=12`,phone))?phone:null;
+  AND ((lower(evidence) LIKE 'appointment reminder opt-in:%' AND length(trim(substr(evidence,length('appointment reminder opt-in:')+1)))>=12)
+   OR (lower(evidence) LIKE 'appointment messaging opt-in:%' AND length(trim(substr(evidence,length('appointment messaging opt-in:')+1)))>=12))`,phone))?phone:null;
 }
 const emailOk=x=>typeof x==="string"&&x.length<=254&&/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(x);
 async function sendOne(env,setting,visit,channel,transport,values,clock){
@@ -180,7 +181,7 @@ export async function runAppointmentReminders(env,scheduledAt,{describe,when,loc
    if(!Number.isFinite(start)||start<=now||due<=scheduledAt-INTERVAL||due>scheduledAt||due<setting.active_since)continue;
    const values={first_name:String(visit.name||"").trim().split(/\s+/)[0]||"there",appointment:describe(visit),appointment_date:when(visit.starts_at),location};
    if(setting.send_email&&sendMail)tasks.push(()=>sendOne(env,setting,visit,"email",async(to,message,id)=>sendMail(env,"appointment-reminder/"+id,{to,subject:message.subject,text:message.text,html:message.html}),values,clock));
-   if(setting.send_sms&&bookingTextReady(env)&&await reminderPhone(db,visit))tasks.push(()=>sendOne(env,setting,visit,"sms",async(destination,message,id)=>{
+   if((setting.send_sms||setting.send_email)&&bookingTextReady(env)&&await reminderPhone(db,visit))tasks.push(()=>sendOne(env,setting,visit,"sms",async(destination,message,id)=>{
      if(await reminderPhone(db,visit)!==destination)throw Error("destination changed");
      return transport(env,{destination,body:message.sms,origin,id});
     },values,clock));
