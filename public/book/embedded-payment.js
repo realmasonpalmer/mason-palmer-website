@@ -13,7 +13,8 @@
   }
   window.mountPracticeCheckout=async(data, root)=>{
     if(!root||!/^pk_live_[A-Za-z0-9_]+$/.test(data?.publishableKey||"")||
-       !/^cs_live_[A-Za-z0-9]+_secret_[A-Za-z0-9_]+$/.test(data?.clientSecret||""))throw Error("Invalid payment setup");
+       typeof data?.clientSecret!=="string"||data.clientSecret.length>2048||
+       !/^cs_live_[A-Za-z0-9]+_secret_(?:[A-Za-z0-9_]|%[0-9a-fA-F]{2})+$/.test(data.clientSecret))throw Error("Invalid payment setup");
     const Stripe=await stripeJs();
     const checkout=await Stripe(data.publishableKey).initEmbeddedCheckout({fetchClientSecret:async()=>data.clientSecret});
     try{checkout.mount(root);}catch(error){checkout.destroy();throw error;}

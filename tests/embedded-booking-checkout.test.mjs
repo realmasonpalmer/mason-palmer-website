@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {bookingPublishableKey,makeEmbeddedCheckout,embeddedCheckoutReply} from "../src/embedded-booking-checkout.mjs";
+import vm from "node:vm";
+import {readFile} from "node:fs/promises";
 
 const key="pk_live_"+"x".repeat(50), origin="https://masonpalmer.co";
 const env={STRIPE_BOOKING_MODE:"live",STRIPE_PUBLISHABLE_KEY:key,PRACTICE_EMBEDDED_BOOKING:"enabled"};
@@ -28,4 +30,26 @@ test("exposes only a valid open unpaid matching live session",()=>{
   for(const change of [{livemode:false},{ui_mode:"hosted"},{status:"complete"},{payment_status:"paid"},{client_secret:"cs_live_other_secret_abcdef"}]){
     assert.equal(embeddedCheckoutReply({...s,...change},key),null);
   }
+});
+
+test("preserves Stripe's encoded client secret without decoding it",()=>{
+ const id="cs_live_example";
+ const s={id,livemode:true,ui_mode:"embedded",status:"open",payment_status:"unpaid",client_secret:id+"_secret_alpha%2Fbeta%3D"};
+ assert.equal(embeddedCheckoutReply(s,key)?.checkout.clientSecret,s.client_secret);
+ for(const suffix of ["abc%FFbad%","<bad>","abc\n","x".repeat(2049)])
+  assert.equal(embeddedCheckoutReply({...s,client_secret:id+"_secret_"+suffix},key),null);
+});
+
+test("browser mounts embedded Stripe with the encoded secret unchanged",async()=>{
+ const source=await readFile(new URL("../public/book/embedded-payment.js",import.meta.url),"utf8");
+ const root={}, seen=[];
+ const window={Stripe:k=>{assert.equal(k,key);return {initEmbeddedCheckout:async ({fetchClientSecret})=>{
+  seen.push(await fetchClientSecret());return {mount:r=>assert.equal(r,root),destroy:()=>seen.push("destroy")};
+ }}}};
+ vm.runInNewContext(source,{window});
+ const secret="cs_live_example_secret_alpha%2Fbeta%3D";
+ const destroy=await window.mountPracticeCheckout({publishableKey:key,clientSecret:secret},root);
+ destroy();
+ assert.deepEqual(seen,[secret,"destroy"]);
+ await assert.rejects(window.mountPracticeCheckout({publishableKey:key,clientSecret:secret+"%"},root),/Invalid payment setup/);
 });

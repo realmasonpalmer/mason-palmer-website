@@ -18,6 +18,7 @@ export function embeddedCheckoutReply(session,key) {
     !/^cs_live_[A-Za-z0-9]+$/.test(session.id||"")||
     typeof session.client_secret!=="string"||
     !session.client_secret.startsWith(session.id+"_secret_")||
-    !/^[A-Za-z0-9_]+$/.test(session.client_secret))return null;
+    session.client_secret.length>2048||
+    !/^(?:[A-Za-z0-9_]|%[0-9a-fA-F]{2})+$/.test(session.client_secret))return null;
   return {checkout:{publishableKey:key,clientSecret:session.client_secret}};
 }
