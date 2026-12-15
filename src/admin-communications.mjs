@@ -183,7 +183,7 @@ export async function communicationAction(req,e,c,sendMail,origin){
  if(n>20000||!/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||""))return j({error:"Invalid request."},400);
  const raw=await req.text();if(raw.length>20000)return j({error:"Message is too long."},400);
  let a;try{a=JSON.parse(raw);}catch{return j({error:"Invalid request."},400);}
- if(!a||!UUID.test(a.id||"")||!["call","sms","email","consent","call-outcome"].includes(a.action))return j({error:"Invalid request."},400);
+ if(!a||!UUID.test(a.id||"")||!["call","sms","email","consent","appointment-text-consent","call-outcome"].includes(a.action))return j({error:"Invalid request."},400);
  const now=Date.now(), channel=a.action;
  if(channel==="call-outcome"){
   if(!Object.hasOwn(callOutcomes,a.outcome))return j({error:"Choose a call outcome."},400);
@@ -201,6 +201,16 @@ export async function communicationAction(req,e,c,sendMail,origin){
  }
  if(c.kind==="client"&&["call","sms","consent"].includes(channel)&&(c.phoneRevision||a.recipient!==undefined)&&a.recipient!==c.phone)
   return j({error:"The client’s number changed. Reopen their contact before calling or texting."},409);
+ if(channel==="appointment-text-consent"){
+  const evidence=typeof a.evidence==="string"?a.evidence.trim().replace(/\s+/g," "):"";
+  if(c.kind!=="client"||!c.phone||a.recipient!==c.phone||a.phoneRevision!==(c.phoneRevision||0))return j({error:"Client or phone changed. Reopen the profile."},409);
+  if(a.confirmed!==true||evidence.length<12||evidence.length>220)return j({error:"Confirm the client agreed, and record when and how."},400);
+  const result=await run(db,`INSERT INTO practice_contact_sms_consent(phone,evidence,consented_at) VALUES(?,?,?)
+    ON CONFLICT(phone) DO UPDATE SET evidence=excluded.evidence,consented_at=excluded.consented_at
+    WHERE revoked_at IS NULL AND lower(practice_contact_sms_consent.evidence) NOT LIKE 'appointment messaging opt-in:%'`,c.phone,"Appointment messaging opt-in: "+evidence,now);
+  if(!result.meta?.changes&&!await first(db,"SELECT phone FROM practice_contact_sms_consent WHERE phone=? AND revoked_at IS NULL",c.phone))return j({error:"This number opted out. Texting remains blocked."},409);
+  return j({ok:true});
+ }
  if(channel==="consent"){
   const evidence=typeof a.evidence==="string"?a.evidence.trim():"";
   if(a.confirmed!==true||!c.phone||!smsReady(e)||evidence.length<12||evidence.length>260)return j({error:"Enter where and when this person agreed to receive texts."},400);
@@ -345,6 +355,31 @@ export async function twilioCallback(req,e,origin){
  }
  return j({error:"Not found."},404);
 }
+export async function clientAppointmentTextConsent(db,c){
+ if(!c?.phone)return "<p>Add a phone number before recording SMS opt-in.</p>";
+ const status=await first(db,"SELECT evidence,revoked_at FROM practice_contact_sms_consent WHERE phone=?",c.phone);
+ if(status?.revoked_at)return "<p>This number opted out. You can’t opt it back in here.</p>";
+ if(/^appointment messaging opt-in:/i.test(status?.evidence||""))return "<p>Opt-in recorded for this number.</p>";
+ const url=ROOT+"?"+new URLSearchParams({kind:"client",id:c.id});
+ return '<form data-appointment-text-consent action="'+escape(url)+'" data-recipient="'+escape(c.phone)+'" data-revision="'+(c.phoneRevision||0)+'"><p>'+escape(c.phone)+'</p><label><input type="checkbox" name="confirmed" required> Client agreed to receive booking confirmations and appointment reminders by text.</label><p><label>When and how they agreed <input name="evidence" required minlength="12" maxlength="220" placeholder="e.g. Dec 15, agreed in person"></label></p><button type="submit">Save SMS opt-in</button><p role="status" aria-live="polite"></p></form>';
+}
+export const appointmentTextConsentScript=`
+document.addEventListener("submit",async event=>{
+ const form=event.target;if(!form.matches?.("[data-appointment-text-consent]"))return;
+ event.preventDefault();if(form.dataset.saving)return;
+ const button=form.querySelector("button"),status=form.querySelector("[role=status]");
+ form.dataset.saving="yes";button.disabled=true;
+ try{
+  const r=await fetch(form.action,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json",Accept:"application/json"},
+   body:JSON.stringify({id:crypto.randomUUID(),action:"appointment-text-consent",recipient:form.dataset.recipient,phoneRevision:Number(form.dataset.revision),
+    confirmed:form.elements.confirmed.checked,evidence:form.elements.evidence.value})});
+  const d=await r.json().catch(()=>null);
+  if(!r.ok||!d?.ok){status.textContent=d?.error||"Could not verify the save. Reopen the profile.";return;}
+  status.textContent="SMS opt-in saved.";form.elements.confirmed.disabled=true;form.elements.evidence.disabled=true;
+ }catch{status.textContent="Could not verify the save. Reopen the profile.";}
+ finally{delete form.dataset.saving;button.disabled=form.elements.confirmed.disabled;}
+});
+`;
 export async function contactView(db,e,c,mode,when,sender="",draft=null){
  const q=new URLSearchParams({kind:c.kind,id:c.id}),url=ROOT+"?"+q;
  const consent=c.phone?await first(db,"SELECT evidence,revoked_at FROM practice_contact_sms_consent WHERE phone=?",c.phone):null;

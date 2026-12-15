@@ -402,3 +402,20 @@ test("email Send & Next contacts an early lead and credits only the accepted ema
  assert.equal((await b2b.json()).stageChanged,true);
  assert.equal(stage("business"),"contacted");
 });
+
+test("profile appointment opt-in requires attestation, exact phone and revision, and never overrides STOP or sends",async t=>{
+ const env=await fixture(), db=env.PRACTICE_DB;
+ const c={id:"client-example",kind:"client",name:"Client Test",phone:"+15035550129",phoneRevision:1};
+ t.mock.method(globalThis,"fetch",()=>assert.fail("Consent does not contact a provider"));
+ const base={id:crypto.randomUUID(),action:"appointment-text-consent",confirmed:true,recipient:c.phone,phoneRevision:1,evidence:"Dec 15, client agreed in person"};
+ const save=(over={},current=c)=>communicationAction(req({...base,...over}),env,current,null,org);
+ assert.equal((await save({confirmed:false})).status,400);
+ assert.equal((await save({phoneRevision:0})).status,409);
+ assert.equal((await save({recipient:"+15035550199"})).status,409);
+ assert.equal((await save({},contact)).status,409);
+ assert.equal((await save()).status,200);
+ assert.match(env.sql.prepare("SELECT evidence FROM practice_contact_sms_consent WHERE phone=?").get(c.phone).evidence,/^Appointment messaging opt-in:/);
+ env.sql.prepare("UPDATE practice_contact_sms_consent SET revoked_at=1 WHERE phone=?").run(c.phone);
+ assert.equal((await save()).status,409);
+ assert.equal(env.sql.prepare("SELECT COUNT(*) AS n FROM practice_communications").get().n,0);
+});

@@ -22,7 +22,7 @@ import {leadTableScript} from "./src/lead-table.mjs";
 import {INVITE_PLANS,invitePlan,validInviteSession,prepareInviteStripe} from "./src/invite-stripe.mjs";
 import {SHORT_PRICES,SHORT_CENTS,SHORT_TERMS,shortPlan,singlePlan,serviceMinutes,shortPackageId,enableShortPackageLedger} from "./src/short-booking.mjs";
 import {readInviteCash,manualVisitMinutes,inviteCashDue,inviteCashLabel} from "./src/invite-cash.mjs";
-import {ensureCommunicationSchema,contactLink,dialPhone,loadContact,incomingActivity,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback,verifyTwilio,twilioIncomingToken,unassignedInboundSmsView} from "./src/admin-communications.mjs";
+import {ensureCommunicationSchema,contactLink,dialPhone,loadContact,clientAppointmentTextConsent,appointmentTextConsentScript,incomingActivity,contactView,communicationAction,communicationHistory,renderCommunications,twilioCallback,verifyTwilio,twilioIncomingToken,unassignedInboundSmsView} from "./src/admin-communications.mjs";
 import {clientDrawerMarkup,clientDrawerCss,clientDrawerScript,clientProfileEmbedCss,appointmentCheckoutCss} from "./src/admin-client-drawer.mjs";
 import {contactScript,contactCss,fullContactDrawerCss,voiceSdkUrl,voiceSdkIntegrity} from "./src/admin-contact-ui.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.mjs";
@@ -2556,13 +2556,13 @@ async function adminClientProfile(req, db, id, bookingId, env) {
       LEFT JOIN session_ledger l ON l.purchase_id=p.id
       WHERE p.client_id=? AND p.plan IN ('3-full','6-full','12-full','short-6-full') GROUP BY p.id ORDER BY b.starts_at DESC LIMIT 30`,id);
   }catch{}
-  let comm=null,commRows=[];
+  let comm=null,commRows=[],textConsent="";
   if(!communicationsOn(env))client.phone=(await clientPhoneOverride(db,id))?.phone||null;
   if(communicationsOn(env)){
-    try{comm=await loadContact(db,"client",id);if(comm&&profileTab(req)==="activity")commRows=await communicationHistory(db,comm);}catch{}
+    try{comm=await loadContact(db,"client",id);if(comm&&profileTab(req)==="activity")commRows=await communicationHistory(db,comm);if(comm&&profileTab(req)==="overview"){await ensureCommunicationSchema(db);textConsent=await clientAppointmentTextConsent(db,comm);}}catch{}
   }
   const fullIntakeCopies=profileTab(req)==="intake"?renderFullIntakes(await readFullIntakes(db,id),{esc,when:profileTime}):"";
-  return renderClientProfile(req,client,{checkoutForms,visitPaymentsById,fullIntakeCopies,comm,commRows,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
+  return renderClientProfile(req,client,{checkoutForms,visitPaymentsById,fullIntakeCopies,comm,commRows,textConsent,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
     payments,refunds,scheduleHistory,rowActions,refundActions,manualIntakeEnabled:has.has("practice_manual_visit_intake"),emails:[...confirmationEmails,...refundEmails,...scheduleEmails]});
 }
 const refundLabel=x=>({succeeded:"Succeeded",pending:"Pending",requires_action:"Needs Stripe review",failed:"Failed",canceled:"Canceled"})[x.stripe_status]||(x.attempted_ms?"Needs Stripe review":"Not submitted");
@@ -2609,7 +2609,7 @@ function renderIntake(req,client,visit,{base,storage,demo=false}){
     ${demo?'<p class="muted">Demo record · Fictional data.</p>':""}
     <h1>Client intake</h1><p>${esc(client.name)} · ${esc(profileTime(visit.starts_at))}</p><section aria-label="Answers for ${esc(heading)}"><h2>Visit answers</h2>${answers}</section>`,200,"clients","",embedded?{embedded:true,css:clientProfileEmbedCss}:{});
 }
-function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),refundActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[],fullIntakeCopies="",checkoutForms=new Map(),visitPaymentsById=new Map()}){
+function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),refundActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[],textConsent="",fullIntakeCopies="",checkoutForms=new Map(),visitPaymentsById=new Map()}){
   const tab=profileTab(req);
   const embeddedClient=!demo&&new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
   const tabs=Object.entries(profileTabs).map(([key,label])=>`<a href="${profileUrl(base,key)}"${tab===key?' aria-current="page"':''}>${label}</a>`).join("");
@@ -2640,18 +2640,18 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
   }).join("");
   const content={
     intake:profileSection("Submitted intake forms",(fullIntakeCopies||intakeCopies)?'<ul class="record-list">'+fullIntakeCopies+intakeCopies+'</ul>':"<p>No intake forms submitted yet.</p>"),
-    overview:next?profileSection("Next appointment",`<p><strong>${esc(profileTime(next.starts_at))}</strong> · ${esc(PLANS[next.plan]?.name||next.plan||"Appointment")} · <span class="tag">Confirmed</span></p>
+    overview:(next?profileSection("Next appointment",`<p><strong>${esc(profileTime(next.starts_at))}</strong> · ${esc(PLANS[next.plan]?.name||next.plan||"Appointment")} · <span class="tag">Confirmed</span></p>
        <p><b>Payment:</b> ${next.has_payment?"Paid checkout recorded":next.package_id?"Package credit":"No paid checkout recorded here"}.</p>
        <p><b>Intake:</b> ${!storage?"Intake storage is not connected yet":nextIntake?"Submitted":"Intake pending"}.</p>${summary}
        ${nextIntake?`<a class="primary" href="${intakeHref(base,next.id,"overview")}">View intake</a>`:""}${demo?"":next.manual?'<a href="/admin#quick-booking">Open scheduling</a>':`<a href="/admin/appointments#booking-${encodeURIComponent(next.id)}">Manage appointment</a>`}`)
-       :profileSection("Next appointment","<p>No upcoming appointment.</p>"),
+       :profileSection("Next appointment","<p>No upcoming appointment.</p>"))+(textConsent?profileSection("Text messages",textConsent):""),
     appointments:profileSection("Appointments",bookings.length?`<table class="booking-records" role="table"><thead><tr><th scope="col">Appointment</th><th scope="col">Status</th><th scope="col">Payment</th><th scope="col">Intake</th>${demo?"":'<th scope="col">Actions</th>'}</tr></thead><tbody>${bookings.map(x=>appointment(x,"appointments")).join("")}</tbody></table>`:"<p>No appointments recorded.</p>"),
     billing:renderBilling(payments,refunds,refundActions)+paidPackages+
       ([...visitPaymentsById.values()].some(p=>p.status==="paid")?profileSection("Stripe appointment payments",'<ul class="record-list">'+[...visitPaymentsById.values()].filter(p=>p.status==="paid").map(p=>'<li><strong>'+esc(profileMoney(p.amount_cents,"usd"))+'</strong> · '+esc(profileTime(p.starts_at))+
         (/^pi_[a-zA-Z0-9]+$/.test(p.stripe_intent_id||"")?' · <a target="_blank" rel="noopener noreferrer" href="https://dashboard.stripe.com/payments/'+esc(p.stripe_intent_id)+'">View in Stripe</a>':"")+'</li>').join("")+'</ul>'):""),
     activity:(comm?profileSection("Calls, texts, and emails",renderCommunications(commRows,adminWhen).replace("<h2>Communication activity</h2>","")):"")+renderActivity(scheduleHistory,emails),
   };
-  const resendUI=tab==="appointments"&&!demo?{css:confirmationResendCss,script:confirmationResendScript}:{};
+  const resendUI=tab==="appointments"&&!demo?{css:confirmationResendCss,script:confirmationResendScript}:textConsent?{script:appointmentTextConsentScript}:{};
   if(embeddedClient)return practiceHtml(content[tab],200,"clients","",{...resendUI,embedded:true,css:clientProfileEmbedCss+appointmentCheckoutCss+(resendUI.css||"")});
   return practiceHtml(`<p><a href="/admin/clients" data-resume-clients>← All clients</a></p><h1 class="client-name">${esc(client.name)}</h1><p>${comm?contactLink("client",client.id,client.email,"email")+(comm.phone?" · "+contactLink("client",client.id,comm.phone):""):esc(client.email)+(client.phone?" · "+esc(client.phone):"")}</p>${notice}
     <nav class="profile-nav" aria-label="Client record">${tabs}</nav>${content[tab]}`,200,"clients","",{...resendUI,clientCommunications:Boolean(comm)});
