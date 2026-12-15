@@ -384,7 +384,7 @@ test("legacy landing page redirects to the canonical promo and preserves a Strip
  assert.equal(r.status,302);assert.equal(r.headers.get("Location"),origin+"/promo?returned=1");
 });
 
-test("free promo confirmation recovers one provider failure without booking twice",async t=>{
+for(const removed of [false,true])test(removed?"a deleted promo never retries its pending confirmation":"free promo confirmation recovers one provider failure without booking twice",async t=>{
  t.mock.timers.enable({apis:["Date"],now});
  const {env,sql}=fixture();
  Object.assign(env,{PRACTICE_QUICK_BOOKING:"enabled", PRACTICE_QUICK_CHANGES:"enabled",
@@ -416,7 +416,15 @@ test("free promo confirmation recovers one provider failure without booking twic
    const tasks=[];await worker.scheduled(null,env,{waitUntil:p=>tasks.push(p)});await Promise.all(tasks);
  };
  await wake();assert.equal(mail.length,1);
+ if(removed)events.clear();
  t.mock.timers.tick(5*60000);await wake();await wake();
+ if(removed){
+   assert.equal(mail.length,1);
+   assert.equal(sql.prepare("SELECT attempts FROM practice_promo_mail_retries").get().attempts,0);
+   assert.equal(sql.prepare("SELECT mail_state FROM practice_manual_visits").get().mail_state,"pending");
+   assert.equal(postPaths.length,1);
+   return;
+ }
  assert.equal(mail.length,2);assert.deepEqual(mail[0],mail[1]);
  assert.equal(sql.prepare("SELECT mail_state FROM practice_manual_visits").get().mail_state,"accepted");
  assert.equal(events.size,1);assert.equal(postPaths.length,1);

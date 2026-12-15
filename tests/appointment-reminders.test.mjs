@@ -28,6 +28,8 @@ function fixture(t){
   TWILIO_MESSAGING_SERVICE_SID:"MG"+"1".repeat(32),TWILIO_AUTH_TOKEN:"fixture"};
  const lock=new BookingLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
  const {privateKey}=generateKeyPairSync("rsa",{modulusLength:2048});
+ env.GOOGLE_SERVICE_ACCOUNT_JSON=JSON.stringify({client_email:"fixture@example.invalid",private_key:privateKey.export({type:"pkcs8",format:"pem"})});
+ const calendar=new Map(),calendarReads=[];
  const jwk={...createPublicKey(privateKey).export({format:"jwk"}),kid:"fixture"};
  const claim=[{alg:"RS256",kid:"fixture"},{iss:issuer,aud:[aud],email:"hello@masonpalmer.co",exp:Math.floor(now/1000)+10000}].map(x=>Buffer.from(JSON.stringify(x)).toString("base64url")).join(".");
  const token=claim+"."+sign("RSA-SHA256",Buffer.from(claim),privateKey).toString("base64url");
@@ -36,7 +38,16 @@ function fixture(t){
   if(url===issuer+"/cdn-cgi/access/certs")return Response.json({keys:[jwk]});
   if(url==="https://api.resend.com/emails"){email.push(JSON.parse(init.body));return Response.json({id:"mail-"+email.length});}
   if(url.startsWith("https://api.twilio.com/")){sms.push(init.body);return Response.json({sid:"SM"+"1".repeat(32)});}
-  assert.fail("No Calendar, Stripe or other external calls: "+url);
+  if(url==="https://oauth2.googleapis.com/token")return Response.json({access_token:"fixture-calendar"});
+  if(url.startsWith("https://www.googleapis.com/calendar/v3/")&&init.method==="GET"){
+   assert.equal(init.headers.Authorization,"Bearer fixture-calendar");
+   const id=decodeURIComponent(new URL(url).pathname.split("/").at(-1));calendarReads.push(id);
+   const response=calendar.get(id);
+   if(response)return response();
+   const event=sql.prepare("SELECT starts_at FROM practice_manual_visits WHERE id=? UNION ALL SELECT starts_at FROM practice_bookings WHERE id=?").get(id,id);
+   return event?Response.json({id,status:"confirmed",start:{dateTime:event.starts_at}}):new Response(null,{status:404});
+  }
+  assert.fail("No other external calls: "+url);
  });
  const tick=async(time=Date.now())=>{
   const tasks=[];await worker.scheduled({scheduledTime:time},env,{waitUntil:p=>tasks.push(p)});await Promise.all(tasks);
@@ -53,7 +64,7 @@ function fixture(t){
   sql.prepare("INSERT INTO practice_payments VALUES(?,?,25000,'usd',?)").run("pi-"+slug,slug,when(now-7*H));
   if(version)sql.prepare("INSERT INTO practice_booking_sms_consent VALUES(?,?,?,?)").run(slug,phone,version,when(now-7*H));
  };
- return {db,env,sql,token,email,sms,tick,manual,paid};
+ return {db,env,sql,token,email,sms,tick,manual,paid,calendar,calendarReads};
 }
 
 test("24h and 1h due windows cover confirmed paid and manual appointments, with exact opt-in, no repeats, no old promo consent",async t=>{
@@ -163,4 +174,27 @@ test("manual booking texts require scoped consent for the exact number and send 
  for(const name of ["yes","reminder-only","stopped","generic"])assert.equal(await send(name),"skipped");
  assert.deepEqual(calls.map(x=>x.destination),["+15035550141"]);
  assert.match(calls[0].body,/masonpalmer.co\/intake/);
+});
+
+
+test("Calendar deletions, canceled events, changed times and lookup failures suppress both reminder channels",async t=>{
+ const {sql,email,sms,tick,manual,paid,calendar,calendarReads}=fixture(t);
+ await tick();
+ const deletedAt=now+24*H-30_000,canceledAt=now+H-30_000;
+ manual("calendar-deleted",deletedAt,"+15035550151",promoReminderConsentVersion);
+ paid("calendar-canceled",canceledAt,"+15035550152","booking-sms-v2");
+ manual("calendar-moved",now+H-60_000,"+15035550153",promoReminderConsentVersion);
+ paid("calendar-outage",now+24*H-60_000,"+15035550154","booking-sms-v2");
+ paid("calendar-confirmed",now+H-90_000,"+15035550155","booking-sms-v2");
+ calendar.set("calendar-deleted",()=>new Response(null,{status:410}));
+ calendar.set("calendar-canceled",()=>Response.json({id:"calendar-canceled",status:"cancelled",start:{dateTime:when(canceledAt)}}));
+ calendar.set("calendar-moved",()=>Response.json({id:"calendar-moved",status:"confirmed",start:{dateTime:when(now+3*H)}}));
+ calendar.set("calendar-outage",()=>new Response(null,{status:503}));
+ t.mock.timers.tick(10*M);
+ await tick();
+ assert.deepEqual(email.map(m=>m.to[0]),["calendar-confirmed@example.invalid"]);
+ assert.deepEqual(sms.map(m=>m.get("To")),["+15035550155"]);
+ assert.equal(calendarReads.length,5,"email and SMS share one fresh lookup");
+ assert.deepEqual(sql.prepare("SELECT DISTINCT visit_id FROM practice_appointment_reminder_receipts").all().map(r=>r.visit_id),["calendar-confirmed"]);
+ assert.equal(sql.prepare("SELECT cancelled_at FROM practice_manual_visits WHERE id='calendar-deleted'").get().cancelled_at,null,"no appointment or billing mutation");
 });

@@ -145,11 +145,12 @@ async function reminderPhone(db,visit){
    OR (lower(evidence) LIKE 'appointment messaging opt-in:%' AND length(trim(substr(evidence,length('appointment messaging opt-in:')+1)))>=12))`,phone))?phone:null;
 }
 const emailOk=x=>typeof x==="string"&&x.length<=254&&/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(x);
-async function sendOne(env,setting,visit,channel,transport,values,clock){
+async function sendOne(env,setting,visit,channel,transport,values,clock,verify){
  const db=env.PRACTICE_DB, destination=channel==="email"?(emailOk(visit.email)?visit.email:null):bookingTextReady(env)?await reminderPhone(db,visit):null;
  if(!destination||!transport||Date.parse(visit.starts_at)<=clock())return;
  const msg=actionsFor(setting,values);
  if(channel==="email"?msg.subject.length>250:msg.sms.length>480)return;
+ if(!await verify()||Date.parse(visit.starts_at)<=clock())return;
  const id=crypto.randomUUID(),now=clock();
  const claim=await run(db,`INSERT INTO ${attemptsTable}(id,reminder_id,kind,visit_id,starts_at,channel,created_ms)
   VALUES (?,?,?,?,?,?,?) ON CONFLICT(reminder_id,kind,visit_id,starts_at,channel) DO NOTHING`,id,setting.id,visit.kind,visit.id,visit.starts_at,channel,now);
@@ -164,9 +165,9 @@ async function sendOne(env,setting,visit,channel,transport,values,clock){
    status=CASE WHEN status='dispatching' THEN 'accepted' ELSE status END WHERE id=?`,provider,id);
  }catch{await run(db,"UPDATE practice_communications SET status='review' WHERE id=? AND status='dispatching'",id);}
 }
-export async function runAppointmentReminders(env,scheduledAt,{describe,when,location,origin,sendMail,transport=sendPracticeSms,clock=Date.now}){
+export async function runAppointmentReminders(env,scheduledAt,{describe,when,location,origin,sendMail,verifyCalendar,transport=sendPracticeSms,clock=Date.now}){
  const now=clock();
- if(!remindersEnabled(env)||!Number.isSafeInteger(scheduledAt)||scheduledAt>now||now-scheduledAt>INTERVAL)return;
+ if(!remindersEnabled(env)||typeof verifyCalendar!=="function"||!Number.isSafeInteger(scheduledAt)||scheduledAt>now||now-scheduledAt>INTERVAL)return;
  const db=env.PRACTICE_DB;
  await initialized(db,now);
  await ensureCommunicationSchema(db);
@@ -180,11 +181,13 @@ export async function runAppointmentReminders(env,scheduledAt,{describe,when,loc
    const start=Date.parse(visit.starts_at),due=start-setting.minutes*MINUTE;
    if(!Number.isFinite(start)||start<=now||due<=scheduledAt-INTERVAL||due>scheduledAt||due<setting.active_since)continue;
    const values={first_name:String(visit.name||"").trim().split(/\s+/)[0]||"there",appointment:describe(visit),appointment_date:when(visit.starts_at),location};
-   if(setting.send_email&&sendMail)tasks.push(()=>sendOne(env,setting,visit,"email",async(to,message,id)=>sendMail(env,"appointment-reminder/"+id,{to,subject:message.subject,text:message.text,html:message.html}),values,clock));
+   let verification;
+   const verify=()=>verification??=Promise.resolve().then(()=>verifyCalendar(visit)).catch(()=>false);
+   if(setting.send_email&&sendMail)tasks.push(()=>sendOne(env,setting,visit,"email",async(to,message,id)=>sendMail(env,"appointment-reminder/"+id,{to,subject:message.subject,text:message.text,html:message.html}),values,clock,verify));
    if((setting.send_sms||setting.send_email)&&bookingTextReady(env)&&await reminderPhone(db,visit))tasks.push(()=>sendOne(env,setting,visit,"sms",async(destination,message,id)=>{
      if(await reminderPhone(db,visit)!==destination)throw Error("destination changed");
      return transport(env,{destination,body:message.sms,origin,id});
-    },values,clock));
+    },values,clock,verify));
   }
  }
  // Normal capacity is one visit per time. Batch channels together and keep the calendar lock bounded.

@@ -214,7 +214,7 @@ const enc = x => b64(new TextEncoder().encode(JSON.stringify(x)));
 const reply = (x, status = 200) => Response.json(x, { status, headers: { "Cache-Control": "no-store" } });
 class Fail extends Error { constructor(code, status = 500) { super(code); this.status = status; } }
 
-async function googleToken(env, scope = "https://www.googleapis.com/auth/calendar", sub) {
+async function googleToken(env, scope = "https://www.googleapis.com/auth/calendar", sub, signal) {
   if (!env.GOOGLE_SERVICE_ACCOUNT_JSON) throw new Fail("missing_secret");
   let s; try { s = JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON); } catch { throw new Fail("invalid_secret_json"); }
   if (!s.client_email || !s.private_key) throw new Fail("missing_service_account_fields");
@@ -223,21 +223,34 @@ async function googleToken(env, scope = "https://www.googleapis.com/auth/calenda
   const msg = enc({ alg: "RS256", typ: "JWT" }) + "." + enc(claims);
   const key = await crypto.subtle.importKey("pkcs8", Uint8Array.from(atob(s.private_key.replace(/-----[^-]+-----|\s/g, "")), c => c.charCodeAt(0)), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
   const assertion = msg + "." + b64(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(msg)));
-  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }) });
+  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", signal, body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }) });
   if (!r.ok) throw new Fail("google_auth_" + r.status);
   return (await r.json()).access_token;
 }
 
-async function gcal(env, path, method = "GET", body, {ifMatch, asInviteOrganizer} = {}) {
+async function gcal(env, path, method = "GET", body, {ifMatch, asInviteOrganizer, signal} = {}) {
   const id = encodeURIComponent(env.GOOGLE_CALENDAR_ID || calendar);
   const organizer = asInviteOrganizer ? env.GOOGLE_BOOKING_INVITE_ORGANIZER : undefined;
   if(asInviteOrganizer && !organizer) throw new Fail("calendar_invite_organizer_missing");
   const r = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${id}/events${path}`, {
-    method, headers: { Authorization: "Bearer " + await googleToken(env, organizer ? "https://www.googleapis.com/auth/calendar.events" : undefined, organizer), "Content-Type": "application/json", ...(ifMatch?{"If-Match":ifMatch}:{}) }, body: body && JSON.stringify(body),
+    method, signal, headers: { Authorization: "Bearer " + await googleToken(env, organizer ? "https://www.googleapis.com/auth/calendar.events" : undefined, organizer, signal), "Content-Type": "application/json", ...(ifMatch?{"If-Match":ifMatch}:{}) }, body: body && JSON.stringify(body),
   });
   if (r.status === 404 || r.status === 410) return null;
   if (!r.ok) throw new Fail("calendar_write_" + r.status);
   return r.status === 204 ? {} : r.json();
+}
+
+// The booking calendar is authoritative for automated messages. A deletion,
+// cancellation, time mismatch, or failed lookup must never send a stale message.
+async function verifyAppointmentCalendar(env, {id,starts_at}) {
+  try {
+    const event=await gcal(env,"/"+encodeURIComponent(id)+"?fields=id,status,start(dateTime)","GET",undefined,{signal:AbortSignal.timeout(4000)});
+    const starts=Date.parse(starts_at);
+    return event?.id===id && event.status==="confirmed" && Number.isFinite(starts) && Date.parse(event.start?.dateTime)===starts;
+  } catch {
+    console.warn("Appointment message skipped: calendar verification unavailable");
+    return false;
+  }
 }
 
 async function busyTimes(env, from, to) {
@@ -779,7 +792,7 @@ async function retryPromoConfirmations(env,now=Date.now()){
       ${resends?.present?"AND NOT EXISTS(SELECT 1 FROM practice_confirmation_resends x WHERE x.booking_kind='manual' AND x.visit_id=v.id AND x.client_id=v.client_id AND x.starts_at=v.starts_at AND x.email_state IN ('pending','accepted','review'))":""}
       ORDER BY v.mail_attempted_at LIMIT 30`)
     .bind(now-20*3600000,now-5*60000,new Date(now).toISOString(),now-15*60000).all();
-  let attempted=0;
+  let checked=0;
   for(const row of results){
     if(await promoVisitId(row.email)!==row.id)continue;
     let message;
@@ -787,13 +800,20 @@ async function retryPromoConfirmations(env,now=Date.now()){
     const calendarStart=new Date(row.starts_at).toISOString().replace(/[-:]|\.\d{3}/g,"");
     if(message?.to!==row.email||typeof message.subject!=="string"||typeof message.text!=="string"||
       typeof message.html!=="string"||typeof message.ics!=="string"||!message.ics.split("\r\n").includes("DTSTART:"+calendarStart))continue;
+    if(++checked>3)break;
+    if(!await verifyAppointmentCalendar(env,row)){
+      // Back off unchecked or removed events without spending a send attempt.
+      await db.prepare(`INSERT INTO practice_promo_mail_retries(visit_id,attempts,last_at) VALUES(?,0,?)
+        ON CONFLICT(visit_id) DO UPDATE SET last_at=excluded.last_at WHERE last_at<=?`)
+        .bind(row.id,now,now-15*60000).run();
+      continue;
+    }
     const claim=await db.prepare(`INSERT INTO practice_promo_mail_retries(visit_id,attempts,last_at) VALUES(?,1,?)
       ON CONFLICT(visit_id) DO UPDATE SET attempts=attempts+1,last_at=excluded.last_at WHERE attempts<3 AND last_at<=?`)
       .bind(row.id,now,now-15*60000).run();
     if(claim.meta?.changes!==1)continue;
     const receipt=await sendMail(env,"quick-booking/"+row.id,message).catch(()=>null);
     if(receipt)await db.prepare("UPDATE practice_manual_visits SET mail_state='accepted' WHERE id=? AND state='confirmed' AND cancelled_at IS NULL AND mail_state='pending'").bind(row.id).run();
-    if(++attempted>=3)break;
   }
 }
 async function compedInviteRequest(req,env,u) {
@@ -1619,6 +1639,7 @@ export class BookingLock {
       : req.method==="POST"&&u.origin===remindersInternalOrigin&&u.pathname===remindersInternalPath
       ? async()=>{await runAppointmentReminders(this.env,Number(u.searchParams.get("at")),{
         describe:visit=>{const manual=visit.kind==="manual",minutes=manual?manualVisitMinutes(visit):serviceMinutes(visit.plan);return bookingAppointment(minutes,{complimentary:manual&&minutes===30});},
+        verifyCalendar:visit=>verifyAppointmentCalendar(this.env,visit),
         sendMail:resendReady(this.env.RESEND_API_KEY)?sendMail:null,when:adminWhen,location:ADDRESS,origin:LIVE_ORIGIN});return new Response(null,{status:204});}
       : u.pathname.startsWith("/admin/actions/") ? adminAction : routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
