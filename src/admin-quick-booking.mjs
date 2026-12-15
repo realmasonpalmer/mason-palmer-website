@@ -1,3 +1,4 @@
+import { approvedBookingGuest, inviteBookingGuest } from "./booking-calendar-invite.mjs";
 import {shortPackageId} from "./short-booking.mjs";
 import {encodeInviteCash,manualVisitMinutes} from "./invite-cash.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE} from "./practice-hours.mjs";
@@ -364,6 +365,10 @@ export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,b
      .bind(new Date(now).toISOString(),visit.id).run();
     visit=await loadVisit(db,operationId);
   }
+  if(visit.state==="confirmed"&&!visit.cancelled_at&&env.GOOGLE_BOOKING_INVITE_ORGANIZER &&
+     Date.parse(visit.created_at) >= Date.parse(env.GOOGLE_BOOKING_INVITES_SINCE||"")){
+    await inviteBookingGuest(env,gcal,visit.id,visit.email,e=>matchesEvent(e,visit,t,length),now);
+  }
   // Use Resend idempotency, but stop automatic retries before its 24-hour retention expires.
   if(visit.mail_state==="unsent"||visit.mail_state==="pending"){
     if(visit.mail_attempted_at && now-visit.mail_attempted_at >= 20*3600000){
@@ -458,17 +463,21 @@ export async function changeManualVisit({db,env,gcal,busyTimes,slotOk,length,buf
         }
       }
       await db.prepare("UPDATE practice_manual_schedule_actions SET calendar_attempted_at=COALESCE(calendar_attempted_at,?) WHERE id=? AND state='pending'").bind(now,operationId).run();
+      const invited=approvedBookingGuest(event);
+      assert(!event.attendeesOmitted&&(!event.attendees?.length||invited),"calendar_pending");
+      const eventPath="/"+visitId+(invited?"?sendUpdates=all":"");
+      const writeOptions={ifMatch:event.etag,...(invited?{asInviteOrganizer:true}:{})};
       if(kind==="move"){
         try{
           const body={start:{dateTime:target,timeZone:"America/Los_Angeles"},end:{dateTime:new Date(canonical(target)+duration).toISOString(),timeZone:"America/Los_Angeles"},
            extendedProperties:{private:{...event.extendedProperties.private,manualAction:operationId}}};
-          event=await gcal(env,"/"+visitId,"PATCH",body,{ifMatch:event.etag});
+          event=await gcal(env,eventPath,"PATCH",body,writeOptions);
           verified=moved(event);
         }catch{}
         if(!verified)verified=moved(await gcal(env,"/"+visitId));
       }else{
         // Absence counts only after this signed operation saw and attempted to cancel the recorded event.
-        try{await gcal(env,"/"+visitId,"DELETE",undefined,{ifMatch:event.etag});}catch{}
+        try{await gcal(env,eventPath,"DELETE",undefined,writeOptions);}catch{}
         const check=await gcal(env,"/"+visitId);
         verified=!check||check.status==="cancelled";
       }

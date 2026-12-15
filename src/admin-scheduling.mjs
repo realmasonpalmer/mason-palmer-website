@@ -1,3 +1,4 @@
+import { approvedBookingGuest } from "./booking-calendar-invite.mjs";
 import {serviceMinutes} from "./short-booking.mjs";
 // Call only after exact owner authentication + CSRF, serialized by the same
 // BookingLock Durable Object as checkout and Stripe. This service never emails
@@ -61,7 +62,10 @@ export async function applySchedulingAction({db, env, gcal, busyTimes, slotOk, n
     if (!event || event.status==='cancelled' || props?.stripe!==b.stripe_session_id || props.booking!=='paid' || savedStart(event)!==expected)
       throw new SchedulingError('calendar_booking_mismatch');
     // The service must never cancel a multi-attendee event without a separate notification plan.
-    if (event.attendees?.length) throw new SchedulingError('calendar_has_attendees');
+    const invited=approvedBookingGuest(event);
+    if (event.attendeesOmitted || (event.attendees?.length && !invited)) throw new SchedulingError('calendar_has_attendees');
+    const updatePath=path+'?sendUpdates='+(invited?'all':'none');
+    const writeOptions={ifMatch:event.etag,...(invited?{asInviteOrganizer:true}:{})};
     if (+new Date(expected)<=now) throw new SchedulingError('booking_is_not_future');
     if (kind==='reschedule') {
       const t = +new Date(target);
@@ -78,14 +82,14 @@ export async function applySchedulingAction({db, env, gcal, busyTimes, slotOk, n
     const auditProps={...props,practiceScheduleAction:id};
     // If-Match avoids overwriting calendar edits made after the slot and event checks.
     if (kind==='cancel') {
-      await gcal(env,path+'?sendUpdates=none','DELETE',undefined,{ifMatch:event.etag});
+      await gcal(env,updatePath,'DELETE',undefined,writeOptions);
       event = await gcal(env,path);
       if (event && event.status!=='cancelled') throw new SchedulingError('scheduling_calendar_outcome_pending',503);
     } else {
       const patch={start:{dateTime:target,timeZone:'America/Los_Angeles'},
         end:{dateTime:new Date(+new Date(target)+length).toISOString(),timeZone:'America/Los_Angeles'},
         extendedProperties:{private:auditProps}};
-      event = await gcal(env,path+'?sendUpdates=none','PATCH',patch,{ifMatch:event.etag});
+      event = await gcal(env,updatePath,'PATCH',patch,writeOptions);
       if (savedStart(event)!==target || event?.extendedProperties?.private?.practiceScheduleAction!==id)
         throw new SchedulingError('scheduling_calendar_outcome_pending',503);
     }

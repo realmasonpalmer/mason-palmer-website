@@ -1,3 +1,4 @@
+import { inviteBookingGuest } from "./src/booking-calendar-invite.mjs";
 import {paidBookingIntakeCookie,paidBookingThanks,paidBookingThanksPath} from "./src/paid-booking-intake.mjs";
 import {bookingEmailCopyId,saveBookingEmailCopy,readBookingEmailCopy} from "./src/booking-email-preview.mjs";
 import {bookingPublishableKey, embeddedBookingKeyFor, makeEmbeddedCheckout, embeddedCheckoutReply, embeddedStripeVersion} from "./src/embedded-booking-checkout.mjs";
@@ -226,10 +227,12 @@ async function googleToken(env, scope = "https://www.googleapis.com/auth/calenda
   return (await r.json()).access_token;
 }
 
-async function gcal(env, path, method = "GET", body, {ifMatch} = {}) {
+async function gcal(env, path, method = "GET", body, {ifMatch, asInviteOrganizer} = {}) {
   const id = encodeURIComponent(env.GOOGLE_CALENDAR_ID || calendar);
+  const organizer = asInviteOrganizer ? env.GOOGLE_BOOKING_INVITE_ORGANIZER : undefined;
+  if(asInviteOrganizer && !organizer) throw new Fail("calendar_invite_organizer_missing");
   const r = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${id}/events${path}`, {
-    method, headers: { Authorization: "Bearer " + await googleToken(env), "Content-Type": "application/json", ...(ifMatch?{"If-Match":ifMatch}:{}) }, body: body && JSON.stringify(body),
+    method, headers: { Authorization: "Bearer " + await googleToken(env, organizer ? "https://www.googleapis.com/auth/calendar.events" : undefined, organizer), "Content-Type": "application/json", ...(ifMatch?{"If-Match":ifMatch}:{}) }, body: body && JSON.stringify(body),
   });
   if (r.status === 404 || r.status === 410) return null;
   if (!r.ok) throw new Fail("calendar_write_" + r.status);
@@ -1151,6 +1154,11 @@ async function confirm(env, session, { notifyClient = true } = {}) {
     if(!ledgerError&&notifyClient&&referralsOn(env)&&referralCode(m.referral)){
       try{await recordReferral(env.PRACTICE_DB,m.referral,m.event);}
       catch{ledgerError=new Fail("referral_ledger_write_pending");console.error("Referral attribution pending");}
+    }
+    if(notifyClient&&!ledgerError&&env.GOOGLE_BOOKING_INVITE_ORGANIZER &&
+       m.createdAt >= Date.parse(env.GOOGLE_BOOKING_INVITES_SINCE||"")){
+      await inviteBookingGuest(env,gcal,m.event,m.email,e=>e.extendedProperties?.private?.stripe===session.id &&
+        e.extendedProperties.private.booking==="paid" && Date.parse(e.start.dateTime)===Date.parse(m.start));
     }
     const emailPending=notifyClient&&await notify(env,m,event);
     if(notifyClient&&!ledgerError&&consent&&(singlePlan(m.plan)||invitePlan(m.plan))){
