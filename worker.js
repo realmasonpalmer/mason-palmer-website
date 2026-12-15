@@ -1,5 +1,6 @@
+import {paidBookingIntakeCookie} from "./src/paid-booking-intake.mjs";
 import {bookingEmailCopyId,saveBookingEmailCopy,readBookingEmailCopy} from "./src/booking-email-preview.mjs";
-import {bookingPublishableKey, makeEmbeddedCheckout, embeddedCheckoutReply, embeddedStripeVersion} from "./src/embedded-booking-checkout.mjs";
+import {bookingPublishableKey, embeddedBookingKeyFor, makeEmbeddedCheckout, embeddedCheckoutReply, embeddedStripeVersion} from "./src/embedded-booking-checkout.mjs";
 import {promoReminderConsentVersion,reminderScope,remindersInternalUrl,remindersInternalOrigin,remindersInternalPath,remindersEnabled,readReminder,saveReminder,renderReminderEditor,reminderNavigation,reminderPreviewScript,reminderHref,runAppointmentReminders} from "./src/appointment-reminders.mjs";
 import {appointmentPaymentFlow,appointmentCheckoutEnabled,readAppointmentCheckouts,giftCoveredVisits,appointmentCheckoutForm,beginAppointmentCheckout,acceptAppointmentCheckout,recordAppointmentRefund,appointmentCheckoutStatus,closeUnpaidAppointmentCheckout} from "./src/admin-appointment-checkout.mjs";
 import {resendConfirmationScope,confirmationResendForm,resendAppointmentConfirmation,confirmationResendStatus,confirmationResendCss,confirmationResendScript} from "./src/admin-resend-confirmation.mjs";
@@ -1308,7 +1309,7 @@ const routes = {
        ...(p.total?{terms:paymentTerms(id,version),disclosure:installmentDisclosure(id,paymentTerms(id,version))}:{}),
        available:shortPlan(id)?shortAvailable:id==="single"?Boolean(config?.priceIds[id]):validPackages.has(id)};
     });
-    return reply({ slots, timeZone: zone, durationMinutes: duration, shortAvailable, address: ADDRESS, plans, bookingEnabled: Boolean(config), ...(bookingPublishableKey(env,u.origin,LIVE_ORIGIN)?{embeddedBooking:true}:{}), pricingVersion: version, smsOptInEnabled: smsOptInEnabled(env, config), firstVisitOffer:Boolean(config)&&(offerEnabled(env)||welcomeReady(env)), giftPurchaseEnabled: Boolean(config)&&await giftCheckoutReady(env) });
+    return reply({ slots, timeZone: zone, durationMinutes: duration, shortAvailable, address: ADDRESS, plans, bookingEnabled: Boolean(config), ...(bookingPublishableKey(env,u.origin,LIVE_ORIGIN)?{embeddedBooking:true,embeddedInstallments:env.PRACTICE_EMBEDDED_INSTALLMENTS==="enabled"}:{}), pricingVersion: version, smsOptInEnabled: smsOptInEnabled(env, config), firstVisitOffer:Boolean(config)&&(offerEnabled(env)||welcomeReady(env)), giftPurchaseEnabled: Boolean(config)&&await giftCheckoutReady(env) });
   },
 
   "GET /api/booking/welcome": async (_req,env,u)=>reply({enabled:u.origin===LIVE_ORIGIN&&Boolean(checkoutConfig(env))&&welcomeReady(env)}),
@@ -1363,7 +1364,7 @@ const routes = {
       return reply({error:"This gift card is not available. Remove it to continue booking."},400);
     if(!staffAttempt&&b.plan!=="single"&&version!==b.pricingVersion)
       return reply({error:"The plan prices changed. Refresh to review the current prices."},409);
-    const embeddedKey=!staffAttempt&&b.plan==="single"&&b.embedded===true?bookingPublishableKey(env,u.origin,LIVE_ORIGIN):null;
+    const embeddedKey=embeddedBookingKeyFor(env,u.origin,LIVE_ORIGIN,{plan:b.plan,requested:b.embedded,staff:Boolean(staffAttempt)});
     const terms=paymentTerms(b.plan,version);
     const priceId = config.priceIds[b.plan];
     if (!priceId) return reply({ error: "This option opens soon. Please pick another." }, 400);
@@ -1486,7 +1487,12 @@ const routes = {
   "GET /api/booking/confirm": async (req, env, u) => {
     const id = u.searchParams.get("session_id") || "";
     if (!/^cs_live_[A-Za-z0-9]+$/.test(id)) return reply({ error: "Not found" }, 404);
-    return reply(await confirm(env, await stripe(env, "checkout/sessions/" + id), { notifyClient: false }));
+    const result=await confirm(env,await stripe(env,"checkout/sessions/"+id),{notifyClient:false});
+    if(result.status==="confirmed"&&u.searchParams.get("intake_handoff")==="1"&&u.origin===LIVE_ORIGIN){
+      const cookie=await paidBookingIntakeCookie(env.STRIPE_WEBHOOK_SECRET).catch(()=>null);
+      if(cookie)return Response.json({status:"confirmed",next:"/intake"},{headers:{"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","Set-Cookie":cookie}});
+    }
+    return reply(result);
   },
 
   "POST /api/booking/intake": async (req, env, u) => {

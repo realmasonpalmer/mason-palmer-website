@@ -60,6 +60,7 @@ test("isolated checkout creates the hold that the paid webhook confirms and noti
       created:now,metadata,client_secret:id+"_secret_fixture"};
    return Response.json(session);
   }
+  if(url.endsWith("/checkout/sessions/"+id))return Response.json(session);
   if(record?.id&&url.endsWith("/events/"+record.id)){
    if(input.method==="PATCH")record={...record,...JSON.parse(input.body)};
    return Response.json(record);
@@ -79,6 +80,11 @@ test("isolated checkout creates the hold that the paid webhook confirms and noti
  assert.equal(record.status,"tentative");
  assert.equal(record.extendedProperties.private.stripe,id);
  assert.equal(body.checkout.clientSecret,session.client_secret);
+ const returnUrl=origin+"/api/booking/confirm?session_id="+id+"&intake_handoff=1";
+ const waiting=await worker.fetch(new Request(returnUrl),env);
+ assert.deepEqual(await waiting.json(),{status:"pending"});
+ assert.equal(waiting.headers.get("Set-Cookie"),null);
+ assert.equal(record.status,"tentative");
  const event=record.id;
  const payment={...session,status:"complete",payment_status:"paid",payment_intent:"pi_fixture"};
  const message=JSON.stringify({livemode:true,type:"checkout.session.completed",data:{object:payment}});
@@ -87,6 +93,20 @@ test("isolated checkout creates the hold that the paid webhook confirms and noti
   const r=await worker.fetch(new Request("https://masonpalmer.co/api/stripe/webhook",{method:"POST",body:message,headers:{"stripe-signature":"t="+now+",v1="+mac}}),env);
   assert.equal(r.status,200);
  }
+ session=payment;
+ const confirmed=await worker.fetch(new Request(returnUrl),env);
+ assert.deepEqual(await confirmed.json(),{status:"confirmed",next:"/intake"});
+ const cookie=confirmed.headers.get("Set-Cookie");
+ assert.match(cookie,/; Path=\/intake; Secure; HttpOnly; SameSite=Lax$/);
+ assert.ok(!cookie.includes(id)&&!cookie.includes(event)&&!cookie.includes(to));
+ const page=await worker.fetch(new Request(origin+"/intake",{headers:{Cookie:cookie.split(";")[0]}}),env);
+ assert.equal(page.status,200);
+ const expected=await page.text();
+ assert.match(expected,/Thank you\. You’re booked\.<\/h1>/);
+ assert.match(expected,/Submit intake form/);
+ assert.ok(!expected.includes(id)&&!expected.includes(event)&&!expected.includes(to));
+ const blank=await worker.fetch(new Request(origin+"/intake?paid=1&session_id="+id),env);
+ assert.doesNotMatch(await blank.text(),/Thank you\. You’re booked/);
  assert.equal(record.status,"confirmed");
  assert.equal(sql.prepare("SELECT COUNT(*) n FROM practice_bookings WHERE id=?").get(event).n,1);
  assert.equal(email.length,1);

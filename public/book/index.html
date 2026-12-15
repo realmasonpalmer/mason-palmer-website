@@ -408,6 +408,7 @@ function notice(text) { $("#notice").textContent = text; $("#notice").hidden = !
 
 const DIRECT = { single: "single" };
 const isSingle=id=>id==="single"||id==="short-single";
+const canPayInline=plan=>Boolean(state.embeddedBooking&&(plan?.id==="single"||(state.embeddedInstallments&&plan?.installments>1)));
 const planMinutes=id=>id?.startsWith("short-")||id==="invite-60"?60:90;
 const chosenKey=id=>state.minutes===60?"short-"+id:id;
 const durationQuery=()=>state.minutes===60?"&minutes=60":"";
@@ -652,7 +653,7 @@ function update() {
   if (bar.parentNode !== destination) destination.append(bar);
   bar.hidden = !hasSlot;
   bar.classList.toggle("show", hasSlot);
-  const embedded=state.embeddedBooking&&plan?.id==="single";
+  const embedded=canPayInline(plan);
   $("#details").hidden = !hasSlot || (mobile && !state.review&&!embedded);
   if($("#review-sms-slot").contains($("#smsConsent"))){
     setSmsAvailable(state.smsAvailable&&isSingle(plan?.id));
@@ -704,6 +705,7 @@ async function load(keepChoice) {
   if (!r.ok) throw Error();
   const d = await r.json();
   state.embeddedBooking=d.embeddedBooking===true;
+  state.embeddedInstallments=d.embeddedInstallments===true;
   state.shortAvailable=d.shortAvailable===true;
   if(state.minutes===60&&d.durationMinutes!==60)throw Error("60-minute booking is unavailable.");
   state.giftPurchase=d.giftPurchaseEnabled===true;
@@ -769,7 +771,7 @@ $("#pay").onclick = async () => {
   const btn = $("#pay");
   const plan = state.plans.find(p => p.id === state.plan);
   if (!state.start || !plan || !state.enabled || plan.available === false || state.submitting) return;
-  const embedded=state.embeddedBooking&&plan.id==="single";
+  const embedded=canPayInline(plan);
   if (mobileBooking.matches && !state.review&&!embedded) {
     state.review = true;
     update();
@@ -828,8 +830,9 @@ async function showConfirmation(id) {
   $("#booking").hidden = true; $("#confirmed").hidden = false;
   $("#cWho").textContent = "Confirming your payment…";
   for (let i = 0; i < 6; i++) {
-    const d = await fetch("/api/booking/confirm?session_id=" + encodeURIComponent(id)).then(r => r.json()).catch(() => ({}));
+    const d = await fetch("/api/booking/confirm?session_id=" + encodeURIComponent(id) + "&intake_handoff=1",{cache:"no-store",referrerPolicy:"no-referrer"}).then(r => r.json()).catch(() => ({}));
     if (d.status === "confirmed") {
+      if(d.next==="/intake"){history.replaceState(null,"","/book/");location.replace("/intake");return;}
       const s = new Date(d.start);
       $("#cWho").textContent = `See you soon, ${d.name.split(" ")[0]}.`;
       $("#cWhen").textContent = `${long.format(s)} at ${tfmt.format(s)} Pacific`;

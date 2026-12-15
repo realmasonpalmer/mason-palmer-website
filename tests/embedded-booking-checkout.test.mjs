@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {bookingPublishableKey,makeEmbeddedCheckout,embeddedCheckoutReply} from "../src/embedded-booking-checkout.mjs";
+import {bookingPublishableKey,embeddedBookingKeyFor,makeEmbeddedCheckout,embeddedCheckoutReply} from "../src/embedded-booking-checkout.mjs";
 import vm from "node:vm";
 import {readFile} from "node:fs/promises";
 
@@ -52,4 +52,16 @@ test("browser mounts embedded Stripe with the encoded secret unchanged",async()=
  destroy();
  assert.deepEqual(seen,[secret,"destroy"]);
  await assert.rejects(window.mountPracticeCheckout({publishableKey:key,clientSecret:secret+"%"},root),/Invalid payment setup/);
+});
+
+test("monthly packages use the separate inline switch without changing staff or legacy clients",()=>{
+ const enabled={...env,PRACTICE_EMBEDDED_INSTALLMENTS:"enabled"};
+ const check=(opts,flags=enabled)=>embeddedBookingKeyFor(flags,origin,origin,{plan:"6-3",requested:true,...opts});
+ assert.equal(check({}),key);
+ assert.equal(check({plan:"12-3"}),key);
+ assert.equal(check({},env),null);
+ assert.equal(check({requested:undefined}),null);
+ assert.equal(check({staff:true}),null);
+ assert.equal(check({plan:"6-full"}),null);
+ assert.equal(check({plan:"single"},env),key);
 });

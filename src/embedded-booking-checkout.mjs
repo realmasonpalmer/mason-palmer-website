@@ -1,3 +1,5 @@
+import {installmentPlan} from "./fixed-installments.mjs";
+
 export const embeddedStripeVersion="2025-02-24.acacia";
 
 // Missing configuration or an old frontend continues to use hosted checkout.
@@ -5,6 +7,11 @@ export function bookingPublishableKey(env, origin, liveOrigin) {
   const key=String(env.STRIPE_PUBLISHABLE_KEY||"");
   return origin===liveOrigin&&env.PRACTICE_EMBEDDED_BOOKING==="enabled"&&
     env.STRIPE_BOOKING_MODE==="live"&&/^pk_live_[A-Za-z0-9_]{30,}$/.test(key)?key:null;
+}
+
+export function embeddedBookingKeyFor(env, origin, liveOrigin, {plan, requested, staff=false}){
+  if(staff||requested!==true||!(plan==="single"||(env.PRACTICE_EMBEDDED_INSTALLMENTS==="enabled"&&installmentPlan(plan))))return null;
+  return bookingPublishableKey(env,origin,liveOrigin);
 }
 
 export function makeEmbeddedCheckout(params) {

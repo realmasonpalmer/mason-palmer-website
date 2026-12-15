@@ -1,3 +1,4 @@
+import {hasPaidBookingIntakeCookie} from "./paid-booking-intake.mjs";
 import {fullIntakeBlank} from "./admin-full-intake.mjs";
 export const intakeVersion=1;
 const limit=65536;
@@ -44,7 +45,8 @@ const reply=(error,status)=>Response.json(error?{error}:{ok:true},{status,header
 export async function fullIntakePublic(req,env,{origin,phone,loadContact}){
  const url=new URL(req.url);
  if(url.origin!==origin)return reply("Not found.",404);
- if(["GET","HEAD"].includes(req.method)&&/^\/intake\/?$/.test(url.pathname))return fullIntakeBlank(req,{publicForm:true});
+ if(["GET","HEAD"].includes(req.method)&&/^\/intake\/?$/.test(url.pathname))return fullIntakeBlank(req,{publicForm:true,
+  afterBooking:await hasPaidBookingIntakeCookie(req,env.STRIPE_WEBHOOK_SECRET).catch(()=>false)});
  if(url.pathname!=="/api/intake"||req.method!=="POST")return reply("Not found.",404);
  if(req.headers.get("Origin")!==origin||["same-site","cross-site"].includes(req.headers.get("Sec-Fetch-Site"))||!/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||""))return reply("Not found.",404);
  const unavailable="The form couldn’t be saved. Your answers are still here. Please try again.";

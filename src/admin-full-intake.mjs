@@ -158,8 +158,12 @@ form.addEventListener("submit",async e=>{
  }catch{say("Couldn’t confirm submission. Your answers are still here. Please try again.");}
  finally{pending=false;save.disabled=false;}
 });`;
-function publicHtml(){
- return html.replace("Massage intake form | Practice Admin","Massage intake form | Mason Palmer")
+const thanksCard=`<header class="booking-thanks no-print"><span class="thanks-check" aria-hidden="true">✓</span>
+ <div class="kicker">Appointment confirmed</div><h1>Thank you. You’re booked.</h1>
+ <p>I’m looking forward to seeing you. Please fill out the intake form below before your visit.</p><p class="thanks-signature">Mason</p></header>`;
+const thanksStyles=`.booking-thanks{background:#fffbf5;border:1px solid #d8c6b3;border-radius:22px;text-align:center;padding:clamp(1.4rem,5vw,2.7rem) clamp(1.1rem,5vw,2.4rem);margin:0 0 2rem;box-shadow:0 14px 40px #41280e09}.thanks-check{margin:0 auto 1rem;display:grid;place-items:center;height:48px;width:48px;border-radius:50%;background:#ebdeca;color:#513a2a;font-size:1.35rem}.booking-thanks h1{margin:.5rem auto .8rem}.booking-thanks p{max-width:29rem;margin:.8rem auto 0;color:#605347}.booking-thanks .thanks-signature{font:italic 1.25rem Georgia,serif;color:#4b3526;margin-top:1rem}.booking-intake-title{font:600 clamp(1.65rem,5vw,2rem)/1.15 Georgia,serif;margin:.45rem 0}`;
+function publicHtml(afterBooking){
+ let page=html.replace("Massage intake form | Practice Admin","Massage intake form | Mason Palmer")
   .replace(/<a class="back no-print".*?<\/a>/,"")
   .replace("Fill it out here or print a blank copy. This form does not save to a client profile.","Fill this out before your visit. Your answers go to Mason’s practice. Use the same contact details you used to book.")
   .replace('<div class="booking identity">','<form id="public-intake" autocomplete="off"><div class="booking identity">')
@@ -169,9 +173,13 @@ function publicHtml(){
   .replace('<div class="action-row no-print"><button id="print" class="primary" type="button">Print form</button></div>','<p id="status" role="status" tabindex="-1"></p><div class="action-row no-print"><button id="save-intake" class="primary" type="submit">Submit intake form</button></div></form><section id="intake-done" tabindex="-1" hidden><h2>Intake received</h2><p>Thank you. Your form was sent to the practice.</p></section>')
   .replace("JavaScript is required to draw a signature or print a filled copy. You can use your browser to print a blank copy.","Turn on JavaScript or contact Mason for a paper form.")
   .replace('$("print").onclick=()=>window.print();',publicScript);
+ if(afterBooking)page=page.replace("</style>",thanksStyles+"</style>")
+  .replace("<title>Massage intake form | Mason Palmer</title>","<title>Thank you | Mason Palmer</title>")
+  .replace('<div class="kicker">Mason Palmer</div>\n<h1>Massage intake form</h1>',thanksCard+'<h2 class="booking-intake-title">Massage intake form</h2>');
+ return page;
 }
-export function fullIntakeBlank(req,{publicForm=false}={}) {
- return new Response(req.method==="HEAD"?null:publicForm?publicHtml():html,{headers:{
+export function fullIntakeBlank(req,{publicForm=false,afterBooking=false}={}) {
+ return new Response(req.method==="HEAD"?null:publicForm?publicHtml(afterBooking):html,{headers:{
   "Content-Type":"text/html; charset=utf-8",
   "Cache-Control":"private, no-store",
   "Content-Security-Policy":(publicForm?"connect-src 'self'; ":"")+"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
