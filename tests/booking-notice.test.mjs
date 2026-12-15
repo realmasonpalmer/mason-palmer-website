@@ -68,3 +68,19 @@ test("the one-day exception offers only sessions contained in Tuesday's Pacific 
  assert.equal(onlineFlexibleSlot(last30,[],now,3600000),false);
  assert.equal(onlineFlexibleSlot(wednesday,[],now,1800000),false);
 });
+
+test("Tuesday 3–6 Pacific opens to short-notice public booking without exposing busy or adjacent times",()=>{
+ const now=Date.parse("2026-12-15T04:20:00Z");
+ const start=Date.parse("2026-12-15T23:00:00Z"), half=30*60000, long=3*half;
+ assert.equal(onlineSlotOk(start,[],now,90,long),true);
+ assert.equal(onlineFlexibleSlot(start,[],now,half),true);
+ assert.equal(onlineSlotOk(start-half,[],now,90,long),false);
+ assert.equal(onlineFlexibleSlot(start-half,[],now,half),false);
+ const busy=[[start+half,start+2*half]];
+ assert.equal(onlineSlotOk(start,busy,now,90,long),false);
+ assert.equal(onlineFlexibleSlot(start,busy,now,half),false);
+ assert.equal(onlineFlexibleSlot(start,[],start-30*60000,half),false);
+ assert.equal(onlineSlotOk(start+3*half,[],now,90,long),false);
+ assert.equal(onlineFlexibleSlot(start+5*half,[],now,half),false);
+ assert.equal(onlineFlexibleSlot(start+24*3600000,[],now,half),false);
+});

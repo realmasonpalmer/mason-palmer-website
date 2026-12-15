@@ -258,7 +258,11 @@ const TUESDAY_WINDOW_START=Date.parse("2026-12-15T19:30:00Z");
 const TUESDAY_WINDOW_END=Date.parse("2026-12-16T02:00:00Z");
 const inTuesdayWindow=(start,duration)=>start>=TUESDAY_WINDOW_START&&start+duration<=TUESDAY_WINDOW_END;
 const onlineClosure=(start,now,duration=LENGTH)=>now>=ONLINE_CLOSURE_START&&start>=ONLINE_CLOSURE_START&&start<ONLINE_CLOSURE_END&&!inTuesdayWindow(start,duration);
-const onlineNoticeOk=(start,now,duration=LENGTH)=>start>=now+ONLINE_BOOKING_NOTICE&&!onlineClosure(start,now,duration);
+// Mason opened only the 3–6 p.m. Pacific part of this date on short notice.
+const TUESDAY_SHORT_NOTICE_START=Date.parse("2026-12-15T23:00:00Z");
+const tuesdayShortNotice=(start,duration)=>start>=TUESDAY_SHORT_NOTICE_START&&inTuesdayWindow(start,duration);
+const onlineNoticeOk=(start,now,duration=LENGTH)=>
+ (start>=now+ONLINE_BOOKING_NOTICE||(tuesdayShortNotice(start,duration)&&start>=now+LENGTH/2))&&!onlineClosure(start,now,duration);
 const onlineSlotOk=(t,busy,now,days=DAYS,duration=LENGTH)=>onlineNoticeOk(t,now,duration)&&
  (now>=ONLINE_CLOSURE_START&&inTuesdayWindow(t,duration)
   ?t+duration<=now+days*86400000&&adminFlexibleSlot(t,busy,now,duration)
