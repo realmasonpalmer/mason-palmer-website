@@ -1,6 +1,6 @@
 import {archiveLeadLink,leadArchiveBoard,leadMoveRef} from "./admin-lead-archive.mjs";
 import {kanbanCard} from "./kanban-inline.mjs";
-import {leadTableStyles} from "./lead-table.mjs";
+import {leadTableStyles,mobileLeadSummary} from "./lead-table.mjs";
 // Every lead type on one page. Each lead stays in its own table; this is a view.
 import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
 import {contactLink} from "./admin-communications.mjs";
@@ -92,10 +92,13 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
    const value=r[key]||"";
    return [value,value&&communication&&r.kind!=="instagram"&&(key==="email"||key==="phone")?contactLink(r.kind,r.id,value,key,value):e(value)];
   };
-  const lines=await Promise.all(rows.map(async r=>'<tr'+task(r)+'>'+(await Promise.all(columns.map(async ([k])=>{
+  const lines=await Promise.all(rows.map(async r=>{
+   const actions=r.stage!=="paid"?await move(r)+(r.archiveMarkup||""):"";
+   return '<tr'+task(r)+'>'+columns.map(([k])=>{
    const [value,html]=field(r,k);
-   return '<td'+colAttr(k)+' data-sort-value="'+e(value)+'">'+(k==="stage"&&r.stage!=="paid"?'<details class="lead-stage-control"><summary>'+html+'</summary>'+await move(r)+(r.archiveMarkup||'')+'</details>':html||'<span aria-label="Not recorded">—</span>')+'</td>';
-  }))).join("")+'</tr>'));
+   return '<td'+colAttr(k)+' data-sort-value="'+e(value)+'">'+(k==="stage"&&r.stage!=="paid"?'<details class="lead-stage-control"><summary>'+html+'</summary>'+actions+'</details>':html||'<span aria-label="Not recorded">—</span>')+(k==="name"?mobileLeadSummary(label(r.stage),actions):"")+'</td>';
+   }).join("")+'</tr>';
+  }));
   const count=columns.length;
   const picker='<details class="lead-columns" data-lead-columns><summary>Columns</summary><div class="lead-columns-options"><strong>Show columns</strong>'+columns.map(([k,title])=>'<label><input type="checkbox" '+(k==="name"?"disabled":"data-lead-col-choice="+k)+(shown.has(k)?" checked":"")+'> '+e(title)+(k==="name"?" (always shown)":"")+'</label>').join("")+'</div></details>';
   body='<style>'+leadTableStyles+'</style>'+picker+'<div class="table-scroll lead-table-wrap" tabindex="0" aria-label="All leads list"><table data-all-lead-table><thead><tr>'+columns.map(([k,title])=>'<th scope="col"'+colAttr(k)+'><button type="button" data-lead-sort="'+k+'">'+e(title)+' <span aria-hidden="true">↕</span></button></th>').join("")+'</tr></thead><tbody>'+(lines.join("")||'<tr><td colspan="'+count+'">No leads yet.</td></tr>')+'</tbody></table></div>';

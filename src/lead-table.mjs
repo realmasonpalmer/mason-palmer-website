@@ -1,4 +1,28 @@
+const escapeMobileLead=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+export function mobileLeadSummary(stage,actions=""){
+ return '<div class="lead-mobile-summary"><span class="pipe-tag">'+escapeMobileLead(stage)+'</span>'+
+  (actions?'<details class="lead-mobile-actions"><summary>Manage<span class="pipe-sr"> lead stage or archive</span></summary><div>'+actions+'</div></details>':"")+'</div>';
+}
 export const leadTableStyles=`
+.lead-mobile-summary{display:none}
+@media(max-width:680px){
+ .lead-table-wrap{max-width:100%;min-width:0}
+ .lead-table-wrap table{min-width:0!important;width:100%;table-layout:fixed}
+ .lead-table-wrap thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .lead-table-wrap tbody>tr[data-task]>td:not(:first-child),.lead-table-wrap .lead-desktop-only{display:none!important}
+ .lead-table-wrap tbody>tr[data-task]>td:first-child{min-width:0;white-space:normal;padding:.55rem .72rem .66rem}
+ .lead-table-wrap .lead-name{min-height:44px;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:.25rem 1.4rem .25rem 0;position:relative}
+ .lead-table-wrap .lead-name::after{content:"›";position:absolute;right:.1rem;top:.2rem;color:#725436;font-size:1.35rem}
+ .lead-table-wrap .lead-mobile-summary{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:.3rem .65rem;min-width:0}
+ .lead-mobile-summary .pipe-tag{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+ .lead-mobile-actions{flex:0 1 auto;max-width:100%;margin-left:auto}
+ .lead-mobile-actions[open]{flex:1 0 100%}
+ .lead-mobile-actions summary{min-height:44px;padding:.4rem .2rem;font-size:.8rem;cursor:pointer;color:#604a39}
+ .lead-mobile-actions .pipe-move{display:flex;flex-wrap:wrap}
+ .lead-mobile-actions button,.lead-mobile-actions select{min-height:44px}
+ .lead-columns{display:none}
+}
+
 .lead-table-wrap{border:1px solid #ded5c9;border-radius:14px;background:#fffdf8}
 .lead-table-wrap table{margin:0;border-collapse:separate;border-spacing:0;width:100%}
 .lead-table-wrap thead th{background:#eee7dc;color:#554536;white-space:nowrap;padding:0.75rem}

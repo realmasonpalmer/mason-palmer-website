@@ -1,7 +1,7 @@
 import {ensureRevenueActions,stageRevenueReceipt} from "./admin-revenue-actions.mjs";
 import {leadMoveRef} from "./admin-lead-archive.mjs";
 import {approvedProfile,kanbanCard} from "./kanban-inline.mjs";
-import {leadTableStyles} from "./lead-table.mjs";
+import {leadTableStyles,mobileLeadSummary} from "./lead-table.mjs";
 import {taskAttr,taskName,taskScript,taskStyles} from "./next-task.mjs";
 import {contactLink} from "./admin-communications.mjs";
 import {coffeeLink} from "./coffee-invite.mjs";
@@ -179,9 +179,10 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  };
  const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:facebook?["Client name","Email","Phone number","DM draft","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
  const listRow=row=>{
-   if(b2b)return '<tr'+task(row)+'><td>'+taskName(row.name)+(communication?'<br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):""):"")+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+move(row)+(row.archiveMarkup||'')+'</td></tr>';
+   const actions=move(row)+(row.archiveMarkup||''),mobile=mobileLeadSummary(stages.find(x=>x[0]===row.stage)?.[1]||"New",auth.has(row.id)&&row.stage!=="paid"?actions:"");
+   if(b2b)return '<tr'+task(row)+'><td>'+taskName(row.name)+(communication?'<span class="lead-desktop-only"><br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):"")+'</span>':"")+mobile+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+actions+'</td></tr>';
    const id="lead-activity-"+e(row.id);
-   return '<tr class="pipe-lead-row" data-pipe-expand'+task(row)+'><td>'+taskName(row.name)+'<button class="pipe-expand" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><small>'+e(countLabel(row))+'</small></button></td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+(facebook?'<td>'+dmDraftCard(leadDmDraft(row),row)+'</td>':"")+'<td>'+move(row)+(row.archiveMarkup||'')+'</td></tr>'
+   return '<tr class="pipe-lead-row" data-pipe-expand'+task(row)+'><td>'+taskName(row.name)+'<button class="pipe-expand lead-desktop-only" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><small>'+e(countLabel(row))+'</small></button>'+mobile+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+(facebook?'<td>'+dmDraftCard(leadDmDraft(row),row)+'</td>':"")+'<td>'+actions+'</td></tr>'
     +'<tr class="pipe-activity-row" id="'+id+'" hidden><td colspan="'+titles.length+'">'+history(row)+'</td></tr>';
  };
  const list='<div class="table-scroll lead-table-wrap" tabindex="0" aria-label="'+noun+' lead list"><table><thead><tr>'+titles.map(t=>'<th scope="col">'+t+'</th>').join("")+'</tr></thead><tbody>'+(rows.length?rows.map(listRow).join(""):'<tr><td colspan="'+titles.length+'">No '+noun+' leads yet.</td></tr>')+'</tbody></table></div>';
@@ -285,7 +286,7 @@ const leadList=document.querySelector(".table-scroll");
 if(leadList)leadList.addEventListener("click",ev=>{
  const row=ev.target.closest("tr[data-pipe-expand]");if(!row)return;
  const btn=row.querySelector(".pipe-expand");
- if(!btn||(ev.target.closest("a,button,select,input,label,form")&&!btn.contains(ev.target)))return;
+ if(!btn||(window.matchMedia?.("(max-width:680px)").matches&&!btn.contains(ev.target))||(ev.target.closest("a,button,select,input,label,form,summary,details")&&!btn.contains(ev.target)))return;
  const child=document.getElementById(btn.getAttribute("aria-controls"));if(!child)return;
  child.hidden=btn.getAttribute("aria-expanded")==="true";
  btn.setAttribute("aria-expanded",String(!child.hidden));

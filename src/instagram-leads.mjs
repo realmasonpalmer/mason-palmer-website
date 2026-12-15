@@ -1,7 +1,7 @@
 import {ensureRevenueActions,instagramOutreachReceipt,stageRevenueReceipt} from "./admin-revenue-actions.mjs";
 import {archiveLeadLink,leadArchiveBoard,leadMoveRef} from "./admin-lead-archive.mjs";
 import {kanbanCard} from "./kanban-inline.mjs";
-import {leadTableStyles} from "./lead-table.mjs";
+import {leadTableStyles,mobileLeadSummary} from "./lead-table.mjs";
 // Instagram B2C prospect list. Scheduled jobs research and draft; the owner
 // does every like, comment and DM by hand and taps Done here.
 // Owner-only: every route sits behind adminIdentity (Cloudflare Access).
@@ -248,8 +248,11 @@ async function allLeads(req,db,view){
  const {rows,archive}=await leadArchiveBoard(req,db,raw,r=>({kind:"instagram",id:r.handle,name:r.display_name||"@"+r.handle,source:"Instagram",stage:IG_STAGES.find(x=>x[0]===r.stage)?.[1],back:igUrl(view)}));
  const head=`${instagramCss}<h1>Instagram leads</h1>${tabs(view)}${archiveLeadLink(archive,req)}${leadFinder(IG_STAGES)}`;
  if(view==="list"){
-  const lines=await Promise.all(rows.map(async r=>`<tr${igTask(r)}><td>${taskName("@"+r.handle)}</td><td>${e(r.display_name)}</td><td>${e(r.niche)}</td><td>${await stageForm(req,r,view)}${r.archiveMarkup||""}</td><td>${drafts(r)}</td></tr>`));
-  return head+`<style>${leadTableStyles}</style><div class="table-scroll lead-table-wrap" tabindex="0" aria-label="Instagram lead list"><table><thead><tr>${["Profile","Name","Niche","Stage","Draft"].map(t=>`<th scope="col">${t}</th>`).join("")}</tr></thead><tbody>${lines.join("")||'<tr><td colspan="5">No Instagram leads yet.</td></tr>'}</tbody></table></div>`;
+  const lines=await Promise.all(rows.map(async r=>{
+   const actions=await stageForm(req,r,view)+(r.archiveMarkup||"");
+   return `<tr${igTask(r)}><td><span class="lead-desktop-only">${taskName("@"+r.handle)}</span><div class="ig-mobile-name">${taskName(r.display_name||"@"+r.handle)}</div>${mobileLeadSummary(IG_STAGES.find(x=>x[0]===r.stage)?.[1]||"New",actions)}</td><td>${e(r.display_name)}</td><td>${e(r.niche)}</td><td>${actions}</td><td>${drafts(r)}</td></tr>`;
+  }));
+  return head+`<style>${leadTableStyles}.ig-mobile-name{display:none}@media(max-width:680px){.ig-mobile-name{display:block}}</style><div class="table-scroll lead-table-wrap" tabindex="0" aria-label="Instagram lead list"><table><thead><tr>${["Profile","Name","Niche","Stage","Draft"].map(t=>`<th scope="col">${t}</th>`).join("")}</tr></thead><tbody>${lines.join("")||'<tr><td colspan="5">No Instagram leads yet.</td></tr>'}</tbody></table></div>`;
  }
  const lanes=await Promise.all(IG_STAGES.map(async([key,label])=>{
   const column=rows.filter(r=>r.stage===key);
