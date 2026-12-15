@@ -14,7 +14,8 @@
 <meta name="theme-color" content="#f5f1e9">
 <link rel="stylesheet" href="/site.css">
 <link rel="stylesheet" href="/book/invite/style.css?v=promo-sms1">
-<script src="/book/invite/flow.js?v=promo-names1" defer></script>
+<script src="/book/embedded-payment.js" defer></script>
+<script src="/book/invite/flow.js?v=promo-inline1" defer></script>
 </head>
 <body>
 <header class="bar"><div class="wrap"><span class="wordmark brand-lockup">Mason Palmer</span><div class="header-right"><button class="btn primary header-book" type="button" data-jump="reserve">Choose a time</button></div></div></header>
@@ -52,6 +53,11 @@
 <button type="submit">Confirm appointment</button>
 </div>
 </form>
+<section id="promo-payment" hidden aria-labelledby="promo-payment-title">
+<h2 id="promo-payment-title" tabindex="-1">Pay for your appointment</h2>
+<div id="promo-card"></div>
+<button id="cancel-inline-promo" type="button">Cancel payment and choose another time</button>
+</section>
 </div></section>
 <div class="wrap massage-content">
 <section class="massage-section" aria-labelledby="benefits"><h2 id="benefits">Targeted massage therapy, tailored to what your body needs.</h2><p class="benefits-intro">We’ll talk through what’s bothering you, see how you move, and tailor the massage to what we find.</p><div class="massage-grid"><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3-7 5 14 3-7h5"/></svg><span>Relieve discomfort</span></h3><p>Personalized hands-on work focused on pain, muscular tension and everyday discomfort.</p></article><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span>Build body awareness</span></h3><p>Notice how you move, where you brace and what contributes to patterns of tension.</p></article><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4" r="2"/><path d="m7 21 4-6 3 2 3 4M5 12l4-4 4 1 3 4 4 1M11 15l2-6"/></svg><span>Move with confidence</span></h3><p>Explore movement and stretching tailored to your needs and everyday life.</p></article></div>
