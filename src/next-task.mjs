@@ -74,13 +74,27 @@ export const taskName=label=>'<button type="button" class="lead-name" data-task-
 export const taskScript=`
 (() => {
 if(typeof document.addEventListener!=="function")return;
-let d=null, exitDrawer=()=>{};
+let d=null, exitDrawer=()=>{}, refreshBoardOnExit=false;
+const boardScrollKey=typeof location!=="undefined"?"crm-send-next-scroll:"+location.pathname+location.search:"";
+try{
+ const scroll=JSON.parse(sessionStorage.getItem(boardScrollKey)||"null");
+ if(scroll){sessionStorage.removeItem(boardScrollKey);window.requestAnimationFrame(()=>{
+  const board=document.querySelector("[data-crm-lead-board]");
+  if(board)board.scrollLeft=scroll[2];
+  window.scrollTo(scroll[0],scroll[1]);
+ });}
+}catch{}
 const dialog=()=>{
  if(d)return d;
  d=document.createElement("dialog");d.className="task-dialog lead-drawer";d.setAttribute("aria-label","Next task");
  document.body.append(d);
  d.addEventListener("click",ev=>{if(ev.target===d)exitDrawer();});
- d.addEventListener("cancel",ev=>{ev.preventDefault();exitDrawer();});return d;
+ d.addEventListener("cancel",ev=>{ev.preventDefault();exitDrawer();});
+ d.addEventListener("close",()=>{
+  if(d.open||!refreshBoardOnExit)return; // stay in the queue during handoff
+  try{sessionStorage.setItem(boardScrollKey,JSON.stringify([window.scrollX,window.scrollY,document.querySelector("[data-crm-lead-board]")?.scrollLeft||0]));}catch{}
+  location.reload();
+ });return d;
 };
 const el=(tag,txt,cls)=>{const x=document.createElement(tag);if(txt)x.textContent=txt;if(cls)x.className=cls;return x;};
 const contactEditForm=t=>{
@@ -137,7 +151,7 @@ document.addEventListener("click",ev=>{
   if(frameOpen){if(new URL(frame.src).searchParams.get("tab")===u.searchParams.get("tab")&&new URL(frame.src).searchParams.get("draft")===u.searchParams.get("draft"))return;saveDraft();}
   const mode=u.searchParams.get("tab")||"call";
   const slotWork=Boolean(window.crmSlotOutreach?.draft(t));
-  const queued=!slotWork&&outreachEligible(t,mode)&&!outreachIdentity(t).some(key=>visits[mode].has(key))&&(continued?.mode===mode||nextVisibleContact(card,t,mode));
+  const queued=!slotWork&&outreachEligible(t,mode)&&!outreachIdentity(t).some(key=>visits[mode].has(key))&&(mode==="email"||continued?.mode===mode||nextVisibleContact(card,t,mode));
   if(queued)u.searchParams.set("queue","1");else u.searchParams.delete("queue");
   fitContact=fit;fitObserver?.disconnect();fitObserver=null;
   if(fitContact)u.searchParams.set("layout","full");
@@ -151,6 +165,8 @@ document.addEventListener("click",ev=>{
     doc.addEventListener("crm-outreach-intent",e=>{if(forChannel(e)&&stillHere())sound=prepareCompletionSound();});
     doc.addEventListener("crm-outreach-accepted",e=>{
      if(!forChannel(e)||!stillHere()||!e.detail?.id)return;
+     if(e.detail.stageChanged)refreshBoardOnExit=true;
+     if(e.detail.stagePending){note.textContent="Email sent, but the stage couldn’t be updated. Don’t resend.";note.tabIndex=-1;note.focus({preventScroll:true});return;}
      const keys=outreachIdentity(t);
      if(keys.some(key=>visits[mode].has(key)))return;
      keys.forEach(key=>visits[mode].add(key));

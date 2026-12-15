@@ -16,7 +16,7 @@ async function fixture(){
   sql.exec("BEGIN");
   try{const out=[];for(const statement of statements)out.push(await statement.run());sql.exec("COMMIT");return out;}
   catch(err){sql.exec("ROLLBACK");throw err;}
- },prepare(q){const p=sql.prepare(q);return {bind(...x){return {run:async()=>({meta:{changes:Number(p.run(...x).changes)}}),first:async()=>p.get(...x),all:async()=>({results:p.all(...x)})}}};}};
+ },prepare(q){const p=sql.prepare(q);return {all:async()=>({results:p.all()}),bind(...x){return {run:async()=>({meta:{changes:Number(p.run(...x).changes)}}),first:async()=>p.get(...x),all:async()=>({results:p.all(...x)})}}};}};
  return {sql,PRACTICE_DB:db,RESEND_API_KEY:"re_test",TWILIO_ACCOUNT_SID:ac,TWILIO_API_KEY_SID:sk,TWILIO_API_KEY_SECRET:"fixture",TWILIO_VOICE_APP_SID:ap,TWILIO_AUTH_TOKEN:"fake-token",TWILIO_FROM_NUMBER:"+15035550101",TWILIO_MESSAGING_SERVICE_SID:mg,PRACTICE_TWILIO_VOICE:"enabled",PRACTICE_TWILIO_SMS:"enabled"};
 }
 const req=data=>new Request(org+"/admin/contact",{method:"POST",headers:{"Content-Type":"application/json","Origin":org},body:JSON.stringify(data)});
@@ -365,4 +365,40 @@ test("booking email preview keeps the exact first sent copy and scopes older Res
  assert.match(html,/Original &lt;text&gt;\nSecond line/);
  assert.match(html,/Recorded intake and arrival directions/);
  assert.doesNotMatch(html,/Changed after send/);
+});
+
+test("email Send & Next contacts an early lead and credits only the accepted email",async()=>{
+ const {readRevenueActions}=await import("../src/admin-revenue-actions.mjs");
+ const env=await fixture(), {sql}=env;
+ const stage=id=>sql.prepare("SELECT stage FROM practice_lead_pipeline_stages WHERE lead_id=?").get(id)?.stage;
+ const add=id=>sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES(?,'browse','','Test','fixture@example.invalid','')").run(id);
+ const attempt=(id=crypto.randomUUID(),advance=true)=>({id,action:"email",subject:"Test outreach",body:"Fixture only",confirmed:true,advance});
+ let deliveries=0;
+ const send=async()=>{deliveries++;return "provider-receipt";};
+ const before=await readRevenueActions(env.PRACTICE_DB);
+ const payload=attempt(), first=await communicationAction(req(payload),env,contact,send,org);
+ assert.equal((await first.json()).stageChanged,true);
+ assert.equal(stage(contact.id),"contacted");
+ assert.equal((await communicationAction(req(payload),env,contact,send,org)).status,409);
+ assert.equal(deliveries,1);
+ const after=await readRevenueActions(env.PRACTICE_DB);
+ assert.equal(after.total,before.total+1);
+ assert.equal(after.breakdown.email,before.breakdown.email+1);
+ assert.equal(after.breakdown.stage,before.breakdown.stage);
+ add("plain"); add("rejected"); add("closed"); add("checkout");
+ sql.exec("INSERT INTO practice_lead_pipeline_stages(segment,lead_id,stage,revision) VALUES ('b2c','closed','closed',3); UPDATE practice_checkout_leads SET stripe_session_id='cs_fixture' WHERE id='checkout';");
+ await communicationAction(req(attempt(undefined,false)),env,{...contact,id:"plain"},send,org);
+ assert.equal(stage("plain"),undefined);
+ const fail=await communicationAction(req(attempt()),env,{...contact,id:"rejected"},async()=>{throw Error("provider rejected");},org);
+ assert.equal(fail.status,503);assert.equal(stage("rejected"),undefined);
+ for(const [id,want] of [["closed","closed"],["checkout",undefined]]){
+  const r=await communicationAction(req(attempt()),env,{...contact,id},send,org);
+  assert.equal((await r.json()).stageChanged,false);
+  assert.equal(stage(id),want);
+ }
+ sql.exec(await readFile(new URL("../migrations/0022_b2b_lead_import.sql",import.meta.url),"utf8"));
+ sql.exec("INSERT INTO practice_business_leads(id,name,company,email) VALUES ('business','Test','Studio','fixture@example.invalid');");
+ const b2b=await communicationAction(req(attempt()),env,{...contact,id:"business",kind:"b2b"},send,org);
+ assert.equal((await b2b.json()).stageChanged,true);
+ assert.equal(stage("business"),"contacted");
 });

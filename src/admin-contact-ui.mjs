@@ -105,7 +105,7 @@ const request=async payload=>{
 };
 const inQueue=query.get("queue")==="1"&&typeof window!=="undefined"&&window.parent!==window;
 const queueEvent=(type,attempt)=>{
- if(inQueue)document.dispatchEvent(new CustomEvent("crm-outreach-"+type,{detail:{action:attempt.action,channel:attempt.action==="sms"?"text":"email",id:attempt.id}}));
+ if(inQueue)document.dispatchEvent(new CustomEvent("crm-outreach-"+type,{detail:{action:attempt.action,channel:attempt.action==="sms"?"text":"email",id:attempt.id,stageChanged:attempt.stageChanged,stagePending:attempt.stagePending}}));
 };
 let draft=null;
 const scroller=el("conversation-scroll"), earlier=document.querySelector?.("[data-thread-older]");
@@ -184,6 +184,7 @@ const appendAccepted=payload=>{
  list.append(item);activity.scrollTop=activity.scrollHeight;
 };
 const messageAccepted=(payload,result)=>result.ok===true&&result.id===payload.id;
+const refreshCounter=()=>{try{window.parent.dispatchEvent(new Event("crm-revenue-action"));}catch{}};
 const markAccepted=(form,payload)=>{
  recentAttempts.delete(form);
  try{appendAccepted(payload);}catch{}
@@ -194,15 +195,15 @@ const markAccepted=(form,payload)=>{
 const sendDirect=async(form,button,payload,advance)=>{
  if(form.dataset.contactSending)return;
  form.dataset.contactSending="true";button.disabled=true;note("Sending…");
- let accepted=false;
+ let accepted=null;
  try{
   if(advance)queueEvent("intent",payload);
-  const result=await request(payload);
+  const result=await request(advance?{...payload,advance:true}:payload);
   if(advance&&!messageAccepted(payload,result))throw Error("Check Activity before trying again. Sending could not be confirmed.");
-  markAccepted(form,payload);accepted=true;
+  markAccepted(form,payload);refreshCounter();accepted={...payload,stageChanged:result.stageChanged,stagePending:result.stagePending};
  }catch(error){note(error.message);}
  finally{delete form.dataset.contactSending;button.disabled=false;button.focus();}
- if(advance&&accepted)queueEvent("accepted",payload);
+ if(advance&&accepted)queueEvent("accepted",accepted);
 };
 for(const action of ["email","sms"]){
  const form=el("contact-"+action);if(!form)continue;
@@ -238,19 +239,20 @@ el("contact-send").onclick=async event=>{
  if(!draft||event.currentTarget.disabled)return;const button=event.currentTarget;
  const {form,data,advance,opener}=draft;draft=null;
  button.disabled=true;el("contact-cancel").disabled=true;
- let accepted=false;
+ let accepted=null;
  try{
   recentAttempts.set(form,data);
   if(advance)queueEvent("intent",data);
-  const result=await request(data);
+  const result=await request(advance?{...data,advance:true}:data);
   if(advance&&!messageAccepted(data,result))throw Error("Check Activity before trying again. Sending could not be confirmed.");
   dialog.close();
-  if(advance){markAccepted(form,data);accepted=true;}
+  refreshCounter();
+  if(advance){markAccepted(form,data);accepted={...data,stageChanged:result.stageChanged,stagePending:result.stagePending};}
   else{form.reset();location.reload();}
  }
  catch(error){dialog.close();note(error.message);opener?.focus();}
  finally{button.disabled=false;el("contact-cancel").disabled=false;}
- if(advance&&accepted){opener?.focus();queueEvent("accepted",data);}
+ if(advance&&accepted){opener?.focus();queueEvent("accepted",accepted);}
 };
 const start=el("dial-call"), mute=el("dial-mute"), end=el("dial-end");
 if(!start)return;
