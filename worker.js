@@ -1,3 +1,4 @@
+import { isVisitFeedbackPath, visitFeedback } from "./src/public-visit-feedback.mjs";
 import {adminCalendarRsvpCheck} from "./src/admin-calendar-rsvp-check.mjs";
 import { inviteBookingGuest } from "./src/booking-calendar-invite.mjs";
 import {paidBookingIntakeCookie,paidBookingThanks,paidBookingThanksPath} from "./src/paid-booking-intake.mjs";
@@ -3141,6 +3142,7 @@ export default {
   },
   async fetch(req, env, ctx) {
     const u = new URL(req.url);
+    if(isVisitFeedbackPath(u.pathname))return visitFeedback(req,env,{origin:LIVE_ORIGIN,sendMail});
     if(u.pathname===paidBookingThanksPath)return paidBookingThanks(req,env,LIVE_ORIGIN);
     if(["/intake","/intake/","/api/intake"].includes(u.pathname))return fullIntakePublic(req,env,{origin:LIVE_ORIGIN,phone:bookingPhone,loadContact});
     if(u.pathname===gmailPushPath)return gmailPush(req,env,syncBusinessGmail);
