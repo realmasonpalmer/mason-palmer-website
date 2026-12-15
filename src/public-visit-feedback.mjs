@@ -15,7 +15,7 @@ function page(req, title, intro, content, status=200) {
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} | Mason Palmer</title><link rel="stylesheet" href="/visit-feedback.css"><main><header><span>MASON PALMER</span><span>MASSAGE &amp; MOVEMENT</span></header><section aria-labelledby="title"><p class="eyebrow">AFTER YOUR VISIT</p><h1 id="title">${title}</h1><p class="intro">${intro}</p>${content}</section></main></html>`;
   return new Response(req.method==="HEAD"?null:html,{status,headers:{
     "Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow",
-    "X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer",
+    "X-Content-Type-Options":"nosniff","Referrer-Policy":"same-origin",
     "Content-Security-Policy":"default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
   }});
 }
