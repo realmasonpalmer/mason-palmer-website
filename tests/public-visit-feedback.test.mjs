@@ -6,12 +6,15 @@ const rate={limit:async()=>({success:true})};
 const form=(values={},override={})=>new Request(origin+"/feedback/contact",{method:"POST",
   body:new URLSearchParams({token:"bfb855e4-3f40-4d10-a137-ec43c0f67e1f",message:"Thank you <script>",email:"client@example.com",...values}),
   headers:{Origin:origin,"CF-Connecting-IP":"192.0.2.1",...override}});
-test("the Google destination is equally available from the entry and both answers",async()=>{
+test("the first screen shows only Yes and No; both answers offer the same Google review link",async()=>{
   for(const path of ["/feedback","/feedback/review","/feedback/contact"]){
     assert.ok(isVisitFeedbackPath(path+"/"));
     const r=await visitFeedback(new Request(origin+path),{},{origin});
     assert.equal(r.status,200);
-    assert.match(await r.text(),/href="https:\/\/maps\.app\.goo\.gl\/N6SCVha3LxzNRSy6A"/);
+    const html=await r.text();
+    if(path==="/feedback"){
+      assert.deepEqual([...html.matchAll(/<a[^>]*>([^<]+)<\/a>/g)].map(m=>m[1]),["Yes, I enjoyed it","No, not quite"]);
+    } else assert.match(html,/href="https:\/\/maps\.app\.goo\.gl\/N6SCVha3LxzNRSy6A"/);
     assert.match(r.headers.get("X-Robots-Tag"),/noindex/);
   }
   assert.ok(!isVisitFeedbackPath("/feedback/oops"));
