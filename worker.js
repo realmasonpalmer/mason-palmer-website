@@ -1,3 +1,4 @@
+import {dispatchVisitFeedback, feedbackFollowupEnabled, feedbackFollowupInternal} from "./src/visit-feedback-dispatch.mjs";
 import { isVisitFeedbackPath, visitFeedback } from "./src/public-visit-feedback.mjs";
 import {adminCalendarRsvpCheck} from "./src/admin-calendar-rsvp-check.mjs";
 import { inviteBookingGuest } from "./src/booking-calendar-invite.mjs";
@@ -1652,6 +1653,11 @@ export class BookingLock {
         describe:visit=>{const manual=visit.kind==="manual",minutes=manual?manualVisitMinutes(visit):serviceMinutes(visit.plan);return bookingAppointment(minutes,{complimentary:manual&&minutes===30});},
         verifyCalendar:visit=>verifyAppointmentCalendar(this.env,visit),
         sendMail:resendReady(this.env.RESEND_API_KEY)?sendMail:null,when:adminWhen,location:ADDRESS,origin:LIVE_ORIGIN});return new Response(null,{status:204});}
+      : req.method==="POST"&&u.origin+u.pathname===feedbackFollowupInternal
+      ? async()=>{await dispatchVisitFeedback(this.env,Number(u.searchParams.get("at")),{
+        sendMail:resendReady(this.env.RESEND_API_KEY)?sendMail:null,
+        calendar:visit=>gcal(this.env,"/"+encodeURIComponent(visit.id)+"?fields=id,status,start(dateTime),end(dateTime),extendedProperties/private","GET",undefined,{signal:AbortSignal.timeout(4000)}),
+        origin:LIVE_ORIGIN});return new Response(null,{status:204});}
       : u.pathname.startsWith("/admin/actions/") ? adminAction : routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
     const task = this.tail.then(() => route(req, this.env, u));
@@ -3131,6 +3137,10 @@ export default {
   async scheduled(event,env,ctx){
     ctx.waitUntil(enableBookingTextRollout(env).catch(()=>console.error("Booking text activation could not be saved")));
     ctx.waitUntil(syncBusinessGmail(env).catch(()=>console.error("Gmail sync unavailable")));
+    if(feedbackFollowupEnabled(env)&&env.BOOKING_LOCK&&Number.isSafeInteger(event?.scheduledTime))ctx.waitUntil((async()=>{
+      const r=await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(new Request(feedbackFollowupInternal+"?at="+event.scheduledTime,{method:"POST"}));
+      if(!r.ok)throw new Error("Visit feedback follow-up unavailable");
+    })().catch(()=>console.error("Visit feedback follow-up unavailable")));
     if(remindersEnabled(env)&&env.BOOKING_LOCK&&Number.isSafeInteger(event?.scheduledTime))ctx.waitUntil((async()=>{
       const r=await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(new Request(remindersInternalUrl+"?at="+event.scheduledTime,{method:"POST"}));
       if(!r.ok)throw new Error("Appointment reminders unavailable");

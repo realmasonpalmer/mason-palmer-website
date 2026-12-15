@@ -110,7 +110,7 @@ export const reminderPreviewScript=`(()=>{
  }form.addEventListener("input",paint);paint();
 })();`;
 
-async function candidates(db,from,to){
+export async function appointmentMessageCandidates(db,from,to){
  const rows=[];
  if(await exists(db,"practice_bookings")){
   const pending=await exists(db,"practice_schedule_actions");
@@ -176,7 +176,7 @@ export async function runAppointmentReminders(env,scheduledAt,{describe,when,loc
  for(const setting of settings){
   if(!known(setting.id))continue;
   const max=scheduledAt+setting.minutes*MINUTE,min=max-INTERVAL;
-  const rows=await candidates(db,new Date(min).toISOString(),new Date(max).toISOString());
+  const rows=await appointmentMessageCandidates(db,new Date(min).toISOString(),new Date(max).toISOString());
   for(const visit of rows){
    const start=Date.parse(visit.starts_at),due=start-setting.minutes*MINUTE;
    if(!Number.isFinite(start)||start<=now||due<=scheduledAt-INTERVAL||due>scheduledAt||due<setting.active_since)continue;
