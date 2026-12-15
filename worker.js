@@ -1,4 +1,4 @@
-import {paidBookingIntakeCookie} from "./src/paid-booking-intake.mjs";
+import {paidBookingIntakeCookie,paidBookingThanks,paidBookingThanksPath} from "./src/paid-booking-intake.mjs";
 import {bookingEmailCopyId,saveBookingEmailCopy,readBookingEmailCopy} from "./src/booking-email-preview.mjs";
 import {bookingPublishableKey, embeddedBookingKeyFor, makeEmbeddedCheckout, embeddedCheckoutReply, embeddedStripeVersion} from "./src/embedded-booking-checkout.mjs";
 import {promoReminderConsentVersion,reminderScope,remindersInternalUrl,remindersInternalOrigin,remindersInternalPath,remindersEnabled,readReminder,saveReminder,renderReminderEditor,reminderNavigation,reminderPreviewScript,reminderHref,runAppointmentReminders} from "./src/appointment-reminders.mjs";
@@ -1488,9 +1488,9 @@ const routes = {
     const id = u.searchParams.get("session_id") || "";
     if (!/^cs_live_[A-Za-z0-9]+$/.test(id)) return reply({ error: "Not found" }, 404);
     const result=await confirm(env,await stripe(env,"checkout/sessions/"+id),{notifyClient:false});
-    if(result.status==="confirmed"&&u.searchParams.get("intake_handoff")==="1"&&u.origin===LIVE_ORIGIN){
+    if(result.status==="confirmed"&&u.searchParams.get("intake_handoff")==="thank-you-v2"&&u.origin===LIVE_ORIGIN){
       const cookie=await paidBookingIntakeCookie(env.STRIPE_WEBHOOK_SECRET).catch(()=>null);
-      if(cookie)return Response.json({status:"confirmed",next:"/intake"},{headers:{"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","Set-Cookie":cookie}});
+      if(cookie)return Response.json({status:"confirmed",next:paidBookingThanksPath},{headers:{"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","Set-Cookie":cookie}});
     }
     return reply(result);
   },
@@ -3093,6 +3093,7 @@ export default {
   },
   async fetch(req, env, ctx) {
     const u = new URL(req.url);
+    if(u.pathname===paidBookingThanksPath)return paidBookingThanks(req,env,LIVE_ORIGIN);
     if(["/intake","/intake/","/api/intake"].includes(u.pathname))return fullIntakePublic(req,env,{origin:LIVE_ORIGIN,phone:bookingPhone,loadContact});
     if(u.pathname===gmailPushPath)return gmailPush(req,env,syncBusinessGmail);
     if(u.origin===LIVE_ORIGIN&&u.pathname==="/api/resend/tracking")return resendTrackingWebhook(req,env);

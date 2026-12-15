@@ -830,9 +830,9 @@ async function showConfirmation(id) {
   $("#booking").hidden = true; $("#confirmed").hidden = false;
   $("#cWho").textContent = "Confirming your payment…";
   for (let i = 0; i < 6; i++) {
-    const d = await fetch("/api/booking/confirm?session_id=" + encodeURIComponent(id) + "&intake_handoff=1",{cache:"no-store",referrerPolicy:"no-referrer"}).then(r => r.json()).catch(() => ({}));
+    const d = await fetch("/api/booking/confirm?session_id=" + encodeURIComponent(id) + "&intake_handoff=thank-you-v2",{cache:"no-store",referrerPolicy:"no-referrer"}).then(r => r.json()).catch(() => ({}));
     if (d.status === "confirmed") {
-      if(d.next==="/intake"){history.replaceState(null,"","/book/");location.replace("/intake");return;}
+      if(d.next==="/book/thank-you"){history.replaceState(null,"","/book/");location.replace("/book/thank-you");return;}
       const s = new Date(d.start);
       $("#cWho").textContent = `See you soon, ${d.name.split(" ")[0]}.`;
       $("#cWhen").textContent = `${long.format(s)} at ${tfmt.format(s)} Pacific`;

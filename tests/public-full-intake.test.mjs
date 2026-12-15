@@ -70,16 +70,17 @@ test("non-origin, rate-limited, oversize and unsigned submissions never write",a
  assert.deepEqual(await readFullIntakes(db),[]);
 });
 
-test("a forged or expired thank-you marker leaves the ordinary intake intact",async()=>{
+test("a forged or expired thank-you marker cannot unlock the dedicated page",async()=>{
  const {paidBookingIntakeCookie}=await import("../src/paid-booking-intake.mjs");
  const secret="whsec_fixture_not_a_provider_secret",env={STRIPE_WEBHOOK_SECRET:secret};
  const current=(await paidBookingIntakeCookie(secret)).split(";")[0];
  const forged=current.slice(0,-1)+(current.endsWith("a")?"b":"a");
  const old=(await paidBookingIntakeCookie(secret,Date.now()-1_000_000)).split(";")[0];
  for(const cookie of [forged,old]){
-  const res=await worker.fetch(new Request(origin+"/intake",{headers:{Cookie:cookie}}),env);
-  const html=await res.text();
-  assert.match(html,/Submit intake form/);
-  assert.doesNotMatch(html,/Thank you\. You’re booked/);
+  const res=await worker.fetch(new Request(origin+"/book/thank-you",{headers:{Cookie:cookie}}),env);
+  assert.equal(res.status,303);
+  assert.equal(res.headers.get("Location"),"/book/");
+  const ordinary=await worker.fetch(new Request(origin+"/intake"),env);
+  assert.match(await ordinary.text(),/Submit intake form/);
  }
 });
