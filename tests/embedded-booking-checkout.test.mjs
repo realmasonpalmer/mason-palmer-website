@@ -24,6 +24,7 @@ test("exposes only a valid open unpaid matching live session",()=>{
   const id="cs_live_example";
   const s={id,livemode:true,ui_mode:"embedded",status:"open",payment_status:"unpaid",client_secret:id+"_secret_abcdef"};
   assert.deepEqual(embeddedCheckoutReply(s,key),{checkout:{publishableKey:key,clientSecret:s.client_secret}});
+  assert.deepEqual(embeddedCheckoutReply({...s,ui_mode:"embedded_page"},key),embeddedCheckoutReply(s,key));
   for(const change of [{livemode:false},{ui_mode:"hosted"},{status:"complete"},{payment_status:"paid"},{client_secret:"cs_live_other_secret_abcdef"}]){
     assert.equal(embeddedCheckoutReply({...s,...change},key),null);
   }
