@@ -6,7 +6,7 @@ const rate={limit:async()=>({success:true})};
 const form=(values={},override={})=>new Request(origin+"/feedback/contact",{method:"POST",
   body:new URLSearchParams({token:"bfb855e4-3f40-4d10-a137-ec43c0f67e1f",message:"Thank you <script>",email:"client@example.com",...values}),
   headers:{Origin:origin,"CF-Connecting-IP":"192.0.2.1",...override}});
-test("the first screen shows only Yes and No; both answers offer the same Google review link",async()=>{
+test("the first screen shows only Yes and No and each answer has its own action",async()=>{
   for(const path of ["/feedback","/feedback/review","/feedback/contact"]){
     assert.ok(isVisitFeedbackPath(path+"/"));
     const r=await visitFeedback(new Request(origin+path),{},{origin});
@@ -14,7 +14,13 @@ test("the first screen shows only Yes and No; both answers offer the same Google
     const html=await r.text();
     if(path==="/feedback"){
       assert.deepEqual([...html.matchAll(/<a[^>]*>([^<]+)<\/a>/g)].map(m=>m[1]),["Yes, I enjoyed it","No, not quite"]);
-    } else assert.match(html,/href="https:\/\/maps\.app\.goo\.gl\/N6SCVha3LxzNRSy6A"/);
+    } else if(path==="/feedback/review"){
+      assert.match(html,/href="https:\/\/maps\.app\.goo\.gl\/N6SCVha3LxzNRSy6A"/);
+      assert.doesNotMatch(html,/<form\b|href="\/feedback\/contact"/);
+    } else {
+      assert.match(html,/<form method="post" action="\/feedback\/contact"/);
+      assert.doesNotMatch(html,/maps\.app\.goo\.gl/);
+    }
     assert.match(r.headers.get("X-Robots-Tag"),/noindex/);
   }
   assert.ok(!isVisitFeedbackPath("/feedback/oops"));
@@ -23,7 +29,10 @@ test("private note has fixed recipient, no HTML, and stable retry id",async()=>{
   const calls=[];
   for(let i=0;i<2;i++){
     const r=await visitFeedback(form({to:"elsewhere@example.com"}),{FULL_INTAKE_RATE:rate},{origin,sendMail:async(_,id,payload)=>calls.push({id,payload})});
-    assert.equal(r.status,200);assert.match(await r.text(),/sent privately to Mason/);
+    assert.equal(r.status,200);
+    const html=await r.text();
+    assert.match(html,/sent privately to Mason/);
+    assert.doesNotMatch(html,/maps\.app\.goo\.gl/);
   }
   assert.equal(calls[0].id,calls[1].id);
   assert.equal(calls[0].payload.to,"hello@masonpalmer.co");
