@@ -1,3 +1,4 @@
+import {attachBookingEmailCopies} from "./booking-email-preview.mjs";
 import {exactPhoneGroupContact} from "./contact-phone-group.mjs";
 import {inboundVoiceHistory,inboundVoiceReady,inboundOwnerIdentity} from "./admin-inbound-voice.mjs";
 import {crmReplyAddress} from "./gmail-sync.mjs";
@@ -135,9 +136,9 @@ async function bookingEmailEntries(db,c,entries){
    FROM practice_manual_visits WHERE client_id=? AND mail_state IN ('accepted','pending','needs_review')
    ORDER BY created_at DESC LIMIT 100`,c.id));
  const providers=new Set(entries.filter(x=>x.channel==="email"&&x.direction==="outbound"&&x.provider_id).map(x=>x.provider_id));
- return (await Promise.all(sources)).flat().filter(x=>Number.isFinite(x.created_at)&&!providers.has(x.provider_id)).map(x=>({
-  ...x,status:x.status==="pending"?"queued":x.status,channel:"email",direction:"outbound",subject:"Booking confirmation"
- }));
+ return attachBookingEmailCopies(db,(await Promise.all(sources)).flat().filter(x=>Number.isFinite(x.created_at)&&!providers.has(x.provider_id)).map(x=>({
+  ...x,status:x.status==="pending"?"queued":x.status,channel:"email",direction:"outbound",subject:"Booking confirmation",bookingEmail:true
+ })));
 }
 export async function conversationEntries(db,c,env=null){
  const entries=(await communicationHistory(db,c,100)).map(row=>({...row,direction:row.status==="received"?"inbound":"outbound"}));
@@ -162,7 +163,9 @@ export function renderConversation(entries,when){
    const meta=[label,direction,state,time].filter(Boolean).map(escape).join(" · ");
    const body=String(r.body||"");
    const playback=/^\/admin\/communications\/voicemail\?call=CA[0-9a-f]{32}$/i.test(r.voicemail_url||"")?'<audio controls preload="none" aria-label="Play voicemail" src="'+escape(r.voicemail_url)+'"></audio>':"";
-   const content=body?(r.channel==="email"||body.length>220?'<details><summary>'+escape(r.subject||"View full message")+'</summary><p>'+escape(body)+'</p></details>':'<p>'+escape(body)+'</p>'):(r.channel==="email"&&r.subject?'<p>'+escape(r.subject)+'</p>':"");
+   const original=r.bookingEmail&&r.status==="accepted", fetchOriginal=original&&r.provider_id&&!body;
+   const content=original?'<details'+(fetchOriginal?' data-booking-email-entry="'+escape(r.id)+'"':'')+'><summary>Booking confirmation'+(body&&r.subject!=="Booking confirmation"?' · '+escape(r.subject):'')+'</summary><p data-booking-email-body>'+escape(body||(fetchOriginal?"Open to load the original email.":"The original email body wasn’t archived for this booking."))+'</p></details>'
+    :body?(r.channel==="email"||body.length>220?'<details><summary>'+escape(r.subject||"View full message")+'</summary><p>'+escape(body)+'</p></details>':'<p>'+escape(body)+'</p>'):(r.channel==="email"&&r.subject?'<p>'+escape(r.subject)+'</p>':"");
    return '<li class="conversation-entry'+(r.direction==="outbound"?' conversation-outbound':'')+'" data-thread-entry'+(i<entries.length-12?' hidden':'')+' data-message-at="'+escape(r.created_at)+'"'+(liveIncoming(r)?' data-inbound-id="'+escape(r.id)+'"':"")+'><p class="conversation-meta">'+meta+(r.duration_seconds!=null?' · '+escape(r.duration_seconds)+' sec':'')+'</p>'+content+playback+'</li>';
   }).join("")+'</ol>'+(!entries.length?'<p data-thread-empty>No communication activity yet.</p>':"")+'</div></section>';
 }

@@ -323,8 +323,46 @@ test("client activity shows automatic visit and paid-booking confirmations witho
  ]);
  const rendered=await contactView(db,{},c,"email",s=>s);
  assert.match(rendered.body,/Accepted by provider/);
- assert.match(rendered.body,/>Booking confirmation<\/p>/);
+ assert.match(rendered.body,/<summary>Booking confirmation<\/summary>/);
  assert.equal(sql.prepare("SELECT count(*) n FROM practice_communications").get().n,0);
  sql.exec("INSERT INTO practice_communications(id,kind,contact_id,channel,destination,provider_id,status,created_at) VALUES ('existing','client','mail-client','email','mail@example.invalid','paid-resend-receipt','accepted',1797307200000)");
  assert.deepEqual((await conversationEntries(db,c)).map(x=>x.id).sort(),["existing","visit-email:manual"]);
+});
+
+test("booking email preview keeps the exact first sent copy and scopes older Resend lookups",async()=>{
+ const {bookingEmailCopyId,saveBookingEmailCopy,readBookingEmailCopy}=await import("../src/booking-email-preview.mjs");
+ const {sql,PRACTICE_DB:db}=await fixture();
+ assert.equal(bookingEmailCopyId("quick-booking/manual"),"visit-email:manual");
+ assert.equal(bookingEmailCopyId("live-booking/paid/clientSent"),"booking-email:paid:clientSent");
+ assert.equal(bookingEmailCopyId("live-booking/paid/ownerSent"),null);
+ assert.equal(bookingEmailCopyId("quick-booking/change/manual"),null);
+ const c={kind:"client",id:"preview-client",email:"preview@example.invalid"};
+ const receipt="03b118a1-02bb-4cd4-b05a-ee9a49a29b33";
+ sql.exec(`
+  INSERT INTO clients(id,email,name) VALUES ('preview-client','preview@example.invalid','Preview');
+  INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES ('pr','preview-client','cs_example','single',1);
+  INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) VALUES ('paid','preview-client','pr','2026-12-30T20:00:00Z','confirmed');
+  INSERT INTO email_attempts(id,booking_id,template_id,status,provider_message_id,created_at)
+   VALUES ('paid:clientSent','paid','booking_confirmation','accepted','${receipt}','2026-12-15 04:00:00');
+  INSERT INTO practice_manual_visits(id,client_id,starts_at,state,mail_state,mail_attempted_at,created_at)
+   VALUES ('manual','preview-client','2026-12-30T01:00:00Z','confirmed','accepted',1797307210000,'2026-12-15 04:00:10');
+ `);
+ const paid="booking-email:paid:clientSent";
+ const forbidden=()=>assert.fail("Unexpected historical provider request");
+ assert.equal(await readBookingEmailCopy(db,{...c,id:"different"},paid,"key",forbidden),null);
+ assert.equal(await readBookingEmailCopy(db,c,"visit-email:manual","key",forbidden),null);
+ const supplier=(to)=>async (url,options)=>{
+  assert.equal(url,"https://api.resend.com/emails/"+receipt);
+  assert.equal(options.redirect,"error");
+  return Response.json({id:receipt,to:[to],subject:"Actual sent subject",text:"Original <text>\nSecond line"});
+ };
+ assert.equal(await readBookingEmailCopy(db,c,paid,"key",supplier("different@example.invalid")),null);
+ assert.deepEqual(await readBookingEmailCopy(db,c,paid,"key",supplier(c.email)),{subject:"Actual sent subject",body:"Original <text>\nSecond line"});
+ await saveBookingEmailCopy(db,"visit-email:manual",{subject:"Promo confirmation",text:"Recorded intake and arrival directions"},"promo-receipt");
+ await saveBookingEmailCopy(db,"visit-email:manual",{subject:"New template",text:"Changed after send"},"promo-receipt");
+ const html=(await contactView(db,{},c,"email",s=>s)).body;
+ assert.match(html,/<details><summary>Booking confirmation · Actual sent subject<\/summary>/);
+ assert.match(html,/Original &lt;text&gt;\nSecond line/);
+ assert.match(html,/Recorded intake and arrival directions/);
+ assert.doesNotMatch(html,/Changed after send/);
 });

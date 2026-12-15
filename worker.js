@@ -1,3 +1,4 @@
+import {bookingEmailCopyId,saveBookingEmailCopy,readBookingEmailCopy} from "./src/booking-email-preview.mjs";
 import {promoReminderConsentVersion,reminderScope,remindersInternalUrl,remindersInternalOrigin,remindersInternalPath,remindersEnabled,readReminder,saveReminder,renderReminderEditor,reminderNavigation,reminderPreviewScript,reminderHref,runAppointmentReminders} from "./src/appointment-reminders.mjs";
 import {appointmentPaymentFlow,appointmentCheckoutEnabled,readAppointmentCheckouts,giftCoveredVisits,appointmentCheckoutForm,beginAppointmentCheckout,acceptAppointmentCheckout,recordAppointmentRefund,appointmentCheckoutStatus,closeUnpaidAppointmentCheckout} from "./src/admin-appointment-checkout.mjs";
 import {resendConfirmationScope,confirmationResendForm,resendAppointmentConfirmation,confirmationResendStatus,confirmationResendCss,confirmationResendScript} from "./src/admin-resend-confirmation.mjs";
@@ -359,6 +360,8 @@ async function sendMail(env, idempotency, { to, subject, text, html, ics, ccOwne
   if (!r.ok) throw new Fail("resend_send_" + r.status);
   const receipt = await r.json().catch(() => null);
   if (!receipt?.id) throw new Fail("resend_receipt_missing");
+  const copyId=bookingEmailCopyId(idempotency);
+  if(copyId)await saveBookingEmailCopy(env.PRACTICE_DB,copyId,payload,receipt.id).catch(()=>console.error("Booking email preview could not be stored"));
   return receipt.id;
 }
 
@@ -2847,6 +2850,11 @@ async function adminContact(req,env,u){
     if(!c)return req.method==="POST"?reply({error:"Contact not found."},404):practiceHtml("<h1>Contact not found</h1>",404);
     if(req.method==="POST")return await communicationAction(req,env,c,sendMail,LIVE_ORIGIN);
     const activity=u.searchParams.get("activity");
+    if(req.method==="GET"&&activity==="booking-email"){
+      const id=u.searchParams.get("entry")||"";
+      const copy=await readBookingEmailCopy(env.PRACTICE_DB,c,id,env.RESEND_API_KEY);
+      return copy?Response.json(copy,{headers:{"Cache-Control":"private, no-store"}}):Response.json({error:"Original email copy is unavailable."},{status:404,headers:{"Cache-Control":"private, no-store"}});
+    }
     if(req.method==="GET"&&["gmail","inbound"].includes(activity))return await incomingActivity(env.PRACTICE_DB,c,adminWhen,activity==="gmail");
     const {body,voice}=await contactView(env.PRACTICE_DB,env,c,u.searchParams.get("tab"),adminWhen,RESEND_SENDER,c.kind==="b2b"&&u.searchParams.get("draft")==="coffee"?coffeeDraft(c.name):null);
     const embedded=u.searchParams.get("panel")==="dialer"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";

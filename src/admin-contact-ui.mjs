@@ -109,6 +109,18 @@ const queueEvent=(type,attempt)=>{
 };
 let draft=null;
 const scroller=el("conversation-scroll"), earlier=document.querySelector?.("[data-thread-older]");
+scroller?.addEventListener("toggle",async ev=>{
+ const d=ev.target, id=d.dataset?.bookingEmailEntry, body=d.querySelector?.("[data-booking-email-body]");
+ if(!id||!body||!d.open||d.dataset.copyLoaded)return;
+ d.dataset.copyLoaded="pending";
+ body.textContent="Loading original email…";
+ try{
+  const r=await fetch(route+"&activity=booking-email&entry="+encodeURIComponent(id),{cache:"no-store",credentials:"same-origin"});
+  if(!r.ok)throw Error("unavailable");
+  const copy=await r.json();d.querySelector("summary").textContent="Booking confirmation · "+copy.subject;
+  body.textContent=copy.body;d.dataset.copyLoaded="yes";
+ }catch{body.textContent="The original email copy is unavailable.";delete d.dataset.copyLoaded;}
+},true);
 const threadKey="crm-conversation:"+route;
 const hiddenEntries=()=>Array.from(scroller?.querySelectorAll("[data-thread-entry][hidden]")||[]);
 const revealOlder=n=>{for(const row of hiddenEntries().slice(-n))row.hidden=false;if(earlier)earlier.hidden=!hiddenEntries().length;};
