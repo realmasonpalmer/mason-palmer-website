@@ -1656,7 +1656,7 @@ export class BookingLock {
       : req.method==="POST"&&u.origin+u.pathname===feedbackFollowupInternal
       ? async()=>{await dispatchVisitFeedback(this.env,Number(u.searchParams.get("at")),{
         sendMail:resendReady(this.env.RESEND_API_KEY)?sendMail:null,
-        calendar:visit=>gcal(this.env,"/"+encodeURIComponent(visit.id)+"?fields=id,status,start(dateTime),end(dateTime),extendedProperties/private","GET",undefined,{signal:AbortSignal.timeout(4000)}),
+        calendar:visit=>gcal(this.env,"/"+encodeURIComponent(visit.id)+"?fields=id,status,summary,start(dateTime),end(dateTime),extendedProperties/private","GET",undefined,{signal:AbortSignal.timeout(4000)}),
         origin:LIVE_ORIGIN});return new Response(null,{status:204});}
       : u.pathname.startsWith("/admin/actions/") ? adminAction : routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);

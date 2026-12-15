@@ -1,3 +1,4 @@
+import {feedbackSmsAllowed, saveFeedbackSmsConsent} from "./visit-feedback-sms-consent.mjs";
 import {attachBookingEmailCopies} from "./booking-email-preview.mjs";
 import {exactPhoneGroupContact} from "./contact-phone-group.mjs";
 import {inboundVoiceHistory,inboundVoiceReady,inboundOwnerIdentity} from "./admin-inbound-voice.mjs";
@@ -209,6 +210,7 @@ export async function communicationAction(req,e,c,sendMail,origin){
     ON CONFLICT(phone) DO UPDATE SET evidence=excluded.evidence,consented_at=excluded.consented_at
     WHERE revoked_at IS NULL AND lower(practice_contact_sms_consent.evidence) NOT LIKE 'appointment messaging opt-in:%'`,c.phone,"Appointment messaging opt-in: "+evidence,now);
   if(!result.meta?.changes&&!await first(db,"SELECT phone FROM practice_contact_sms_consent WHERE phone=? AND revoked_at IS NULL",c.phone))return j({error:"This number opted out. Texting remains blocked."},409);
+  if(a.feedbackConsent===true&&!await saveFeedbackSmsConsent(db,c,evidence,now))return j({error:"Feedback opt-in was not recorded. Reopen the client profile."},409);
   return j({ok:true});
  }
  if(channel==="consent"){
@@ -359,9 +361,10 @@ export async function clientAppointmentTextConsent(db,c){
  if(!c?.phone)return "<p>Add a phone number before recording SMS opt-in.</p>";
  const status=await first(db,"SELECT evidence,revoked_at FROM practice_contact_sms_consent WHERE phone=?",c.phone);
  if(status?.revoked_at)return "<p>This number opted out. You can’t opt it back in here.</p>";
- if(/^appointment messaging opt-in:/i.test(status?.evidence||""))return "<p>Opt-in recorded for this number.</p>";
+ if(await feedbackSmsAllowed(db,c))return "<p>Opt-in recorded for appointment texts and post-visit feedback texts.</p>";
+ const existing=/^appointment messaging opt-in:/i.test(status?.evidence||"")?"<p>Appointment text opt-in is already recorded. Only use this form again to record consent for feedback texts.</p>":"";
  const url=ROOT+"?"+new URLSearchParams({kind:"client",id:c.id});
- return '<form data-appointment-text-consent action="'+escape(url)+'" data-recipient="'+escape(c.phone)+'" data-revision="'+(c.phoneRevision||0)+'"><p>'+escape(c.phone)+'</p><label><input type="checkbox" name="confirmed" required> Client agreed to receive booking confirmations and appointment reminders by text.</label><p><label>When and how they agreed <input name="evidence" required minlength="12" maxlength="220" placeholder="e.g. Dec 15, agreed in person"></label></p><button type="submit">Save SMS opt-in</button><p role="status" aria-live="polite"></p></form>';
+ return existing+'<form data-appointment-text-consent action="'+escape(url)+'" data-recipient="'+escape(c.phone)+'" data-revision="'+(c.phoneRevision||0)+'"><p>'+escape(c.phone)+'</p><label><input type="checkbox" name="confirmed" required> Client agreed to receive booking confirmations and appointment reminders by text.</label><p><label><input type="checkbox" name="feedbackConsent"> Client also agreed to a text asking for feedback after their visit.</label></p><p><label>When and how they agreed <input name="evidence" required minlength="12" maxlength="220" placeholder="e.g. Dec 15, agreed in person"></label></p><button type="submit">Save SMS opt-in</button><p role="status" aria-live="polite"></p></form>';
 }
 export const appointmentTextConsentScript=`
 document.addEventListener("submit",async event=>{
@@ -372,10 +375,10 @@ document.addEventListener("submit",async event=>{
  try{
   const r=await fetch(form.action,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json",Accept:"application/json"},
    body:JSON.stringify({id:crypto.randomUUID(),action:"appointment-text-consent",recipient:form.dataset.recipient,phoneRevision:Number(form.dataset.revision),
-    confirmed:form.elements.confirmed.checked,evidence:form.elements.evidence.value})});
+    confirmed:form.elements.confirmed.checked,feedbackConsent:form.elements.feedbackConsent.checked,evidence:form.elements.evidence.value})});
   const d=await r.json().catch(()=>null);
   if(!r.ok||!d?.ok){status.textContent=d?.error||"Could not verify the save. Reopen the profile.";return;}
-  status.textContent="SMS opt-in saved.";form.elements.confirmed.disabled=true;form.elements.evidence.disabled=true;
+  status.textContent="SMS opt-in saved.";form.elements.confirmed.disabled=true;form.elements.feedbackConsent.disabled=true;form.elements.evidence.disabled=true;
  }catch{status.textContent="Could not verify the save. Reopen the profile.";}
  finally{delete form.dataset.saving;button.disabled=form.elements.confirmed.disabled;}
 });

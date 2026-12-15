@@ -11,7 +11,8 @@ export function feedbackDue(visit,event,at,enabledSince){
  const start=Date.parse(visit.starts_at),end=Date.parse(event?.end?.dateTime);
  if(event?.id!==visit.id||event?.status!=="confirmed"||Date.parse(event.start?.dateTime)!==start||
     !Number.isFinite(start)||start<enabledSince||!(end>start&&end-start<=MAX_DURATION)||
-    /^(no[-_ ]?show|cancelled|canceled)$/i.test(event.extendedProperties?.private?.attendance||""))return false;
+    /^(no[-_ ]?show|cancelled|canceled)$/i.test(event.extendedProperties?.private?.attendance||"")||
+    /^\[NO[ -]SHOW\](?:\s|$)/i.test(event.summary||""))return false;
  const due=end+DELAY;
  return due<=at&&due>at-WINDOW;
 }

@@ -1,3 +1,4 @@
+import {feedbackSmsAllowed} from "./visit-feedback-sms-consent.mjs";
 export {feedbackFollowupInternal,feedbackFollowupEnabled} from "./visit-feedback-followup.mjs";
 import {feedbackFollowupEnabled,runFeedbackFollowup} from "./visit-feedback-followup.mjs";
 import {appointmentMessageCandidates} from "./appointment-reminders.mjs";
@@ -16,12 +17,8 @@ export async function dispatchVisitFeedback(env,at,{sendMail,calendar,origin}){
   email TEXT PRIMARY KEY, created_at INTEGER NOT NULL)`);
  const smsPhone=async visit=>{
   if(!bookingTextReady(env))return null;
-  const phone=(await loadContact(db,"client",visit.client_id))?.phone;
-  if(!phone)return null;
-  // Appointment reminders alone are not permission for feedback requests.
-  const consent=await first(db,`SELECT 1 AS ok FROM practice_contact_sms_consent
-   WHERE phone=? AND consented_at>0 AND revoked_at IS NULL AND lower(evidence) LIKE '%post-visit feedback sms%'`,phone);
-  return consent?.ok?phone:null;
+  const client=await loadContact(db,"client",visit.client_id);
+  return await feedbackSmsAllowed(db,client)?client.phone:null;
  };
  const canEmail=async visit=>!!sendMail&&!await first(db,`SELECT 1 FROM practice_visit_feedback_opt_outs WHERE email=?`,visit.email.toLowerCase());
  return runFeedbackFollowup({at,now:Date.now(),enabledSince:Date.parse(env.PRACTICE_VISIT_FEEDBACK_SINCE),

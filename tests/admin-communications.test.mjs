@@ -1,3 +1,4 @@
+import {feedbackSmsAllowed} from "../src/visit-feedback-sms-consent.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {createHmac,generateKeyPairSync,sign} from "node:crypto";
@@ -415,7 +416,12 @@ test("profile appointment opt-in requires attestation, exact phone and revision,
  assert.equal((await save({},contact)).status,409);
  assert.equal((await save()).status,200);
  assert.match(env.sql.prepare("SELECT evidence FROM practice_contact_sms_consent WHERE phone=?").get(c.phone).evidence,/^Appointment messaging opt-in:/);
+ assert.equal(await feedbackSmsAllowed(db,c),false);
+ assert.equal((await save({feedbackConsent:true})).status,200);
+ assert.equal(await feedbackSmsAllowed(db,c),true);
+ assert.equal(await feedbackSmsAllowed(db,{...c,phoneRevision:2}),false);
  env.sql.prepare("UPDATE practice_contact_sms_consent SET revoked_at=1 WHERE phone=?").run(c.phone);
- assert.equal((await save()).status,409);
+ assert.equal((await save({feedbackConsent:true})).status,409);
+ assert.equal(await feedbackSmsAllowed(db,c),false);
  assert.equal(env.sql.prepare("SELECT COUNT(*) AS n FROM practice_communications").get().n,0);
 });

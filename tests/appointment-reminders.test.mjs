@@ -1,3 +1,4 @@
+import {saveFeedbackSmsConsent} from "../src/visit-feedback-sms-consent.mjs";
 import assert from "node:assert/strict";
 import {generateKeyPairSync,createPublicKey,sign} from "node:crypto";
 import {readFileSync} from "node:fs";
@@ -200,7 +201,7 @@ test("Calendar deletions, canceled events, changed times and lookup failures sup
 });
 
 test("post-visit cron sends at most once per channel and respects STOP, reminder-only consent and calendar no-shows",async t=>{
- const {sql,env,email,sms,tick,manual,calendar}=fixture(t);
+ const {db,sql,env,email,sms,tick,manual,calendar}=fixture(t);
  const at=Date.now(), start=at-150*M;
  env.PRACTICE_VISIT_FEEDBACK="enabled";
  env.PRACTICE_VISIT_FEEDBACK_SINCE=when(at-5*H);
@@ -210,10 +211,12 @@ test("post-visit cron sends at most once per channel and respects STOP, reminder
   const starts=id==="pre-rollout"?at-6*H:start-i*M;
   manual(id,starts,phone,promoReminderConsentVersion);
   if(id!=="reminders-only")sql.prepare("INSERT INTO practice_contact_sms_consent VALUES(?,?,?,?)")
-    .run(phone,"Appointment messaging opt-in: post-visit feedback SMS agreed in person",at-7*H,id==="stopped"?at-10*M:null);
+    .run(phone,"Appointment messaging opt-in: post-visit feedback SMS agreed in person",at-7*H,null);
+  if(id!=="reminders-only")await saveFeedbackSmsConsent(db,{id,phone,phoneRevision:0},"Fixture client agreed in person",at-6*H);
+  if(id==="stopped")sql.prepare("UPDATE practice_contact_sms_consent SET revoked_at=? WHERE phone=?").run(at-10*M,phone);
   calendar.set(id,()=>id==="deleted"?new Response(null,{status:404}):Response.json({id,status:"confirmed",
    start:{dateTime:when(starts+(id==="moved"?30*M:0))},end:{dateTime:when(starts+30*M)},
-   extendedProperties:{private:{attendance:id==="no-show"?"no-show":""}}}));
+   summary:id==="no-show"?"[NO SHOW] Test appointment":"Test appointment"}));
  }
  await tick();await tick();
  assert.deepEqual(email.map(x=>x.to[0]).sort(),["eligible","reminders-only","stopped"].map(x=>x+"@example.invalid"));
