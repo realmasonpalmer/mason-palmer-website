@@ -38,7 +38,7 @@ const socialGroup=t=>t.kind==="instagram"?"Instagram":"Facebook";
 const socialDestination=(t,task)=>task?.type==="comment"?approvedPost(task.post):approvedProfile(t.profiles?.[socialGroup(t).toLowerCase()],socialGroup(t));
 const socialKey=t=>t.kind+":"+socialLeadId(t);
 const socialCache=new Map();
-let socialView=0;
+let socialView=0, socialBoardNeedsRefresh=false;
 const completionSoundKey="practice-admin:completion-sound";
 let soundPreference=true, completionAudio;
 function completionSoundEnabled(){
@@ -86,7 +86,7 @@ function copySocialDraft(ta,button,destination,feedback){
  const show=ok=>{feedback.textContent=ok?"Copied":"Select and copy the draft manually.";};
  if(result)result.then(()=>show(true),()=>show(fallback()));else show(fallback());
 }
-const stageNames={new:"New",engaged:"Engaged",contacted:"Contacted",liked:"Liked + followed",commented:"Commented",dmed:"DMed",followed_up:"Followed up",replied:"Replied",checkout:"Checkout started",paid:"Paid",closed:"Not moving forward",not_now:"Not moving forward",booked:"Booked",client:"Client"};
+const stageNames={new:"New",engaged:"Engaged",contacted:"Contacted",liked:"Liked + followed",commented:"Commented",dmed:"Contacted",followed_up:"Followed up",replied:"Replied",checkout:"Checkout started",paid:"Paid",closed:"Not moving forward",not_now:"Not moving forward",booked:"Booked",client:"Client"};
 function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
  const myView=++socialView, isCurrent=()=>d.open&&myView===socialView;
  const right=el("div","","kanban-lead-details social-lead-details"),wrap=el("div","","kanban-drawer-layout");
@@ -97,6 +97,7 @@ function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
  const work=el("div","","social-work"),variants=el("details","","social-variants"),detail=el("details","","social-details");
  const feedback=el("p","","social-complete-note");feedback.setAttribute("role","status");
  right.append(work,feedback,variants,detail);wrap.append(right);d.append(wrap);
+ let movedToContacted=false;
  const toggle=card.querySelector(fromList?"[data-task-open]":"[data-kanban-toggle]");
  const container=card.closest?.(fromList?".lead-table-wrap":".pipe-board");
  const scroll=container?[container.scrollLeft,container.scrollTop]:null,page=[window.scrollX,window.scrollY];
@@ -130,7 +131,7 @@ function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
    if(scroll){[container.scrollLeft,container.scrollTop]=scroll;}
    if(typeof window.scrollTo==="function"&&Number.isFinite(page[0])&&Number.isFinite(page[1])&&(page[0]!==window.scrollX||page[1]!==window.scrollY))window.scrollTo(...page);
  };
- exitDrawer=()=>{if(pending){feedback.textContent="Finishing…";return;}restore();};
+ exitDrawer=()=>{if(pending){feedback.textContent="Finishing…";return;}restore();if(socialBoardNeedsRefresh)window.location.reload();};
  function renderDetails(){
   detail.replaceChildren();detail.append(el("summary","Details & history"));
   if(t.email||t.phone){const block=el("div");block.append(el("h3","Contact"));if(t.email)block.append(el("p",t.email));if(t.phone)block.append(el("p",t.phone));detail.append(block);}
@@ -185,7 +186,16 @@ function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
   }}
   if(!selected){
    const profile=socialDestination(t,null);
-   work.append(el("p",choices.length?"Outreach complete.":"No draft yet."));
+   const earlyInstagram=t.kind==="instagram"&&["new","liked","commented"].includes(t.stage)&&!movedToContacted;
+   const needsMove=earlyInstagram&&completed.has("dm");
+   work.append(el("p",needsMove?"DM already logged. Move this lead to Contacted.":earlyInstagram?"No DM draft yet.":choices.length?"Outreach complete.":"No draft yet."));
+   if(needsMove&&stage)work.append(makeButton("Move to Contacted",()=>{
+    const select=stage.querySelector("select");if(!select)return;
+    select.value=[...select.options].some(o=>o.value==="contacted")?"contacted":"dmed";
+    if(!select.value)return;
+    detail.open=true;
+    stage.requestSubmit();
+   },"social-complete"));
    if(profile&&!choices.length){const a=el("a","Open "+socialGroup(t)+" profile ↗","social-profile");a.href=profile.url;a.target="_blank";a.rel="noopener noreferrer";work.append(a);}
    return;
   }
@@ -206,7 +216,8 @@ function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
     const data=r.ok?await r.json():null;
     if(!data?.completedTasks?.includes(item.id)){feedback.textContent="Could not mark complete. Try again.";return;}
     recorded=data;socialCache.set(socialKey(t),data);completed=new Set(data.completedTasks);
-    feedback.textContent="Completed ✓";
+    if(data.movedToContacted){movedToContacted=true;socialBoardNeedsRefresh=true;}
+    feedback.textContent=movedToContacted?"Moved to Contacted ✓":"Completed ✓";
     if(data.completed===true){
      if(typeof Event!=="undefined")window.dispatchEvent?.(new Event("crm-revenue-action"));
      if(isCurrent())playCompletionSound(audio);
@@ -214,7 +225,7 @@ function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
     const next=await nextLead();
     if(!isCurrent())return;
     if(next){restore();next.click();const note=document.querySelector("dialog[open] .social-complete-note");if(note)note.textContent="Previous task completed ✓";}
-    else{selected=choices.find(c=>!completed.has(c.id))||null;renderDetails();render();feedback.textContent="Completed ✓ No later lead in this view.";}
+    else{selected=choices.find(c=>!completed.has(c.id))||null;renderDetails();render();feedback.textContent=movedToContacted?"Moved to Contacted ✓":"Completed ✓ No later lead in this view.";}
    }catch{feedback.textContent=completed.has(item.id)?"Completed. Open the next lead from the board.":"Could not mark complete. Try again.";}
    finally{pending=false;done.disabled=completed.has(item.id);done.textContent=done.disabled?"Completed ✓":"Complete & Next →";}
   },"social-complete");

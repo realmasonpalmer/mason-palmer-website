@@ -79,3 +79,21 @@ test("manual completion is scoped to one verified social record and idempotent p
  assert.equal(sql.prepare("SELECT stage FROM practice_instagram_leads WHERE handle='instagram.test'").get().stage,"dmed");
  assert.equal(sql.prepare("SELECT count(*) AS n FROM practice_lead_touches").get().n,0);
 });
+
+test("completing an Instagram DM moves a new lead to Contacted exactly once",async t=>{
+ const {sql,submit}=fixture(t);
+ sql.exec("INSERT INTO practice_instagram_leads(handle,stage) VALUES ('fresh.test','new'),('advanced.test','replied')");
+ const row=id=>sql.prepare("SELECT stage,last_touch_at FROM practice_instagram_leads WHERE handle=?").get(id);
+ assert.equal((await (await submit("instagram","fresh.test","comment-1")).json()).movedToContacted,undefined);
+ assert.equal(row("fresh.test").stage,"new");
+ const dm=await (await submit("instagram","fresh.test","dm")).json();
+ assert.equal(dm.movedToContacted,true);
+ assert.equal(row("fresh.test").stage,"dmed");
+ assert.ok(row("fresh.test").last_touch_at);
+ const replay=await (await submit("instagram","fresh.test","dm")).json();
+ assert.equal(replay.completed,false);
+ assert.equal(replay.movedToContacted,undefined);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM practice_instagram_lead_events WHERE handle='fresh.test' AND stage='dmed'").get().n,1);
+ assert.equal((await (await submit("instagram","advanced.test","dm")).json()).movedToContacted,undefined);
+ assert.equal(row("advanced.test").stage,"replied");
+});

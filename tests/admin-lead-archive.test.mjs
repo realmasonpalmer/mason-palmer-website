@@ -50,7 +50,7 @@ test("a real signed archive hides leads in all five List/Kanban views and restor
   ["/admin/leads?segment=b2b","Studio Test Lead","In conversation"],
   ["/admin/leads?segment=b2c","Checkout Test Lead","Checkout started"],
   ["/admin/leads/facebook","Facebook Test Lead","New"],
-  ["/admin/leads/instagram","Instagram Test Lead","DMed"],
+  ["/admin/leads/instagram","Instagram Test Lead","Contacted"],
  ];
  for(const [path,name] of entries){
   const board=await html(get(path+"?view=kanban".replace("?",path.includes("?")?"&":"?")));

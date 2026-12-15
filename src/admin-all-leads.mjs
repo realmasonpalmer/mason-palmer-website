@@ -8,17 +8,19 @@ import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFaceboo
 import {ensureInstagramTables,setInstagramStage,IG_STAGES,commentPairs} from "./instagram-leads.mjs";
 import {taskAttr,taskName} from "./next-task.mjs";
 
-// One column per stage, in rough order of progress. Instagram "Not now" shares the last one.
+// The combined board maps Instagram DMed to Contacted and Not now to Closed.
 export const ALL_STAGES=Object.freeze([
  ["new","New"],["engaged","Engaged"],["liked","Liked + followed"],["commented","Commented"],["contacted","Contacted"],
- ["dmed","DMed"],["followed_up","Followed up"],["replied","Replied"],["conversation","In conversation"],
+ ["followed_up","Followed up"],["replied","Replied"],["conversation","In conversation"],
  ["checkout","Checkout started"],["booked","Booked"],["won","Won"],["paid","Paid"],["client","Client"],["closed","Not moving forward"]]);
+const allInstagramStage=key=>key==="not_now"?"closed":key==="dmed"?"contacted":key;
+const storedInstagramStage=key=>key==="closed"?"not_now":key==="contacted"?"dmed":key;
 const label=key=>ALL_STAGES.find(x=>x[0]===key)?.[1]||key;
 // The stages each kind of lead can be moved to by hand.
 const MOVES={
  b2b:["new","contacted","conversation","won","closed"],
  b2c:["new","contacted","checkout","closed"],
- instagram:IG_STAGES.map(([k])=>k==="not_now"?"closed":k),
+ instagram:IG_STAGES.map(([k])=>allInstagramStage(k)),
 };
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const visibleLeadFacts=values=>values.filter(value=>value&&!/^(?:undecided|details submitted)$/i.test(String(value).trim())).join(" · ");
@@ -33,7 +35,7 @@ async function loadAll(db,{consumers,pretty}){
   ...b2b.map(r=>({kind:"b2b",type:"B2B",id:r.id,revision:r.revision,name:r.name,detail:r.company,company:r.company,email:r.email,phone:r.phone,facebook_url:r.facebook_url,instagram_url:r.instagram_url,stage:r.stage,added:r.created_at})),
   ...b2c.map(r=>({kind:"b2c",type:r.activity.some(isFacebookLead)?"Facebook":r.activity.some(x=>String(x.entry_cta||"").startsWith("admin-instagram"))?"Instagram":"B2C",
     id:r.id,socialId:r.activity.find(isFacebookLead)?.id,revision:r.revision,name:r.name,detail:visibleLeadFacts([pretty?.product(r)||r.plan,r.status]),email:r.email,phone:r.phone,facebook_url:leadFacebookProfile(r),instagram_url:r.instagram_url,dm_draft:leadDmDraft(r),history:r.activity?.slice(0,12).map(a=>visibleLeadFacts([pretty?.product(a)||a.plan,a.status,a.starts_at&&pretty?.time(a),pretty?.source(a)])),stage:r.stage,added:r.created_at})),
-  ...ig.map(r=>({kind:"instagram",type:"Instagram",id:r.handle,name:r.display_name||"@"+r.handle,handle:r.handle,warm:r.warm,comments:commentPairs(r,true),phone:r.phone,email:r.email,dm_draft:r.dm_draft,followup_draft:r.followup_draft,reply_draft:r.reply_draft,their_reply:r.their_reply,detail:r.niche,niche:r.niche,stage:r.stage==="not_now"?"closed":r.stage,added:r.created_at})),
+  ...ig.map(r=>({kind:"instagram",type:"Instagram",id:r.handle,name:r.display_name||"@"+r.handle,handle:r.handle,warm:r.warm,comments:commentPairs(r,true),phone:r.phone,email:r.email,dm_draft:r.dm_draft,followup_draft:r.followup_draft,reply_draft:r.reply_draft,their_reply:r.their_reply,detail:r.niche,niche:r.niche,stage:allInstagramStage(r.stage),added:r.created_at})),
  ].sort((a,b)=>String(b.added).localeCompare(String(a.added)));
 }
 
@@ -46,7 +48,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
   if(!p||!Object.hasOwn(MOVES,p.kind))return fail("This form expired. Reopen the view and try again.",403);
   if(!MOVES[p.kind].includes(stage))return fail("That stage isn’t used for this kind of lead.",409);
   const ok=p.kind==="instagram"
-   ?await setInstagramStage(db,p.id,stage==="closed"?"not_now":stage,{owner:view==="kanban",from:p.from==="closed"?"not_now":p.from})
+   ?await setInstagramStage(db,p.id,storedInstagramStage(stage),{owner:view==="kanban",from:storedInstagramStage(p.from)})
    :await movePipelineLead(db,{segment:p.kind,id:p.id,stage,revision:p.revision,creditFrom:view==="kanban"?p.from:undefined});
   return ok?new Response(null,{status:303,headers:{Location:allUrl(view),"Cache-Control":"no-store"}}):fail("That stage can’t be changed or the lead was updated. Reopen the view.",409);
  }
@@ -59,7 +61,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
   const current=MOVES[r.kind].includes(r.stage)?"":'<option value="" selected disabled>'+e(label(r.stage))+'</option>';
   return '<form class="pipe-move" data-lead-move-ref="'+e(leadMoveRef(r.kind,r.id,r.stage,r.revision??0))+'" method="post" action="'+allUrl(view)+'"><input type="hidden" name="proof" value="'+e(proof)+'"><label><span class="pipe-sr">Stage for '+e(r.name)+'</span><select name="stage">'+current+MOVES[r.kind].map(k=>'<option value="'+k+'"'+(k===r.stage?" selected":"")+'>'+e(label(k))+'</option>').join("")+'</select></label><button>Move</button></form>';
  };
- const task=r=>taskAttr({...r,communication,facebook:r.type==="Facebook",filterStage:r.stage,stage:r.kind==="instagram"&&r.stage==="closed"?"not_now":r.stage});
+ const task=r=>taskAttr({...r,communication,facebook:r.type==="Facebook",filterStage:r.stage,stage:r.kind==="instagram"?storedInstagramStage(r.stage):r.stage});
  let body;
  if(view==="list"){
   const columns=[["name","Lead"],["type","Source"],["company","Company"],["niche","Niche"],["stage","Stage"],["added","Added"],["email","Email"],["phone","Phone"],["instagram","Instagram handle"],["facebook","Facebook profile"]];

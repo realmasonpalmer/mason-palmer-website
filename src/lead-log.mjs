@@ -54,10 +54,17 @@ export async function leadLogApi(req,env,origin){
   await ensure(db);
   const target=kind==="instagram"?"SELECT 1 FROM practice_instagram_leads WHERE handle=?":
    "SELECT 1 FROM practice_checkout_leads WHERE id=? AND entry_cta IN ('admin-facebook','admin-facebook-engaged')";
-  const saved=await db.prepare("INSERT INTO practice_lead_social_receipts(kind,lead_id,task) SELECT ?,?,? WHERE EXISTS ("+target+") ON CONFLICT(kind,lead_id,task) DO NOTHING").bind(kind,id,task,id).run();
+  const receipt=db.prepare("INSERT INTO practice_lead_social_receipts(kind,lead_id,task) SELECT ?,?,? WHERE EXISTS ("+target+") ON CONFLICT(kind,lead_id,task) DO NOTHING").bind(kind,id,task,id);
+  // A manual first-DM completion also moves an early Instagram lead. Keep both
+  // writes together, and never change stage on a replay or add a second credit.
+  const [saved,moved]=kind==="instagram"&&task==="dm"?await db.batch([
+   receipt,
+   db.prepare("UPDATE practice_instagram_leads SET stage='dmed',updated_at=CURRENT_TIMESTAMP,last_touch_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE handle=? AND stage IN ('new','liked','commented') AND changes()=1").bind(id),
+   db.prepare("INSERT INTO practice_instagram_lead_events(handle,stage) SELECT ?,'dmed' WHERE changes()=1").bind(id)
+  ]):[await receipt.run()];
   const completed=Number(saved.meta?.changes)===1;
   if(!completed&&!(await db.prepare(target).bind(id).first()))return j({error:"Lead not found"},404);
-  return j({...await leadLog(db,kind,id),completed});
+  return j({...await leadLog(db,kind,id),completed,...(Number(moved?.meta?.changes)===1?{movedToContacted:true}:{})});
  }
  if(f.get("action")==="contact"){
   // Add or fix a phone number or email the owner found.

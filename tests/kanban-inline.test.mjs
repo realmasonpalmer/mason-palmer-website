@@ -5,7 +5,7 @@ import {pipelineScript} from "../src/admin-lead-pipelines.mjs";
 import {nextTask,taskScript} from "../src/next-task.mjs";
 import {approvedProfile,approvedPost,kanbanCard} from "../src/kanban-inline.mjs";
 
-function fixture(leads,{view="kanban",mockFetch,audio=false,prefs=new Map()}={}){
+function fixture(leads,{view="kanban",mockFetch,audio=false,prefs=new Map(),stageValue}={}){
  const elements=[],calls=[],handlers={};let focused,focusOptions;
  const list=view==="list",scroller={scrollLeft:120,scrollTop:25};
  const browser={scrollX:15,scrollY:545,open:(...args)=>calls.push(["external",...args]),scrollTo(x,y){this.scrollX=x;this.scrollY=y;}};
@@ -33,13 +33,18 @@ function fixture(leads,{view="kanban",mockFetch,audio=false,prefs=new Map()}={})
   const slot=make("div"),toggle=make("button"),data=make(list?"tr":"article"),booking=make("details");
   const stage=make("form"),archive=make("form");
   stage.cloneNode=()=>Object.assign(make("form"),{className:"stage-clone"});
+  if(stageValue){
+   const select={options:[{value:"new"},{value:stageValue}],value:"new"};
+   stage.querySelector=s=>s==="select"?select:null;
+   stage.requestSubmit=()=>calls.push(["move",select.value]);
+  }
   archive.cloneNode=()=>Object.assign(make("form"),{className:"archive-clone"});
   booking.className="booking-fixture";
   data.dataset.task=JSON.stringify(nextTask(x));data.hasAttribute=v=>!list&&v==="data-kanban-inline";
   data.closest=s=>s==="[hidden]"&&data.hidden?data:list&&s===".lead-table-wrap"?scroller:null;
   data.querySelector=k=>({"[data-kanban-actions]":slot,"[data-kanban-toggle]":!list&&toggle,"[data-kanban-toggle],[data-task-open]":toggle,"[data-task-open]":list&&toggle,
    ".pipe-move:not([data-lead-archive-form])":list&&stage,"[data-lead-archive-form]":list&&archive,
-   "[data-kanban-content]":!list&&{content:{cloneNode:()=>({querySelector:s=>s.startsWith(".pipe-card-history")?booking:null})}}})[k]||null;
+   "[data-kanban-content]":!list&&{content:{cloneNode:()=>({querySelector:s=>s.startsWith(".pipe-card-history")?booking:stageValue&&s.startsWith(".pipe-move")?stage:null})}}})[k]||null;
   function click(k){const action=k==="action", target=action?slot.children[0]:toggle;
    const finder=action?"[data-kanban-next]":list?"[data-task-open]":"[data-kanban-toggle]";
    handlers.click({target:{closest:q=>q==="[data-task]"?data:q===finder?target:null},button:0});}
@@ -263,4 +268,18 @@ test("List uses the compact social drawer while no-contact B2B retains its fallb
  missing.cards[0].click();
  assert.equal(missing.box().attrs["aria-label"],"Next task");
  assert.ok(missing.elm(e=>e.className==="task-add"));
+});
+
+
+test("Review DM gives a stuck Instagram lead a direct Contacted move without a second completion",async()=>{
+ for(const stageValue of ["contacted","dmed"]){
+  const t=fixture([{kind:"instagram",id:"stuck",handle:"stuck",name:"Stuck",stage:"new",dm_draft:"Draft"}],{
+   stageValue,mockFetch:()=>({ok:true,json:async()=>({completedTasks:["dm"]})})
+  });
+  t.cards[0].click("action");
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(t.elm(e=>e.textContent==="DM already logged. Move this lead to Contacted."));
+  t.elm(e=>e.textContent==="Move to Contacted").onclick();
+  assert.deepEqual(t.calls.filter(c=>c[0]!=="GET"),[["move",stageValue]]);
+ }
 });

@@ -10,7 +10,7 @@ import {pipelineStyles,pipelineScript,typeTabs,leadFinder} from "./admin-lead-pi
 import {taskAttr,taskName} from "./next-task.mjs";
 
 export const IG_STAGES=[
- ["new","New"],["liked","Liked + followed"],["commented","Commented"],["dmed","DMed"],
+ ["new","New"],["liked","Liked + followed"],["commented","Commented"],["dmed","Contacted"],
  ["followed_up","Followed up"],["replied","Replied"],["booked","Booked"],["client","Client"],["not_now","Not now"]];
 const STAGE_SET=new Set(IG_STAGES.map(x=>x[0]));
 export const IG_CAPS={like:25,comment:15,dm:15,followup:15};
