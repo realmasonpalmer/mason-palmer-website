@@ -2943,7 +2943,7 @@ async function readKanbanDashboard(req,env) {
 
 async function adminPageVerified(req,env) {
   const path = new URL(req.url).pathname;
-  if(path==="/admin/actions/calendar-rsvp-check")return adminCalendarRsvpCheck(req,env,{gcal,origin:LIVE_ORIGIN,render:(body,status)=>practiceHtml(body,status,"today")});
+  if(path==="/admin/calendar/rsvp-check")return adminCalendarRsvpCheck(req,env,{gcal,origin:LIVE_ORIGIN,render:(body,status)=>practiceHtml(body,status,"today")});
   if(path===kanbanDashboardPath)return readKanbanDashboard(req,env);
   if(path===conflictCalendarPath){
     try{return await conflictCalendarSettings(req,env,{origin:LIVE_ORIGIN,bookingCalendar:env.GOOGLE_CALENDAR_ID||calendar,googleToken,render:(body,status)=>practiceHtml(body,status,"today")});}
