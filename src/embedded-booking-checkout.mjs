@@ -13,7 +13,7 @@ export function makeEmbeddedCheckout(params) {
 }
 
 export function embeddedCheckoutReply(session,key) {
-  if(!key||session?.livemode!==true||session.ui_mode!=="embedded"||
+  if(!key||session?.livemode!==true||!["embedded","embedded_page"].includes(session.ui_mode)||
     session.status!=="open"||session.payment_status!=="unpaid"||
     !/^cs_live_[A-Za-z0-9]+$/.test(session.id||"")||
     typeof session.client_secret!=="string"||
