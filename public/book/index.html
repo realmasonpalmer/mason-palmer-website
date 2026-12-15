@@ -80,10 +80,8 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .link{background:none;border:0;padding:0;font:inherit;color:var(--soft);text-decoration:underline;cursor:pointer}
 .booking-policies{font-size:.875rem;color:var(--soft);margin:6px 0 14px}
 .booking-policies a{color:inherit;text-decoration:underline;text-underline-offset:.18em}
-.sms-consent label{display:flex;align-items:flex-start;gap:9px;font-size:.93rem;padding:8px 0;cursor:pointer}
-.sms-disclosure{display:block;margin-top:3px;font-size:.875rem;color:var(--soft)}
-.sms-consent input{accent-color:var(--accent);width:18px;height:18px;flex:none}
-.sms-consent input:focus-visible,.booking-policies a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.sms-disclosure{margin:0;font-size:.875rem;color:var(--soft)}
+.booking-policies a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .note{color:var(--soft);font-size:15px}
 .bar{position:fixed;left:0;right:0;bottom:0;background:rgba(246,242,235,.82);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);border-top:1px solid var(--line);padding:14px 20px calc(14px + env(safe-area-inset-bottom));transform:translateY(110%);transition:transform .35s cubic-bezier(.2,.8,.2,1)}
 .bar.show{transform:none}
@@ -203,7 +201,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 }
 @media(max-width:379px){#booking.mobile-scheduled .times{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #entry-sms-slot:has(#smsConsent:not([hidden]))~#entry-phone,#details:has(#smsConsent:not([hidden]))>#review-policy-links{display:none}
-.sms-consent>.note{margin:.12rem 0 .25rem 27px;font-size:.77rem}
+.sms-consent>.note{margin:.12rem 0 .25rem;font-size:.77rem}
 </style>
 </head>
 <body>
@@ -286,12 +284,9 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
     <label class="field"><span>Last name</span><input id="last-name" name="last" autocomplete="family-name" maxlength="39" required></label>
     <label class="field"><span>Email</span><input id="email" type="email" autocomplete="email" inputmode="email" required></label>
     <label class="field"><span>Phone number</span><input id="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="phone-hint"></label>
-    <p class="note" id="phone-hint">Required for your booking. Text updates are optional.</p></div>
+    <p class="note" id="phone-hint">Required for your booking.</p></div>
     <div id="review-sms-slot"><div class="sms-consent" id="smsConsent" hidden>
-      <label for="smsOptIn">
-        <input id="smsOptIn" type="checkbox" autocomplete="off" aria-labelledby="smsLabel" aria-describedby="smsDisclosure" disabled>
-        <span><span id="smsLabel">Text me booking confirmations and appointment reminders from Mason Palmer.</span> <span id="smsDisclosure" class="sms-disclosure">Message frequency varies. Msg &amp; data rates may apply. Reply STOP to opt out or HELP for help. Texts are not required to book. We don’t share mobile information for marketing.</span></span>
-      </label>
+      <p class="sms-disclosure" id="smsDisclosure">By entering your phone number you agree to receive SMS from Mason Palmer regarding bookings and massage. Msg &amp; data rates may apply. Reply STOP to opt out or HELP for help.</p>
       <p class="note"><a href="/sms-terms/" target="_blank" rel="noopener">SMS Terms</a> · <a href="/privacy-policy/" target="_blank" rel="noopener">Privacy Policy</a></p>
     </div></div>
     <details id="offer-entry" class="offer-entry" hidden>
@@ -638,8 +633,7 @@ function validPhone(value){
 function valid() { return $("#first-name").value.trim() && $("#last-name").value.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test($("#email").value.trim()) && validPhone($("#phone").value); }
 
 function setSmsAvailable(visible){
-  $("#smsConsent").hidden=!visible;$("#smsOptIn").disabled=!visible;
-  if(!visible)$("#smsOptIn").checked=false;
+  $("#smsConsent").hidden=!visible;
 }
 function update() {
   const plan = state.plans.find(p => p.id === state.plan);
@@ -732,10 +726,7 @@ $("#kinds").onclick = e => {
   if (!state.plans.length) { notice("Availability is loading. Please try again shortly."); return; }
   notice(""); state.kind = b.dataset.kind; renderPlans();
 };
-$("#details").oninput = e => {
-  if (e.target === $("#phone")) $("#smsOptIn").checked = false;
-  update();
-};
+$("#details").oninput = () => update();
 $("#installment-ack").onchange=update;
 $("#plansBack").onclick = showCounts;
 $("#change").onclick = () => state.shortAvailable?view("lengths"):DIRECT[state.kind]?showCounts():view("plans");
@@ -780,7 +771,7 @@ $("#pay").onclick = async () => {
   try {
     const r = await fetch("/api/booking/checkout", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leadId:entryId, referral:bookingReferral, offerCode:isSingle(plan.id)?state.appliedOffer?.code:null, giftSku:state.giftSku, plan: state.plan, start: state.start, first: $("#first-name").value.trim(), last: $("#last-name").value.trim(), email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsOptIn").disabled && $("#smsOptIn").checked, pricingVersion:state.pricingVersion, installmentTerms:$("#installment-ack")?.checked?(state.plans.find(x=>x.id===state.plan)?.terms||"fixed-monthly-v1"):null }),
+      body: JSON.stringify({ leadId:entryId, referral:bookingReferral, offerCode:isSingle(plan.id)?state.appliedOffer?.code:null, giftSku:state.giftSku, plan: state.plan, start: state.start, first: $("#first-name").value.trim(), last: $("#last-name").value.trim(), email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsConsent").hidden, pricingVersion:state.pricingVersion, installmentTerms:$("#installment-ack")?.checked?(state.plans.find(x=>x.id===state.plan)?.terms||"fixed-monthly-v1"):null }),
     });
     const d = await r.json();
     if (r.ok && d.url) return location.assign(d.url);
@@ -872,7 +863,7 @@ function showEntry(enabled,smsOptIn=false){
     $("#entry-intro").textContent=requestedShort?"60-minute massage · $175":"90-minute massage · $250";
   }
 }
-$("#entry-form").oninput=event=>{if(event.target.name==="phone")$("#smsOptIn").checked=false;entryAttempt=null;entryMessage("");};
+$("#entry-form").oninput=()=>{entryAttempt=null;entryMessage("");};
 $("#entry-form").onsubmit=async e=>{
   e.preventDefault();
   const form=e.currentTarget, fields=Object.fromEntries(new FormData(form)), button=$("#entry-submit");

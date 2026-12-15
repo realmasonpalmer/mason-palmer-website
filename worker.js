@@ -1362,8 +1362,8 @@ const routes = {
     let consent;
     if (singlePlan(b.plan) && b.smsOptIn === true && smsOptInEnabled(env, config)) {
       const phone = smsPhone(b.phone);
-      if (!phone) return reply({ error: "Enter a valid US phone number for booking texts, or uncheck text updates." }, 400);
-      consent = { smsPhone: phone, smsVersion: SMS_DISCLOSURE_VERSION, smsAt: new Date(now).toISOString() };
+      // Texts go to US numbers only; an international number books without SMS consent.
+      if (phone) consent = { smsPhone: phone, smsVersion: SMS_DISCLOSURE_VERSION, smsAt: new Date(now).toISOString() };
     }
     if(packagePlan(b.plan)&&!await prepaidLedgerReady(env))throw new Fail("prepaid_package_ledger_unavailable");
     if(installmentPlan(b.plan)){

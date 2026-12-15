@@ -42,19 +42,20 @@ test("the checkout entry point holds only explicit opt-in with a normalized numb
   let start;
   for(let i=0;i<168;i++){const d=new Date(+startDate+i*3600000); if(/^(Mon|Tue|Wed).*10/.test(clock.format(d))){start=d.toISOString();break;}}
   const checkout=(smsOptIn,phone)=>worker.fetch(new Request(origin+"/api/booking/checkout",{method:"POST",body:JSON.stringify({plan:"single",first:"Sample",last:"Client",email:"sample@example.invalid",start,smsOptIn,phone})}),env);
-  assert.equal((await checkout(true,"+44 7911 123456")).status,400);
+  assert.equal((await checkout(true,"+44 7911 123456")).status,200);
   assert.equal((await checkout("true","(503) 555-0123")).status,200);
   assert.equal((await checkout(true,"(503) 555-0123")).status,200);
   assert.equal(holds[0].smsPhone,undefined);
-  assert.equal(holds[1].smsPhone,"+15035550123");
-  assert.equal(holds[1].smsVersion,"booking-sms-v2");
-  assert.ok(heldSmsConsent(holds[1],Date.now()));
-  assert.equal(heldSmsConsent(holds[1],Date.now()-5000),null);
+  assert.equal(holds[1].smsPhone,undefined);
+  assert.equal(holds[2].smsPhone,"+15035550123");
+  assert.equal(holds[2].smsVersion,"booking-sms-v2");
+  assert.ok(heldSmsConsent(holds[2],Date.now()));
+  assert.equal(heldSmsConsent(holds[2],Date.now()-5000),null);
   env.PRACTICE_SMS_OPT_IN="true";
   assert.equal((await avail()).smsOptInEnabled,false);
   assert.equal((await checkout(true,"invalid")).status,400);
   assert.equal((await checkout(false,"+44 7911 123456")).status,200);
-  assert.equal(holds[2].smsPhone,undefined);
+  assert.equal(holds[3].smsPhone,undefined);
 });
 
 test("empty migration does not backfill; paid ledger writes stable consent once",async()=>{

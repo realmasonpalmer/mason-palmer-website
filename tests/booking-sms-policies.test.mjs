@@ -14,29 +14,22 @@ test("booking links to both policies and the policies link back", () => {
   }
 });
 
-test("checkbox starts off, stays disabled until explicitly enabled, and resets when phone changes", async () => {
+test("SMS disclosure has no checkbox and shows only when SMS is enabled", async () => {
   assert.match(booking, /<div class="sms-consent" id="smsConsent" hidden>/);
-  const input = booking.match(/<input id="smsOptIn"[^>]*>/)?.[0];
-  assert.ok(input?.includes("disabled"));
-  assert.doesNotMatch(input, /\bchecked\b/);
+  assert.doesNotMatch(booking, /id="smsOptIn"/);
   assert.match(booking,/id="entry-sms-slot"/);
-  assert.match(booking,/Message frequency varies\./);
-  const consentRow={hidden:true}, opt={disabled:true,checked:false}, phone={};
-  const details={}, entryForm={};
+  assert.match(booking,/By entering your phone number you agree to receive SMS from Mason Palmer regarding bookings and massage\./);
+  assert.match(booking,/smsOptIn: !\$\("#smsConsent"\)\.hidden/);
+  const consentRow={hidden:true};
   let moved=false;
   const misc={};
   const entrySlot={append(node){assert.equal(node,consentRow);moved=true;}};
-  const nodes={"#smsConsent":consentRow,"#smsOptIn":opt,"#phone":phone,"#details":details,"#entry-form":entryForm,"#entry-sms-slot":entrySlot};
-  const sandbox={gift:null,requested:null,state:{},entryMessage(){},update(){},$:id=>nodes[id]||misc};
-  const visibility=booking.match(/function setSmsAvailable\(visible\) \{[\s\S]*?\n\}|function setSmsAvailable\(visible\)\{[\s\S]*?\n\}/)?.[0];
+  const nodes={"#smsConsent":consentRow,"#entry-sms-slot":entrySlot};
+  const sandbox={gift:null,requested:null,state:{},$:id=>nodes[id]||misc};
+  const visibility=booking.match(/function setSmsAvailable\(visible\)\{[\s\S]*?\n\}/)?.[0];
   const entry=booking.match(/function showEntry\(enabled,smsOptIn=false\)\{[\s\S]*?\n\}/)?.[0];
-  const initialInput=booking.split("\n").find(line=>line.startsWith('$("#entry-form").oninput='));
-  const reviewInput=booking.match(/\$\("#details"\)\.oninput = e => \{[\s\S]*?\n\};/)?.[0];
-  vm.runInNewContext("let entryAttempt;\n"+[visibility,entry,initialInput,reviewInput].join("\n"),sandbox);
-  sandbox.showEntry(true,false); assert.equal(moved,false);
-  sandbox.showEntry(true,true); assert.equal(moved,true);
-  assert.equal(consentRow.hidden,false); assert.equal(opt.disabled,false); assert.equal(opt.checked,false);
-  opt.checked=true; entryForm.oninput({target:{name:"phone"}}); assert.equal(opt.checked,false);
-  opt.checked=true; details.oninput({ target:phone }); assert.equal(opt.checked,false);
-  opt.checked=true; sandbox.setSmsAvailable(false); assert.equal(opt.checked,false); assert.equal(opt.disabled,true);
+  vm.runInNewContext([visibility,entry].join("\n"),sandbox);
+  sandbox.showEntry(true,false); assert.equal(moved,false); assert.equal(consentRow.hidden,true);
+  sandbox.showEntry(true,true); assert.equal(moved,true); assert.equal(consentRow.hidden,false);
+  sandbox.setSmsAvailable(false); assert.equal(consentRow.hidden,true);
 });
