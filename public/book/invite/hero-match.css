@@ -24,3 +24,13 @@ body.public-promo #restore-title em{font-style:italic;color:#f1d4ab}
 
 
 .embody-hero .hero-offer{margin:clamp(.9rem,1.4vw,1.25rem) 0 0;color:var(--paper);font-size:clamp(.88rem,1.05vw,1rem);line-height:1.45}.embody-hero .hero-offer strong{color:#f1d4ab;font-weight:600}
+
+body.public-promo #restore-title{font-size:clamp(1.68rem,2.85vw,3.33rem)}
+@media(max-width:700px){body.public-promo #restore-title{font-size:clamp(1.28rem,5.25vw,2.05rem)}body.public-promo .embody-hero-copy .hero-points{font-size:.95rem}}
+body.public-promo .embody-hero-copy .hero-points{list-style:none;padding:0;font-weight:400;display:grid;gap:.15rem}
+body.public-promo .embody-hero-copy .hero-points li{position:relative;padding-left:1.1em}
+body.public-promo .embody-hero-copy .hero-points li::before{content:"";position:absolute;left:0;top:.62em;width:.38em;height:.38em;border-radius:50%;background:#f1d4ab}
+body.public-promo .embody-hero .offer-actions{align-items:center;gap:.6rem 1.6rem}
+body.public-promo .embody-hero .hero-text-link{color:var(--paper);text-decoration:underline;text-underline-offset:.25em;font-weight:500;font-size:.95rem}
+body.public-promo .embody-hero .hero-text-link:hover{color:#f1d4ab}
+body.public-promo .embody-hero .hero-text-link{background:none;border:0;padding:0;cursor:pointer;font-family:inherit}

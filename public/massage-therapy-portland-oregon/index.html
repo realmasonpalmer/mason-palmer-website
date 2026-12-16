@@ -256,6 +256,15 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
 @media(max-width:700px){.embody-hero{min-height:calc(100svh - 64px);align-items:flex-end;padding-block:44svh 1.6rem}.embody-hero-video{object-position:center 4%}.embody-hero::before{background:linear-gradient(to bottom,#211b1626 0%,transparent 22%,transparent 38%,#211b16b8 58%,#211b16f2 78%,#211b16 100%)}.embody-hero .hero-method{margin-top:1rem}}
 @media(min-width:701px){.embody-hero{align-items:flex-end;padding-block:30svh clamp(2.5rem,6svh,4.5rem)}.embody-hero-copy{max-width:min(36rem,100%)}.embody-hero::before{background:linear-gradient(to bottom,transparent 35%,#211b16a8 70%,#211b16f0 100%),linear-gradient(90deg,#211b16b3,#211b1640 45%,transparent 70%)}}
 
+#restore-title{font-size:clamp(1.68rem,2.85vw,3.33rem)}
+@media(max-width:700px){#restore-title{font-size:clamp(1.28rem,5.25vw,2.05rem)}.embody-hero-copy .hero-points{font-size:.95rem}}
+.embody-hero-copy .hero-points{list-style:none;padding:0;font-weight:400;display:grid;gap:.15rem}
+.embody-hero-copy .hero-points li{position:relative;padding-left:1.1em}
+.embody-hero-copy .hero-points li::before{content:"";position:absolute;left:0;top:.62em;width:.38em;height:.38em;border-radius:50%;background:#f1d4ab}
+.embody-hero .offer-actions{align-items:center;gap:.6rem 1.6rem}
+.embody-hero .hero-text-link{color:var(--paper);text-decoration:underline;text-underline-offset:.25em;font-weight:500;font-size:.95rem}
+.embody-hero .hero-text-link:hover{color:#f1d4ab}
+.method-line{margin:0 0 .8rem;text-align:center;font-family:var(--serif);font-style:italic;font-size:clamp(1.15rem,1.9vw,1.6rem);color:#8b5035;letter-spacing:.01em}
 </style>
 
 </head>
@@ -269,15 +278,14 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
   <div class="wrap embody-hero-copy">
     <p class="eyebrow hero-audience">FOR ACTIVE ADULTS OVER 30</p>
     <h1 id="restore-title">Same tight spot. <em>Every week?</em></h1>
-    <p class="hero-benefit">Learn what needs to relax, what needs to get stronger, and how to keep doing what you love.</p>
+    <ul class="hero-benefit hero-points"><li>Release tension.</li><li>Build strength.</li><li>Keep doing what you love.</li></ul>
     <p class="hero-offer"><strong>Free 30-minute massage &amp; movement consultation</strong><br>Includes a personalized plan of care.</p>
-    <div class="offer-actions"><a class="btn primary" href="/promo?from=home-hero">BOOK MY FREE SESSION</a><a class="btn hero-secondary" href="#pricing">SEE REGULAR PRICING</a></div>
-    <p class="visit-line"><a href="#visit">Sellwood, Portland, OR</a><br><span>Mon–Wed · 10 am–6 pm</span></p>
-    <p class="hero-method"><span>Listen.</span> <span>Lengthen.</span> <span>Strengthen.</span></p>
+    <div class="offer-actions"><a class="btn primary" href="/promo?from=home-hero">BOOK MY FREE SESSION</a><a class="hero-text-link" href="#pricing">See regular pricing</a></div>
+    <p class="visit-line"><a href="#visit">Sellwood, Portland, OR</a> · <span>Mon–Wed, 10 am–6 pm</span></p>
   </div>
 </section>
 <div class="wrap massage-content">
-<section class="massage-section" aria-labelledby="benefits"><h2 id="benefits">Targeted massage therapy, tailored to what your body needs.</h2><p class="benefits-intro">We’ll talk through what’s bothering you, see how you move, and tailor the massage to what we find.</p><div class="massage-grid"><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3-7 5 14 3-7h5"/></svg><span>Relieve discomfort</span></h3><p>Personalized hands-on work focused on pain, muscular tension and everyday discomfort.</p></article><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span>Build body awareness</span></h3><p>Notice how you move, where you brace and what contributes to patterns of tension.</p></article><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4" r="2"/><path d="m7 21 4-6 3 2 3 4M5 12l4-4 4 1 3 4 4 1M11 15l2-6"/></svg><span>Move with confidence</span></h3><p>Explore movement and stretching tailored to your needs and everyday life.</p></article></div>
+<section class="massage-section" aria-labelledby="benefits"><p class="method-line"><span>Listen.</span> <span>Lengthen.</span> <span>Strengthen.</span></p><h2 id="benefits">Targeted massage therapy, tailored to what your body needs.</h2><p class="benefits-intro">We’ll talk through what’s bothering you, see how you move, and tailor the massage to what we find.</p><div class="massage-grid"><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3-7 5 14 3-7h5"/></svg><span>Relieve discomfort</span></h3><p>Personalized hands-on work focused on pain, muscular tension and everyday discomfort.</p></article><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span>Build body awareness</span></h3><p>Notice how you move, where you brace and what contributes to patterns of tension.</p></article><article><h3 class="benefit-heading"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4" r="2"/><path d="m7 21 4-6 3 2 3 4M5 12l4-4 4 1 3 4 4 1M11 15l2-6"/></svg><span>Move with confidence</span></h3><p>Explore movement and stretching tailored to your needs and everyday life.</p></article></div>
   <div class="benefits-cta"><a class="btn primary" href="/book/">Book Now</a></div>
 </section>
 </div>
