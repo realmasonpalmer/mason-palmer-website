@@ -35,7 +35,7 @@ main section{margin:1.7rem 0}.field{margin:1rem 0}.phases{padding-left:1.25rem;l
 <h1>Massage intake form</h1>
 <p class="lede no-print">Fill it out here or print a blank copy. This form does not save to a client profile.</p>
 <div class="booking identity"><label>Client name<input type="text" maxlength="100" autocomplete="off"><span class="print-value" aria-hidden="true"></span></label><label>Appointment date<input type="text" maxlength="80" autocomplete="off"><span class="print-value" aria-hidden="true"></span></label></div>\n<section aria-labelledby="plan"><h2 id="plan">How your care works</h2>
-<ol class="phases"><li><strong>Listen.</strong> Decrease pain and discomfort.</li><li><strong>Lengthen.</strong> Fix the root issue.</li><li class="threshold"><strong>The threshold.</strong> Pain often fades before the root issue is fixed. Stopping here is why pain comes back.</li><li><strong>Strengthen.</strong> Stay out of pain and prevent injury.</li></ol>
+<ol class="phases"><li><strong>Listen.</strong> Decrease pain and discomfort.</li><li><strong>Lengthen.</strong> Fix the root issue.</li><li class="threshold"><strong>The threshold.</strong> Pain often fades before the root issue is fixed. Stopping here is why pain comes back.</li><li><strong>Strengthen &amp; maintain.</strong> Build strength, then keep it with regular check-ins.</li></ol>
 </section>
 <section aria-labelledby="goals"><h2 id="goals">Goals &amp; outcomes</h2>
 <p class="muted">Your answers help us understand your needs and recommend care that fits your goals.</p>

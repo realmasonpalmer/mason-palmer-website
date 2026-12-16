@@ -98,3 +98,16 @@ test("a forged or expired thank-you marker cannot unlock the dedicated page",asy
   assert.match(await ordinary.text(),/Submit intake form/);
  }
 });
+
+test("plan of care deck is prefilled from intake answers and escapes them",async()=>{
+ const {renderPlanOfCare,planOfCareFields}=await import("../src/plan-of-care.mjs");
+ const row={version:2,name:"Jamie <b>Example",answers:JSON.stringify(["Low back <script>","","Can’t sit at work","","Hike Dog Mountain","Keep up with my kids"])};
+ const html=renderPlanOfCare(row,{back:"/admin/clients/abc?tab=plan"});
+ assert.match(html,/Jamie’s<br><em>Plan of Care/);assert.match(html,/Low back &lt;script&gt;/);assert.doesNotMatch(html,/<script>alert|Low back <script>/);
+ assert.match(html,/Can’t sit at work/);assert.match(html,/Hike Dog Mountain/);assert.match(html,/Keep up with my kids/);
+ assert.match(html,/Strengthen &amp; maintain/);assert.match(html,/Threshold/);
+ assert.match(html,/\$250/);assert.match(html,/\$1,350/);assert.match(html,/\$2,400/);assert.match(html,/60-minute option/);assert.match(html,/\$175/);assert.match(html,/\$950/);
+ assert.equal(planOfCareFields({version:1,name:"A",answers:JSON.stringify(["Neck","x","","Run","Family"])}).priority,"Neck");
+ assert.equal(renderPlanOfCare({version:9,name:"A",answers:"[]"}),null);
+ assert.equal((await worker.fetch(new Request(origin+"/admin/clients/abc/plan-of-care/def"),{})).status,403);
+});

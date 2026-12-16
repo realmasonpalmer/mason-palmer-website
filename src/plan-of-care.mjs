@@ -1,0 +1,101 @@
+import {MASSAGE_CATALOG} from "./massage-catalog.mjs";
+
+// Map each intake form version's answers to the deck's fields.
+const fieldsByVersion={
+ 1:{priority:0,impact:1,outcome:3,why:4},
+ 2:{priority:0,impact:2,outcome:4,why:5},
+};
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const clip=(s,n)=>{s=String(s||"").replace(/\s+/g," ").trim();return s.length>n?s.slice(0,n).replace(/\s+\S*$/,"")+"…":s;};
+const money=c=>"$"+(c/100).toLocaleString("en-US",{maximumFractionDigits:0});
+
+export const planOfCareHeaders={
+ "Content-Type":"text/html; charset=utf-8","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Robots-Tag":"noindex, nofollow",
+ "Content-Security-Policy":"default-src 'none'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+};
+export function planOfCareFields(row){
+ const map=fieldsByVersion[row?.version];
+ let answers=[];try{answers=JSON.parse(row?.answers||"[]");}catch{}
+ if(!map||!Array.isArray(answers))return null;
+ const pick=(k,n)=>clip(answers[map[k]],n);
+ return {
+  first:clip(String(row.name||"").trim().split(/\s+/)[0],40)||"Your",
+  priority:pick("priority",90),impact:pick("impact",220),outcome:pick("outcome",200),why:pick("why",200),
+ };
+}
+
+function priceSlide(key,title,eyebrow,closing){
+ const svc=MASSAGE_CATALOG.services[key];
+ const single=svc.offers.find(o=>o.sessions===1);
+ const packs=svc.offers.filter(o=>o.sessions>1);
+ const best=packs[0];
+ const cols=[single,...packs].map(o=>{
+  const rec=o===best,full=single.upfrontCents*o.sessions,save=full-o.upfrontCents;
+  const sub=o.sessions===1?"One visit":(save>0?money(save)+" off":"")+(o.installments?"<br>or "+money(o.installments.amountCents)+"/mo for "+o.installments.count+" months":"");
+  return `<div class="price${rec?" rec":""}"><p class="tiny">${rec?"Recommended":o.sessions===1?"Single":o.sessions+" sessions"}</p>${rec?`<p class="pack">${o.sessions} sessions</p>`:""}<p class="amount">${money(o.upfrontCents)}</p><p class="sub">${sub}</p></div>`;
+ }).join("");
+ return `<section class="slide ivory center"><p class="eyebrow rust">${eyebrow}</p><h2>${title}</h2><div class="prices n${packs.length+1}">${cols}</div>${closing?`<p class="ask">${closing}</p>`:""}</section>`;
+}
+
+export function renderPlanOfCare(row,{back="/admin/clients"}={}){
+ const f=planOfCareFields(row);
+ if(!f)return null;
+ const name=esc(f.first)+"’s";
+ const quote=(t,fallback)=>t?`<blockquote>“${esc(t)}”</blockquote>`:`<p class="lead">${fallback}</p>`;
+ const slides=[
+`<section class="slide photo" style="background-image:url(/images/plan-of-care/cover.webp)"><p class="eyebrow sand">Mason Palmer · Functional Massage</p><h1>${name}<br><em>Plan of Care</em></h1><span class="rule"></span></section>`,
+`<section class="slide split ivory"><div class="img" style="background-image:url(/images/plan-of-care/method.webp)"></div><div class="copy"><p class="eyebrow rust">The method</p><h2 class="stack">Listen.<br>Lengthen.<br><em>Strengthen &amp; maintain.</em></h2><p class="lead">A functional approach to massage and movement.</p></div></section>`,
+`<section class="slide dark center"><p class="eyebrow sand">How your care works</p><h2>The path to your best self.</h2>
+<div class="path"><div class="track"><span class="done"></span></div>
+<div class="node" style="left:12.5%"><b>1</b><h3>Listen</h3><p>Decrease pain</p></div>
+<div class="node" style="left:45%"><b>2</b><h3>Lengthen</h3><p>Fix the root issue</p></div>
+<div class="node open" style="left:87.5%"><b>3</b><h3>Strengthen &amp; maintain</h3><p>Stay out of pain</p></div>
+<div class="threshold"><span>Threshold</span><em>Most people stop here.</em></div>
+<p class="end l">Symptoms</p><p class="end r">Your best self</p></div></section>`,
+`<section class="slide split ivory rev"><div class="copy"><p class="num">01</p><h2>Listen</h2><p class="eyebrow rust" style="margin-top:2em;margin-bottom:.6em">Your top priority</p><p class="big">${f.priority?esc(f.priority):"We’ll find it together."}</p><p class="ask">Did I get that right?</p><p class="pill">1–2 sessions · weekly</p></div><div class="img" style="background-image:url(/images/plan-of-care/listen.webp)"></div></section>`,
+`<section class="slide photo" style="background-image:url(/images/plan-of-care/lengthen.webp)"><p class="num">02</p><h2>Lengthen</h2>${quote(f.impact,"Targeted bodywork and stretching on the root issue, not just the symptom.")}<p class="ask sand">Is this worth fixing in the next 90 days?</p><p class="pill sand">3–5 sessions · weekly or biweekly</p></section>`,
+`<section class="slide split ivory"><div class="img" style="background-image:url(/images/plan-of-care/strengthen.webp)"></div><div class="copy"><p class="num">03</p><h2>Strengthen &amp; maintain</h2><p class="lead">Build strength and body awareness, then keep it with regular check-ins so the pain stays gone.</p><p class="pill">Monthly maintenance</p></div></section>`,
+`<section class="slide split dark rev"><div class="copy"><p class="eyebrow sand">${name} best self</p>${f.outcome?`<blockquote>“${esc(f.outcome)}”</blockquote>`:`<blockquote>“So you can be the best version of yourself, body and mind.”</blockquote>`}${f.why?`<p class="why"><span>Your why</span> ${esc(f.why)}</p>`:""}<p class="ask sand">Is that what you want?</p></div><div class="img" style="background-image:url(/images/plan-of-care/best.webp)"></div></section>`,
+priceSlide("massage_90","Choose your plan.","Private 90-minute sessions",""),
+priceSlide("massage_60","Prefer a shorter visit?","60-minute option","Which plan feels right for you?"),
+ ];
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${name} Plan of Care</title><style>${css}</style></head><body><nav class="bar"><a href="${esc(back)}">Back to client</a><span>${name} Plan of Care</span><button id="print" type="button">Save as PDF</button></nav>${slides.join("")}<script>document.getElementById("print").onclick=()=>print();</script></body></html>`;
+}
+
+const css=`@font-face{font-family:Newsreader;src:url(/fonts/newsreader.woff2) format("woff2");font-style:normal italic;font-weight:200 800}
+@font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900}
+:root{--ink:#211b16;--iv:#f5efe6;--rust:#8b5035;--sand:#f1d4ab;--mute:#6b5f52;--dim:#b9ab98;--line:#d8cbb8;--serif:Newsreader,Georgia,serif;--sans:Inter,system-ui,sans-serif}
+*{box-sizing:border-box;margin:0}html{background:#120e0b;scroll-snap-type:y mandatory}body{font-family:var(--sans);color:var(--ink)}
+.bar{max-width:min(100vw,177.78vh);margin:0 auto 12px;display:flex;gap:1rem;align-items:center;justify-content:space-between;padding:.55rem 1rem;background:rgba(18,14,11,.82);color:var(--iv);font-size:.85rem}
+.bar a{color:var(--sand)}.bar button{font:inherit;color:var(--ink);background:var(--sand);border:0;border-radius:99px;padding:.4rem .9rem;cursor:pointer}
+.slide{position:relative;width:min(100vw,177.78vh);aspect-ratio:16/9;margin:0 auto 12px;overflow:hidden;scroll-snap-align:center;padding:7% 7%;font-size:min(1.6vw,2.85vh);display:flex;flex-direction:column;justify-content:center}
+.ivory{background:var(--iv)}.dark{background:var(--ink);color:var(--iv)}
+.photo{background:var(--ink) center/cover;color:var(--iv)}.photo>*{max-width:52%}
+h1,h2,h3,blockquote,.num,.big,.amount,.pack{font-family:var(--serif);font-weight:400}
+h1{font-size:4.6em;line-height:1;margin-top:1em}h1 em,h2 em{color:var(--sand);font-style:italic}.ivory h2 em{color:var(--rust)}
+h2{font-size:3.4em;line-height:1.05}.stack{font-size:3.8em}
+.eyebrow{font-size:.68em;font-weight:700;letter-spacing:.3em;text-transform:uppercase;margin-bottom:1.2em}.rust{color:var(--rust)}.sand{color:var(--sand)!important;border-color:var(--sand)!important}
+.rule{display:block;width:3em;height:2px;background:var(--sand);margin-top:3em}
+.lead{font-size:1.15em;line-height:1.5;color:var(--mute);margin-top:1.4em;max-width:26em}.dark .lead,.photo .lead{color:var(--dim)}
+.num{font-size:4em;font-style:italic;color:var(--line);line-height:1}.photo .num{color:#7a6552}
+.big{font-size:2em;line-height:1.15;margin-top:.1em}
+blockquote{font-size:1.9em;font-style:italic;line-height:1.2;margin-top:.8em}
+.ask{font-family:var(--serif);font-style:italic;font-size:1.3em;color:var(--rust);margin-top:1.3em}
+.pill{display:inline-block;align-self:flex-start;border:1px solid var(--rust);color:var(--rust);border-radius:99px;padding:.55em 1.4em;font-size:.82em;margin-top:1.6em}
+.why{margin-top:1.6em;font-size:1.05em;color:var(--iv);line-height:1.45}.why span{font-size:.7em;font-weight:700;letter-spacing:.25em;text-transform:uppercase;color:var(--sand);margin-right:.6em}
+.split{flex-direction:row;padding:0}.split .img{flex:0 0 48%;background:center/cover}.split .copy{flex:1;padding:6% 6%;display:flex;flex-direction:column;justify-content:center}
+.center{text-align:center;align-items:center}
+.path{position:relative;width:100%;height:14em;margin-top:2.8em}
+.track{position:absolute;left:0;right:0;top:6.84em;height:.32em;border-radius:1em;background:#4a3f35}.track .done{position:absolute;left:0;top:0;bottom:0;width:67%;border-radius:1em;background:var(--rust)}
+.node{position:absolute;top:0;transform:translateX(-50%);width:14em}.node h3{font-size:1.5em}.node p{font-size:.85em;color:var(--dim);margin-top:.3em}
+.node b{position:absolute;left:50%;top:7em;transform:translate(-50%,-50%);width:2.6em;height:2.6em;border-radius:50%;background:var(--rust);display:grid;place-items:center;font:400 1em var(--serif)}
+.node.open b{background:var(--ink);border:1px solid var(--sand);color:var(--sand)}
+.threshold{position:absolute;left:67%;top:-.5em;height:10em;border-left:2px solid var(--sand)}
+.threshold span{position:absolute;top:15.6em;left:-8.6em;width:17.2em;font-size:.7em;font-weight:700;letter-spacing:.3em;text-transform:uppercase;color:var(--sand)}
+.threshold em{position:absolute;top:12.5em;left:-8em;width:16em;font-family:var(--serif);color:var(--dim)}
+.end{position:absolute;top:13.2em;font-size:.65em;font-weight:700;letter-spacing:.25em;text-transform:uppercase;color:var(--dim)}.end.l{left:0}.end.r{right:0;color:var(--sand)}
+.prices{display:flex;justify-content:center;gap:2.5em;margin-top:2.2em}
+.price{width:13em;padding:2em 1em;border-radius:.6em}.price.rec{background:var(--rust);color:var(--iv)}
+.tiny{font-size:.62em;font-weight:700;letter-spacing:.25em;text-transform:uppercase;color:var(--mute)}.rec .tiny,.rec .sub{color:var(--sand)}
+.pack{font-style:italic;margin-top:.4em}.amount{font-size:3.1em;margin:.25em 0 .3em}.sub{font-size:.78em;color:var(--mute);line-height:1.5}
+@media print{@page{size:13.333in 7.5in;margin:0}html{background:none}.bar{display:none}.slide{width:13.333in;height:7.5in;margin:0;font-size:21px;break-after:page;-webkit-print-color-adjust:exact;print-color-adjust:exact}}`;

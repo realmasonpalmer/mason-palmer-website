@@ -10,6 +10,7 @@ import {promoReminderConsentVersion,reminderScope,remindersInternalUrl,reminders
 import {appointmentPaymentFlow,appointmentCheckoutEnabled,readAppointmentCheckout,readAppointmentCheckouts,giftCoveredVisits,appointmentCheckoutForm,beginAppointmentCheckout,acceptAppointmentCheckout,recordAppointmentRefund,appointmentCheckoutStatus,closeUnpaidAppointmentCheckout} from "./src/admin-appointment-checkout.mjs";
 import {resendConfirmationScope,confirmationResendForm,resendAppointmentConfirmation,confirmationResendStatus,confirmationResendCss,confirmationResendScript} from "./src/admin-resend-confirmation.mjs";
 import {fullIntakePublic,readFullIntakes,renderFullIntakes} from "./src/public-full-intake.mjs";
+import {renderPlanOfCare,planOfCareHeaders} from "./src/plan-of-care.mjs";
 import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList,wallTime} from "./src/admin-calendar-blocks.mjs";
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows} from "./src/booking-conflict-calendar.mjs";
 import {revenueActionsPath,revenueActionsApi} from "./src/admin-revenue-actions.mjs";
@@ -2534,7 +2535,7 @@ const intakeV1=[
   ["focus","What would you like to get out of this session?",{discuss:"Discuss in person",relaxation:"Relaxation",movement:"Move more comfortably","body-awareness":"Build body awareness"}],
   ["pressure","What pressure do you usually prefer?",{discuss:"Decide together during the session",light:"Light",medium:"Medium",firm:"Firm"}],
 ];
-const profileTabs={overview:"Overview",appointments:"Appointments",intake:"Intake",billing:"Billing",activity:"Activity"};
+const profileTabs={overview:"Overview",appointments:"Appointments",intake:"Intake",plan:"Plan of Care",billing:"Billing",activity:"Activity"};
 const profileTab=req=>{
   const tab=new URL(req.url).searchParams.get("tab");
   return Object.hasOwn(profileTabs,tab)?tab:"overview";
@@ -2820,8 +2821,11 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   if(communicationsOn(env)){
     try{comm=await loadContact(db,"client",id);if(comm&&profileTab(req)==="activity")commRows=await communicationHistory(db,comm);if(comm&&profileTab(req)==="overview"){await ensureCommunicationSchema(db);textConsent=await clientAppointmentTextConsent(db,comm);}}catch{}
   }
-  const fullIntakeCopies=profileTab(req)==="intake"?renderFullIntakes(await readFullIntakes(db,id),{esc,when:profileTime}):"";
-  return renderClientProfile(req,client,{checkoutForms,visitPaymentsById,fullIntakeCopies,comm,commRows,textConsent,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
+  const fullIntakeRows=["intake","plan"].includes(profileTab(req))?await readFullIntakes(db,id):[];
+  const planHref=r=>base+"/plan-of-care/"+encodeURIComponent(r.id);
+  const fullIntakeCopies=profileTab(req)==="intake"?renderFullIntakes(fullIntakeRows,{esc,when:profileTime,planHref}):"";
+  const planOfCareLinks=profileTab(req)==="plan"?fullIntakeRows.map(r=>'<li><strong>Plan of Care</strong> · from intake '+esc(profileTime(r.submitted_at))+' · <a class="primary" target="_blank" rel="noopener" href="'+esc(planHref(r))+'">Open deck</a></li>').join(""):"";
+  return renderClientProfile(req,client,{checkoutForms,visitPaymentsById,fullIntakeCopies,planOfCareLinks,comm,commRows,textConsent,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
     payments,refunds,scheduleHistory,rowActions,refundActions,manualIntakeEnabled:has.has("practice_manual_visit_intake"),emails:[...confirmationEmails,...refundEmails,...scheduleEmails]});
 }
 const refundLabel=x=>({succeeded:"Succeeded",pending:"Pending",requires_action:"Needs Stripe review",failed:"Failed",canceled:"Canceled"})[x.stripe_status]||(x.attempted_ms?"Needs Stripe review":"Not submitted");
@@ -2868,7 +2872,7 @@ function renderIntake(req,client,visit,{base,storage,demo=false}){
     ${demo?'<p class="muted">Demo record · Fictional data.</p>':""}
     <h1>Client intake</h1><p>${esc(client.name)} · ${esc(profileTime(visit.starts_at))}</p><section aria-label="Answers for ${esc(heading)}"><h2>Visit answers</h2>${answers}</section>`,200,"clients","",embedded?{embedded:true,css:clientProfileEmbedCss}:{});
 }
-function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),refundActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[],textConsent="",fullIntakeCopies="",checkoutForms=new Map(),visitPaymentsById=new Map()}){
+function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),refundActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[],textConsent="",fullIntakeCopies="",planOfCareLinks="",checkoutForms=new Map(),visitPaymentsById=new Map()}){
   const tab=profileTab(req);
   const embeddedClient=!demo&&new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
   const tabs=Object.entries(profileTabs).map(([key,label])=>`<a href="${profileUrl(base,key)}"${tab===key?' aria-current="page"':''}>${label}</a>`).join("");
@@ -2898,6 +2902,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     return '<li><details><summary>'+esc(stamp)+'</summary><p class="muted">Submitted '+esc(profileTime(r.submitted_at))+'</p>'+answers+'</details></li>';
   }).join("");
   const content={
+    plan:profileSection("Plan of Care",planOfCareLinks?'<p class="muted">Built automatically from each submitted intake form.</p><ul class="record-list">'+planOfCareLinks+'</ul>':"<p>No Plan of Care yet. One appears here when the client submits the intake form.</p>"),
     intake:profileSection("Submitted intake forms",(fullIntakeCopies||intakeCopies)?'<ul class="record-list">'+fullIntakeCopies+intakeCopies+'</ul>':"<p>No intake forms submitted yet.</p>"),
     overview:(next?profileSection("Next appointment",`<p><strong>${esc(profileTime(next.starts_at))}</strong> · ${esc(PLANS[next.plan]?.name||next.plan||"Appointment")} · <span class="tag">Confirmed</span></p>
        <p><b>Payment:</b> ${next.has_payment?"Paid checkout recorded":next.package_id?"Package credit":"No paid checkout recorded here"}.</p>
@@ -3300,8 +3305,17 @@ async function adminPageVerified(req,env) {
   if (path.startsWith("/admin/demo-client/")) return clientNotFound();
   if (path.startsWith("/admin/clients/")) {
     const [id,segment,bookingId,...extra]=path.slice("/admin/clients/".length).split("/");
-    if (!clientProfileId.test(id||"") || extra.length || (segment!==undefined && (segment!=="intake" || !clientProfileId.test(bookingId||"")))) return clientNotFound();
+    if (!clientProfileId.test(id||"") || extra.length || (segment!==undefined && (!["intake","plan-of-care"].includes(segment) || !clientProfileId.test(bookingId||"")))) return clientNotFound();
     if (!env.PRACTICE_DB) return practiceHtml("<p>Practice records are unavailable.</p>",503);
+    if (segment==="plan-of-care") {
+      if (req.method!=="GET"&&req.method!=="HEAD") return practiceHtml("<p>Method not allowed.</p>",405);
+      try {
+        const row=(await readFullIntakes(env.PRACTICE_DB,id)).find(r=>r.id===bookingId);
+        const page=row&&renderPlanOfCare(row,{back:"/admin/clients/"+encodeURIComponent(id)+"?tab=plan"});
+        if(!page) return clientNotFound();
+        return new Response(req.method==="HEAD"?null:page,{headers:planOfCareHeaders});
+      } catch { return practiceHtml("<h1>This Plan of Care is temporarily unavailable</h1>",503,"clients"); }
+    }
     try { return await adminClientProfile(req, env.PRACTICE_DB, id, bookingId, env); }
     catch { console.error("Practice client profile unavailable"); return practiceHtml("<h1>This client record is temporarily unavailable</h1><p><a href=\""+esc(new URL(req.url).pathname+new URL(req.url).search)+"\">Retry</a></p>",503,"clients"); }
   }
