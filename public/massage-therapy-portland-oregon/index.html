@@ -49,9 +49,6 @@
     .embody-hero { padding-top: 11rem; }
   }
   .hero-method{margin:clamp(1.5rem,3vw,2.5rem) 0 0;font-family:var(--serif);font-style:italic;font-size:clamp(1.05rem,1.6vw,1.45rem);color:var(--paper);display:flex;gap:.9em;flex-wrap:wrap}
-  .hero-method span{transition:opacity .5s ease,color .5s ease}
-  .hero-method[data-step] span{opacity:.42}
-  .hero-method[data-step="0"] span:nth-child(1),.hero-method[data-step="1"] span:nth-child(2),.hero-method[data-step="2"] span:nth-child(3){opacity:1;color:#f1d4ab}
   @media (prefers-reduced-motion: reduce) {
     .embody-hero-video { display: none; }
   }
@@ -353,15 +350,6 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
 
   reducedMotion.addEventListener("change", applyMotionPreference);
   applyMotionPreference();
-
-  // Light up Listen, Lengthen, Strengthen as the hero video reaches each chapter.
-  const method = document.querySelector(".hero-method"), chapters = [0, 3.6, 8.6];
-  const syncMethod = () => {
-    if (!method) return;
-    if (video.paused || reducedMotion.matches) { method.removeAttribute("data-step"); return; }
-    method.dataset.step = chapters.filter(t => video.currentTime >= t).length - 1;
-  };
-  ["timeupdate", "play", "pause"].forEach(e => video.addEventListener(e, syncMethod));
 
   // Mobile reviews drift slowly sideways. Pauses while touched and respects reduced motion.
   const reviews = document.querySelector(".review-grid");
