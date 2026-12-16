@@ -19,3 +19,5 @@ body.public-promo .embody-hero .visit-line{margin:.45rem 0 0;color:var(--paper);
   body.public-promo #restore-title{font-size:clamp(1.425rem,5.83vw,2.275rem);text-wrap:pretty}
   body.public-promo .embody-hero .visit-line{font-size:.697rem}
 }
+
+body.public-promo #restore-title em{font-style:italic;color:#f1d4ab}
