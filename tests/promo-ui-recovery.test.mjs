@@ -45,7 +45,7 @@ test('refresh or network interruption after submission can resume the existing h
  await second.paint();
  assert.equal(resumedAccess,bookedAccess);
  assert.equal(second.el('promo-payment').hidden,false);
- assert.match(second.el('notice').textContent,/held while you finish/);
+ assert.equal(second.el('notice').textContent,'');
 });
 test('card form failure leaves a cancel action that restores booking',async()=>{
  const fail=launch({fetchData:async(body,view)=>body.action==='cancel'?view:{checkout:{clientSecret:'test'}},mount:async()=>{throw Error('test form error');}});

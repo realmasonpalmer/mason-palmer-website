@@ -87,7 +87,7 @@ async function showInline(checkout) {
   form.hidden=true;$("resume").hidden=true;$("promo-payment").hidden=false;
   $("promo-payment-title").focus({preventScroll:true});
   $("promo-payment").scrollIntoView({block:"start",behavior:"instant"});
-  notice.textContent="Your time is held while you finish payment.";
+  notice.textContent="";if($("promo-intro"))$("promo-intro").hidden=true;
   try{inlineTeardown=await window.mountPracticeCheckout(checkout,$("promo-card"));}
   catch{notice.textContent="The card form didn’t load. Cancel this payment before trying again.";}
 }
@@ -96,7 +96,7 @@ if(promo)$("cancel-inline-promo").onclick=async e=>{
   try{
     const d=await run("cancel");
     if(d.pending)throw Error("Couldn’t cancel the open checkout yet.");
-    inlineTeardown?.();inlineTeardown=null;$("promo-payment").hidden=true;
+    inlineTeardown?.();inlineTeardown=null;$("promo-payment").hidden=true;if($("promo-intro"))$("promo-intro").hidden=false;
     renderView(d);submit.disabled=false;$("invite-length").disabled=false;
   }catch(error){notice.textContent=error.message;}
   finally{b.disabled=false;}

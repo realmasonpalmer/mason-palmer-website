@@ -14,3 +14,4 @@
 .pc-method.open{border-color:#8a6a4d;box-shadow:0 0 0 4px rgba(138,106,77,.12)}.pc-method.open::after{transform:rotate(-135deg)}
 .pc-method:focus-visible{outline:3px solid #8a6a4d;outline-offset:2px}
 .pc-panel{padding-top:.4rem}.pc-panel[hidden]{display:none}
+.pc-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
