@@ -134,7 +134,7 @@ test("private editors expose both reminders and save editable timing and templat
  assert.match(await saveReminder(db,"24h",{minutes:"60",subject:updated.email_subject,email:updated.email_body,sms:updated.sms_body,sendEmail:true}),/different lead time/);
  assert.equal(email.length,0);assert.equal(sms.length,0);
  assert.equal((await worker.fetch(new Request(origin+"/api/send-appointment-reminders",{method:"POST"}),env)).status,404);
- assert.match(readFileSync(new URL("../public/promo.html",import.meta.url),"utf8"),/data-consent-version="promo-reminders-v1"[^>]*> Text me booking confirmations and appointment reminders/);
+ assert.match(readFileSync(new URL("../public/promo.html",import.meta.url),"utf8"),/id="promo-sms-disclosure" data-consent-version="promo-reminders-v1"/);
 });
 
 test("existing email-only reminders also send one text when eligible, independently of email success",async t=>{

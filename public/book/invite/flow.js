@@ -152,8 +152,6 @@ function renderView(data){
   const {slots,offers,minutes}=data;
   if(promo&&$("promo-sms")){
     $("promo-sms").hidden=!data.smsOptInEnabled;
-    $("promo-sms-opt").disabled=!data.smsOptInEnabled;
-    if(!data.smsOptInEnabled)$("promo-sms-opt").checked=false;
   }
   selected=minutes;
   choices(offers);
@@ -194,7 +192,6 @@ $("cancel-pay").onclick=async e=>{
   finally{button.disabled=false;}
 };
 $("date").onchange=showTimes;
-if(promo&&$("promo-sms-opt"))$("phone").addEventListener("input",()=>{$("promo-sms-opt").checked=false;});
 $("invite-choices").onchange=e=>{if(e.target.name==="session-length")loadView(Number(e.target.value));};
 form.onsubmit=async e=>{
   e.preventDefault();
@@ -216,7 +213,7 @@ form.onsubmit=async e=>{
   if(promo){try{sessionStorage.setItem(promoStore,access);}catch{}}
   submit.disabled=true;$("invite-length").disabled=true;notice.textContent="Confirming your appointment…";
   try {
-    const d=await run("book",{...(promo?{embedded:true}:{}),minutes:selected,start:$("time").value,...(promo?{first:$("first-name").value.trim(),last:$("last-name").value.trim()}:{name:$("name").value}),email:$("email").value,phone:phone.value,...(promo?{smsOptIn:Boolean($("promo-sms-opt")?.checked&&!$("promo-sms-opt").disabled),smsConsentVersion:$("promo-sms-opt")?.dataset?.consentVersion}:{})});
+    const d=await run("book",{...(promo?{embedded:true}:{}),minutes:selected,start:$("time").value,...(promo?{first:$("first-name").value.trim(),last:$("last-name").value.trim()}:{name:$("name").value}),email:$("email").value,phone:phone.value,...(promo?{smsOptIn:Boolean($("promo-sms")&&!$("promo-sms").hidden),smsConsentVersion:$("promo-sms-disclosure")?.dataset?.consentVersion}:{})});
     if(d.checkout&&promo){await showInline(d.checkout);return;}
     if(d.url){openPayment(d.url);return;}
     if(!d.ok||!d.start)throw Error("We couldn’t confirm your appointment yet.");
