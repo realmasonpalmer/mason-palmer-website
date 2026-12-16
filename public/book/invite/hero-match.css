@@ -34,3 +34,6 @@ body.public-promo .embody-hero .offer-actions{align-items:center;gap:.6rem 1.6re
 body.public-promo .embody-hero .hero-text-link{color:var(--paper);text-decoration:underline;text-underline-offset:.25em;font-weight:500;font-size:.95rem}
 body.public-promo .embody-hero .hero-text-link:hover{color:#f1d4ab}
 body.public-promo .embody-hero .hero-text-link{background:none;border:0;padding:0;cursor:pointer;font-family:inherit}
+
+body.public-promo .embody-hero-copy .hero-points li{padding-left:0}body.public-promo .embody-hero-copy .hero-points li::before{content:none}body.public-promo .embody-hero .visit-line{margin-top:calc(.45rem + 10px)}
+body.public-promo .embody-hero-copy .hero-audience{text-wrap:balance}
