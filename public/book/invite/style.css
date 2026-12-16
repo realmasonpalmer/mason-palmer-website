@@ -290,9 +290,9 @@ button[data-jump]{cursor:pointer;font-family:inherit}
 .public-promo #booking .invite-choice,
 .public-promo #booking .invite-choice:has(:checked){background:#fff}
 .public-promo #booking .invite-choice:has(:checked){border-color:#29251f;box-shadow:0 0 0 1px #29251f}
-#cancel-inline-promo{display:flex;align-items:center;justify-content:center;gap:.5rem;width:100%;min-height:50px;margin-top:1rem;padding:0 1.25rem;border:1px solid #dcd0bd;border-radius:12px;background:#fff;color:#5b5044;box-shadow:0 1px 2px rgba(38,34,29,.06);font:500 .95rem/1.2 Inter,system-ui,sans-serif;letter-spacing:.01em;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+#cancel-inline-promo{display:flex;align-items:center;justify-content:center;gap:.5rem;width:100%;min-height:50px;margin-top:1rem;padding:0 1.25rem;border:1px solid #dcd0bd;border-radius:12px;background:#fffbf4;color:#5b5044;font:500 .95rem/1.2 Inter,system-ui,sans-serif;letter-spacing:.01em;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
 #cancel-inline-promo::before{content:"←";font-size:1rem;transition:transform .15s}
-#cancel-inline-promo:hover{background:#fff;border-color:#8a6a4d;color:#26221d}
+#cancel-inline-promo:hover{background:#f8f0e3;border-color:#8a6a4d;color:#26221d}
 #cancel-inline-promo:hover::before{transform:translateX(-3px)}
 #cancel-inline-promo:focus-visible{outline:3px solid #8a6a4d;outline-offset:2px}
 #cancel-inline-promo:disabled{opacity:.55;cursor:progress}
