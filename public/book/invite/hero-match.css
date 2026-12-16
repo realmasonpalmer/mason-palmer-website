@@ -1,0 +1,21 @@
+/* Promo hero mirrors the regular massage page hero. Only the buttons differ. */
+body.public-promo{--massage-gutter:clamp(2rem,13vw,16.5rem)}
+body.public-promo header.bar>.wrap,body.public-promo .embody-hero .embody-hero-copy{width:100%;max-width:2048px;margin-inline:auto;padding-inline:var(--massage-gutter)}
+body.public-promo header.bar .brand-lockup{white-space:normal;line-height:1.3;letter-spacing:.06em;text-transform:none;font-size:.82rem;min-width:0}
+body.public-promo .embody-hero{min-height:85svh;align-items:center;padding-block:clamp(3rem,7svh,6rem)}
+body.public-promo .embody-hero-copy{text-align:left;min-width:0;max-width:none}
+body.public-promo .embody-hero-copy h1{margin-inline:0}
+body.public-promo #restore-title{display:block;width:100%;max-width:none;letter-spacing:normal;white-space:normal;text-wrap:balance;overflow-wrap:normal;word-break:normal;font-size:clamp(1.87rem,3.17vw,3.7rem);line-height:1.12;margin-block:0}
+body.public-promo .embody-hero-copy .hero-audience{margin:0 0 .55rem}
+body.public-promo .embody-hero-copy .hero-benefit{margin:clamp(.7rem,1.25vw,1.25rem) 0 0;color:var(--paper);font-size:clamp(1.05rem,1.35vw,1.25rem);line-height:1.4;font-weight:500;text-wrap:pretty}
+body.public-promo .embody-hero-copy .hero-subtitle{max-width:62ch;margin:.25rem 0 0;color:var(--paper);font-size:clamp(.81rem,1.062vw,.99rem);line-height:1.45;text-wrap:pretty}
+body.public-promo .embody-hero .offer-actions{margin-top:clamp(1.05rem,1.6vw,1.5rem);justify-content:flex-start}
+body.public-promo .embody-hero .visit-line{margin:.45rem 0 0;color:var(--paper);font-size:.8075rem;line-height:1.25}
+@media(max-width:700px){
+  body.public-promo{--massage-gutter:clamp(1.25rem,7.5vw,3.5rem)}
+  body.public-promo header.bar>.wrap{gap:.6rem;padding-inline:clamp(1rem,4.5vw,1.75rem)}
+  body.public-promo header.bar .header-right{justify-content:flex-end;gap:.3rem .6rem}
+  body.public-promo .embody-hero{min-height:84svh;padding-block:clamp(2.75rem,7svh,4.5rem)}
+  body.public-promo #restore-title{font-size:clamp(1.425rem,5.83vw,2.275rem);text-wrap:pretty}
+  body.public-promo .embody-hero .visit-line{font-size:.697rem}
+}
