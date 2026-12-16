@@ -128,7 +128,7 @@ function choices(offers){
     const title=document.createElement("strong"), price=document.createElement("small");
     label.className="invite-choice";
     radio.type="radio";radio.name="session-length";radio.value=String(minutes);radio.checked=minutes===selected;
-    title.textContent=promo&&!cents?"Free 30-minute intro":minutes+" minutes";
+    title.textContent=promo?(cents?minutes+"-min intro":"Free 30-minute intro"):minutes+" minutes";
     const normal=promo?normalPromoRate.get(minutes):null;
     const hasSavings=normal>cents;
     price.textContent=promo?dollars(cents):cents?dollars(cents)+" · Save $100":"Free";
