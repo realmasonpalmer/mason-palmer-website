@@ -75,6 +75,7 @@ function definition(id) {
   if (!template) throw new EmailTemplateError("unknown_template", 404);
   return template;
 }
+export const emailTemplateFields = id => [...definition(id).placeholders];
 function checkDB(db) {
   if (typeof db?.prepare !== "function") throw new EmailTemplateError("templates_unavailable", 503);
 }

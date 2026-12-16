@@ -13,7 +13,9 @@ export async function signAdminForm(req, data, now=Date.now()) {
   return payload+"."+sig;
 }
 export async function verifyAdminForm(req, token, action, now=Date.now()) {
-  if (!jwt(req) || !/^[a-zA-Z0-9_-]{5,7000}\.[a-zA-Z0-9_-]{43}$/.test(token||"")) return null;
+  // A template proof includes the reviewed message, which can be up to 4,000 Unicode characters.
+  const pattern = action === "template-save" ? /^[a-zA-Z0-9_-]{5,18000}\.[a-zA-Z0-9_-]{43}$/ : /^[a-zA-Z0-9_-]{5,7000}\.[a-zA-Z0-9_-]{43}$/;
+  if (!jwt(req) || !pattern.test(token||"")) return null;
   try {
     const [payload,sig] = token.split(".");
     if (!await crypto.subtle.verify("HMAC",await formKey(req),decode(sig),encoder.encode("practice-admin/v1:"+payload))) return null;

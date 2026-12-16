@@ -18,7 +18,7 @@ export const bookingTextReady=e=>Boolean(e.PRACTICE_DB&&e.PRACTICE_SMS_OPT_IN===
 
 export function bookingTextWithIntake(body){
  if(typeof body!=="string")return "";
- const copy=body.trim();
+ const copy=body.replace(/\r\n?/g,"\n").trim();
  return copy&&!hasBookingEmailIntake(copy)?copy+"\n"+intakeLine:copy;
 }
 export function renderBookingText(body,values=sample){
