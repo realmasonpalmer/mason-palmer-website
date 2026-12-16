@@ -13,6 +13,59 @@ if(key&&!location.hash&&/^[0-9a-f]{64}$/.test(key))history.replaceState(null,"",
 const dayFmt=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",dateStyle:"full"});
 const timeFmt=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",timeStyle:"short"});
 const option=(value,label)=>new Option(label,value);
+const pickDayFmt=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"short"});
+const pickMonthFmt=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",month:"short"});
+const pickDateFmt=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",day:"numeric"});
+const picker=promo?$("promo-picker"):null;
+const normalPromoRate=new Map([[60,17500],[90,25000]]);
+if(picker) {
+  for(const id of ["date","time"]){
+    const select=$(id);
+    if(select.parentElement)select.parentElement.hidden=true;
+    select.required=false;
+  }
+  for(const [id,direction] of [["promo-day-prev",-1],["promo-day-next",1]]){
+    $(id).onclick=()=>{const days=$("promo-days");days.scrollBy({left:direction*days.clientWidth});};
+  }
+  $("promo-days").addEventListener("scroll",updateDayArrows);
+  if(typeof ResizeObserver==="function")new ResizeObserver(updateDayArrows).observe($("promo-days"));
+}
+function updateDayArrows(){
+  const days=$("promo-days");
+  $("promo-day-prev").disabled=days.scrollLeft<=1;
+  $("promo-day-next").disabled=days.scrollLeft+days.clientWidth>=days.scrollWidth-1;
+}
+function pickerButton(){
+  const b=document.createElement("button");
+  b.type="button";
+  b.setAttribute("aria-pressed","false");
+  return b;
+}
+function markPick(group,active){
+  for(const b of group.children)b.setAttribute("aria-pressed",String(b===active));
+}
+function showDayCards(){
+  if(!picker)return;
+  const group=$("promo-days");
+  picker.hidden=!dates.size;
+  group.replaceChildren(...Array.from(dates,([day,slots])=>{
+    const first=new Date(slots[0]),b=pickerButton();
+    b.setAttribute("aria-label",day);
+    const weekday=document.createElement("small"),date=document.createElement("strong"),month=document.createElement("small");
+    weekday.textContent=pickDayFmt.format(first);date.textContent=pickDateFmt.format(first);month.textContent=pickMonthFmt.format(first);
+    b.append(weekday,date,month);
+    b.onclick=()=>{
+      if($("invite-length").disabled||$("date").value===day)return;
+      $("date").value=day;
+      markPick(group,b);
+      showTimes();
+    };
+    return b;
+  }));
+  group.scrollLeft=0;
+  $("promo-day-prev").disabled=true;
+  $("promo-day-next").disabled=true;
+}
 async function run(action,details={}){
   const r=await fetch(promo?"/api/booking/promo":"/api/booking/invite",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...(promo?{access}:{proof:key}),...details})});
   const data=await r.json();
@@ -52,7 +105,21 @@ function showPending(url){
   notice.textContent="Your time is held while you finish payment.";
 }
 function showTimes(){
-  $("time").replaceChildren(option("","Select a time"),...(dates.get($("date").value)||[]).map(x=>option(x,timeFmt.format(new Date(x)))));
+  const slots=dates.get($("date").value)||[];
+  $("time").replaceChildren(option("","Select a time"),...slots.map(x=>option(x,timeFmt.format(new Date(x)))));
+  $("time").value="";
+  if(!picker)return;
+  const group=$("promo-times");
+  $("promo-time-step").hidden=!slots.length;
+  group.replaceChildren(...slots.map(slot=>{
+    const b=pickerButton();b.textContent=timeFmt.format(new Date(slot));
+    b.onclick=()=>{
+      if($("invite-length").disabled)return;
+      $("time").value=slot;
+      markPick(group,b);
+    };
+    return b;
+  }));
 }
 function choices(offers){
   const elements=offers.map(({minutes,cents})=>{
@@ -60,9 +127,21 @@ function choices(offers){
     const title=document.createElement("strong"), price=document.createElement("small");
     label.className="invite-choice";
     radio.type="radio";radio.name="session-length";radio.value=String(minutes);radio.checked=minutes===selected;
-    title.textContent=minutes+" minutes";
-    price.textContent=cents?dollars(cents)+" · Save $100":"Free";
-    label.append(radio,title,price);
+    title.textContent=promo&&!cents?"Free 30-minute intro":minutes+" minutes";
+    const normal=promo?normalPromoRate.get(minutes):null;
+    const hasSavings=normal>cents;
+    price.textContent=promo?dollars(cents):cents?dollars(cents)+" · Save $100":"Free";
+    if(promo){
+      label.classList.add(cents?"promo-upgrade":"promo-complimentary");
+      const meta=document.createElement("small");
+      meta.className="promo-normal-rate";
+      meta.textContent=hasSavings?"Normally "+dollars(normal):cents?"":"No card needed";
+      label.append(radio,title,price,meta);
+      if(hasSavings){
+        const savings=document.createElement("small");savings.className="promo-savings";
+        savings.textContent="Save "+dollars(normal-cents);label.append(savings);
+      }
+    }else label.append(radio,title,price);
     return label;
   });
   $("invite-choices").replaceChildren(...elements);
@@ -81,6 +160,8 @@ function renderView(data){
   dates.clear();
   for(const x of slots){const day=dayFmt.format(new Date(x));if(!dates.has(day))dates.set(day,[]);dates.get(day).push(x);}
   $("date").replaceChildren(option("","Select a day"),...Array.from(dates.keys(),x=>option(x,x)));
+  $("date").value="";
+  showDayCards();
   showTimes();
   const cents=offers.find(x=>x.minutes===selected)?.cents||0;
   $("invite-due").textContent=cents?dollars(cents)+" due online.":"Free · No payment due.";
@@ -88,6 +169,7 @@ function renderView(data){
   $("invite-details").hidden=!dates.size;
   notice.textContent=dates.size?"":"There aren’t any openings for this session length right now.";
   form.hidden=false;
+  if(picker&&dates.size)updateDayArrows();
 }
 async function loadView(minutes){
   const sequence=++viewSequence;
@@ -117,6 +199,12 @@ $("invite-choices").onchange=e=>{if(e.target.name==="session-length")loadView(Nu
 form.onsubmit=async e=>{
   e.preventDefault();
   if(submit.disabled)return;
+  if(picker&&!(dates.get($("date").value)||[]).includes($("time").value)){
+    notice.textContent="Choose a day and time to book.";
+    const group=$($("date").value?"promo-times":"promo-days");
+    group.children[0]?.focus();
+    return;
+  }
   const phone=$("phone");
   if(promo){
     const missing=[$("first-name"),$("last-name")].find(input=>!input.value.trim());

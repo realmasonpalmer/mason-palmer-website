@@ -13,11 +13,11 @@
 <meta property="og:image" content="https://masonpalmer.co/images/embody-hero.webp">
 <meta name="theme-color" content="#f5f1e9">
 <link rel="stylesheet" href="/site.css">
-<link rel="stylesheet" href="/book/invite/style.css?v=promo-sms1">
+<link rel="stylesheet" href="/book/invite/style.css?v=promo-consult1">
 <script src="/book/embedded-payment.js" defer></script>
-<script src="/book/invite/flow.js?v=promo-inline2" defer></script>
+<script src="/book/invite/flow.js?v=promo-consult1" defer></script>
 </head>
-<body>
+<body class="public-promo">
 <header class="bar"><div class="wrap"><span class="wordmark brand-lockup">Mason Palmer</span><div class="header-right"><button class="btn primary header-book" type="button" data-jump="reserve">Choose a time</button></div></div></header>
 <main id="main">
 <section class="embody-hero" id="bodywork" aria-labelledby="restore-title">
@@ -33,7 +33,7 @@
   </div>
 </section>
 <section id="reserve" class="wrap invite-reserve" aria-labelledby="reserve-title"><div class="invite-panel">
-<p class="eyebrow">Massage offer</p><h2 id="reserve-title" tabindex="-1">Your complimentary 30-minute massage</h2><p>Choose your free 30-minute visit or take $100 off a longer massage. Pay online to confirm an upgrade. One promo booking per email.</p>
+<p class="eyebrow">Massage offer</p><h2 id="reserve-title" tabindex="-1">Book your intro massage and consultation.</h2><p>Both are included in your free 30-minute visit. Want more time? Save $100 on a longer session.</p>
 <p id="notice" role="status" aria-live="polite">Checking available times…</p><p id="promo-intake-next" hidden><a class="btn primary" href="/intake">Complete your intake form</a></p>
 <div id="resume" hidden><p><a class="btn primary" id="resume-pay">Return to payment</a></p><button type="button" id="cancel-pay">Cancel checkout and choose again</button></div>
 <form id="booking" hidden>
@@ -41,6 +41,14 @@
 <div id="invite-details" hidden>
 <label>Choose a day <select id="date" required></select></label>
 <label>Choose a time (Pacific) <select id="time" required></select></label>
+<div id="promo-picker" hidden>
+  <div class="promo-picker-heading"><h3 id="promo-days-label">Choose a day</h3><div class="promo-day-nav"><button type="button" id="promo-day-prev" aria-label="Show earlier dates">‹</button><button type="button" id="promo-day-next" aria-label="Show later dates">›</button></div></div>
+  <div id="promo-days" class="promo-days" role="group" aria-labelledby="promo-days-label"></div>
+  <section id="promo-time-step" hidden aria-labelledby="promo-times-label">
+    <h3 id="promo-times-label">Choose a time <small>Pacific time</small></h3>
+    <div id="promo-times" class="promo-times" role="group" aria-labelledby="promo-times-label"></div>
+  </section>
+</div>
 <label>First name <input id="first-name" name="first" autocomplete="given-name" maxlength="39" required></label>
 <label>Last name <input id="last-name" name="last" autocomplete="family-name" maxlength="39" required></label>
 <label>Email <input id="email" type="email" autocomplete="email" maxlength="120" required></label>
@@ -49,7 +57,7 @@
 <label><input id="promo-sms-opt" type="checkbox" autocomplete="off" data-consent-version="promo-reminders-v1" disabled> Text me booking confirmations and appointment reminders from Mason Palmer.</label>
 <p id="promo-sms-disclosure">Message frequency varies. Msg &amp; data rates may apply. Reply STOP to opt out or HELP for help. Texts are optional. <a href="/sms-terms/">SMS Terms</a> · <a href="/privacy-policy/">Privacy Policy</a></p>
 </div>
-<p id="invite-due" class="invite-due"></p>
+<p id="invite-due" class="invite-due"></p><p class="promo-eligibility">One promo booking per email.</p>
 <button type="submit">Confirm appointment</button>
 </div>
 </form>

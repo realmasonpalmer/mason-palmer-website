@@ -5,7 +5,7 @@ import {runInNewContext} from 'node:vm';
 const script=await readFile(new URL('../public/book/invite/flow.js',import.meta.url),'utf8');
 function launch({stored=new Map(),fetchData,seed=1,mount=async()=>()=>{}}){
  const ids=new Map();
- const node=(value='')=>({value,hidden:false,disabled:false,checked:false,dataset:{},children:[],append(...els){this.children.push(...els)},replaceChildren(...els){this.children=els},addEventListener(){},focus(){},scrollIntoView(){},reset(){}});
+ const node=(value='')=>({value,hidden:false,disabled:false,checked:false,dataset:{},classList:{add(){}},children:[],attrs:{},clientWidth:310,scrollWidth:310,scrollLeft:0,setAttribute(k,v){this.attrs[k]=v},append(...els){this.children.push(...els)},replaceChildren(...els){this.children=els},addEventListener(){},focus(){},scrollIntoView(){},reset(){}});
  const el=id=>{if(!ids.has(id))ids.set(id,node());return ids.get(id);};
  const submit=node(); el('booking').querySelector=()=>submit;
  const view={offers:[{minutes:30,cents:0},{minutes:60,cents:7500},{minutes:90,cents:15000}],slots:['2026-12-28T20:00:00.000Z'],minutes:60,smsOptInEnabled:true};
@@ -33,6 +33,8 @@ test('refresh or network interruption after submission can resume the existing h
    return view;
  }});
  await first.paint();
+ first.el('promo-days').children[0].onclick();
+ first.el('promo-times').children[0].onclick();
  for(const [id,value] of Object.entries({'first-name':'Test','last-name':'Person',email:'test@example.invalid',phone:'5035550123',time:'2026-12-28T20:00:00.000Z'}))first.el(id).value=value;
  void first.form.onsubmit({preventDefault(){}});
  assert.ok(bookedAccess);
@@ -66,4 +68,42 @@ test('the public promo CSP permits the embedded card script and Stripe frames wi
  assert.deepEqual(rules.get('script-src'),["'self'",'https://js.stripe.com','https://*.js.stripe.com','https://checkout.stripe.com']);
  assert.ok(rules.get('frame-src').includes('https://checkout.stripe.com'));
  assert.ok(rules.get('connect-src').includes('https://api.stripe.com'));
+});
+
+test('promo dates and times use taps, preserve the booking payload, and reset on duration changes',async()=>{
+ const sent=[];
+ const third=launch({fetchData:async(body,view)=>{
+   sent.push(body);
+   if(body.action==='book')return {ok:true,start:body.start,minutes:body.minutes};
+   return {...view,minutes:body.minutes??30,slots:[...view.slots,'2026-12-29T23:00:00.000Z']};
+ }});
+ await third.paint();
+ const {el,form}=third;
+ const cards=el('invite-choices').children;
+ assert.equal(cards[0].children[1].textContent,'Free 30-minute intro');
+ assert.equal(cards[0].children[2].textContent,'$0');
+ assert.equal(cards[0].children[3].textContent,'No card needed');
+ assert.equal(cards[1].children[2].textContent,'$75');
+ assert.equal(cards[1].children[4].textContent,'Save $100');
+ assert.equal(cards[1].children[3].textContent,'Normally $175');
+ assert.equal(cards[2].children[3].textContent,'Normally $250');
+ assert.equal(el('promo-time-step').hidden,true);
+ el('promo-days').children[1].onclick();
+ assert.equal(el('promo-days').children[1].attrs['aria-pressed'],'true');
+ el('promo-times').children[0].onclick();
+ assert.equal(el('time').value,'2026-12-29T23:00:00.000Z');
+ el('invite-choices').onchange({target:{name:'session-length',value:'90'}});
+ await third.paint();
+ assert.equal(el('time').value,'');
+ assert.equal(el('promo-time-step').hidden,true);
+ await form.onsubmit({preventDefault(){}});
+ assert.equal(sent.filter(x=>x.action==='book').length,0);
+ el('promo-days').children[0].onclick();
+ el('promo-times').children[0].onclick();
+ for(const [id,value] of Object.entries({'first-name':'Test','last-name':'Person',email:'test@example.invalid',phone:'5035550123'}))el(id).value=value;
+ await form.onsubmit({preventDefault(){}});
+ const book=sent.find(x=>x.action==='book');
+ assert.equal(book.minutes,90);
+ assert.equal(book.start,'2026-12-28T20:00:00.000Z');
+ assert.equal(book.embedded,true);
 });
