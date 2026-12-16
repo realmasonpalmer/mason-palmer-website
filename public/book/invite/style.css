@@ -13,7 +13,7 @@
     align-items: flex-end;
     min-height: 100svh;
     padding-block: 8rem clamp(4.5rem, 10vh, 8rem);
-    background: #29251f url("/images/embody-hero.webp") center / cover;
+    background: #29251f url("/images/listen-lengthen-strengthen.webp") center / cover;
     color: var(--paper);
   }
   .embody-hero-video, .embody-hero::before {
