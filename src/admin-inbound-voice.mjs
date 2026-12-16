@@ -33,10 +33,11 @@ async function inboundContact(db,caller,loadContact){
  if(!caller)return null;
  const [int,local]=alias(caller);
  const override=await hasClientPhones(db);
- const rows=await all(db,`SELECT 'b2b' kind,id,email,phone,NULL linked_client FROM practice_business_leads WHERE ${normSql("phone")} IN (?,?)
- UNION ALL SELECT 'b2c',l.id,l.email,l.phone,p.client_id FROM practice_checkout_leads l
+ const rows=await all(db,`SELECT 'b2b' kind,id,email,phone,NULL linked_client,0 placeholder FROM practice_business_leads WHERE ${normSql("phone")} IN (?,?)
+ UNION ALL SELECT 'b2c',l.id,l.email,l.phone,p.client_id,
+ CASE WHEN l.plan='browse' AND l.starts_at='' AND l.name='Unnamed lead' AND COALESCE(l.email,'')='' AND COALESCE(l.stripe_session_id,'')='' THEN 1 ELSE 0 END FROM practice_checkout_leads l
  LEFT JOIN purchases p ON p.stripe_session_id=l.stripe_session_id WHERE ${normSql("l.phone")} IN (?,?)
- UNION ALL SELECT 'client',c.id,c.email,NULL,NULL FROM clients c WHERE
+ UNION ALL SELECT 'client',c.id,c.email,NULL,NULL,0 FROM clients c WHERE
  EXISTS(SELECT 1 FROM practice_manual_visits WHERE client_id=c.id AND phone_e164=?)
  OR EXISTS(SELECT 1 FROM practice_booking_sms_consent s JOIN practice_bookings b ON b.id=s.booking_id WHERE b.client_id=c.id AND s.phone_e164=?)
  OR EXISTS(SELECT 1 FROM practice_checkout_leads l JOIN purchases p ON p.stripe_session_id=l.stripe_session_id

@@ -425,3 +425,28 @@ test("profile appointment opt-in requires attestation, exact phone and revision,
  assert.equal(await feedbackSmsAllowed(db,c),false);
  assert.equal(env.sql.prepare("SELECT COUNT(*) AS n FROM practice_communications").get().n,0);
 });
+
+test("replies use the current saved client number with or without a previous placeholder",async()=>{
+ const env=await fixture();env.PRACTICE_COMMUNICATIONS="enabled";env.PRACTICE_TWILIO_INBOUND_SMS="enabled";
+ const phone="+15035550109", another="+15035550108";
+ const post=(from,c,body)=>worker.fetch(hook(env,"inbound-sms",{To:env.TWILIO_FROM_NUMBER,MessagingServiceSid:mg,From:from,Body:body,MessageSid:"SM"+c.repeat(32)}),env,{});
+ // Establish a real placeholder using the webhook's unknown-sender path.
+ await post(phone,"1","Sent before the client number was saved");
+ env.sql.exec("CREATE TABLE IF NOT EXISTS practice_client_phones(client_id TEXT PRIMARY KEY,phone TEXT NOT NULL,revision INTEGER NOT NULL)");
+ env.sql.exec("INSERT INTO clients(id,email,name) VALUES('client1','known1@example.test','Known One'),('client2','known2@example.test','Known Two')");
+ const save=env.sql.prepare("INSERT INTO practice_client_phones(client_id,phone,revision) VALUES(?,?,1)");
+ save.run("client1",phone);save.run("client2",another);
+ for(const [num,c,body] of [[phone,"2","For Known One"],[another,"3","For Known Two"],[another,"3","For Known Two"]]){
+  assert.equal((await post(num,c,body)).status,200);
+ }
+ const records=env.sql.prepare("SELECT kind,contact_id,body FROM practice_communications ORDER BY id").all();
+ assert.deepEqual(records.slice(1).map(x=>[x.kind,x.contact_id,x.body]),[["client","client1","For Known One"],["client","client2","For Known Two"]]);
+ assert.equal(env.sql.prepare("SELECT COUNT(*) n FROM practice_checkout_leads WHERE name='Unnamed lead'").get().n,1);
+ assert.deepEqual((await communicationHistory(env.PRACTICE_DB,{kind:"client",id:"client1",phone,email:"known1@example.test"})).map(x=>x.body),["For Known One"]);
+ // Shared client numbers remain unassigned even when an old placeholder exists.
+ env.sql.prepare("UPDATE practice_client_phones SET phone=? WHERE client_id='client2'").run(phone);
+ await post(phone,"4","Do not guess");
+ const ambiguous=env.sql.prepare("SELECT state,contact_id FROM practice_inbound_sms_receipts WHERE sid=?").get("SM"+"4".repeat(32));
+ assert.equal(ambiguous.state,"shared");assert.equal(ambiguous.contact_id,null);
+ assert.equal(env.sql.prepare("SELECT COUNT(*) n FROM practice_checkout_leads WHERE name='Unnamed lead'").get().n,1);
+});

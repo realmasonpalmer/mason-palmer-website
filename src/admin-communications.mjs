@@ -259,21 +259,23 @@ export async function communicationAction(req,e,c,sendMail,origin){
   return j({id:a.id,ok:true,...(a.advance===true&&channel==="email"?{stageChanged,stagePending}:{})});
  }catch{await run(db,"UPDATE practice_communications SET status='review' WHERE id=? AND status='dispatching'",a.id);return j({error:"Delivery could not be confirmed. Check Activity before trying again."},503);}
 }
-// Resolve current records only. A checkout record and a client count as one
-// identity only when their Stripe purchase links them and exact email agrees.
+// Resolve current numbers, including a number saved on the client profile.
+// The shared selector keeps genuinely ambiguous numbers unassigned.
 async function inboundTextContact(db,phone){
- const digits=phone.slice(1), local=phone.slice(2);
+ const digits=phone.slice(1), local=phone.startsWith('+1')&&phone.length===12?phone.slice(2):digits;
  const normalized=field=>`REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${field},'+',''),'(',''),')',''),' ',''),'-','')`;
  const override=await hasClientPhones(db);
- const query=`SELECT 'b2b' kind,id,email,phone,NULL linked_client FROM practice_business_leads WHERE ${normalized('phone')} IN (?,?)
- UNION ALL SELECT 'b2c',l.id,l.email,l.phone,p.client_id FROM practice_checkout_leads l LEFT JOIN purchases p ON l.stripe_session_id=p.stripe_session_id WHERE ${normalized('l.phone')} IN (?,?)
- UNION ALL SELECT 'client',c.id,c.email,NULL,NULL FROM clients c WHERE
+ const query=`SELECT 'b2b' kind,id,email,phone,NULL linked_client,0 placeholder FROM practice_business_leads WHERE ${normalized('phone')} IN (?,?)
+ UNION ALL SELECT 'b2c',l.id,l.email,l.phone,p.client_id,
+ CASE WHEN l.plan='browse' AND l.starts_at='' AND l.name='Unnamed lead' AND COALESCE(l.email,'')='' AND COALESCE(l.stripe_session_id,'')='' THEN 1 ELSE 0 END FROM practice_checkout_leads l LEFT JOIN purchases p ON l.stripe_session_id=p.stripe_session_id WHERE ${normalized('l.phone')} IN (?,?)
+ UNION ALL SELECT 'client',c.id,c.email,NULL,NULL,0 FROM clients c WHERE
    EXISTS(SELECT 1 FROM practice_manual_visits v WHERE v.client_id=c.id AND v.phone_e164=?)
    OR EXISTS(SELECT 1 FROM practice_booking_sms_consent s JOIN practice_bookings b ON b.id=s.booking_id WHERE b.client_id=c.id AND s.phone_e164=?)
    OR EXISTS(SELECT 1 FROM practice_checkout_leads l JOIN purchases p ON l.stripe_session_id=p.stripe_session_id
        WHERE p.client_id=c.id AND ${normalized('l.phone')} IN (?,?))
+ ${override?"OR EXISTS(SELECT 1 FROM practice_client_phones cp WHERE cp.client_id=c.id AND cp.phone=?)":""}
  LIMIT 101`;
- const candidates=await all(db,query,digits,local,digits,local,phone,phone,digits,local);
+ const candidates=await all(db,query,digits,local,digits,local,phone,phone,digits,local,...(override?[phone]:[]));
  if(candidates.length>100)return {reason:"shared"};
  const matches=[];
  for(const c of candidates)if((c.kind==="client"? (await loadContact(db,c.kind,c.id))?.phone : dialPhone(c.phone))===phone)matches.push(c);

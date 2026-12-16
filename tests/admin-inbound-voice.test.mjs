@@ -194,3 +194,22 @@ test("incoming drawer features the name, retains the number and resets for unkno
  assert.equal(el("title").textContent,"Incoming call");
  assert.equal(el("state").hidden,true);
 });
+
+test("a current client number takes precedence over an unnamed SMS placeholder; unknown calls stay unassigned",async()=>{
+ const {post,env,sql}=await fixture();
+ const known="+15035550109", unknown="+15035550108";
+ sql.exec("CREATE TABLE IF NOT EXISTS practice_client_phones(client_id TEXT PRIMARY KEY,phone TEXT NOT NULL,revision INTEGER NOT NULL)");
+ sql.exec("INSERT INTO clients(id,email,name) VALUES('known','known@example.test','Known Client')");
+ sql.prepare("INSERT INTO practice_client_phones(client_id,phone,revision) VALUES('known',?,1)").run(known);
+ sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone) VALUES('placeholder','browse','','Unnamed lead','',?)").run(known);
+ assert.match(await (await post("",{...start,From:known})).text(),/crmCallerName" value="Known Client"/);
+ assert.equal(find(sql,call).contact_id,"known");
+ assert.equal(find(sql,call).kind,"client");
+ await post("-result",{DialCallStatus:"completed",DialCallDuration:"12"});
+ const client=await loadContact(env.PRACTICE_DB,"client","known");
+ assert.equal((await inboundVoiceHistory(env.PRACTICE_DB,client,true))[0].status,"Answered");
+ const otherSid="CA"+"9".repeat(32);
+ assert.equal((await post("",{...start,CallSid:otherSid,From:unknown})).status,200);
+ assert.equal(find(sql,otherSid).contact_id,null);
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM practice_checkout_leads WHERE name='Unnamed lead'").get().n,1);
+});
