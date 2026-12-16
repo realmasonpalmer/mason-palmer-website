@@ -34,7 +34,7 @@ export const clientDrawerScript=String.raw`
  const buttons=[...box.querySelectorAll("[data-client-section]")];
  const footer=document.getElementById("client-workspace-payment"),scroll=document.getElementById("client-workspace-scroll")||box;
  const clearPayment=()=>{if(footer){footer.replaceChildren();footer.hidden=true;}};
- let id=null,originLink=null,observer=null;
+ let id=null,originLink=null,observer=null,calendarRefresh=false;
  const drafts=new Map();
  const status=msg=>{note.textContent=msg;note.hidden=!msg;};
  const blocked=()=>{
@@ -73,6 +73,14 @@ export const clientDrawerScript=String.raw`
   const measure=()=>{const h=Math.ceil(root.getBoundingClientRect().height)+2;if(h>0)frame.style.height=h+"px";};
   if(typeof ResizeObserver!=="undefined"){observer=new ResizeObserver(measure);observer.observe(root);}measure();
   const focused=root.querySelector?.("[data-selected-appointment]");
+  if(box.dataset.visit!==undefined){
+   clearPayment();
+   if(focused?.querySelector?.("[data-appointment-type-saved]")){
+    const calendar=new URL(location.href);
+    if(/^\/admin\/?$/.test(calendar.pathname))calendarRefresh=true;
+   }
+   scroll.scrollTop=0;
+  }
   if(focused){
    const payment=focused.querySelector('form[data-appointment-checkout][action="/admin/actions/appointment-checkout"]');
    if(footer&&payment){footer.replaceChildren(payment.cloneNode(true));footer.hidden=false;payment.hidden=true;}
@@ -105,7 +113,11 @@ export const clientDrawerScript=String.raw`
  const requestClose=()=>{const msg=blocked();if(msg)status(msg);else box.close();};
  close.onclick=requestClose;
  box.addEventListener("cancel",e=>{e.preventDefault();requestClose();});
- box.addEventListener("close",()=>{id=null;delete box.dataset.visit;observer?.disconnect();observer=null;drafts.clear();clearPayment();frame.removeAttribute("src");originLink?.focus({preventScroll:true});originLink=null;});
+ box.addEventListener("close",()=>{
+  id=null;delete box.dataset.visit;observer?.disconnect();observer=null;drafts.clear();clearPayment();frame.removeAttribute("src");
+  originLink?.focus({preventScroll:true});originLink=null;
+  if(calendarRefresh){calendarRefresh=false;location.reload();}
+ });
  buttons.forEach(b=>b.addEventListener("click",()=>show(b.dataset.clientSection)));
  document.addEventListener("click",e=>{
   if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey)return;

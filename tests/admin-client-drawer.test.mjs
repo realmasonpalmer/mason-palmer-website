@@ -4,14 +4,14 @@ import {runInNewContext} from "node:vm";
 import {clientDrawerMarkup,clientDrawerScript} from "../src/admin-client-drawer.mjs";
 function fixture(){
  const docEvents={},boxEvents={},frameEvents={},footer={hidden:true,replaceChildren(...children){this.children=children;}},buttons=[...clientDrawerMarkup.matchAll(/data-client-section="([^"]+)"/g)].map(([,key])=>({dataset:{clientSection:key},addEventListener(_,cb){this.click=cb},setAttribute(k,v){this[k]=v}}));
- let active;
+ let active,reloads=0;
  const frame={contentDocument:null,style:{},addEventListener:(k,f)=>frameEvents[k]=f,removeAttribute(){this.src=""}};
  const box={dataset:{communications:"enabled"},querySelector:()=>frame,querySelectorAll:()=>buttons,addEventListener:(k,f)=>boxEvents[k]=f,
   showModal(){this.open=true},close(){this.open=false;boxEvents.close()}};
  const node=()=>({focus(opts){active={node:this,opts}}});
  const close=node(),title=node(),note=node();
  const doc={getElementById:k=>({"client-workspace":box,"client-workspace-close":close,"client-workspace-name":title,"client-workspace-status":note,"client-workspace-payment":footer})[k],addEventListener:(k,f)=>docEvents[k]=f};
- runInNewContext(clientDrawerScript,{document:doc,location:{origin:"https://masonpalmer.co"},URL,URLSearchParams});
+ runInNewContext(clientDrawerScript,{document:doc,location:{origin:"https://masonpalmer.co",href:"https://masonpalmer.co/admin?quickDate=2026-12-28#quick-booking",reload(){reloads++;}},URL,URLSearchParams});
  const click=(href,extra={})=>{
   const {data,...flags}=extra;
   const link={...node(),href,dataset:data,closest:()=>({querySelector:()=>({textContent:"Example Person"})})};
@@ -19,7 +19,7 @@ function fixture(){
   docEvents.click({target:{closest:()=>link},button:0,preventDefault:()=>result.prevented=true,...flags});
   return result;
  };
- return {frame,box,close,buttons,click,title,footer,load:()=>frameEvents.load(),active:()=>active};
+ return {frame,box,close,buttons,click,title,footer,load:()=>frameEvents.load(),active:()=>active,reloads:()=>reloads};
 }
 test("client name, email and phone open a single in-place workspace",()=>{
  const t=fixture(),base="https://masonpalmer.co";
@@ -90,5 +90,26 @@ test("calendar appointment URLs open only that visit and clear focused mode on c
  assert.equal(u.hash,"");
  t.close.onclick();
  assert.equal(t.box.dataset.visit,undefined);
+ assert.equal(t.active().node,r.link);
+});
+
+
+test("a saved type stays in the appointment drawer and refreshes the calendar only on close",()=>{
+ const t=fixture(),owner="https://masonpalmer.co",id="b".repeat(32);
+ const r=t.click(owner+"/admin/clients/ex?appointment="+id);
+ const clone={action:"/admin/actions/appointment-checkout"}, form={cloneNode:()=>clone};
+ const load=(mode)=>{
+  const selected={querySelector:sel=>sel==="[data-appointment-type-saved]"?(mode==="saved"?{}:null):form};
+  t.frame.contentDocument={URL:t.frame.src,querySelector:()=>null,addEventListener(){},getElementById:key=>key==="admin-content"?{
+    getBoundingClientRect:()=>({height:420}),querySelector:()=>mode==="review"?null:selected
+  }:null};
+  t.load();
+ };
+ load("initial"); assert.equal(t.footer.hidden,false);
+ load("review"); assert.equal(t.footer.hidden,true);
+ load("saved"); assert.equal(t.footer.hidden,false);
+ assert.equal(t.box.open,true); assert.equal(t.reloads(),0);
+ t.close.onclick();
+ assert.equal(t.reloads(),1);
  assert.equal(t.active().node,r.link);
 });

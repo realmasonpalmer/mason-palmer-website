@@ -2167,12 +2167,14 @@ async function adminAction(req,env,u){
   if (!actionsEnabled(env)||!safeAdminPost(req,LIVE_ORIGIN)||!await adminIdentity(req,env)) return ownerFailure("Admin access required.",403);
   const scope=u.pathname.slice("/admin/actions/".length);
   if(!["appointment-checkout","prepare","confirm","template-preview","template-save","template-reset","booking-sms-save","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry","appointment-type-review","appointment-type-apply","day-block","day-unblock","time-block","time-unblock",resendConfirmationScope,reminderScope].includes(scope)) return ownerFailure("Action not found.",404);
+  const appointmentType=scope==="appointment-type-review"||scope==="appointment-type-apply";
+  const fail=(message,status)=>appointmentType?visitTypeFailure(req,null,message,status):ownerFailure(message,status);
   const postLimit=scope==="template-preview"?40000:22500;
-  if(Number(req.headers.get("Content-Length")||0)>postLimit) return ownerFailure("This form is too long.",413);
+  if(Number(req.headers.get("Content-Length")||0)>postLimit) return fail("This form is too long.",413);
   const raw=await req.text();
-  if(raw.length>postLimit) return ownerFailure("This form is too long.",413);
+  if(raw.length>postLimit) return fail("This form is too long.",413);
   const f=new URLSearchParams(raw), a=await verifyAdminForm(req,f.get("proof"),scope);
-  if(!a) return ownerFailure("This form expired. Reopen the dashboard and try again.",400);
+  if(!a) return fail("This form expired. Reopen the dashboard and try again.",400);
   if(scope===reminderScope){
     const id=a.reminder;
     if(!await readReminder(env.PRACTICE_DB,id))return ownerFailure("Reminder not found.",404);
@@ -2187,9 +2189,9 @@ async function adminAction(req,env,u){
       return new Response(null,{status:303,headers:{Location:reminderHref(id)+"&saved=1","Cache-Control":"private, no-store"}});
     }catch{return ownerFailure("Couldn’t save reminder settings. Try again.",503);}
   }
-  if(scope==="appointment-type-review"||scope==="appointment-type-apply"){
+  if(appointmentType){
     try{return await visitTypeAction(req,env,scope,f,a);}
-    catch{console.error("Appointment type change requires verification");return ownerFailure("Couldn’t verify the appointment type. Reopen this appointment before retrying.",503);}
+    catch{console.error("Appointment type change requires verification");return visitTypeFailure(req,a,"Couldn’t verify the appointment type. Reopen this appointment before retrying.",503);}
   }
   if(scope==="appointment-checkout"){
     try{
@@ -2553,64 +2555,76 @@ const profileTime = value => {
   return d ? adminWhen(d) : "Not recorded";
 };
 const visitAdminUrl=(client,visit)=>"/admin/clients/"+encodeURIComponent(client)+"?appointment="+encodeURIComponent(visit);
+const visitTypePanelSuffix=panel=>panel?"&panel=client":"";
+const visitTypeForm=(action,proof,content,panel)=>ownerForm(action+(panel?"?panel=client":""),proof,content);
+const visitTypePage=(panel,body,status=200)=>practiceHtml(body,status,"today","",panel?{embedded:true,css:clientProfileEmbedCss}:{});
+function visitTypeFailure(req,a,message,status){
+  const panel=isEmbeddedClient(req);
+  const back=a&&clientProfileId.test(a.clientId||"")&&bookingFormat.test(a.visitId||"")
+    ?'<p><a href="'+esc(visitAdminUrl(a.clientId,a.visitId)+visitTypePanelSuffix(panel))+'">Back to appointment</a></p>'
+    :panel?'<p>Close the drawer and reopen this appointment to try again.</p>':'<p><a href="/admin#quick-booking">Back to Calendar</a></p>';
+  return visitTypePage(panel,'<h1>Appointment type</h1><p role="alert">'+esc(message)+'</p>'+back,status);
+}
 const editableVisitType=(v,payment,gift)=>v?.state==="confirmed"&&!v.cancelled_at&&!v.package_id&&!readInviteCash(v)
   &&!gift&&(!payment||payment.status==="expired");
 const typeOption=m=>m===30?"Complimentary 30-minute massage":m+"-minute massage";
 const typeBlockedMessage="Types on paid appointments, package credits, gift cards, cash bookings, and unfinished checkouts can’t be changed here.";
 async function visitTypeAction(req,env,scope,f,a){
-  const db=env.PRACTICE_DB,now=Date.now();
-  if(!quickChangesEnabled(env)||!bookingFormat.test(a.visitId||"")||!clientProfileId.test(a.clientId||""))return ownerFailure("Appointment not found.",404);
+  const db=env.PRACTICE_DB,now=Date.now(),panel=isEmbeddedClient(req);
+  const fail=(message,status)=>visitTypeFailure(req,a,message,status);
+  if(!quickChangesEnabled(env)||!bookingFormat.test(a.visitId||"")||!clientProfileId.test(a.clientId||""))return fail("Appointment not found.",404);
   const v=await loadManualVisit(db,a.visitId),start=Date.parse(a.startsAt);
   const before=a.minutes,minutes=scope==="appointment-type-review"?Number(f.get("minutes")):a.newMinutes;
   if(![30,60,90].includes(before)||![30,60,90].includes(minutes)||before===minutes)
-    return ownerFailure("Choose a different appointment type.",400);
-  if(!v||v.client_id!==a.clientId||a.startsAt!==v.starts_at||!(start>now))return ownerFailure("That appointment changed. Reopen it before trying again.",409);
+    return fail("Choose a different appointment type.",400);
+  if(!v||v.client_id!==a.clientId||a.startsAt!==v.starts_at||!(start>now))return fail("That appointment changed. Reopen it before trying again.",409);
   const [payment,gifts,pending]=await Promise.all([readAppointmentCheckout(db,v.id,v.client_id),giftCoveredVisits(db,v.client_id),
     db.prepare("SELECT 1 AS present FROM practice_manual_schedule_actions WHERE visit_id=? AND state='pending'").bind(v.id).first()]);
-  if(!editableVisitType(v,payment,gifts.has(v.id))||pending)return ownerFailure(pending?"Finish the pending appointment change first.":typeBlockedMessage,409);
-  const path=visitAdminUrl(v.client_id,v.id);
+  if(!editableVisitType(v,payment,gifts.has(v.id))||pending)return fail(pending?"Finish the pending appointment change first.":typeBlockedMessage,409);
+  const path=visitAdminUrl(v.client_id,v.id)+visitTypePanelSuffix(panel);
+  const saved=()=>new Response(null,{status:303,headers:{Location:path+"&typeSaved=1","Cache-Control":"no-store"}});
   if(scope==="appointment-type-review"){
-    if(manualVisitMinutes(v)!==before)return ownerFailure("The appointment type changed. Reopen it before trying again.",409);
-    if(await pendingAppointmentType(db,v.id))return ownerFailure("A type change is pending. Use Check type change on the appointment.",409);
+    if(manualVisitMinutes(v)!==before)return fail("The appointment type changed. Reopen it before trying again.",409);
+    if(await pendingAppointmentType(db,v.id))return fail("A type change is pending. Use Check type change on the appointment.",409);
     const current=await gcal(env,"/"+v.id);
     if(current?.id!==v.id||typeof current.etag!=="string"||current.etag.length>160
       ||current.status!=="confirmed"||current.extendedProperties?.private?.manualBooking!==v.id
       ||Date.parse(current.start?.dateTime)!==start||Date.parse(current.end?.dateTime)!==start+before*60000)
-      return ownerFailure("The calendar doesn’t match this appointment. Verify it before editing the type.",409);
+      return fail("The calendar doesn’t match this appointment. Verify it before editing the type.",409);
     const operation=crypto.randomUUID();
-    return practiceHtml('<h1>Review appointment type</h1><p>'+esc(v.name)+' · '+esc(adminWhen(v.starts_at))+'</p><p>'+
+    return visitTypePage(panel,'<h1>Review appointment type</h1><p>'+esc(v.name)+' · '+esc(adminWhen(v.starts_at))+'</p><p>'+
       esc(typeOption(before))+' → <strong>'+esc(typeOption(minutes))+'</strong>. The start time stays the same.</p>'+
       '<p>No card will be charged and no credits will change. An existing Google Calendar guest may receive an updated invitation.</p>'+
-      ownerForm("appointment-type-apply",await signAdminForm(req,{action:"appointment-type-apply",visitId:v.id,clientId:v.client_id,startsAt:v.starts_at,minutes:before,newMinutes:minutes,operation,etag:current.etag}),
-         '<button>Save appointment type</button> <a href="'+esc(path)+'">Go back without changes</a>'),200,"today");
+      visitTypeForm("appointment-type-apply",await signAdminForm(req,{action:"appointment-type-apply",visitId:v.id,clientId:v.client_id,startsAt:v.starts_at,minutes:before,newMinutes:minutes,operation,etag:current.etag}),
+         '<button>Save appointment type</button> <a href="'+esc(path)+'">Go back without changes</a>',panel));
   }
-  if(!/^[a-f0-9-]{36}$/.test(a.operation||""))return ownerFailure("This request expired. Reopen the appointment.",400);
+  if(!/^[a-f0-9-]{36}$/.test(a.operation||""))return fail("This request expired. Reopen the appointment.",400);
   const operationRow=await pendingAppointmentType(db,v.id);
-  if(operationRow&&operationRow.operation!==a.operation)return ownerFailure("A different type change is pending. Reopen the appointment to continue it.",409);
+  if(operationRow&&operationRow.operation!==a.operation)return fail("A different type change is pending. Reopen the appointment to continue it.",409);
   let ev=await gcal(env,"/"+v.id);
   const matches=(event,length)=>event?.id===v.id&&event.status==="confirmed"
     &&event.extendedProperties?.private?.manualBooking===v.id
     &&Date.parse(event.start?.dateTime)===start&&Date.parse(event.end?.dateTime)===start+length*60000;
   const applied=event=>matches(event,minutes)&&event.extendedProperties.private.appointmentTypeEdit===a.operation;
   if(manualVisitMinutes(v)!==before){
-    if(manualVisitMinutes(v)===minutes&&applied(ev))return new Response(null,{status:303,headers:{Location:path,"Cache-Control":"no-store"}});
-    return ownerFailure("The appointment type changed. Reopen it before trying again.",409);
+    if(manualVisitMinutes(v)===minutes&&applied(ev))return saved();
+    return fail("The appointment type changed. Reopen it before trying again.",409);
   }
   if(!applied(ev)){
-    if(!matches(ev,before)||!ev.etag||ev.etag!==a.etag||ev.attendeesOmitted||(ev.attendees?.length&&!approvedBookingGuest(ev)))return ownerFailure("This calendar event changed or has other guests. Verify it in Google Calendar before editing.",409);
+    if(!matches(ev,before)||!ev.etag||ev.etag!==a.etag||ev.attendeesOmitted||(ev.attendees?.length&&!approvedBookingGuest(ev)))return fail("This calendar event changed or has other guests. Verify it in Google Calendar before editing.",409);
     if(minutes>before){
       const previousEnd=start+before*60000, nextEnd=start+minutes*60000;
       // The existing event ends exactly at the lower bound; only the extension
       // and its reset buffer are added to the already reserved time.
       const busy=await adminOccupied(env,previousEnd,nextEnd+BUFFER,v.id);
-      if(busy.some(([from,to])=>from<nextEnd+BUFFER&&to>previousEnd))return ownerFailure("The longer appointment conflicts with another event or a time block.",409);
+      if(busy.some(([from,to])=>from<nextEnd+BUFFER&&to>previousEnd))return fail("The longer appointment conflicts with another event or a time block.",409);
     }
   }
   const schema=(await db.prepare("PRAGMA table_info(practice_manual_visits)").all()).results||[];
   if(!schema.some(x=>x.name==="appointment_duration_override"))
     await db.prepare("ALTER TABLE practice_manual_visits ADD COLUMN appointment_duration_override INTEGER CHECK(appointment_duration_override IS NULL OR (appointment_duration_override=60 AND duration_minutes=90 AND package_id IS NULL))").run();
   const reserved=await reserveAppointmentType(db,a);
-  if(reserved?.operation!==a.operation)return ownerFailure("A different type change is already pending.",409);
+  if(reserved?.operation!==a.operation)return fail("A different type change is already pending.",409);
   if(!applied(ev)){
     const rsvp=approvedBookingGuest(ev);
     const calPath="/"+v.id+(rsvp?"?sendUpdates=all":"");
@@ -2619,10 +2633,10 @@ async function visitTypeAction(req,env,scope,f,a){
       extendedProperties:{private:{...ev.extendedProperties.private,appointmentTypeEdit:a.operation}}};
     try{ev=await gcal(env,calPath,"PATCH",patch,{ifMatch:ev.etag,...(rsvp?{asInviteOrganizer:true}:{})});}catch{ev=null;}
     if(!applied(ev))ev=await gcal(env,"/"+v.id);
-    if(!applied(ev))return ownerFailure("The calendar didn’t confirm the change. Reopen the appointment and use Check type change.",409);
+    if(!applied(ev))return fail("The calendar didn’t confirm the change. Reopen the appointment and use Check type change.",409);
   }
-  if(!await finishAppointmentType(db,a))return ownerFailure("Calendar changed but the CRM did not confirm the new type. Reopen the appointment and use Check type change.",409);
-  return new Response(null,{status:303,headers:{Location:path,"Cache-Control":"no-store"}});
+  if(!await finishAppointmentType(db,a))return fail("Calendar changed but the CRM did not confirm the new type. Reopen the appointment and use Check type change.",409);
+  return saved();
 }
 async function renderSelectedAppointment(req,env,client,id,has,hasCancellation,run){
   const db=env.PRACTICE_DB, panel=isEmbeddedClient(req);
@@ -2651,7 +2665,7 @@ async function renderSelectedAppointment(req,env,client,id,has,hasCancellation,r
     const proof=await signAdminForm(req,{action:"appointment-type-apply",visitId:v.id,clientId:v.client_id,startsAt:typeInProgress.starts_at,
       minutes:typeInProgress.old_minutes,newMinutes:typeInProgress.new_minutes,operation:typeInProgress.operation,etag:typeInProgress.calendar_etag});
     typeChange='<p>Checking the change to '+esc(typeOption(typeInProgress.new_minutes))+'. Other actions are paused until it is confirmed.</p>'+
-      ownerForm("appointment-type-apply",proof,'<button>Check type change</button>').replace("<form ","<form target=\"_top\" ");
+      visitTypeForm("appointment-type-apply",proof,'<button>Check type change</button>',panel);
   }else if(actionsEnabled(env)){
     const contact=await loadContact(db,"client",client.id);
     resend=await confirmationResendForm(req,client,v,contact);
@@ -2665,21 +2679,22 @@ async function renderSelectedAppointment(req,env,client,id,has,hasCancellation,r
       if(upcoming&&quickChangesEnabled(env)&&gifts&&editableVisitType(v,payment,gifts.has(v.id))){
         const proof=await signAdminForm(req,{action:"appointment-type-review",visitId:v.id,clientId:v.client_id,startsAt:v.starts_at,minutes:length});
         const choices=[30,60,90].filter(m=>m!==length).map(m=>`<option value="${m}">${typeOption(m)}</option>`).join("");
-        typeChange='<details><summary>Change appointment type</summary>'+ownerForm("appointment-type-review",proof,
-          '<label>Appointment type <select name="minutes" required><option value="">Choose type</option>'+choices+'</select></label> <button>Review change</button>').replace("<form ","<form target=\"_top\" ")+'</details>';
+        typeChange='<details><summary>Change appointment type</summary>'+visitTypeForm("appointment-type-review",proof,
+          '<label>Appointment type <select name="minutes" required><option value="">Choose type</option>'+choices+'</select></label> <button>Review change</button>',panel)+'</details>';
       }
     }
     if(upcoming&&!typeChange)typeChange='<p class="muted">'+typeBlockedMessage+'</p>';
   }
   const paymentLabel=payment&&(!v.manual||payment.status==="paid")?"Paid "+profileMoney(payment.amount_cents,payment.currency||"usd"):
     payment?.status==="open"?"Checkout in progress":v.package_id?"Package credit":readInviteCash(v)?"Cash due at visit":"No payment recorded";
+  const wasSaved=new URL(req.url).searchParams.get("typeSaved")==="1";
   const content=`<article class="client-section" data-selected-appointment="${esc(id)}">
-    <h1>${esc(service)}</h1><p><strong>${esc(adminWhen(v.starts_at))}</strong> · ${length} minutes</p>
+    ${wasSaved?'<p role="status" data-appointment-type-saved>Appointment type saved.</p>':""}<h1>${esc(service)}</h1><p><strong>${esc(adminWhen(v.starts_at))}</strong> · ${length} minutes</p>
     <dl class="intake-list"><dt>Client</dt><dd>${esc(client.name)}</dd><dt>Status</dt><dd>${state}</dd>
     <dt>Payment</dt><dd>${esc(paymentLabel)}</dd><dt>Intake</dt><dd>${intake}</dd></dl>
     ${manage||resend||typeChange?`<h2>Actions</h2>${manage}${typeChange}${resend}`:""}${checkout||""}</article>`;
   return practiceHtml((panel?"":'<p><a href="/admin#quick-booking">← Calendar</a></p>')+content,200,"today","",
-    {embedded:panel,css:clientProfileEmbedCss+appointmentCheckoutCss+confirmationResendCss,script:confirmationResendScript});
+    {embedded:panel,css:(panel?clientProfileEmbedCss:"")+appointmentCheckoutCss+confirmationResendCss,script:confirmationResendScript});
 }
 const isEmbeddedClient=req=>new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
 async function adminClientProfile(req, db, id, bookingId, env) {
