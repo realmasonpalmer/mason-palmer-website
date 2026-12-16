@@ -697,6 +697,8 @@ async function compedInviteId(proof,now) {
 }
 
 const promoEnabled=env=>env.PRACTICE_MASSAGE_PROMO==="enabled";
+// The free 30-minute offer closes at the end of January 31, 2027 (Pacific).
+const PROMO_ENDS_AT=Date.parse("2027-02-01T08:00:00Z");
 const promoRoot="/promo";
 async function preparePromoAccess(db){
   await db.prepare(`CREATE TABLE IF NOT EXISTS practice_massage_promo_access (
@@ -835,6 +837,7 @@ async function compedInviteRequest(req,env,u) {
   if ((promo&&!promoEnabled(env))||!quickBookingEnabled(env)||!resendReady(env.RESEND_API_KEY)||!env.GOOGLE_SERVICE_ACCOUNT_JSON) return unavailable();
   const a=await selfPayload(req,u),now=Date.now(),db=env.PRACTICE_DB;
   if(!a||!["view","book","cancel"].includes(a.action))return unavailable();
+  if(promo&&a.action!=="cancel"&&now>=PROMO_ENDS_AT)return reply({error:"This limited-time offer has ended. You can still book at masonpalmer.co/book."},410);
   const time=Date.parse(a.start),name=promo?parseBookingNames(a)?.name:clean(a.name,80),email=clean(a.email,120).toLowerCase(),phone=bookingPhone(a.phone);
   if(promo&&a.action==="book"&&!name)return reply({error:"Enter your first and last name to book."},400);
   if(a.action==="book"&&(!name||!/^[-a-z0-9.!#$%&'*+/=?^_`{|}~]+@[-a-z0-9]+(?:\.[-a-z0-9]+)+$/i.test(email)||!phone||!Number.isFinite(time)||new Date(time).toISOString()!==a.start))
