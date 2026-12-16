@@ -32,26 +32,46 @@
     const Stripe=await stripeJs();
     root.replaceChildren();
     root.classList.add("pc");
-    const mount=el("div","pc-element"),button=el("button","pc-pay","Pay"),error=el("p","pc-error"),secure=el("p","pc-secure","Encrypted by Stripe · Your card is never stored on our site");
+    const title=el("h3","pc-title","Select a payment method"),express=el("div","pc-express"),
+      cardRow=el("button","pc-method","Credit or debit card"),panel=el("div","pc-panel"),
+      mount=el("div","pc-element"),button=el("button","pc-pay","Pay"),error=el("p","pc-error"),
+      secure=el("p","pc-secure","Encrypted by Stripe · Your card is never stored on our site");
+    cardRow.type="button";cardRow.setAttribute("aria-expanded","false");panel.hidden=true;
     button.type="button";button.disabled=true;error.setAttribute("role","alert");
-    root.append(...(data.detail?[el("p","pc-detail",data.detail)]:[]),mount,button,error,secure);
+    panel.append(mount,button);
+    root.append(...(data.detail?[el("p","pc-detail",data.detail)]:[]),title,express,cardRow,panel,error,secure);
     const checkout=Stripe(data.publishableKey).initCheckout({clientSecret:data.clientSecret,elementsOptions:{appearance}});
-    const payment=checkout.createPaymentElement({layout:{type:"tabs"},
-      wallets:{applePay:"never",googlePay:"never",link:"auto"},fields:{billingDetails:{address:"if_required"}},terms:{card:"never"}});
-    let busy=false,actions=null;
+    let busy=false,actions=null,payment=null,ece=null,card=false;
+    const getActions=async()=>actions||(actions=(await checkout.loadActions()).actions);
     const label=s=>{const total=s?.total?.total?.amount;button.textContent=total?"Pay "+total:"Pay";};
     checkout.on("change",s=>{label(s);button.disabled=busy||!s.canConfirm;});
-    try{payment.mount(mount);}catch(e){payment.destroy?.();throw e;}
+    try{
+      ece=checkout.createExpressCheckoutElement({paymentMethods:{link:"auto",applePay:"never",googlePay:"never",amazonPay:"never",paypal:"never",klarna:"never"},buttonHeight:52});
+      ece.on("ready",e=>{if(!e?.availablePaymentMethods)express.hidden=true;});
+      ece.on("confirm",async e=>{
+        error.textContent="";
+        const r=await (await getActions()).confirm({expressPaymentType:e.expressPaymentType});
+        if(r?.type==="error")error.textContent=r.error?.message||"Payment didn’t go through. Please try again.";
+      });
+      ece.mount(express);
+    }catch{express.hidden=true;}
+    cardRow.onclick=()=>{
+      card=!card;panel.hidden=!card;cardRow.setAttribute("aria-expanded",String(card));cardRow.classList.toggle("open",card);
+      if(card&&!payment){
+        payment=checkout.createPaymentElement({layout:{type:"tabs"},wallets:{applePay:"never",googlePay:"never",link:"never"},
+          fields:{billingDetails:{address:"if_required"}},terms:{card:"never"}});
+        payment.mount(mount);
+      }
+    };
     button.onclick=async()=>{
       if(busy)return;busy=true;button.disabled=true;error.textContent="";
       button.classList.add("busy");
       try{
-        const loaded=actions||(actions=(await checkout.loadActions()).actions);
-        const r=await loaded.confirm();
+        const r=await (await getActions()).confirm();
         if(r?.type==="error"){error.textContent=r.error?.message||"Your card couldn’t be charged. Please try again.";}
-      }catch(e){error.textContent="Something went wrong. Please try again.";}
+      }catch{error.textContent="Something went wrong. Please try again.";}
       busy=false;button.classList.remove("busy");button.disabled=false;
     };
-    return ()=>{try{payment.destroy?.();}catch{}root.replaceChildren();root.classList.remove("pc");};
+    return ()=>{try{payment?.destroy?.();ece?.destroy?.();}catch{}root.replaceChildren();root.classList.remove("pc");};
   };
 })();

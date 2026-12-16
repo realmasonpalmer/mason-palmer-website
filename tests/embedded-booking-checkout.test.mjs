@@ -45,12 +45,12 @@ test("browser mounts the custom card field with the encoded secret unchanged",as
  const node=()=>({children:[],classList:{add(){},remove(){}},append(...n){this.children.push(...n)},replaceChildren(...n){this.children=n},setAttribute(){}});
  const document={createElement:()=>node()};
  const payment={mount:()=>seen.push("mount"),destroy:()=>seen.push("destroy")};
- const window={Stripe:k=>{assert.equal(k,key);return {initCheckout:o=>{seen.push(o.clientSecret);return {on(){},createPaymentElement:opts=>{assert.equal(opts.wallets.link,"auto");return payment;}};}};}};
+ const window={Stripe:k=>{assert.equal(k,key);return {initCheckout:o=>{seen.push(o.clientSecret);return {on(){},createExpressCheckoutElement:opts=>{assert.equal(opts.paymentMethods.link,"auto");return {on(){},mount:()=>seen.push("link"),destroy:()=>seen.push("destroy-link")};},createPaymentElement:opts=>{assert.equal(opts.wallets.link,"never");return payment;}};}};}};
  vm.runInNewContext(source,{window,document});
  const secret="cs_live_example_secret_alpha%2Fbeta%3D";
  const destroy=await window.mountPracticeCheckout({publishableKey:key,clientSecret:secret},node());
  destroy();
- assert.deepEqual(seen,[secret,"mount","destroy"]);
+ assert.deepEqual(seen,[secret,"link","destroy-link"]);
  await assert.rejects(window.mountPracticeCheckout({publishableKey:key,clientSecret:secret+"%"},node()),/Invalid payment setup/);
 });
 
