@@ -22,7 +22,7 @@
     align-items: flex-end;
     min-height: 100svh;
     padding-block: 8rem clamp(4.5rem, 10vh, 8rem);
-    background: #29251f url("/images/listen-lengthen-strengthen.webp?v=8") center / cover;
+    background: #29251f url("/images/listen-lengthen-strengthen.webp?v=9") center / cover;
     color: var(--paper);
   }
   .embody-hero-video, .embody-hero::before {
@@ -253,6 +253,8 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
 #restore-title em{font-style:italic;color:#f1d4ab}
 .embody-hero .hero-offer{margin:clamp(.9rem,1.4vw,1.25rem) 0 0;color:var(--paper);font-size:clamp(.88rem,1.05vw,1rem);line-height:1.45}.embody-hero .hero-offer strong{color:#f1d4ab;font-weight:600}
 .embody-hero .offer-actions{display:flex;flex-wrap:wrap;gap:.6rem}.embody-hero .hero-secondary{background:transparent;color:var(--paper);border-color:#fbf3e69c}
+@media(max-width:700px){.embody-hero{min-height:calc(100svh - 64px);align-items:flex-end;padding-block:44svh 1.6rem}.embody-hero-video{object-position:center 4%}.embody-hero::before{background:linear-gradient(to bottom,#211b1626 0%,transparent 22%,transparent 38%,#211b16b8 58%,#211b16f2 78%,#211b16 100%)}.embody-hero .hero-method{margin-top:1rem}}
+@media(min-width:701px){.embody-hero{align-items:flex-end;padding-block:30svh clamp(2.5rem,6svh,4.5rem)}.embody-hero-copy{max-width:min(36rem,100%)}.embody-hero::before{background:linear-gradient(to bottom,transparent 35%,#211b16a8 70%,#211b16f0 100%),linear-gradient(90deg,#211b16b3,#211b1640 45%,transparent 70%)}}
 
 </style>
 
@@ -262,8 +264,8 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
 <header class="bar"><div class="wrap"><a class="wordmark brand-lockup" href="/">Mason Palmer</a><div class="header-right"><nav aria-label="Page navigation"><a href="#about">About</a><!-- <a href="/music-production-portland-oregon/">Music</a><a href="/business-consulting-portland-oregon/">Consulting</a> --></nav><a class="btn primary header-book" href="/book/?from=booking-header">BOOK NOW</a></div></div></header>
 <main id="main">
 <section class="embody-hero" id="bodywork" aria-labelledby="restore-title">
-  <video class="embody-hero-video" width="1280" height="720" data-mobile-src="/videos/listen-lengthen-strengthen-mobile.mp4?v=8" data-mobile-poster="/images/listen-lengthen-strengthen-mobile.webp?v=8" poster="/images/listen-lengthen-strengthen.webp?v=8"
-    src="/videos/listen-lengthen-strengthen.mp4?v=8" aria-hidden="true" loop muted playsinline preload="none"></video>
+  <video class="embody-hero-video" width="1280" height="720" data-mobile-src="/videos/listen-lengthen-strengthen-mobile.mp4?v=9" data-mobile-poster="/images/listen-lengthen-strengthen-mobile.webp?v=9" poster="/images/listen-lengthen-strengthen.webp?v=9"
+    src="/videos/listen-lengthen-strengthen.mp4?v=9" aria-hidden="true" loop muted playsinline preload="none"></video>
   <div class="wrap embody-hero-copy">
     <p class="eyebrow hero-audience">FOR ACTIVE ADULTS OVER 30</p>
     <h1 id="restore-title">Same tight spot. <em>Every week?</em></h1>
@@ -361,11 +363,11 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
   applyMotionPreference();
 
   // Light up Listen, Lengthen, Strengthen as the hero video reaches each chapter.
-  const method = document.querySelector(".hero-method"), chapters = [0, 4.9, 7.5];
+  const method = document.querySelector(".hero-method"), chapters = [[0,1],[2.36,0],[4.86,2]];
   const syncMethod = () => {
     if (!method) return;
     if (video.paused || reducedMotion.matches) { method.removeAttribute("data-step"); return; }
-    method.dataset.step = chapters.filter(t => video.currentTime >= t).length - 1;
+    method.dataset.step = chapters.filter(([t]) => video.currentTime >= t).pop()[1];
   };
   ["timeupdate", "play", "pause"].forEach(e => video.addEventListener(e, syncMethod));
 
