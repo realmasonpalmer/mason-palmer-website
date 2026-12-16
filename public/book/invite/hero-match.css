@@ -1,7 +1,7 @@
 /* Promo hero mirrors the regular massage page hero. Only the buttons differ. */
 body.public-promo{--massage-gutter:clamp(2rem,13vw,16.5rem)}
 body.public-promo header.bar>.wrap,body.public-promo .embody-hero .embody-hero-copy{width:100%;max-width:2048px;margin-inline:auto;padding-inline:var(--massage-gutter)}
-body.public-promo header.bar .brand-lockup{white-space:normal;line-height:1.3;letter-spacing:.06em;text-transform:none;font-size:.82rem;min-width:0}
+body.public-promo header.bar .brand-lockup{white-space:normal;line-height:1.3;letter-spacing:.06em;text-transform:uppercase;font-size:.82rem;min-width:0}
 body.public-promo .embody-hero{min-height:85svh;align-items:center;padding-block:clamp(3rem,7svh,6rem)}
 body.public-promo .embody-hero-copy{text-align:left;min-width:0;max-width:none}
 body.public-promo .embody-hero-copy h1{margin-inline:0}
