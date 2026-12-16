@@ -251,6 +251,14 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
 .welcome-dialog [data-welcome-close]{position:absolute;top:8px;right:8px;z-index:1;min-height:44px;min-width:44px;border:0;border-radius:50%;background:#252722;color:#fffdf7;font-size:1.3rem}
 .welcome-dialog [data-welcome-close]:focus-visible{outline:2px solid #fffdf7;outline-offset:3px}
 #restore-title em{font-style:italic;color:#f1d4ab}
+
+@media (max-width:700px){
+  /* Phones: vertical video panel on top, copy below, so text never covers faces. */
+  .embody-hero{display:block!important;min-height:0!important;padding:0!important;background:#211b16!important}
+  .embody-hero .embody-hero-video{position:relative!important;inset:auto!important;display:block!important;width:100%!important;height:auto!important;aspect-ratio:1/1;object-fit:cover;object-position:50% 15%;z-index:0!important}
+  .embody-hero::before{inset:auto 0 auto 0!important;top:calc(100vw - 5.5rem)!important;height:5.6rem!important;width:auto!important;z-index:1!important;background:linear-gradient(to bottom,#211b1600,#211b16)!important}
+  .embody-hero .embody-hero-copy{position:relative;z-index:2;padding-block:1rem 3rem!important}
+}
 </style>
 
 </head>
@@ -259,7 +267,7 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
 <header class="bar"><div class="wrap"><a class="wordmark brand-lockup" href="/">Mason Palmer</a><div class="header-right"><nav aria-label="Page navigation"><a href="#about">About</a><!-- <a href="/music-production-portland-oregon/">Music</a><a href="/business-consulting-portland-oregon/">Consulting</a> --></nav><a class="btn primary header-book" href="/book/?from=booking-header">BOOK NOW</a></div></div></header>
 <main id="main">
 <section class="embody-hero" id="bodywork" aria-labelledby="restore-title">
-  <video class="embody-hero-video" width="1280" height="720" poster="/images/listen-lengthen-strengthen.webp"
+  <video class="embody-hero-video" width="1280" height="720" data-mobile-src="/videos/listen-lengthen-strengthen-mobile.mp4" data-mobile-poster="/images/listen-lengthen-strengthen-mobile.webp" poster="/images/listen-lengthen-strengthen.webp"
     src="/videos/listen-lengthen-strengthen.mp4" aria-hidden="true" loop muted playsinline preload="none"></video>
   <div class="wrap embody-hero-copy">
     <p class="eyebrow hero-audience">FOR ACTIVE ADULTS OVER 30</p>
@@ -345,6 +353,8 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
   if (location.hash === "#cancellation") document.getElementById("cancellation").open = true;
   const video = document.querySelector(".embody-hero-video");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+  if (matchMedia("(max-width: 700px)").matches && video.dataset.mobileSrc) { video.poster = video.dataset.mobilePoster; video.src = video.dataset.mobileSrc; }
 
   function applyMotionPreference() {
     if (reducedMotion.matches) video.pause();

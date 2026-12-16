@@ -21,3 +21,11 @@ body.public-promo .embody-hero .visit-line{margin:.45rem 0 0;color:var(--paper);
 }
 
 body.public-promo #restore-title em{font-style:italic;color:#f1d4ab}
+
+@media (max-width:700px){
+  /* Phones: vertical video panel on top, copy below, so text never covers faces. */
+  .embody-hero{display:block!important;min-height:0!important;padding:0!important;background:#211b16!important}
+  .embody-hero .embody-hero-video{position:relative!important;inset:auto!important;display:block!important;width:100%!important;height:auto!important;aspect-ratio:1/1;object-fit:cover;object-position:50% 15%;z-index:0!important}
+  .embody-hero::before{inset:auto 0 auto 0!important;top:calc(100vw - 5.5rem)!important;height:5.6rem!important;width:auto!important;z-index:1!important;background:linear-gradient(to bottom,#211b1600,#211b16)!important}
+  .embody-hero .embody-hero-copy{position:relative;z-index:2;padding-block:1rem 3rem!important}
+}
