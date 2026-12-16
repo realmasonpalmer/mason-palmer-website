@@ -51,13 +51,13 @@ test("isolated 60-minute promo checkout creates the hold that the paid webhook c
   if(url.endsWith("/checkout/sessions")&&input.method==="POST"){
    requestedCount++;
    if(rejectStripe)return Response.json({error:{code:"invalid_request"}},{status:400});
-   assert.equal(input.headers["Stripe-Version"],"2025-09-30.clover");
-   assert.equal(input.body.get("ui_mode"),"custom");
+   assert.equal(input.headers["Stripe-Version"],"2025-02-24.acacia");
+   assert.equal(input.body.get("ui_mode"),"embedded");
    assert.match(input.body.get("return_url"),/^https:\/\/masonpalmer\.co\/book\/\?session_id=/);
    assert.equal(input.body.has("success_url"),false);
    assert.equal(input.body.get("customer_email"),to);
    const metadata=Object.fromEntries([...input.body].filter(([key])=>key.startsWith("metadata[")).map(([key,value])=>[key.slice(9,-1),value]));
-   session={id,livemode:true,ui_mode:"custom",mode:"payment",status:"open",payment_status:"unpaid",amount_total:7500,currency:"usd",
+   session={id,livemode:true,ui_mode:"embedded",mode:"payment",status:"open",payment_status:"unpaid",amount_total:7500,currency:"usd",
       created:now,metadata,client_secret:id+"_secret_fixture"};
    return Response.json(session);
   }
