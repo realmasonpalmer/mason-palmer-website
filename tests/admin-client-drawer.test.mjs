@@ -75,3 +75,20 @@ test("an eligible selected visit puts checkout in the pinned footer and clears i
  assert.equal(t.footer.hidden,false);assert.deepEqual(t.footer.children,[clone]);assert.equal(form.hidden,true);
  t.close.onclick();assert.equal(t.footer.hidden,true);assert.deepEqual(t.footer.children,[]);
 });
+
+test("calendar appointment URLs open only that visit and clear focused mode on close",()=>{
+ const t=fixture(),origin="https://masonpalmer.co",id="b".repeat(32);
+ const r=t.click(origin+"/admin/clients/ex?appointment="+id,{data:{clientAppointment:id,clientName:"Calendar Guest"}});
+ assert.equal(r.prevented,true);
+ assert.equal(t.title.textContent,"Appointment");
+ assert.equal(t.box.dataset.visit,"");
+ const u=new URL(t.frame.src);
+ assert.equal(u.pathname,"/admin/clients/ex");
+ assert.equal(u.searchParams.get("appointment"),id);
+ assert.equal(u.searchParams.get("panel"),"client");
+ assert.equal(u.searchParams.get("tab"),null);
+ assert.equal(u.hash,"");
+ t.close.onclick();
+ assert.equal(t.box.dataset.visit,undefined);
+ assert.equal(t.active().node,r.link);
+});

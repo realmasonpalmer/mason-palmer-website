@@ -300,7 +300,7 @@ test('calendar cards contain only the requested owner-visible appointment data',
  const from=Date.parse(sample.start)-60000, to=from+86400000;
  const result=await visibleCalendarAppointments(db,{from,to});
  assert.equal(result.length,1);
- assert.match(result[0].href,/^[/]admin[/]clients[/].+\?tab=appointments$/);
+ assert.match(result[0].href,/^[/]admin[/]clients[/].+\?appointment=[0-9a-f]{32}$/);
  assert.equal(Date.parse(result[0].end)-Date.parse(result[0].start),90*60000);
  assert.doesNotMatch(JSON.stringify(result),/test@example|SECRET DO NOT STORE|pi_mock/);
  db.sql.exec("UPDATE practice_bookings SET cancelled_at='2027-01-04T17:00:00.000Z'");

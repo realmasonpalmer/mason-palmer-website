@@ -122,10 +122,12 @@ export async function appointmentMessageCandidates(db,from,to){
  }
  if(await exists(db,"practice_manual_visits")){
   const pending=await exists(db,"practice_manual_schedule_actions");
+  const pendingType=await exists(db,"practice_appointment_type_edits");
   rows.push(...await all(db,`SELECT 'manual' AS kind,v.*,NULL AS plan,c.name,c.email
   FROM practice_manual_visits v JOIN clients c ON c.id=v.client_id
   WHERE v.state='confirmed' AND v.cancelled_at IS NULL AND datetime(v.starts_at) BETWEEN datetime(?) AND datetime(?)
   ${pending?"AND NOT EXISTS(SELECT 1 FROM practice_manual_schedule_actions a WHERE a.visit_id=v.id AND a.state='pending')":""}
+  ${pendingType?"AND NOT EXISTS(SELECT 1 FROM practice_appointment_type_edits t WHERE t.visit_id=v.id)":""}
   ORDER BY v.starts_at LIMIT 12`,from,to));
  }
  return rows;

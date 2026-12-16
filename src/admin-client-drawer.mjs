@@ -9,6 +9,7 @@ export const clientDrawerCss=`
 #client-workspace::backdrop{background:#29241f42}
 #client-workspace .client-workspace-top{position:sticky;top:0;z-index:1;background:#fffdf8;padding:.5rem 0}
 #client-workspace header{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:1.2rem}
+#client-workspace[data-visit] nav{display:none}
 #client-workspace nav{display:flex;gap:.25rem;flex-wrap:wrap;margin:0;border-bottom:1px solid #ded5c9}
 #client-workspace button{border:0;color:#493524;background:transparent;min-height:44px;padding:.4rem .55rem;font:inherit;cursor:pointer}
 #client-workspace button[aria-pressed=true]{background:#ede5d8;border-radius:7px;color:#292723;font-weight:700}
@@ -17,7 +18,8 @@ export const clientDrawerCss=`
 @media(max-width:680px){
  #client-workspace{border-radius:0;padding-inline:.75rem}
  #client-workspace .client-workspace-top{padding-top:max(.35rem,env(safe-area-inset-top))}
- #client-workspace nav{gap:.15rem}
+ #client-workspace[data-visit] nav{display:none}
+#client-workspace nav{gap:.15rem}
  #client-workspace nav button{padding-inline:.45rem;font-size:.84rem}
  #client-workspace-payment{padding-bottom:env(safe-area-inset-bottom)}
 }
@@ -70,6 +72,11 @@ export const clientDrawerScript=String.raw`
   observer?.disconnect();
   const measure=()=>{const h=Math.ceil(root.getBoundingClientRect().height)+2;if(h>0)frame.style.height=h+"px";};
   if(typeof ResizeObserver!=="undefined"){observer=new ResizeObserver(measure);observer.observe(root);}measure();
+  const focused=root.querySelector?.("[data-selected-appointment]");
+  if(focused){
+   const payment=focused.querySelector('form[data-appointment-checkout][action="/admin/actions/appointment-checkout"]');
+   if(footer&&payment){footer.replaceChildren(payment.cloneNode(true));footer.hidden=false;payment.hidden=true;}
+  }
   const hash=new URL(d.URL||frame.src,location.origin).hash;
   if(/^#client-appointment-[A-Za-z0-9_-]{1,128}$/.test(hash)){
    const row=d.getElementById(hash.slice(1));
@@ -88,6 +95,7 @@ export const clientDrawerScript=String.raw`
    const a=e.target.closest?.("a[href]");if(!a||e.button!==0||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey)return;
    const u=new URL(a.href),clientPath="/admin/clients/"+encodeURIComponent(id);
    if(u.origin!==location.origin)return;
+   if(box.dataset.visit!==undefined){if(u.pathname.startsWith(clientPath+"/intake/"))a.target="_top";return;}
    if(u.pathname==="/admin/contact"&&u.searchParams.get("id")===id){e.preventDefault();if(a.getAttribute("aria-current")!=="page")show("activity",u.searchParams.get("tab")||"call");}
    else if(u.pathname===clientPath||u.pathname.startsWith(clientPath+"/intake/")){
     e.preventDefault();const section=u.pathname.startsWith(clientPath+"/intake/")?"intake":u.searchParams.get("tab")||"overview";show(clientSections.includes(section)?section:"overview","email",u);
@@ -97,7 +105,7 @@ export const clientDrawerScript=String.raw`
  const requestClose=()=>{const msg=blocked();if(msg)status(msg);else box.close();};
  close.onclick=requestClose;
  box.addEventListener("cancel",e=>{e.preventDefault();requestClose();});
- box.addEventListener("close",()=>{id=null;observer?.disconnect();observer=null;drafts.clear();clearPayment();frame.removeAttribute("src");originLink?.focus({preventScroll:true});originLink=null;});
+ box.addEventListener("close",()=>{id=null;delete box.dataset.visit;observer?.disconnect();observer=null;drafts.clear();clearPayment();frame.removeAttribute("src");originLink?.focus({preventScroll:true});originLink=null;});
  buttons.forEach(b=>b.addEventListener("click",()=>show(b.dataset.clientSection)));
  document.addEventListener("click",e=>{
   if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey)return;
@@ -110,13 +118,21 @@ export const clientDrawerScript=String.raw`
   const key=contact?u.searchParams.get("id"):match?.[1];
   if(!/^[A-Za-z0-9_-]{1,128}$/.test(key||"")||key==="phone")return;
   if(contact&&u.searchParams.has("activity"))return;
+  const visit=u.searchParams.get("appointment");
+  if(visit&&match&&!match[2]&&/^[0-9a-f]{32}$/.test(visit)){
+   e.preventDefault();if(box.open&&blocked()){status(blocked());return;}
+   id=key;originLink=a;box.dataset.visit="";frame.title="Appointment details";
+   name.textContent="Appointment";status("");clearPayment();scroll.scrollTop=0;
+   u.searchParams.set("panel","client");frame.src=u.href;
+   if(!box.open)box.showModal();close.focus({preventScroll:true});return;
+  }
   const requested=u.searchParams.get("tab");
   const section=contact?"activity":match?.[2]?"intake":clientSections.includes(requested)?requested:"activity";
   const appointment=a.dataset?.clientAppointment;
   if(section==="appointments"&&/^[A-Za-z0-9_-]{1,128}$/.test(appointment||""))u.hash="client-appointment-"+appointment;
   e.preventDefault();
   if(box.open){const msg=blocked();if(msg){status(msg);return;}}
-  id=key;originLink=a;connected=contact||box.dataset.communications==="enabled";
+  id=key;delete box.dataset.visit;frame.title="Client details";originLink=a;connected=contact||box.dataset.communications==="enabled";
   const context=a.closest?.("tr")?.querySelector("th[scope=row]")?.textContent;
   const label=a.dataset?.clientName||context||(!contact&&!requested&&!match?.[2]?a.textContent:"")||"Client";
   name.textContent=label.trim()||"Client";

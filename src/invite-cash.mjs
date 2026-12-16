@@ -6,7 +6,7 @@ export function readInviteCash(row){
   const match=/^(60|90):([1-9][0-9]{0,7})$/.exec(row?.invite_cash_terms||"");
   return match?{minutes:Number(match[1]),cents:Number(match[2])}:null;
 }
-export const manualVisitMinutes=row=>shortPackageId(row?.package_id)?60:(readInviteCash(row)?.minutes??row?.duration_minutes??90);
+export const manualVisitMinutes=row=>shortPackageId(row?.package_id)?60:(readInviteCash(row)?.minutes??row?.appointment_duration_override??row?.duration_minutes??90);
 export const inviteCashDue=cents=>`$${(cents/100).toFixed(cents%100?2:0)} cash due at your visit`;
 export const inviteCashLabel=row=>{
   const terms=readInviteCash(row);

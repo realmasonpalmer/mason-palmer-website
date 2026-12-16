@@ -154,3 +154,100 @@ test("profile and intake panels embed only on authenticated same-origin iframes"
   assert.equal((await worker.fetch(denied,env)).status,403);
  }
 });
+
+test("an exact calendar visit stays isolated; owner can review and safely apply a duration change",async t=>{
+ const {default: app,BookingLock}=await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"));
+ const sql=new DatabaseSync(":memory:");
+ t.after(()=>sql.close());
+ for(const name of ["0001_practice.sql","0004_single_booking_admin.sql","0005_admin_refunds.sql","0006_admin_scheduling.sql","0015_admin_quick_booking.sql","0016_admin_manual_changes.sql","0026_comped_admin_visits.sql"])
+   sql.exec(await readFile(new URL("../migrations/"+name,import.meta.url),"utf8"));
+ const db={prepare(q){
+  const statement=sql.prepare(q);
+  const bind=(...vals)=>({
+   first:async()=>statement.get(...vals)||null,
+   all:async()=>({results:statement.all(...vals)}),
+   run:async()=>statement.columns().length?{results:statement.all(...vals)}:{meta:statement.run(...vals)},
+  });
+  return {...bind(),bind};
+ },batch:async work=>Promise.all(work.map(op=>op.run()))};
+ const day=new Date(Date.now()+7*86400000);day.setUTCHours(20,0,0,0);
+ const st=day.toISOString(), prior=new Date(+day-7*86400000).toISOString();
+ const own="1".repeat(32),other="2".repeat(32),paid="3".repeat(32);
+ sql.exec("INSERT INTO clients(id,email,name) VALUES('a','ava@example.invalid','Ava'),('b','bryn@example.invalid','Bryn Secret'); INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES('p','a','cs_testfixture','single',1)");
+ const row=sql.prepare("INSERT INTO practice_manual_visits(id,client_id,starts_at,state,created_at,duration_minutes) VALUES(?,'a',?,'confirmed',?,?)");
+ row.run(own,st,prior,30);
+ row.run(other,new Date(+day+86400000).toISOString(),prior,90);
+ sql.prepare("INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) VALUES(?,'a','p',?,'confirmed')").run(paid,new Date(+day+2*86400000).toISOString());
+ sql.prepare("INSERT INTO practice_payments VALUES('pi_fixture',?,25000,'usd',?)").run(paid,prior);
+ const jwt=req("/admin").headers.get("Cf-Access-Jwt-Assertion");
+ const env={PRACTICE_DB:db,ADMIN_ACCESS_ISSUER:issuer,ADMIN_ACCESS_AUD:audience,PRACTICE_QUICK_BOOKING:"enabled",PRACTICE_QUICK_CHANGES:"enabled",PRACTICE_ADMIN_ACTIONS:"enabled",
+    GOOGLE_BOOKING_INVITE_ORGANIZER:"hello@masonpalmer.co",GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({client_email:"fixture@example.invalid",private_key:privateKey.export({type:"pkcs8",format:"pem"})})};
+ const lock=new BookingLock(null,env);env.BOOKING_LOCK={idFromName:()=>1,get:()=>lock};
+ let event={id:own,status:"confirmed",etag:'"revision1"',start:{dateTime:st},end:{dateTime:new Date(+day+1800000).toISOString()},
+  attendees:[{email:"ava@example.invalid"}],extendedProperties:{private:{manualBooking:own,practiceClientRsvp:"1"}}};
+ let busy=[], writes=0, losePatchReply=false, denyRead=false;
+ t.mock.method(globalThis,"fetch",async (url,init={})=>{
+  if(url===issuer+"/cdn-cgi/access/certs")return Response.json({keys:[jwk]});
+  if(url==="https://oauth2.googleapis.com/token")return Response.json({access_token:"fixture"});
+  if(url.endsWith("/freeBusy"))return Response.json({calendars:Object.fromEntries(JSON.parse(init.body).items.map(({id})=>[id,{busy}]))});
+  if(url.endsWith("/events/"+own)){if(denyRead){denyRead=false;return new Response(null,{status:503});}return Response.json(event);}
+  if(init.method==="PATCH"&&url.endsWith("/events/"+own+"?sendUpdates=all")){
+   assert.equal(init.headers["If-Match"],event.etag);writes++;
+   event={...event,...JSON.parse(init.body),etag:'"revision2"'};
+   if(losePatchReply){losePatchReply=false;denyRead=true;return new Response(null,{status:503});}
+   return Response.json(event);
+  }
+  throw Error("Unexpected call "+url);
+ });
+ const exact="/admin/clients/a?appointment="+own;
+ const get=(path,panel=false)=>app.fetch(new Request(origin+path,{headers:{"Cf-Access-Jwt-Assertion":jwt,...(panel?{"Sec-Fetch-Dest":"iframe","Sec-Fetch-Site":"same-origin"}:{})}}),env);
+ const post=(action,body)=>app.fetch(new Request(origin+"/admin/actions/"+action,{method:"POST",headers:{"Cf-Access-Jwt-Assertion":jwt,"Origin":origin,"Content-Type":"application/x-www-form-urlencoded","Sec-Fetch-Site":"same-origin"},body:new URLSearchParams(body)}),env);
+ const proof=(html,action)=>html.match(new RegExp('action="/admin/actions/'+action+'"[^>]*><input type="hidden" name="proof" value="([^"]+)"'))?.[1];
+ const board=await (await get("/admin?quickDate="+st.slice(0,10)+"&quickView=day")).text();
+ assert.ok(board.includes(exact), "real calendar HTML uses the focused visit link");
+ const frame=await get(exact+"&panel=client",true);
+ assert.equal(frame.status,200);
+ assert.match(frame.headers.get("Content-Security-Policy"),/frame-ancestors 'self'/);
+ const view=await frame.text();
+ assert.match(view,/Complimentary 30-minute massage/);
+ assert.match(view,/Reschedule/);assert.match(view,/Cancel appointment/);assert.match(view,/Change appointment type/);
+ assert.ok(!view.includes(other)&&!view.includes(paid)&&!view.includes("Client sections"));
+ assert.equal((await get(exact.replace("/a?","/b?"))).status,404);
+ const paidView=await (await get(exact.replace(own,paid))).text();
+ assert.match(paidView,/Paid \$250.00/); assert.match(paidView,/Cancel appointment/);
+ assert.doesNotMatch(paidView,/<summary>Change appointment type/);
+ const choose=proof(view,"appointment-type-review");
+ assert.ok(choose);
+ assert.equal((await post("appointment-type-review",{proof:choose,minutes:"75"})).status,400);
+ const review=await post("appointment-type-review",{proof:choose,minutes:"60"});
+ assert.equal(review.status,200);
+ const apply=proof(await review.text(),"appointment-type-apply");
+ assert.ok(apply);
+ busy=[{start:new Date(+day+2100000).toISOString(),end:new Date(+day+4400000).toISOString()}];
+ const conflict=await post("appointment-type-apply",{proof:apply});
+ assert.equal(conflict.status,409);
+ assert.match(await conflict.text(),/conflicts with another event/);
+ assert.equal(writes,0);
+ busy=[];
+ losePatchReply=true;
+ const unverifiable=await post("appointment-type-apply",{proof:apply});
+ assert.equal(unverifiable.status,503);
+ assert.equal(sql.prepare("SELECT duration_minutes FROM practice_manual_visits WHERE id=?").get(own).duration_minutes,30);
+ const recoveryPage=await (await get(exact)).text();
+ assert.match(recoveryPage,/Check type change/);
+ assert.doesNotMatch(recoveryPage,/<button[^>]+value="cancel">/);
+ const recovery=proof(recoveryPage,"appointment-type-apply");
+ assert.ok(recovery);
+ for(let i=0;i<2;i++){
+  const result=await post("appointment-type-apply",{proof:i===0?recovery:apply});
+  assert.equal(result.status,303);
+  assert.equal(result.headers.get("Location"),exact);
+ }
+ assert.equal(writes,1);
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM practice_appointment_type_edits").get().n,0);
+ assert.equal(Date.parse(event.end.dateTime)-Date.parse(event.start.dateTime),3600000);
+ assert.equal(sql.prepare("SELECT appointment_duration_override FROM practice_manual_visits WHERE id=?").get(own).appointment_duration_override,60);
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM practice_payments").get().n,1);
+ assert.match(await (await get(exact)).text(),/<h1>60-minute massage<\/h1>/);
+ assert.equal((await post("appointment-type-review",{proof:choose,minutes:"90"})).status,409);
+});

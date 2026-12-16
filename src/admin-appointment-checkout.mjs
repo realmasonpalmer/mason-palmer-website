@@ -1,3 +1,4 @@
+import {pendingAppointmentType} from "./admin-appointment-type.mjs";
 import {readInviteCash,manualVisitMinutes} from "./invite-cash.mjs";
 import {signAdminForm,usdToCents} from "./admin-action-forms.mjs";
 
@@ -29,6 +30,10 @@ export async function readAppointmentCheckouts(db,clientId){
  const q=await db.prepare("SELECT visit_id,status,starts_at,amount_cents,stripe_intent_id,paid_at,refunded_cents FROM practice_appointment_checkouts WHERE client_id=? ORDER BY created_ms DESC LIMIT 120").bind(clientId).all();
  return q.results||[];
 }
+export async function readAppointmentCheckout(db,id,client){
+ if(!db||!await exists(db,"practice_appointment_checkouts"))return null;
+ return first(db,"SELECT visit_id,status,starts_at,amount_cents,stripe_intent_id,paid_at,refunded_cents FROM practice_appointment_checkouts WHERE visit_id=? AND client_id=?",id,client);
+}
 const getCheckout=(db,id)=>first(db,"SELECT * FROM practice_appointment_checkouts WHERE visit_id=?",id);
 export async function giftCoveredVisits(db,clientId){
  if(!await exists(db,"practice_gift_redemptions"))return new Set();
@@ -41,7 +46,7 @@ const money=cents=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD
 
 export async function appointmentCheckoutForm(req,v,existing,when,env,gift=false){
  if(!appointmentCheckoutEnabled(env)||!allowedVisit(v)||gift||!idPattern.test(v.id||"")||!idPattern.test(v.client_id||"")||existing?.status==="paid")return "";
- const proof=await signAdminForm(req,{action:"appointment-checkout",visitId:v.id,clientId:v.client_id,startsAt:v.starts_at});
+ const proof=await signAdminForm(req,{action:"appointment-checkout",visitId:v.id,clientId:v.client_id,startsAt:v.starts_at,durationMinutes:manualVisitMinutes(v)});
  const pending=existing&&["creating","open"].includes(existing.status);
  const price=pending?existing.amount_cents:readInviteCash(v)?.cents;
  // No assumed price for staff bookings that could have been discounted or
@@ -91,7 +96,9 @@ export async function beginAppointmentCheckout(env,proof,amount,{stripe,origin,n
  if(!appointmentCheckoutEnabled(env))return failure("Stripe checkout is unavailable.",503);
  if(!idPattern.test(proof?.clientId||"")||!idPattern.test(proof?.visitId||""))return failure("Appointment not found.",404);
  const db=env.PRACTICE_DB,v=await loadVisit(db,proof.visitId,proof.clientId);
- if(!allowedVisit(v)||v.starts_at!==proof.startsAt||!/^\S+@[^\s@]+\.[^\s@]+$/.test(v.email||""))return failure("This appointment changed or isn’t eligible for Stripe checkout.");
+ if(!allowedVisit(v)||v.starts_at!==proof.startsAt||
+   ((proof.durationMinutes!==undefined||v.appointment_duration_override)&&proof.durationMinutes!==manualVisitMinutes(v))||!/^\S+@[^\s@]+\.[^\s@]+$/.test(v.email||""))return failure("This appointment changed or isn’t eligible for Stripe checkout.");
+ if(await pendingAppointmentType(db,v.id))return failure("An appointment type change is pending. Finish it before collecting payment.");
  if((await giftCoveredVisits(db,v.client_id)).has(v.id))return failure("This visit is covered by a gift card.");
  if(await exists(db,"practice_manual_schedule_actions")&&await first(db,"SELECT 1 AS pending FROM practice_manual_schedule_actions WHERE visit_id=? AND state='pending' LIMIT 1",v.id))return failure("An appointment change is pending. Finish it before collecting payment.");
  await ensure(db);

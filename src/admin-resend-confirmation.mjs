@@ -1,3 +1,4 @@
+import {pendingAppointmentType} from "./admin-appointment-type.mjs";
 import {ownerForm,signAdminForm} from "./admin-action-forms.mjs";
 import {dialPhone,ensureCommunicationSchema,loadContact,sendPracticeSms} from "./admin-communications.mjs";
 import {bookingTextReady,readBookingText,renderBookingText} from "./appointment-confirmation-sms.mjs";
@@ -34,14 +35,14 @@ export async function confirmationResendForm(req,client,row,currentPhone,now=Dat
 async function exactAppointment(db,a){
  const manual=a.kind==="manual";
  // Only a confirmed appointment for the signed client can provide the time, recipient or consent target.
- const current=manual?await first(db,`SELECT v.id,v.client_id,v.starts_at,v.last_change_id AS revision,v.duration_minutes,
-   v.phone_e164,v.package_id,v.created_at,c.name,c.email FROM practice_manual_visits v JOIN clients c ON c.id=v.client_id
+ const current=manual?await first(db,`SELECT v.*,v.last_change_id AS revision,c.name,c.email FROM practice_manual_visits v JOIN clients c ON c.id=v.client_id
    WHERE v.id=? AND v.client_id=? AND v.state='confirmed' AND v.cancelled_at IS NULL`,a.visitId,a.clientId)
  :await first(db,`SELECT b.id,b.client_id,b.starts_at,b.updated_at AS revision,b.created_at,p.plan,c.name,c.email
    FROM practice_bookings b JOIN clients c ON c.id=b.client_id JOIN purchases p ON p.id=b.purchase_id
    JOIN practice_payments q ON q.booking_id=b.id
    WHERE b.id=? AND b.client_id=? AND b.calendar_status='confirmed' AND b.cancelled_at IS NULL`,a.visitId,a.clientId);
  if(!current||current.email!==a.recipient||current.starts_at!==a.expectedStart||(current.revision||"")!==a.revision)return null;
+ if(manual&&await pendingAppointmentType(db,a.visitId))return null;
  const table=manual?"practice_manual_schedule_actions":"practice_schedule_actions";
  if(await exists(db,table)&&await first(db,manual
   ?"SELECT 1 AS pending FROM practice_manual_schedule_actions WHERE visit_id=? AND state='pending' LIMIT 1"
