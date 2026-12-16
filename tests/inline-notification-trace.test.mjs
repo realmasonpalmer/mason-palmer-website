@@ -50,13 +50,13 @@ test("isolated checkout creates the hold that the paid webhook confirms and noti
   if(url.endsWith("/events")&&input.method==="POST"){holdCount++;record=JSON.parse(input.body);return Response.json(record);}
   if(url.endsWith("/checkout/sessions")&&input.method==="POST"){
    requestedCount++;
-   assert.equal(input.headers["Stripe-Version"],"2025-02-24.acacia");
-   assert.equal(input.body.get("ui_mode"),"embedded");
+   assert.equal(input.headers["Stripe-Version"],"2025-09-30.clover");
+   assert.equal(input.body.get("ui_mode"),"custom");
    assert.match(input.body.get("return_url"),/^https:\/\/masonpalmer\.co\/book\/\?session_id=/);
    assert.equal(input.body.has("success_url"),false);
    assert.equal(input.body.get("customer_email"),to);
    const metadata=Object.fromEntries([...input.body].filter(([key])=>key.startsWith("metadata[")).map(([key,value])=>[key.slice(9,-1),value]));
-   session={id,livemode:true,ui_mode:"embedded",mode:"payment",status:"open",payment_status:"unpaid",amount_total:25000,currency:"usd",
+   session={id,livemode:true,ui_mode:"custom",mode:"payment",status:"open",payment_status:"unpaid",amount_total:25000,currency:"usd",
       created:now,metadata,client_secret:id+"_secret_fixture"};
    return Response.json(session);
   }

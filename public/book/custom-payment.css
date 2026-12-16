@@ -1,0 +1,9 @@
+.pc{max-width:520px}
+.pc-element{min-height:120px}
+.pc-pay{width:100%;height:52px;margin-top:22px;border:0;border-radius:12px;background:#26221d;color:#fff;font:600 16px/1 Inter,system-ui,sans-serif;letter-spacing:.02em;cursor:pointer;transition:opacity .15s,transform .05s}
+.pc-pay:hover:not(:disabled){opacity:.9}.pc-pay:active:not(:disabled){transform:translateY(1px)}
+.pc-pay:disabled{opacity:.45;cursor:not-allowed}.pc-pay.busy{opacity:.7;cursor:progress}
+.pc-pay:focus-visible{outline:3px solid #8a6a4d;outline-offset:2px}
+.pc-error{min-height:1.2em;margin:.7rem 0 0;color:#b3261e;font-size:.9rem}
+.pc-secure{margin:.5rem 0 0;text-align:center;color:#8b7f70;font-size:.78rem}
+.pc-detail{margin:0 0 1rem;color:#7a6e60;font-size:.88rem}
