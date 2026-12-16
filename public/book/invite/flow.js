@@ -123,6 +123,9 @@ form.onsubmit=async e=>{
     if(missing){notice.textContent="Enter your first and last name to book.";missing.focus();return;}
   }
   if(!phone.value.trim()){notice.textContent="Enter your phone number to book.";phone.focus();return;}
+  // Save the browser's checkout identity before any hold can be created.
+  // If the response is lost, the same tab can still resume or cancel it.
+  if(promo){try{sessionStorage.setItem(promoStore,access);}catch{}}
   submit.disabled=true;$("invite-length").disabled=true;notice.textContent="Confirming your appointment…";
   try {
     const d=await run("book",{...(promo?{embedded:true}:{}),minutes:selected,start:$("time").value,...(promo?{first:$("first-name").value.trim(),last:$("last-name").value.trim()}:{name:$("name").value}),email:$("email").value,phone:phone.value,...(promo?{smsOptIn:Boolean($("promo-sms-opt")?.checked&&!$("promo-sms-opt").disabled),smsConsentVersion:$("promo-sms-opt")?.dataset?.consentVersion}:{})});
