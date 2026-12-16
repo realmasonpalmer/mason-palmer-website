@@ -296,3 +296,5 @@ button[data-jump]{cursor:pointer;font-family:inherit}
 #cancel-inline-promo:hover::before{transform:translateX(-3px)}
 #cancel-inline-promo:focus-visible{outline:3px solid #8a6a4d;outline-offset:2px}
 #cancel-inline-promo:disabled{opacity:.55;cursor:progress}
+.limited-pill{display:inline-flex;align-items:center;gap:.5rem;margin:0 0 1rem;padding:.4rem .85rem;border:1px solid #e2cfb4;border-radius:999px;background:#f8efe0;color:#6b4a2f;font:600 .72rem/1 Inter,system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase}
+.limited-pill span{width:.45rem;height:.45rem;border-radius:50%;background:#b9772e;box-shadow:0 0 0 3px rgba(185,119,46,.18)}
