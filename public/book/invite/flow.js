@@ -237,7 +237,6 @@ for(const button of document.querySelectorAll("[data-jump]")){
   });
 }
 const videos=[...document.querySelectorAll("video")];
-if(matchMedia("(max-width: 700px), (orientation: portrait)").matches)for(const v of videos)if(v.dataset.mobileSrc){v.poster=v.dataset.mobilePoster;v.src=v.dataset.mobileSrc;}
 function playPreference(){for(const video of videos)if(motion.matches)video.pause();else video.play().catch(()=>{});}
 motion.addEventListener("change",playPreference);
 playPreference();
