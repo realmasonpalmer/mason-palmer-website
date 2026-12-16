@@ -37,7 +37,7 @@
     root.append(...(data.detail?[el("p","pc-detail",data.detail)]:[]),mount,button,error,secure);
     const checkout=Stripe(data.publishableKey).initCheckout({clientSecret:data.clientSecret,elementsOptions:{appearance}});
     const payment=checkout.createPaymentElement({layout:{type:"tabs"},
-      wallets:{applePay:"never",googlePay:"never",link:"never"},terms:{card:"never"}});
+      wallets:{applePay:"never",googlePay:"never",link:"auto"},fields:{billingDetails:{address:{country:"never",postalCode:"never"}}},terms:{card:"never"}});
     let busy=false,actions=null;
     const label=s=>{const total=s?.total?.total?.amount;button.textContent=total?"Pay "+total:"Pay";};
     checkout.on("change",s=>{label(s);button.disabled=busy||!s.canConfirm;});
