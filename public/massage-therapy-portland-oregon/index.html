@@ -267,7 +267,20 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
 .method-line{margin:0 0 .8rem;text-align:center;font-family:var(--serif);font-style:italic;font-size:clamp(1.15rem,1.9vw,1.6rem);color:#8b5035;letter-spacing:.01em}
 
 .embody-hero-copy .hero-points li{padding-left:0}.embody-hero-copy .hero-points li::before{content:none}.embody-hero .visit-line{margin-top:calc(.45rem + 10px)}
-.embody-hero-copy .hero-audience{text-wrap:balance}</style>
+.embody-hero-copy .hero-audience{text-wrap:balance}@media(max-width:700px){
+#restore-title{font-size:clamp(1.73rem,7.1vw,2.77rem);line-height:1.08}
+#restore-title em{display:block}
+.embody-hero{padding-block:36svh 2.6rem}
+.embody-hero-copy .hero-points{font-size:1.08rem;line-height:1.45}
+.embody-hero .hero-offer{font-size:1rem}
+.embody-hero .offer-actions{flex-direction:column;align-items:stretch;gap:1rem}
+.embody-hero .offer-actions .btn.primary{width:100%;max-width:none}
+.embody-hero .hero-text-link{align-self:flex-start;font-size:1rem}
+.embody-hero .visit-line{font-size:.85rem;line-height:1.45}
+.embody-hero .visit-line .sep{display:none}
+.embody-hero .visit-line span{display:block}
+}
+</style>
 
 </head>
 <body>
@@ -283,7 +296,7 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
     <ul class="hero-benefit hero-points"><li>Release tension.</li><li>Build strength.</li><li>Keep doing what you love.</li></ul>
     <p class="hero-offer"><strong>Free 30-minute massage &amp; movement consultation</strong><br>Includes a personalized plan of care.</p>
     <div class="offer-actions"><a class="btn primary" href="/promo?from=home-hero">BOOK MY FREE SESSION</a><a class="hero-text-link" href="#pricing">See regular pricing</a></div>
-    <p class="visit-line"><a href="#visit">Sellwood, Portland, OR</a> · <span>Mon–Wed, 10 am–6 pm</span></p>
+    <p class="visit-line"><a href="#visit">Sellwood, Portland, OR</a><span class="sep"> · </span><span>Mon–Wed · 10 am–6 pm</span></p>
   </div>
 </section>
 <div class="wrap massage-content">
@@ -404,62 +417,5 @@ body:has(.welcome-strip:not([hidden])){padding-bottom:calc(58px + env(safe-area-
   }
 </script>
 
-<aside class="welcome-strip" aria-label="First massage offer" hidden>
-  <span>10% off your first massage</span>
-  <button type="button" data-welcome-open aria-haspopup="dialog">Email me a code</button>
-  <button type="button" data-welcome-dismiss aria-label="Dismiss massage offer">×</button>
-</aside>
-<dialog class="welcome-dialog" aria-labelledby="welcome-title">
-  <button type="button" data-welcome-close aria-label="Close email form">×</button>
-  <video class="welcome-dialog-video" data-src="/videos/embody-hero.mp4" poster="/images/embody-hero.webp"
-    aria-hidden="true" muted loop playsinline preload="none" disablepictureinpicture disableremoteplayback></video>
-  <div class="welcome-dialog-inner">
-  <h2 id="welcome-title" tabindex="-1" autofocus>10% off your first massage</h2>
-  <p>$225 for your first 90-minute session. We’ll email you a code. No mailing-list signup.</p>
-  <form>
-    <label for="welcome-email">Email address</label>
-    <input id="welcome-email" name="email" type="email" autocomplete="email" maxlength="120" required>
-    <button class="btn primary" type="submit">Email me a code</button>
-  </form>
-  <p role="status" data-welcome-status tabindex="-1"></p>
-  </div>
-</dialog>
-<script>
-(() => {
-  const key="mason-welcome-dismissed-v1";
-  try{if(localStorage.getItem(key))return;}catch{}
-  const strip=document.querySelector(".welcome-strip"), dialog=document.querySelector(".welcome-dialog"),
-    opener=strip.querySelector("[data-welcome-open]"), form=dialog.querySelector("form"), status=dialog.querySelector("[data-welcome-status]"), email=form.elements.email;
-  fetch("/api/booking/welcome",{cache:"no-store"}).then(r=>r.json()).then(r=>{if(r.enabled===true)strip.hidden=false;}).catch(()=>{});
-  const video=dialog.querySelector(".welcome-dialog-video"), motion=matchMedia("(prefers-reduced-motion: reduce)");
-  const syncVideo=()=>{
-    if(!dialog.open||motion.matches){
-      video.pause();
-      if(motion.matches&&video.hasAttribute("src")){video.removeAttribute("src");video.load();}
-      return;
-    }
-    video.muted=true;
-    if(!video.hasAttribute("src"))video.src=video.dataset.src;
-    video.play().catch(()=>{}); // The hero poster stays visible if playback is blocked.
-  };
-  motion.addEventListener("change",syncVideo);
-  opener.onclick=()=>{dialog.showModal();(form.hidden?status:dialog.querySelector("#welcome-title")).focus({preventScroll:true});syncVideo();};
-  strip.querySelector("[data-welcome-dismiss]").onclick=()=>{strip.hidden=true;try{localStorage.setItem(key,"1");}catch{}};
-  dialog.querySelector("[data-welcome-close]").onclick=()=>dialog.close();
-  dialog.addEventListener("close",()=>{syncVideo();opener.focus();});
-  form.onsubmit=async event=>{
-    event.preventDefault();
-    const button=form.querySelector("button");if(button.disabled)return;
-    button.disabled=true;status.textContent="Sending…";
-    try{
-      const r=await fetch("/api/booking/welcome",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:email.value})});
-      const result=await r.json();
-      if(!r.ok||!result.ok)throw Error(result.error||"Couldn’t send the code. Try again.");
-      form.hidden=true;status.textContent="Check your inbox for your code. If you already requested it today, look for “Your 10% off massage code.”";status.focus();
-    }catch(error){status.textContent=error.message;}
-    finally{button.disabled=false;}
-  };
-})();
-</script>
 </body>
 </html>
