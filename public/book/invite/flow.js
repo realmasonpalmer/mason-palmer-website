@@ -1,4 +1,5 @@
 "use strict";
+const motion=matchMedia("(prefers-reduced-motion: reduce)");
 const $=id=>document.getElementById(id), form=$("booking"), notice=$("notice");
 const promo=/^\/promo(?:\/|\.html)?$/.test(location.pathname)||location.pathname.startsWith("/book/promo");
 const promoStore="practice-massage-promo-access";
@@ -222,13 +223,12 @@ form.onsubmit=async e=>{
     const when=new Date(d.start);
     notice.textContent="Your "+d.minutes+"-minute massage is booked for "+dayFmt.format(when)+" at "+timeFmt.format(when)+" Pacific. "+d.address+". "+
       (d.emailAccepted?"Check your inbox for your confirmation.":"Your appointment is confirmed, but the confirmation email may be delayed.");
-  }catch(e){notice.textContent=e.message;submit.disabled=false;$("invite-length").disabled=false;}
+  }catch(e){notice.textContent=e.message;submit.disabled=false;$("invite-length").disabled=false;notice.scrollIntoView({block:"center",behavior:motion.matches?"instant":"smooth"});}
 };
 if(promo||/^[0-9a-f]{64}$/.test(key))loadView();
 else notice.textContent="Open the private link Mason shared with you.";
 
 // Scroll without replacing the private invitation fragment.
-const motion=matchMedia("(prefers-reduced-motion: reduce)");
 for(const button of document.querySelectorAll("[data-jump]")){
   button.addEventListener("click",()=>{
     const paid=button.dataset.jump==="paid-options";
