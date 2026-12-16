@@ -16,7 +16,7 @@ button:focus-visible,canvas:focus-visible,input:focus-visible{outline:3px solid 
  
 body{background:#f4f0ea} main{max-width:640px;margin:1.5rem auto;padding:1.5rem 2rem;box-sizing:border-box} h1,h2{line-height:1.15} .lede{margin-top:.45rem}
 .booking{border:1px solid #ded6cc;background:#f7f3ed;padding:.8rem 1rem;border-radius:10px;margin:1.1rem 0 1.75rem}.booking strong{display:block}.booking p{margin:.2rem 0 0}
-main section{margin:1.7rem 0}.field{margin:1rem 0}.field label{display:block;font-weight:600}.field textarea{box-sizing:border-box;width:100%;font:inherit;font-size:16px;line-height:1.45;background:#fff;color:inherit;border:1px solid #b1a498;border-radius:8px;padding:.65rem .75rem;margin-top:.35rem;resize:vertical;min-height:3.75rem}.field textarea:focus-visible,summary:focus-visible{outline:2px solid #684835;outline-offset:3px}
+main section{margin:1.7rem 0}.field{margin:1rem 0}.phases{padding-left:1.25rem;line-height:1.5}.phases li{margin:.35rem 0}.phases .threshold{list-style:none;margin-left:-1.25rem;padding:.5rem .75rem;border-left:3px solid #8b5035;background:#f5efe6}.field label{display:block;font-weight:600}.field textarea{box-sizing:border-box;width:100%;font:inherit;font-size:16px;line-height:1.45;background:#fff;color:inherit;border:1px solid #b1a498;border-radius:8px;padding:.65rem .75rem;margin-top:.35rem;resize:vertical;min-height:3.75rem}.field textarea:focus-visible,summary:focus-visible{outline:2px solid #684835;outline-offset:3px}
 .policy-points{padding-left:1.25rem;margin:.7rem 0}.policy-points li{margin:.35rem 0} details{background:#faf7f2;border:1px solid #d8cdc0;border-radius:8px;padding:.15rem .8rem;margin:.7rem 0} details summary{cursor:pointer;font-weight:600;min-height:44px;box-sizing:border-box;padding:.65rem 0} details p{margin:.5rem 0 .85rem}.error{color:#903013;font-size:.9rem;margin:.3rem 0 0}.error-panel{border:1px solid #903013;border-radius:8px;padding:.65rem .8rem;margin-bottom:.55rem}.field [aria-invalid=true]{border:2px solid #903013}
 @media(max-width:560px){main{margin:0 auto;border-radius:0;padding:1.1rem 1rem;width:100%} .choose{display:flex}.choose button{flex:1;min-height:44px}.test-actions button{min-height:44px}}
 
@@ -34,13 +34,17 @@ main section{margin:1.7rem 0}.field{margin:1rem 0}.field label{display:block;fon
 <div class="kicker">Mason Palmer</div>
 <h1>Massage intake form</h1>
 <p class="lede no-print">Fill it out here or print a blank copy. This form does not save to a client profile.</p>
-<div class="booking identity"><label>Client name<input type="text" maxlength="100" autocomplete="off"><span class="print-value" aria-hidden="true"></span></label><label>Appointment date<input type="text" maxlength="80" autocomplete="off"><span class="print-value" aria-hidden="true"></span></label></div>\n<section aria-labelledby="goals"><h2 id="goals">Goals &amp; outcomes</h2>
+<div class="booking identity"><label>Client name<input type="text" maxlength="100" autocomplete="off"><span class="print-value" aria-hidden="true"></span></label><label>Appointment date<input type="text" maxlength="80" autocomplete="off"><span class="print-value" aria-hidden="true"></span></label></div>\n<section aria-labelledby="plan"><h2 id="plan">How your care works</h2>
+<ol class="phases"><li><strong>Listen.</strong> Decrease pain and discomfort.</li><li><strong>Lengthen.</strong> Fix the root issue.</li><li class="threshold"><strong>The threshold.</strong> Pain often fades before the root issue is fixed. Stopping here is why pain comes back.</li><li><strong>Strengthen.</strong> Stay out of pain and prevent injury.</li></ol>
+</section>
+<section aria-labelledby="goals"><h2 id="goals">Goals &amp; outcomes</h2>
 <p class="muted">Your answers help us understand your needs and recommend care that fits your goals.</p>
-<div class="field"><label for="goal1">1. What brought you in, and why now?</label><textarea id="goal1" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
-<div class="field"><label for="goal2">2. How is your discomfort affecting your daily life or limiting what you can do?</label><textarea id="goal2" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
-<div class="field"><label for="goal3">3. What have you already tried, and what helped?</label><textarea id="goal3" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
-<div class="field"><label for="goal4">4. If your condition improved over the next 90 days, what would you be able to do again?</label><textarea id="goal4" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
-<div class="field"><label for="goal5">5. Why would achieving that outcome matter to you right now?</label><textarea id="goal5" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+<div class="field"><label for="goal1">1. What’s your top priority? Name the one area or issue you most want fixed.</label><textarea id="goal1" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+<div class="field"><label for="goal2">2. What brought you in, and why now?</label><textarea id="goal2" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+<div class="field"><label for="goal3">3. How is it affecting your daily life or limiting what you can do?</label><textarea id="goal3" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+<div class="field"><label for="goal4">4. What have you already tried, and what helped?</label><textarea id="goal4" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+<div class="field"><label for="goal5">5. If it improved over the next 90 days, what would you be able to do again?</label><textarea id="goal5" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+<div class="field"><label for="goal6">6. Why does that matter to you right now?</label><textarea id="goal6" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
 </section>
 <section aria-labelledby="consent"><h2 id="consent">Consent to massage</h2>
 <details id="agreement"><summary>Read the full consent and limited release</summary><p><strong>Consent to massage:</strong> I understand massage is voluntary. Before we begin, Mason will explain the proposed treatment, its potential benefits and risks, and my options, and give me a chance to ask questions. I can ask to change pressure or techniques, skip any area, or stop at any time. I’ll tell Mason about health changes relevant to the session.</p>
@@ -147,7 +151,7 @@ form.addEventListener("submit",async e=>{
   say("Add a signature. If drawing isn’t working, choose Type instead.");return;
  }
  submissionId ||= crypto.randomUUID();
- const body={id:submissionId,version:1,agreed:true,signature,name:$("client-name").value,email:$("client-email").value,phone:$("client-phone").value,date:$("visit-date").value,company:$("check-company").value,goals:[1,2,3,4,5].map(x=>$("goal"+x).value)};
+ const body={id:submissionId,version:2,agreed:true,signature,name:$("client-name").value,email:$("client-email").value,phone:$("client-phone").value,date:$("visit-date").value,company:$("check-company").value,goals:[1,2,3,4,5,6].map(x=>$("goal"+x).value)};
  pending=true;save.disabled=true;say("Submitting…",false);
  try{
   const r=await fetch("/api/intake",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -165,7 +169,7 @@ function publicHtml(){
   .replace('<div class="booking identity">','<form id="public-intake" autocomplete="off"><div class="booking identity">')
   .replace('Client name<input type="text" maxlength="100" autocomplete="off">','Full name<input id="client-name" type="text" maxlength="100" autocomplete="name" required>')
   .replace('Appointment date<input type="text" maxlength="80" autocomplete="off">','Appointment date (optional)<input id="visit-date" type="text" maxlength="80" autocomplete="off">')
-  .replace('</div>\n<section aria-labelledby="goals">','<label>Email<input id="client-email" type="email" maxlength="254" autocomplete="email" required></label><label>Phone<input id="client-phone" type="tel" maxlength="30" autocomplete="tel" required></label><label hidden>Leave blank<input id="check-company" tabindex="-1" autocomplete="off"></label></div>\n<section aria-labelledby="goals">')
+  .replace('</div>\n<section aria-labelledby="plan">','<label>Email<input id="client-email" type="email" maxlength="254" autocomplete="email" required></label><label>Phone<input id="client-phone" type="tel" maxlength="30" autocomplete="tel" required></label><label hidden>Leave blank<input id="check-company" tabindex="-1" autocomplete="off"></label></div>\n<section aria-labelledby="plan">')
   .replace('<div class="action-row no-print"><button id="print" class="primary" type="button">Print form</button></div>','<p id="status" role="status" tabindex="-1"></p><div class="action-row no-print"><button id="save-intake" class="primary" type="submit">Submit intake form</button></div></form><section id="intake-done" tabindex="-1" hidden><h2>Intake received</h2><p>Thank you. Your form was sent to the practice.</p></section>')
   .replace("JavaScript is required to draw a signature or print a filled copy. You can use your browser to print a blank copy.","Turn on JavaScript or contact Mason for a paper form.")
   .replace('$("print").onclick=()=>window.print();',publicScript);

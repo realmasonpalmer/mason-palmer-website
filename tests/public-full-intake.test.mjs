@@ -51,6 +51,20 @@ test("one public submission attaches to one matching client, retries never overw
  const html=renderFullIntakes(records,{when:()=>"",esc:s=>String(s).replaceAll("<","&lt;")});
  assert.match(html,/&lt;script>/);assert.doesNotMatch(html,/<script>/);
 });
+test("v2 form captures top priority and why, v1 copies still render",async()=>{
+ const {db,input,submit}=fixture();
+ const v2={...input,id:crypto.randomUUID(),version:2,goals:["Low back","","","","Hike again","Keep up with my kids"]};
+ assert.deepEqual(await (await submit(v2)).json(),{ok:true});
+ assert.equal((await submit({...v2,id:crypto.randomUUID(),goals:["a","b","c","d","e"]})).status,400);
+ assert.equal((await submit({...v2,id:crypto.randomUUID(),version:"constructor"})).status,400);
+ assert.deepEqual(await (await submit()).json(),{ok:true});
+ const html=renderFullIntakes(await readFullIntakes(db,client),{when:()=>"",esc:s=>String(s)});
+ assert.match(html,/top priority[\s\S]*Low back/);assert.match(html,/matter to you right now\?<\/dt><dd>Keep up with my kids/);
+ assert.match(html,/form v1/);
+ const page=await (await worker.fetch(new Request(origin+"/intake"),{})).text();
+ assert.match(page,/How your care works/);assert.match(page,/The threshold/);
+ assert.equal((page.match(/<textarea id="goal/g)||[]).length,6);
+});
 test("mismatch or ambiguous email is privately queued, not attached",async()=>{
  const {db,sqlite,input,submit}=fixture();
  const fresh={...input,id:crypto.randomUUID(),phone:"503-555-0101",signature:{mode:"draw",value:[[[1,2],[50,80]]]}};
