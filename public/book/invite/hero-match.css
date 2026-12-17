@@ -95,3 +95,4 @@ body.public-promo .invite-reserve{position:relative;z-index:2;margin-top:-4.5rem
 body.public-promo .invite-panel{box-shadow:0 18px 48px #211b1640}
 @media(max-width:700px){body.public-promo .embody-hero{padding-block:30svh calc(1.6rem + 4.5rem)}}
 @media(min-width:701px){body.public-promo .embody-hero{min-height:calc(72svh + 4.5rem);align-items:center}}
+.public-promo .promo-savings{background:#d8f0df;color:#1f6b43}
