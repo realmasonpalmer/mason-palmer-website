@@ -105,23 +105,37 @@ function showPending(url){
   form.hidden=true;$("resume").hidden=false;$("resume-pay").href=url;
   notice.textContent="Your time is held while you finish payment.";
 }
+const TIMES_PER_PAGE=5;
+let promoTimePage=0;
 function showTimes(){
   const slots=dates.get($("date").value)||[];
   $("time").replaceChildren(option("","Select a time"),...slots.map(x=>option(x,timeFmt.format(new Date(x)))));
   $("time").value="";
   if(!picker)return;
-  const group=$("promo-times");
+  promoTimePage=0;
+  renderPromoTimePage();
+}
+function renderPromoTimePage(){
+  const slots=dates.get($("date").value)||[],group=$("promo-times");
   $("promo-time-step").hidden=!slots.length;
-  group.replaceChildren(...slots.map(slot=>{
-    const b=pickerButton();b.textContent=timeFmt.format(new Date(slot));
+  promoTimePage=Math.max(0,Math.min(promoTimePage,Math.max(0,Math.ceil(slots.length/TIMES_PER_PAGE)-1)));
+  const visible=slots.slice(promoTimePage*TIMES_PER_PAGE,(promoTimePage+1)*TIMES_PER_PAGE);
+  $("promo-time-pages").hidden=slots.length<=TIMES_PER_PAGE;
+  $("promo-earlier-times").hidden=promoTimePage===0;
+  $("promo-more-times").hidden=(promoTimePage+1)*TIMES_PER_PAGE>=slots.length;
+  const other=$("promo-selected-other-time");other.hidden=!$("time").value||visible.includes($("time").value);other.textContent=other.hidden?"":"Selected: "+timeFmt.format(new Date($("time").value));
+  group.replaceChildren(...visible.map(slot=>{
+    const b=pickerButton();b.textContent=timeFmt.format(new Date(slot));b.setAttribute("aria-pressed",String($("time").value===slot));
     b.onclick=()=>{
       if($("invite-length").disabled)return;
       $("time").value=slot;
+      $("promo-selected-other-time").hidden=true;
       markPick(group,b);
     };
     return b;
   }));
 }
+if(picker)for(const [id,delta] of [["promo-earlier-times",-1],["promo-more-times",1]]) $(id).onclick=()=>{if($("invite-length").disabled)return;promoTimePage+=delta;renderPromoTimePage();$("promo-times").children[0]?.focus();};
 function choices(offers){
   const elements=offers.map(({minutes,cents})=>{
     const label=document.createElement("label"), radio=document.createElement("input");

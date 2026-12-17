@@ -67,6 +67,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .day b{display:block;font-size:24px;font-weight:600}
 .times{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px}
 .time{padding:14px 0;text-align:center;font-weight:500}
+.time-pages{display:flex;align-items:center;gap:1rem;margin-top:.35rem;flex-wrap:wrap}.time-pages button{min-height:44px;font-weight:550}.time-pages .note{margin:0;font-size:.85rem}
 .field{display:block;margin-bottom:12px}
 .field input,.field textarea{width:100%;font:inherit;padding:15px 16px;border:0;border-radius:var(--r);background:var(--card);box-shadow:0 0 0 1px var(--line);outline:none;transition:.15s}
 .field input:focus,.field textarea:focus{box-shadow:0 0 0 2px var(--accent)}
@@ -273,6 +274,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
   <section class="step" id="timeStep" hidden>
     <h2 id="choose-time-heading" tabindex="-1">Choose a time <span class="note">Pacific time</span></h2>
     <div class="times" id="times"></div>
+    <nav class="time-pages" id="time-pages" aria-label="More appointment times" hidden><button class="link" id="earlier-times" type="button" hidden>Earlier times</button><button class="link" id="more-times" type="button" hidden>More times</button><span class="note" id="selected-other-time" hidden></span></nav>
     <section id="inline-payment" hidden aria-labelledby="inline-payment-title">
       <h2 id="inline-payment-title" tabindex="-1">Pay for your appointment</h2>
       <div id="inline-card"></div>
@@ -612,11 +614,21 @@ function renderDays() {
   }
 }
 
+const TIMES_PER_PAGE=5;
+let timePageDay=null,timePage=0;
 function renderTimes() {
   const box = $("#times");
   box.replaceChildren();
   $("#timeStep").hidden = !state.day;
-  for (const t of state.groups.get(state.day) || []) {
+  const slots=state.groups.get(state.day)||[];
+  if(timePageDay!==state.day){timePageDay=state.day;timePage=0;}
+  timePage=Math.max(0,Math.min(timePage,Math.max(0,Math.ceil(slots.length/TIMES_PER_PAGE)-1)));
+  const visible=slots.slice(timePage*TIMES_PER_PAGE,(timePage+1)*TIMES_PER_PAGE);
+  $("#time-pages").hidden=slots.length<=TIMES_PER_PAGE;
+  $("#earlier-times").hidden=timePage===0;
+  $("#more-times").hidden=(timePage+1)*TIMES_PER_PAGE>=slots.length;
+  const other=$("#selected-other-time");other.hidden=!state.start||visible.includes(state.start);other.textContent=other.hidden?"":"Selected: "+tfmt.format(new Date(state.start));
+  for (const t of visible) {
     const b = document.createElement("button");
     b.className = "time"; b.type = "button"; b.textContent = tfmt.format(new Date(t));
     b.setAttribute("aria-pressed", String(t === state.start));
@@ -624,7 +636,7 @@ function renderTimes() {
       if(state.submitting)return;
       const first = $("#details").hidden;
       if (state.start !== t) state.review = false;
-      state.start = t; press(box, b); update();
+      state.start = t; press(box, b); $("#selected-other-time").hidden=true; update();
       if (first && !mobileBooking.matches) setTimeout(() => {
         $("#details").scrollIntoView({ behavior: "smooth", block: "start" });
         const target = $("#booking-contact-fields").hidden ? $("#review-title") : $("#first-name");
@@ -634,6 +646,8 @@ function renderTimes() {
     box.append(b);
   }
 }
+
+for(const [id,delta] of [["earlier-times",-1],["more-times",1]]) $(`#${id}`).onclick=()=>{if(state.submitting)return;timePage+=delta;renderTimes();$("#times").children[0]?.focus();};
 
 function validPhone(value){
   if(!value||value.length>30||!/^[+0-9(). -]+$/.test(value))return false;

@@ -272,6 +272,9 @@ button[data-jump]{cursor:pointer;font-family:inherit}
 .promo-days strong{font-size:1.35rem;line-height:1.2}
 #promo-time-step{margin-top:1rem}
 .promo-times{display:grid;grid-template-columns:repeat(auto-fill,minmax(91px,1fr));gap:10px;margin-top:.55rem}
+.promo-time-pages{display:flex;align-items:center;flex-wrap:wrap;gap:.8rem;margin-top:.3rem}
+#booking #promo-picker .promo-time-pages button{background:transparent;border:none;border-radius:0;text-decoration:underline;text-underline-offset:.16em;padding:.35rem 0;width:auto;font-size:.9rem;color:#644a36}
+.promo-time-pages small{font-size:.82rem;color:#59595d}
 #booking .promo-normal-rate{text-decoration:line-through;grid-column:2/-1}
 
 .public-promo #invite-details{min-width:0}

@@ -12,7 +12,7 @@ function launch({stored=new Map(),fetchData,seed=1,mount=async()=>()=>{}}){
  const form=el('booking');
  const paint=()=>new Promise(resolve=>setImmediate(resolve));
  runInNewContext(script,{
-   document:{getElementById:el,createElement:()=>node(),querySelectorAll:()=>[]},
+   document:{getElementById:el,createElement:()=>node(),createElementNS:()=>node(),querySelectorAll:()=>[]},
    window:{mountPracticeCheckout:mount}, location:{pathname:'/promo',search:'',hash:''},
    sessionStorage:{getItem:k=>stored.get(k)||null,setItem:(k,v)=>stored.set(k,v),removeItem:k=>stored.delete(k)},
    Option:function(label,value){return {label,value}}, Intl, URLSearchParams,
@@ -106,4 +106,16 @@ test('promo dates and times use taps, preserve the booking payload, and reset on
  assert.equal(book.minutes,90);
  assert.equal(book.start,'2026-12-28T20:00:00.000Z');
  assert.equal(book.embedded,true);
+});
+
+test('promo shows at most five appointment times at once and preserves later selections',async()=>{
+ const slots=Array.from({length:12},(_,i)=>new Date(Date.UTC(2026,11,21,18,i*30)).toISOString());
+ const {el,paint}=launch({fetchData:async(body,view)=>({...view,slots})});
+ await paint();el('promo-days').children[0].onclick();
+ assert.equal(el('promo-times').children.length,5);
+ el('promo-more-times').onclick();assert.equal(el('promo-times').children.length,5);
+ el('promo-more-times').onclick();assert.equal(el('promo-times').children.length,2);
+ assert.equal(el('promo-more-times').hidden,true);el('promo-times').children[1].onclick();
+ assert.equal(el('time').value,slots[11]);el('promo-earlier-times').onclick();
+ assert.equal(el('time').value,slots[11]);assert.equal(el('promo-selected-other-time').hidden,false);
 });
