@@ -29,8 +29,8 @@ export const kanbanDashboardMarkup=`<section data-kanban-dashboard aria-label="B
  <div data-history-body hidden>
   <div class="kd-funnel" aria-label="Revenue funnel">
    <div class="kd-funnel-step kd-funnel-actions"><strong data-history-total>—</strong><span>Revenue actions</span></div>
-   <div class="kd-funnel-step kd-funnel-people"><strong data-history-contacts>—</strong><span>Known contacts</span></div>
-   <div class="kd-funnel-step kd-funnel-bookings"><strong data-history-booked>—</strong><span>Appointments booked</span><small><b data-history-free>—</b> free 30-min intros</small></div>
+   <div class="kd-funnel-step kd-funnel-people"><strong data-history-contacts>—</strong><span>Contact records reached</span></div>
+   <div class="kd-funnel-step kd-funnel-bookings"><strong data-history-booked>—</strong><span>Appointments booked</span><small><b data-history-free>—</b> free 30-min intros</small><small data-history-cancelled></small></div>
    <div class="kd-funnel-step kd-funnel-packages"><strong data-history-packages>—</strong><span>Packages sold</span></div>
    <div class="kd-funnel-step kd-funnel-cash"><strong data-history-cash>—</strong><span>Cash collected</span><small>Stripe · net of refunds</small></div>
   </div>
@@ -408,9 +408,10 @@ export const revenueActionsScript=String.raw`
     h("status").textContent=(report.from?report.from+" – ":"Through ")+report.through;
     h("total").textContent=n(report.total);h("contacts").textContent=n(report.knownContacts);h("free").textContent=n(report.freeBookings);
     h("booked").textContent=n(report.appointmentsBooked);h("packages").textContent=n(report.packagesSold);
-    h("cash").textContent=Number.isSafeInteger(report.cashCents)?new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(report.cashCents/100):"Unavailable";
+    h("cancelled").textContent=report.appointmentsCanceled>0?n(report.appointmentsCanceled)+" later canceled":"";
+    h("cash").textContent=Number.isSafeInteger(report.cashCents)?new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",minimumFractionDigits:0,maximumFractionDigits:2}).format(report.cashCents/100):"Unavailable";
     h("rate").textContent=Number.isSafeInteger(report.appointmentsBooked)&&report.total>0?(100*report.appointmentsBooked/report.total).toFixed(1)+" appointments booked per 100 actions":"";
-    h("note").textContent=(Number.isSafeInteger(report.freeCanceled)?n(report.freeCanceled)+" free bookings later canceled. ":"")+(Number.isSafeInteger(report.appointmentsCanceled)?n(report.appointmentsCanceled)+" total bookings later canceled. ":"")+n(report.unattributed)+" actions have no linked contact. Known contacts are distinct CRM records; duplicates across pipelines may remain.";
+    h("note").textContent=(Number.isSafeInteger(report.freeCanceled)?n(report.freeCanceled)+" free bookings later canceled. ":"")+(Number.isSafeInteger(report.appointmentsCanceled)?n(report.appointmentsCanceled)+" total bookings later canceled. ":"")+n(report.unattributed)+" actions have no linked contact. Contact records are distinct within each pipeline; the same person may appear across pipelines.";
     const rows=[];
     for(const [key,label] of Object.entries(labels)){
      const row=document.createElement("div"),term=document.createElement("dt"),value=document.createElement("dd");
