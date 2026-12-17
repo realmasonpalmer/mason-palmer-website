@@ -4,7 +4,7 @@ export const kanbanDashboardPath=endpoint;
 export const kanbanDashboardMarkup=`<section data-kanban-dashboard aria-label="Booking and cash dashboard">
  <button type="button" class="kd-cash" data-kd-cash aria-haspopup="dialog" disabled><span>Cash this year</span><span class="kd-total"><strong data-kd-total>—</strong><span data-kd-goal></span></span></button>
  <progress class="kd-progress" aria-label="Annual cash goal progress" max="100" value="0" data-kd-progress></progress>
- <div class="kd-revenue-group"><button type="button" class="kd-revenue" data-kd-revenue aria-haspopup="dialog"><span>Revenue actions today</span><span class="kd-total"><strong data-revenue-total>—</strong><span>/ 100</span></span><small>+ Log action</small></button><button type="button" class="kd-history-link" data-kd-history aria-haspopup="dialog">View history →</button></div>
+ <div class="kd-revenue-group"><button type="button" class="kd-revenue" data-kd-revenue aria-haspopup="dialog"><span>Revenue actions today</span><span class="kd-total"><strong data-revenue-total>—</strong><span>/ 100</span></span><small>+ Log action</small></button><button type="button" class="kd-history-link" data-kd-history aria-haspopup="dialog">View revenue funnel →</button></div>
  <button type="button" class="kd-fill" data-kd-open aria-haspopup="dialog"><span><strong data-kd-cta>Checking openings…</strong><small data-kd-fine>This week</small></span><span class="kd-arrow" aria-hidden="true">→</span></button>
 </section>
 <dialog class="kd-drawer" data-revenue-drawer aria-labelledby="kd-revenue-heading">
@@ -23,13 +23,20 @@ export const kanbanDashboardMarkup=`<section data-kanban-dashboard aria-label="B
 <dialog class="kd-drawer" data-history-drawer aria-labelledby="kd-history-heading">
  <button type="button" class="kd-close" data-history-close aria-label="Close revenue history">×</button>
  <p class="kd-eyebrow">Practice growth · Pacific time</p>
- <h2 id="kd-history-heading">Revenue history</h2>
+ <h2 id="kd-history-heading">Revenue funnel</h2>
  <label class="kd-history-period">Date range <select data-history-period><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="all">All time</option></select></label>
  <p role="status" class="kd-body-note" data-history-status>Choose a date range.</p>
  <div data-history-body hidden>
-  <div class="kd-history-stats"><div><strong data-history-total>—</strong><span>Revenue actions</span></div><div><strong data-history-contacts>—</strong><span>Known contacts</span></div><div><strong data-history-free>—</strong><span>Free 30-minute bookings</span></div></div>
-  <p class="kd-body-note" data-history-note></p>
-  <h3>Outreach breakdown</h3><dl class="kd-metrics" data-history-breakdown></dl>
+  <div class="kd-funnel" aria-label="Revenue funnel">
+   <div class="kd-funnel-step kd-funnel-actions"><strong data-history-total>—</strong><span>Revenue actions</span></div>
+   <div class="kd-funnel-step kd-funnel-people"><strong data-history-contacts>—</strong><span>Known contacts</span></div>
+   <div class="kd-funnel-step kd-funnel-bookings"><strong data-history-booked>—</strong><span>Appointments booked</span><small><b data-history-free>—</b> free 30-min intros</small></div>
+   <div class="kd-funnel-step kd-funnel-packages"><strong data-history-packages>—</strong><span>Packages sold</span></div>
+   <div class="kd-funnel-step kd-funnel-cash"><strong data-history-cash>—</strong><span>Cash collected</span><small>Stripe · net of refunds</small></div>
+  </div>
+  <p class="kd-body-note kd-funnel-rate" data-history-rate></p>
+  <details class="kd-booked"><summary>Outreach breakdown</summary><dl class="kd-metrics" data-history-breakdown></dl><p class="kd-body-note" data-history-note></p></details>
+  <p class="kd-body-note">Period totals, not linked client conversions. Funnel shape is illustrative.</p>
  </div>
 </dialog>
 <dialog class="kd-drawer" data-kd-drawer aria-labelledby="kd-drawer-heading"><p class="kd-eyebrow" data-kd-eyebrow></p><h2 id="kd-drawer-heading" data-kd-heading></h2><button type="button" class="kd-close" data-kd-close aria-label="Close dashboard drawer">×</button><div data-kd-body></div></dialog>
@@ -48,7 +55,14 @@ export const kanbanDashboardCss=`
 .kd-revenue{border:0;background:transparent;color:#655f56;padding:0;display:grid;gap:2px;text-align:left;justify-self:start}
 [data-kanban-dashboard] .kd-history-link{background:transparent;color:#69452e;border:0;padding:3px 0;text-align:left;min-height:32px;font-size:13px;text-decoration:underline;text-underline-offset:3px}
 .kd-history-period{display:grid;gap:4px;font-size:14px}.kd-history-period select{font:inherit;padding:10px;border:1px solid #ccc2b3;border-radius:8px;background:#fff}
-.kd-history-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.kd-history-stats>div{display:grid;gap:4px;padding:14px;background:#f3eee5;border-radius:10px}.kd-history-stats>div:last-child{grid-column:1/-1}.kd-history-stats strong{font-size:30px;font-weight:600;letter-spacing:-.03em}.kd-history-stats span{font-size:13px;color:#655f56}.kd-history-stats+h3,[data-history-body]>h3{font-size:15px;margin:22px 0 0}
+.kd-funnel{display:grid;justify-items:center;gap:4px;margin:10px 0 8px}
+.kd-funnel-step{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:86px;padding:11px 13px;color:#362d24;line-height:1.22;clip-path:polygon(0 0,100% 0,93% 100%,7% 100%);overflow-wrap:anywhere}
+.kd-funnel-step strong{font-size:29px;line-height:1.12;font-weight:640;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
+.kd-funnel-step span{font-size:13px;font-weight:650;margin-top:3px}.kd-funnel-step small{font-size:11px;margin-top:4px}
+.kd-funnel-actions{width:100%;background:#ede6da}.kd-funnel-people{width:88%;background:#e2d2bb}.kd-funnel-bookings{width:77%;background:#d2b68f;min-height:105px}.kd-funnel-packages{width:67%;background:#b99563;color:#211a11}.kd-funnel-cash{width:58%;background:#252423;color:#fffefa;clip-path:polygon(0 0,100% 0,96% 100%,4% 100%);border-radius:0 0 10px 10px;min-height:100px}
+.kd-funnel-cash strong{font-size:clamp(18px,5vw,26px)}.kd-funnel-rate{text-align:center;font-weight:600}
+@media(max-width:380px){.kd-funnel-step{padding-inline:10px}.kd-funnel-step strong{font-size:25px}.kd-funnel-cash strong{font-size:19px}.kd-funnel-step span{font-size:12px}}
+
 .kd-revenue>span:first-child,.kd-revenue small{font-size:13px}.kd-revenue small{color:#69452e;font-weight:650}.kd-revenue [data-revenue-total].kd-unavailable{font-size:19px}
 .kd-revenue-form{display:grid;gap:12px}.kd-revenue-form label{display:grid;gap:3px;font-size:14px}.kd-revenue-form select,.kd-revenue-form input{font:inherit;padding:9px;border:1px solid #ccc2b3;border-radius:8px;background:#fff}.kd-revenue-form p{margin:0}
 .kd-fill:hover{background:#303032}.kd-fill:active,.kd-slot:active{transform:scale(.97)}.kd-fill strong,.kd-fill small{display:block}.kd-fill strong{font-size:15px;font-weight:650}.kd-fill small{font-size:12px;color:#d6d1c8}.kd-arrow{font-size:18px}
@@ -393,7 +407,10 @@ export const revenueActionsScript=String.raw`
     const n=x=>Number.isSafeInteger(x)?x.toLocaleString("en-US"):"Unavailable";
     h("status").textContent=(report.from?report.from+" – ":"Through ")+report.through;
     h("total").textContent=n(report.total);h("contacts").textContent=n(report.knownContacts);h("free").textContent=n(report.freeBookings);
-    h("note").textContent=(Number.isSafeInteger(report.freeCanceled)?n(report.freeCanceled)+" free bookings later canceled. ":"")+n(report.unattributed)+" actions have no linked contact. Known contacts are distinct CRM records; duplicates across pipelines may remain.";
+    h("booked").textContent=n(report.appointmentsBooked);h("packages").textContent=n(report.packagesSold);
+    h("cash").textContent=Number.isSafeInteger(report.cashCents)?new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(report.cashCents/100):"Unavailable";
+    h("rate").textContent=Number.isSafeInteger(report.appointmentsBooked)&&report.total>0?(100*report.appointmentsBooked/report.total).toFixed(1)+" appointments booked per 100 actions":"";
+    h("note").textContent=(Number.isSafeInteger(report.freeCanceled)?n(report.freeCanceled)+" free bookings later canceled. ":"")+(Number.isSafeInteger(report.appointmentsCanceled)?n(report.appointmentsCanceled)+" total bookings later canceled. ":"")+n(report.unattributed)+" actions have no linked contact. Known contacts are distinct CRM records; duplicates across pipelines may remain.";
     const rows=[];
     for(const [key,label] of Object.entries(labels)){
      const row=document.createElement("div"),term=document.createElement("dt"),value=document.createElement("dd");
