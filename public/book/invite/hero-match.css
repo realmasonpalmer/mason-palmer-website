@@ -89,3 +89,8 @@ body.public-promo .embody-hero .hero-rating{margin:1.1rem 0 0;color:var(--paper)
 .massage-section[aria-labelledby="pricing"] .pricing-grid .care-recommended .btn.primary{background:#d9a679;border-color:#d9a679;color:#211b16}
 .massage-section[aria-labelledby="pricing"] .pricing-grid .care-recommended .btn.primary:hover{background:#e6b88c}
 .massage-section.method-light .btn.primary,.massage-section[aria-labelledby="reviews"] .btn.primary{background:#8b5035;border-color:#8b5035;color:#fffdf8}
+/* Booking widget overlaps the hero edge so it is visible without scrolling */
+body.public-promo .embody-hero{min-height:0;padding-bottom:calc(clamp(2.5rem,8svh,4.5rem) + 4.5rem)}
+body.public-promo .invite-reserve{position:relative;z-index:2;margin-top:-4.5rem;padding-top:0}
+body.public-promo .invite-panel{box-shadow:0 18px 48px #211b1640}
+@media(max-width:700px){body.public-promo .embody-hero{padding-block:30svh calc(1.6rem + 4.5rem)}}
