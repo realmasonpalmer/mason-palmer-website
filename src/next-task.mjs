@@ -37,7 +37,7 @@ export function nextTask(lead){
   :igProfile?{label:"Call on Instagram",href:igProfile,note:"via Instagram"}
   :fbProfile?{label:"Call on Facebook",href:fbProfile,note:"via Facebook"}:null;
  const tools=lead.communication&&!ig?(dialPhone(phone)||email?contactUrl(kind,id,!dialPhone(phone)):""):"";
- const task=(title,why,draft="",done="")=>({kind:ig?"instagram":kind,id,name,socialId:lead.socialId||"",warm:Boolean(lead.warm),stage:lead.filterStage||stage,type:lead.type||(ig?"Instagram":lead.facebook?"Facebook":kind==="b2b"?"B2B":"B2C"),email,phone,tools,detail:lead.detail||lead.company||lead.niche||"",history:lead.history||[],comments:lead.comments||[],dmDraft:lead.dm_draft||"",profiles:{facebook:fbUrl,instagram:igProfile},title,why,draft,done,links,target,call,note:title});
+ const task=(title,why,draft="",done="")=>({kind:ig?"instagram":kind,id,name,socialId:lead.socialId||"",warm:Boolean(lead.warm),stage:lead.filterStage||stage,type:lead.type||(ig?"Instagram":lead.facebook?"Facebook":kind==="b2b"?"B2B":"B2C"),email,phone,phoneDial:dialPhone(phone),tools,detail:lead.detail||lead.company||lead.niche||"",history:lead.history||[],comments:lead.comments||[],dmDraft:lead.dm_draft||"",profiles:{facebook:fbUrl,instagram:igProfile},title,why,draft,done,links,target,call,note:title});
 
  if(ig&&lead.queueTask==="like")return task("Like and follow","Open the profile, like two recent posts and follow the account. Mark Done on the Today card afterward.");
  if(ig&&lead.queueTask==="comment")return task("Leave a comment","Follow the numbered steps on the Today card. Mark Done only after posting.");
