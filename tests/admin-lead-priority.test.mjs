@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import vm from "node:vm";
+import {DatabaseSync} from "node:sqlite";
+import {leadPriorityPath,leadPriorityApi,leadPriorityScript,rankLeadPriorities,readLeadPrioritySignals} from "../src/admin-lead-priority.mjs";
+const now=Date.UTC(2026,11,17,23),day=86400000;
+const fixture=()=>{const db=new DatabaseSync(":memory:");
+ const wrap=(q,args=[])=>({bind:(...args)=>wrap(q,args),all:async()=>({results:db.prepare(q).all(...args)})});
+ return {db,d1:{prepare:wrap,batch:async statements=>Promise.all(statements.map(x=>x.all()))}};
+};
+test("GET returns only lead timestamps, excludes automated sends, STOP, unmatched calls and unrelated records",async()=>{
+ const {db,d1}=fixture();
+ db.exec("CREATE TABLE practice_communications(id,kind,contact_id,channel,destination,body,status,provider_id,created_at);CREATE TABLE practice_inbound_calls(kind,contact_id,status,created_at);CREATE TABLE practice_lead_touches(kind,lead_id,channel,at);CREATE TABLE practice_lead_social_receipts(kind,lead_id,task,at);CREATE TABLE practice_contact_sms_consent(phone,revoked_at);CREATE TABLE practice_checkout_leads(id,phone)");
+ const put=(id,kind,key,channel,body,status,when=now-10000)=>db.prepare("INSERT INTO practice_communications VALUES(?,?,?,?,?,?,?,'provider',?)").run(id,kind,key,channel,"SECRET",body,status,when);
+ put("gmail-123","b2c","alias","email","Secret message","received",now-20000);
+ put("inbound-SM1","b2b","blocked","sms","STOP","received");
+ put("inbound-SM2","b2c","alias","sms","Secret message","received");
+ put("feedback-001","b2c","alias","email","Secret message","accepted");
+ put("01234567-89ab-4cde-8123-0123456789ab","b2b","followed","email","Secret","accepted");
+ put("gmail-456","client","unmatched","email","Secret","received");
+ db.exec("INSERT INTO practice_checkout_leads VALUES('revoked','(971) 555-1234');INSERT INTO practice_contact_sms_consent VALUES('+19715551234',8)");
+ db.prepare("INSERT INTO practice_inbound_calls VALUES('b2c','alias','missed',?),('b2c',NULL,'missed',?),('b2c','old','missed',?)").run(now-5000,now-5000,now-31*day);
+ db.prepare("INSERT INTO practice_lead_social_receipts VALUES('instagram','social','reply',?)").run(new Date(now-5000).toISOString());
+ const data=await readLeadPrioritySignals(d1,now), map=Object.fromEntries(data.signals.map(s=>[s.kind+":"+s.id,s]));
+ assert.deepEqual(map["b2c:alias"],{kind:"b2c",id:"alias",emailAt:now-20000,smsAt:now-10000,callAt:now-5000});
+ assert.deepEqual(map["b2c:revoked"],{kind:"b2c",id:"revoked",blocked:true});
+ assert.equal(map["b2b:followed"].outboundAt,now-10000);assert.equal(map["instagram:social"].outboundAt,now-5000);
+ assert.equal(map["b2b:blocked"],undefined);assert.equal(map["client:unmatched"],undefined);assert.equal(map["b2c:old"],undefined);
+ assert.doesNotMatch(JSON.stringify(data),/secret|9715551234/i);
+ const res=await leadPriorityApi(new Request("https://example.org"+leadPriorityPath),d1);
+ assert.equal(res.status,200);assert.equal(res.headers.get("Cache-Control"),"private, no-store");
+ assert.equal((await leadPriorityApi(new Request("https://example.org"+leadPriorityPath,{method:"POST"}),d1)).status,405);
+});
+test("ranks distinct real work, exact aliases only, recent checkout/cooldown and uncontactable exclusions",()=>{
+ const make=(id,stage,attrs={})=>({id,kind:"b2c",stage,name:id,email:"fixture@example.org",priorityAddedAt:now-10*day,...attrs});
+ const cards=[make("follow","contacted",{priorityStageAt:now-4*day}),make("warm","engaged"),make("checkout","checkout",{priorityCheckoutAt:now-day}),make("reply","contacted",{priorityIds:["alias"]}),make("reply","contacted",{priorityIds:["alias"]}),make("no-alias","new"),make("recent","checkout",{priorityCheckoutAt:now-1000}),make("cooldown","checkout"),make("answered","new"),make("closed","closed"),make("cold","new"),make("past","past"),make("self-test","checkout",{priorityExcluded:true}),make("blocked","contacted",{priorityIds:["blocked-alt"]}),make("noncontact","contacted",{email:""}),make("done","paid"),make("social-replied","replied",{kind:"instagram",priorityStageAt:"2026-12-17 20:00:00",priorityTouchAt:"2026-12-17 20:00:00"}),make("social-answered","replied",{kind:"instagram",priorityStageAt:"2026-12-17 20:00:00"}),make("due7","followed_up",{priorityStageAt:now-5*day})];
+ const signals=[{kind:"b2c",id:"alias",smsAt:now-9000},{kind:"b2c",id:"cooldown",outboundAt:now-10000},{kind:"b2c",id:"answered",callAt:now-3000,outboundAt:now-2000},{kind:"b2c",id:"closed",emailAt:now-1000},{kind:"b2b",id:"no-alias",emailAt:now-1000},{kind:"b2c",id:"blocked-alt",blocked:true},{kind:"instagram",id:"social-answered",outboundAt:now-5000}];
+ assert.deepEqual(rankLeadPriorities(cards,signals,now).map(x=>x.key),["b2c:reply","instagram:social-replied","b2c:checkout","b2c:follow","b2c:warm"]);
+});
+test("rendered script opens the existing drawer without a POST and clears only after new signal data",async()=>{
+ class El{
+  constructor(){this.events=new Map();this.children=[];this.nodes=new Map();this.attributes=new Map();this.open=false;}
+  querySelector(s){return this.nodes.get(s);} setAttribute(k,v){this.attributes.set(k,v);}
+  addEventListener(k,fn){this.events.set(k,fn);} append(...els){this.children.push(...els);} replaceChildren(){this.children=[];}
+  showModal(){this.open=true;} close(){this.open=false;}
+ }
+ const bell=new El(),badge=new El(),dialog=new El(),list=new El(),status=new El(),more=new El(),close=new El(),node=new El(),toggle=new El();
+ bell.nodes.set("[data-lead-priority-count]",badge);
+ for(const [key,el] of Object.entries({items:list,status,more,close}))dialog.nodes.set("[data-lead-priority-"+key+"]",el);
+ node.nodes.set("[data-kanban-toggle]",toggle);
+ node.dataset={task:JSON.stringify({kind:"b2c",id:"a",stage:"new",name:"Fixture",email:"a@example.org"})};
+ let opened=0;toggle.click=()=>opened++;
+ const globalEvents=new Map(),fetches=[];
+ let signals=[{kind:"b2c",id:"a",smsAt:now-10000}];
+ const doc={querySelector:s=>s===".all-board[data-crm-lead-board]"?{querySelectorAll:()=>[node]}:bell,getElementById:()=>dialog,createElement:()=>new El(),addEventListener:(k,v)=>globalEvents.set(k,v)};
+ vm.runInNewContext(leadPriorityScript,{document:doc,fetch:async(url,init)=>{fetches.push([url,init]);return {ok:true,json:async()=>({asOf:now,signals})};}});
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));
+ await flush();assert.equal(badge.textContent,"1");assert.equal(badge.hidden,false);
+ bell.events.get("click")();await flush();assert.equal(dialog.open,true);assert.equal(list.children.length,1);
+ list.children[0].children[1].events.get("click")();assert.equal(opened,1);assert.equal(dialog.open,false);assert.equal(badge.textContent,"1");
+ signals=[{kind:"b2c",id:"a",smsAt:now-10000,outboundAt:now-5000}];
+ globalEvents.get("close")({target:{matches:()=>true}});await flush();
+ assert.equal(badge.hidden,true);
+ assert.ok(fetches.every(([url,init])=>url===leadPriorityPath&&!init.method));
+});
