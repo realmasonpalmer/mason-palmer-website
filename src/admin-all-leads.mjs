@@ -7,6 +7,7 @@ import {contactLink} from "./admin-communications.mjs";
 import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFacebookLead,isInstagramLead,typeTabs,pipelineStyles,leadDmDraft,leadFacebookProfile,leadFinder} from "./admin-lead-pipelines.mjs";
 import {ensureInstagramTables,setInstagramStage,IG_STAGES,commentPairs} from "./instagram-leads.mjs";
 import {taskAttr,taskName} from "./next-task.mjs";
+import {leadPriorityMarkup,leadPriorityStyles} from "./admin-lead-priority.mjs";
 
 // The combined board maps Instagram DMed to Contacted and Not now to Closed.
 export const ALL_STAGES=Object.freeze([
@@ -40,12 +41,12 @@ async function loadAll(db,{consumers,pretty}){
  const b2b=await pipelineRows(db,"b2b",await businessLeads(db,1000));
  const b2c=groupConsumerLeads(await pipelineRows(db,"b2c",consumers)).filter(r=>!r.activity.some(isInstagramLead));
  await ensureInstagramTables(db);
- const {results:ig=[]}=await db.prepare("SELECT handle,display_name,niche,stage,warm,phone,email,dm_draft,followup_draft,reply_draft,their_reply,comment_1,comment_1_post,comment_2,comment_2_post,notes,created_at FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 1000").bind().all();
+ const {results:ig=[]}=await db.prepare("SELECT handle,display_name,niche,stage,warm,phone,email,dm_draft,followup_draft,reply_draft,their_reply,comment_1,comment_1_post,comment_2,comment_2_post,notes,created_at,updated_at,last_touch_at FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 1000").bind().all();
  return [
-  ...b2b.map(r=>({kind:"b2b",type:"B2B",id:r.id,revision:r.revision,name:r.name,detail:r.company,company:r.company,email:r.email,phone:r.phone,facebook_url:r.facebook_url,instagram_url:r.instagram_url,stage:r.stage,added:r.created_at})),
+  ...b2b.map(r=>({kind:"b2b",type:"B2B",id:r.id,revision:r.revision,name:r.name,detail:r.company,company:r.company,email:r.email,phone:r.phone,facebook_url:r.facebook_url,instagram_url:r.instagram_url,stage:r.stage,added:r.created_at,priorityAddedAt:r.created_at,priorityStageAt:r.stageUpdated})),
   ...b2c.map(r=>({kind:"b2c",type:r.activity.some(isFacebookLead)?"Facebook":r.activity.some(x=>String(x.entry_cta||"").startsWith("admin-instagram"))?"Instagram":"B2C",
-    id:r.id,socialId:r.activity.find(isFacebookLead)?.id,revision:r.revision,name:r.name,detail:visibleLeadFacts([pretty?.product(r)||r.plan,r.status]),email:r.email,phone:r.phone,facebook_url:leadFacebookProfile(r),instagram_url:r.instagram_url,dm_draft:leadDmDraft(r),history:r.activity?.slice(0,12).map(a=>visibleLeadFacts([pretty?.product(a)||a.plan,a.status,a.starts_at&&pretty?.time(a),pretty?.source(a)])),stage:r.stage,added:r.created_at})),
-  ...ig.map(r=>({kind:"instagram",type:"Instagram",id:r.handle,name:r.display_name||"@"+r.handle,handle:r.handle,warm:r.warm,comments:commentPairs(r,true),phone:r.phone,email:r.email,dm_draft:r.dm_draft,followup_draft:r.followup_draft,reply_draft:r.reply_draft,their_reply:r.their_reply,detail:r.niche,niche:r.niche,stage:allInstagramStage(r.stage),added:r.created_at})),
+    id:r.id,socialId:r.activity.find(isFacebookLead)?.id,revision:r.revision,name:r.name,detail:visibleLeadFacts([pretty?.product(r)||r.plan,r.status]),email:r.email,phone:r.phone,facebook_url:leadFacebookProfile(r),instagram_url:r.instagram_url,dm_draft:leadDmDraft(r),history:r.activity?.slice(0,12).map(a=>visibleLeadFacts([pretty?.product(a)||a.plan,a.status,a.starts_at&&pretty?.time(a),pretty?.source(a)])),stage:r.stage,added:r.created_at,priorityAddedAt:r.created_at,priorityStageAt:r.activity.find(a=>a.id===r.id)?.stageUpdated||r.stageUpdated,priorityCheckoutAt:r.activity.filter(a=>a.status==="Checkout created").map(a=>a.created_at).filter(Boolean).sort().at(-1)||"",priorityIds:r.activity.map(a=>a.id)})),
+  ...ig.map(r=>({kind:"instagram",type:"Instagram",id:r.handle,name:r.display_name||"@"+r.handle,handle:r.handle,warm:r.warm,comments:commentPairs(r,true),phone:r.phone,email:r.email,dm_draft:r.dm_draft,followup_draft:r.followup_draft,reply_draft:r.reply_draft,their_reply:r.their_reply,detail:r.niche,niche:r.niche,stage:allInstagramStage(r.stage),added:r.created_at,priorityAddedAt:r.created_at,priorityStageAt:r.updated_at,priorityTouchAt:r.last_touch_at})),
  ].sort((a,b)=>String(b.added).localeCompare(String(a.added)));
 }
 
@@ -129,5 +130,5 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
   body='<p class="pipe-help">Drag to a supported lane, or use Move in the card drawer for exact stages. Bookings &amp; Clients keeps checkout and payment status intact.</p><div class="pipe-board all-board" data-consolidated-board data-crm-lead-board tabindex="0" aria-label="All leads Kanban board">'+lanes.join("")+'</div>';
  }
  const views='<nav aria-label="Lead view" class="pipe-tabs">'+["list","kanban"].map(v=>'<a '+(v===view?'aria-current="page" ':"")+'href="'+allUrl(v)+'">'+(v==="list"?"List":"Kanban")+'</a>').join("")+'</nav>';
- return render('<style>'+pipelineStyles+'.all-board{grid-template-columns:repeat(5,minmax(202px,1fr))}.all-board[data-closed-view]{grid-template-columns:minmax(202px,1fr)}.all-board [data-board-group][hidden]{display:none!important}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+rows.length+' leads · every type</p></div></header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+'</div>'+leadFinder(view==="kanban"?ALL_BOARD_GROUPS.map(([id,title])=>[id,title]):ALL_STAGES)+body,200);
+ return render('<style>'+pipelineStyles+(view==="kanban"?leadPriorityStyles:"")+'.all-board{grid-template-columns:repeat(5,minmax(202px,1fr))}.all-board[data-closed-view]{grid-template-columns:minmax(202px,1fr)}.all-board [data-board-group][hidden]{display:none!important}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+rows.length+' leads · every type</p></div>'+(view==="kanban"?leadPriorityMarkup:"")+'</header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+'</div>'+leadFinder(view==="kanban"?ALL_BOARD_GROUPS.map(([id,title])=>[id,title]):ALL_STAGES)+body,200);
 }
