@@ -13,6 +13,16 @@ export const ALL_STAGES=Object.freeze([
  ["new","New"],["past","Past clients"],["engaged","Engaged"],["liked","Liked + followed"],["commented","Commented"],["contacted","Contacted"],
  ["followed_up","Followed up"],["replied","Replied"],["conversation","In conversation"],
  ["checkout","Checkout started"],["booked","Booked"],["won","Won"],["paid","Paid"],["client","Client"],["closed","Not moving forward"]]);
+// Group only the All Leads presentation. Original stages remain authoritative.
+export const ALL_BOARD_GROUPS=Object.freeze([
+ ["to_contact","To Contact",["new","past"],["new"]],
+ ["engaged_group","Engaged",["engaged","liked","commented"],["liked","commented"]],
+ ["contacted_group","Contacted",["contacted","followed_up"],["contacted"]],
+ ["conversation_group","In Conversation",["replied","conversation"],["conversation","replied"]],
+ ["booking_group","Bookings & Clients",["checkout","booked","won","paid","client"],[]],
+ ["closed","Not moving forward",["closed"],[]]
+]);
+export const allBoardGroup=stage=>ALL_BOARD_GROUPS.find(([, ,stages])=>stages.includes(stage))?.[0]||"to_contact";
 const allInstagramStage=key=>key==="not_now"?"closed":key==="dmed"?"contacted":key;
 const storedInstagramStage=key=>key==="closed"?"not_now":key==="contacted"?"dmed":key;
 const label=key=>ALL_STAGES.find(x=>x[0]===key)?.[1]||key;
@@ -61,7 +71,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
   const current=MOVES[r.kind].includes(r.stage)?"":'<option value="" selected disabled>'+e(label(r.stage))+'</option>';
   return '<form class="pipe-move" data-lead-move-ref="'+e(leadMoveRef(r.kind,r.id,r.stage,r.revision??0))+'" method="post" action="'+allUrl(view)+'"><input type="hidden" name="proof" value="'+e(proof)+'"><label><span class="pipe-sr">Stage for '+e(r.name)+'</span><select name="stage">'+current+MOVES[r.kind].map(k=>'<option value="'+k+'"'+(k===r.stage?" selected":"")+'>'+e(label(k))+'</option>').join("")+'</select></label><button>Move</button></form>';
  };
- const task=r=>taskAttr({...r,communication,facebook:r.type==="Facebook",filterStage:r.stage,stage:r.kind==="instagram"?storedInstagramStage(r.stage):r.stage});
+ const task=r=>taskAttr({...r,communication,facebook:r.type==="Facebook",boardGroup:allBoardGroup(r.stage),filterStage:r.stage,stage:r.kind==="instagram"?storedInstagramStage(r.stage):r.stage});
  let body;
  if(view==="list"){
   const columns=[["name","Lead"],["type","Source"],["company","Company"],["niche","Niche"],["stage","Stage"],["added","Added"],["email","Email"],["phone","Phone"],["instagram","Instagram handle"],["facebook","Facebook profile"]];
@@ -103,21 +113,21 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
   const picker='<details class="lead-columns" data-lead-columns><summary>Columns</summary><div class="lead-columns-options"><strong>Show columns</strong>'+columns.map(([k,title])=>'<label><input type="checkbox" '+(k==="name"?"disabled":"data-lead-col-choice="+k)+(shown.has(k)?" checked":"")+'> '+e(title)+(k==="name"?" (always shown)":"")+'</label>').join("")+'</div></details>';
   body='<style>'+leadTableStyles+'</style>'+picker+'<div class="table-scroll lead-table-wrap" tabindex="0" aria-label="All leads list"><table data-all-lead-table><thead><tr>'+columns.map(([k,title])=>'<th scope="col"'+colAttr(k)+'><button type="button" data-lead-sort="'+k+'">'+e(title)+' <span aria-hidden="true">↕</span></button></th>').join("")+'</tr></thead><tbody>'+(lines.join("")||'<tr><td colspan="'+count+'">No leads yet.</td></tr>')+'</tbody></table></div>';
  }else{
-  const lanes=await Promise.all(ALL_STAGES.map(async([key,title])=>{
-   const column=rows.filter(r=>r.stage===key);
+  const lanes=await Promise.all(ALL_BOARD_GROUPS.map(async([key,title,stages,dropStages])=>{
+   const column=rows.filter(r=>stages.includes(r.stage));
    const cards=await Promise.all(column.map(async r=>{
     const name=r.kind==="b2b"&&r.company&&/^general business contact$/i.test(r.name||"")?r.company:r.name;
     const detail=[r.type,name===r.company?"General business contact":r.detail].filter(Boolean).join(" · ");
     const facts=[r.email,r.phone].filter(Boolean);
     const extra=facts.length?'<details><summary>Contact details</summary><p class="pipe-contact">'+facts.map(e).join("<br>")+'</p></details>':"";
     const history=r.history?.length?'<details data-kanban-booking><summary>Booking details</summary><ul class="kanban-timeline">'+r.history.map(x=>'<li>'+e(x)+'</li>').join("")+'</ul></details>':"";
-    const stage=key==="paid"?await move(r):'<details><summary>Move to…</summary>'+await move(r)+'</details>';
-    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(key==="paid"?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail,content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
+    const stage=r.stage==="paid"?await move(r):'<details><summary>Move to…</summary>'+await move(r)+'</details>';
+    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(r.stage==="paid"?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail:[detail,label(r.stage)].filter(Boolean).join(" · "),content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
    }));
-   return '<section class="pipe-lane" aria-label="'+e(title)+'"'+(key==="paid"||key==="engaged"?"":' data-drop-stage="'+key+'"')+'><h2>'+e(title)+' <span class="pipe-count">'+column.length+'</span></h2>'+(cards.join("")||'<p class="pipe-empty">No leads</p>')+'</section>';
+   return '<section class="pipe-lane" data-board-group="'+e(key)+'" aria-label="'+e(title)+'"'+(key==="closed"?" hidden":"")+(dropStages.length?' data-drop-stages="'+e(dropStages.join(","))+'"':"")+'><h2>'+e(title)+' <span class="pipe-count">'+column.length+'</span></h2>'+(cards.join("")||'<p class="pipe-empty">No leads</p>')+'</section>';
   }));
-  body='<p class="pipe-help">Drag a card, or choose a stage and select Move. A card only drops into stages its lead type uses.</p><div class="pipe-board all-board" data-crm-lead-board tabindex="0" aria-label="All leads Kanban board">'+lanes.join("")+'</div>';
+  body='<p class="pipe-help">Drag to a supported lane, or use Move in the card drawer for exact stages. Bookings &amp; Clients keeps checkout and payment status intact.</p><div class="pipe-board all-board" data-consolidated-board data-crm-lead-board tabindex="0" aria-label="All leads Kanban board">'+lanes.join("")+'</div>';
  }
  const views='<nav aria-label="Lead view" class="pipe-tabs">'+["list","kanban"].map(v=>'<a '+(v===view?'aria-current="page" ':"")+'href="'+allUrl(v)+'">'+(v==="list"?"List":"Kanban")+'</a>').join("")+'</nav>';
- return render('<style>'+pipelineStyles+'.all-board{grid-template-columns:repeat('+ALL_STAGES.length+',minmax(202px,1fr))}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+rows.length+' leads · every type</p></div></header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+'</div>'+leadFinder(ALL_STAGES)+body,200);
+ return render('<style>'+pipelineStyles+'.all-board{grid-template-columns:repeat(5,minmax(202px,1fr))}.all-board[data-closed-view]{grid-template-columns:minmax(202px,1fr)}.all-board [data-board-group][hidden]{display:none!important}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+rows.length+' leads · every type</p></div></header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+'</div>'+leadFinder(view==="kanban"?ALL_BOARD_GROUPS.map(([id,title])=>[id,title]):ALL_STAGES)+body,200);
 }
