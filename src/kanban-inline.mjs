@@ -128,7 +128,7 @@ function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFr
  d.className="task-dialog lead-drawer kanban-details-dialog";
  d.setAttribute("aria-label",t.name||"Lead details");
  x.setAttribute("aria-label","Close lead drawer");
- const quickCall=Boolean(contactLink?.classList?.contains("kanban-phone")&&t.tools);
+ const quickCall=Boolean((contactLink?.classList?.contains("kanban-phone")||contactLink?.classList?.contains("kanban-priority-contact"))&&t.tools);
  if(kanbanSocial(t)&&!quickCall){presentSocialDrawer(t,card,opener,{d,x,bar,fromList});return;}
 
  if(t.kind==="record"){
