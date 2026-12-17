@@ -41,7 +41,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 @keyframes inL{from{opacity:0;transform:translateX(-40px)}}
 .back-link{font-size:16px;font-weight:500;color:var(--ink);text-decoration:none;padding:6px 0}
 .plans-title{font-weight:600;font-size:19px;margin:10px 0 14px}
-.cols{display:grid;grid-template-columns:repeat(2,1fr);background:var(--card);border-radius:var(--r);box-shadow:0 0 0 1px var(--line);overflow:hidden}
+.cols:has(.col:only-child){grid-template-columns:1fr}.cols{display:grid;grid-template-columns:repeat(2,1fr);background:var(--card);border-radius:var(--r);box-shadow:0 0 0 1px var(--line);overflow:hidden}
 .col{appearance:none;border:0;background:none;font:inherit;color:inherit;cursor:pointer;padding:32px 12px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;transition:background .15s}
 .col+.col{border-left:1px solid var(--line)}
 .col:hover{background:#faf8f4}
@@ -255,7 +255,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
       <p class="plans-title" id="plansTitle"></p>
       <div class="cols" id="cols"></div>
     </div>
-    <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span><p class="note" id="package-first-visit" hidden>Choose your first appointment below. Use the private link in your confirmation email to book your remaining sessions. Use all sessions within six months of your first visit. Installments don’t extend the deadline.</p></div><div class="chosen-actions"><button type="button" class="link" id="change">Change</button><a class="link" data-package-dialog href="/book/package/">Already have a package?</a></div></div>
+    <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span><p class="note" id="package-first-visit" hidden>Choose your first appointment below. Use the private link in your confirmation email to book your remaining sessions. Use all sessions within six months of your first visit.</p></div><div class="chosen-actions"><button type="button" class="link" id="change">Change</button><a class="link" data-package-dialog href="/book/package/">Already have a package?</a></div></div>
   </section>
 
   <div id="rest" hidden>
@@ -548,7 +548,7 @@ function view(v) {
 
 function renderPlans() {
   if (DIRECT[state.kind]) { state.plan = chosenKey(DIRECT[state.kind]); return view("chosen"); }
-  const list = state.plans.filter(p => p.id.startsWith(chosenKey(state.kind) + "-") && p.installments !== 2).sort((a, b) => a.installments - b.installments);
+  const list = state.plans.filter(p => p.id.startsWith(chosenKey(state.kind) + "-") && p.installments === 1).sort((a, b) => a.installments - b.installments);
   $("#plansTitle").textContent = `${state.kind} sessions`;
   const box = $("#cols"); box.replaceChildren();
   for (const p of list) {
@@ -895,8 +895,8 @@ function showEntry(enabled,smsOptIn=false){
     }
   }else if(requested==="6"||requested==="12"){
     const six=requested==="6";
-    $("#entry-intro").textContent=requestedShort?"6 × 60-minute massages · $950 upfront or 3 monthly payments of $350 ($1,050 total)":six?"6 sessions · $1,350 upfront or 3 monthly payments of $500 ($1,500 total)":
-      "12 sessions · $2,400 upfront or 3 monthly payments of $1,000 ($3,000 total)";
+    $("#entry-intro").textContent=requestedShort?"6 × 60-minute massages · $950":six?"6 sessions · $1,350":
+      "12 sessions · $2,400";
     $("#entry-submit").textContent="Next: Choose payment option";
   }else if(requested==="single"){
     $("#entry-intro").textContent=requestedShort?"60-minute massage · $175":"90-minute massage · $250";
