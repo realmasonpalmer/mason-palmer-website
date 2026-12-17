@@ -47,6 +47,7 @@ import { contentPage } from "./src/job-records.mjs";
 import { leadLogApi } from "./src/lead-log.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
 import {allLeadsPage} from "./src/admin-all-leads.mjs";
+import {leadPriorityPath,leadPriorityApi,leadPriorityScript} from "./src/admin-lead-priority.mjs";
 import {archiveLeadLink,leadArchiveBoard,leadArchivePage,leadArchivePath,leadArchiveScript} from "./src/admin-lead-archive.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
 import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src/admin-sequence-editor.mjs";
@@ -3188,6 +3189,7 @@ async function adminPageVerified(req,env) {
     try{return await conflictCalendarSettings(req,env,{origin:LIVE_ORIGIN,bookingCalendar:env.GOOGLE_CALENDAR_ID||calendar,googleToken,render:(body,status)=>practiceHtml(body,status,"today")});}
     catch{return practiceHtml('<h1>Conflict calendar</h1><p>Settings are temporarily unavailable.</p><p><a href="/admin">Back to Calendar</a></p>',503,"today");}
   }
+  if(path===leadPriorityPath)return leadPriorityApi(req,env.PRACTICE_DB);
   if(path===revenueActionsPath){
     try{return await revenueActionsApi(req,env.PRACTICE_DB,LIVE_ORIGIN,Date.now(),range=>readAnnualDashboardCash({range,listStripe:path=>{if(!isLiveKey(env.STRIPE_SECRET_KEY))throw new Error("Live Stripe ledger required");return stripe(env,path);}}));}
     catch{return reply({error:"Revenue actions are unavailable."},503);}
@@ -3251,7 +3253,7 @@ async function adminPageVerified(req,env) {
   if(pipelinesOn(env)&&["/admin/leads","/admin/leads/"].includes(path)&&!new URL(req.url).searchParams.has("segment")){
     try{return await allLeadsPage(req,{db:env.PRACTICE_DB,origin:LIVE_ORIGIN,communication:communicationsOn(env),
       pretty:pipelinePretty,consumers:leadCaptureReady(env)?await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env),true,1000):[],
-      render:(body,status=200)=>practiceHtml(body,status,"leads-all","",{script:pipelineScript+"\n"+draftCopyScript+"\n"+leadTableScript,leadTools:communicationsOn(env)})});}
+      render:(body,status=200)=>practiceHtml(body,status,"leads-all","",{script:pipelineScript+"\n"+draftCopyScript+"\n"+leadTableScript+"\n"+leadPriorityScript,leadTools:communicationsOn(env)})});}
     catch{console.error("All leads unavailable");return practiceHtml("<h1>All leads</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-all");}
   }
   if(pipelinesOn(env)&&["/admin/leads","/admin/leads/","/admin/leads/new","/admin/leads/facebook","/admin/leads/facebook/"].includes(path))return pipelinePage(req,env,new URL(req.url));
