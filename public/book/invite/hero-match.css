@@ -95,4 +95,5 @@ body.public-promo .invite-reserve{position:relative;z-index:2;margin-top:-4.5rem
 body.public-promo .invite-panel{box-shadow:0 18px 48px #211b1640}
 @media(max-width:700px){body.public-promo .embody-hero{padding-block:30svh calc(1.6rem + 4.5rem)}}
 @media(min-width:701px){body.public-promo .embody-hero{min-height:calc(72svh + 4.5rem);align-items:center}}
-.public-promo .promo-savings{background:#d8f0df;color:#1f6b43}
+.public-promo .promo-savings{position:relative;background:transparent;color:#1f6b43;border-radius:0;padding:.25rem .58rem;white-space:nowrap}
+.public-promo .promo-savings-ring{position:absolute;inset:-.14rem -.15rem;width:calc(100% + .3rem);height:calc(100% + .28rem);fill:none;stroke:#7fcf9f;stroke-width:2.15;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}

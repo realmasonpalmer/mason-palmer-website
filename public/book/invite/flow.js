@@ -140,7 +140,12 @@ function choices(offers){
       label.append(radio,title,price,meta);
       if(hasSavings){
         const savings=document.createElement("small");savings.className="promo-savings";
-        savings.textContent="Save "+dollars(normal-cents);label.append(savings);
+        savings.textContent="Save "+dollars(normal-cents);
+        const ns="http://www.w3.org/2000/svg",ring=document.createElementNS(ns,"svg"),stroke=document.createElementNS(ns,"path");
+        ring.setAttribute("class","promo-savings-ring");ring.setAttribute("viewBox","0 0 152 35");
+        ring.setAttribute("preserveAspectRatio","none");ring.setAttribute("aria-hidden","true");ring.setAttribute("focusable","false");
+        stroke.setAttribute("d","M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3");
+        ring.append(stroke);savings.append(ring);label.append(savings);
       }
     }else label.append(radio,title,price);
     return label;
