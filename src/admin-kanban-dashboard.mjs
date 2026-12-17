@@ -27,16 +27,16 @@ export const kanbanDashboardMarkup=`<section data-kanban-dashboard aria-label="B
  <label class="kd-history-period">Date range <select data-history-period><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="all">All time</option></select></label>
  <p role="status" class="kd-body-note" data-history-status>Choose a date range.</p>
  <div data-history-body hidden>
-  <div class="kd-funnel" aria-label="Revenue funnel">
-   <div class="kd-funnel-step kd-funnel-actions"><strong data-history-total>—</strong><span>Revenue actions</span></div>
-   <div class="kd-funnel-step kd-funnel-people"><strong data-history-contacts>—</strong><span>Contact records reached</span></div>
-   <div class="kd-funnel-step kd-funnel-bookings"><strong data-history-booked>—</strong><span>Appointments booked</span><small><b data-history-free>—</b> free 30-min intros</small><small data-history-cancelled></small></div>
-   <div class="kd-funnel-step kd-funnel-packages"><strong data-history-packages>—</strong><span>Packages sold</span></div>
-   <div class="kd-funnel-step kd-funnel-cash"><strong data-history-cash>—</strong><span>Cash collected</span><small>Stripe · net of refunds</small></div>
+  <div class="kd-funnel" aria-label="Revenue funnel, relative period volumes">
+   <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-actions" data-history-band-0 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-total>—</strong><span>Revenue actions</span><small>Top of funnel</small></div></div>
+   <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-people" data-history-band-1 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-contacts>—</strong><span>Contact records reached</span><small data-history-ratio-1></small></div></div>
+   <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-bookings" data-history-band-2 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-booked>—</strong><span>Appointments booked</span><small data-history-ratio-2></small><small><b data-history-free>—</b> free 30-min intros</small><small data-history-cancelled></small></div></div>
+   <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-packages" data-history-band-3 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-packages>—</strong><span>Packages sold</span><small data-history-ratio-3></small></div></div>
   </div>
+  <div class="kd-funnel-cash"><strong data-history-cash>—</strong><span>Cash collected</span><small>Stripe · net of refunds</small></div>
   <p class="kd-body-note kd-funnel-rate" data-history-rate></p>
   <details class="kd-booked"><summary>Outreach breakdown</summary><dl class="kd-metrics" data-history-breakdown></dl><p class="kd-body-note" data-history-note></p></details>
-  <p class="kd-body-note">Period totals, not linked client conversions. Funnel shape is illustrative.</p>
+  <p class="kd-body-note">Widths reflect recorded counts. Percentages compare adjacent period volumes, not linked client conversions. Cash uses a separate dollar scale.</p>
  </div>
 </dialog>
 <dialog class="kd-drawer" data-kd-drawer aria-labelledby="kd-drawer-heading"><p class="kd-eyebrow" data-kd-eyebrow></p><h2 id="kd-drawer-heading" data-kd-heading></h2><button type="button" class="kd-close" data-kd-close aria-label="Close dashboard drawer">×</button><div data-kd-body></div></dialog>
@@ -55,13 +55,18 @@ export const kanbanDashboardCss=`
 .kd-revenue{border:0;background:transparent;color:#655f56;padding:0;display:grid;gap:2px;text-align:left;justify-self:start}
 [data-kanban-dashboard] .kd-history-link{background:transparent;color:#69452e;border:0;padding:3px 0;text-align:left;min-height:32px;font-size:13px;text-decoration:underline;text-underline-offset:3px}
 .kd-history-period{display:grid;gap:4px;font-size:14px}.kd-history-period select{font:inherit;padding:10px;border:1px solid #ccc2b3;border-radius:8px;background:#fff}
-.kd-funnel{display:grid;justify-items:center;gap:4px;margin:10px 0 8px}
-.kd-funnel-step{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:86px;padding:11px 13px;color:#362d24;line-height:1.22;clip-path:polygon(0 0,100% 0,93% 100%,7% 100%);overflow-wrap:anywhere}
-.kd-funnel-step strong{font-size:29px;line-height:1.12;font-weight:640;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
-.kd-funnel-step span{font-size:13px;font-weight:650;margin-top:3px}.kd-funnel-step small{font-size:11px;margin-top:4px}
-.kd-funnel-actions{width:100%;background:#ede6da}.kd-funnel-people{width:88%;background:#e2d2bb}.kd-funnel-bookings{width:77%;background:#d2b68f;min-height:105px}.kd-funnel-packages{width:67%;background:#b99563;color:#211a11}.kd-funnel-cash{width:58%;background:#252423;color:#fffefa;clip-path:polygon(0 0,100% 0,96% 100%,4% 100%);border-radius:0 0 10px 10px;min-height:100px}
-.kd-funnel-cash strong{font-size:clamp(18px,5vw,26px)}.kd-funnel-rate{text-align:center;font-weight:600}
-@media(max-width:380px){.kd-funnel-step{padding-inline:10px}.kd-funnel-step strong{font-size:25px}.kd-funnel-cash strong{font-size:19px}.kd-funnel-step span{font-size:12px}}
+.kd-funnel{display:grid;gap:4px;margin:14px 0 12px}
+.kd-funnel-step{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.95fr);align-items:stretch;gap:12px;min-height:84px;color:#362d24}
+.kd-funnel-band{min-width:0;width:100%;height:100%;min-height:74px;clip-path:polygon(50% 0,50% 0,50% 100%,50% 100%);transition:clip-path .35s ease}
+.kd-funnel-label{min-width:0;align-self:center;display:grid;gap:3px;padding:5px 0;line-height:1.24;overflow-wrap:anywhere}
+.kd-funnel-label strong,.kd-funnel-cash strong{font-size:29px;line-height:1.12;font-weight:640;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
+.kd-funnel-label span,.kd-funnel-cash span{font-size:13px;font-weight:650}.kd-funnel-label small,.kd-funnel-cash small{font-size:11px;color:#655f56}
+.kd-funnel-label small[data-history-ratio-1],.kd-funnel-label small[data-history-ratio-2],.kd-funnel-label small[data-history-ratio-3]{font-weight:650;color:#805f30}
+.kd-funnel-actions{background:#ede6da}.kd-funnel-people{background:#e2d2bb}.kd-funnel-bookings{background:#d2b68f}.kd-funnel-packages{background:#b99563}
+.kd-funnel-cash{display:grid;justify-items:center;gap:4px;padding:16px;background:#252423;color:#fffefa;border-radius:10px;margin:12px 0}.kd-funnel-cash small{color:#d6d1c8}
+.kd-funnel-rate{text-align:center;font-weight:600}
+@media(max-width:380px){.kd-funnel-step{grid-template-columns:minmax(0,.85fr) minmax(0,1fr);gap:8px}.kd-funnel-label strong{font-size:25px}.kd-funnel-label span{font-size:12px}}
+@media(prefers-reduced-motion:reduce){.kd-funnel-band{transition:none!important}}
 
 .kd-revenue>span:first-child,.kd-revenue small{font-size:13px}.kd-revenue small{color:#69452e;font-weight:650}.kd-revenue [data-revenue-total].kd-unavailable{font-size:19px}
 .kd-revenue-form{display:grid;gap:12px}.kd-revenue-form label{display:grid;gap:3px;font-size:14px}.kd-revenue-form select,.kd-revenue-form input{font:inherit;padding:9px;border:1px solid #ccc2b3;border-radius:8px;background:#fff}.kd-revenue-form p{margin:0}
@@ -410,6 +415,17 @@ export const revenueActionsScript=String.raw`
     h("booked").textContent=n(report.appointmentsBooked);h("packages").textContent=n(report.packagesSold);
     h("cancelled").textContent=report.appointmentsCanceled>0?n(report.appointmentsCanceled)+" later canceled":"";
     h("cash").textContent=Number.isSafeInteger(report.cashCents)?new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",minimumFractionDigits:0,maximumFractionDigits:2}).format(report.cashCents/100):"Unavailable";
+    const counts=[report.total,report.knownContacts,report.appointmentsBooked,report.packagesSold];
+    const valid=x=>Number.isSafeInteger(x)&&x>=0;
+    const max=Math.max(1,...counts.filter(valid));
+    const half=x=>valid(x)?50*x/max:0;
+    const ratioNames=["","of revenue actions","of contact records","of bookings"];
+    for(let i=0;i<counts.length;i++){
+     const current=counts[i],next=counts[i+1],top=half(current),bottom=valid(next)&&valid(current)?half(next):top;
+     const band=h("band-"+i);
+     band.style.clipPath="polygon("+(50-top)+"% 0,"+(50+top)+"% 0,"+(50+bottom)+"% 100%,"+(50-bottom)+"% 100%)";
+     if(i)h("ratio-"+i).textContent=valid(current)&&valid(counts[i-1])&&counts[i-1]>0?(100*current/counts[i-1]).toFixed(1)+"% "+ratioNames[i]:"Ratio unavailable";
+    }
     h("rate").textContent=Number.isSafeInteger(report.appointmentsBooked)&&report.total>0?(100*report.appointmentsBooked/report.total).toFixed(1)+" appointments booked per 100 actions":"";
     h("note").textContent=(Number.isSafeInteger(report.freeCanceled)?n(report.freeCanceled)+" free bookings later canceled. ":"")+(Number.isSafeInteger(report.appointmentsCanceled)?n(report.appointmentsCanceled)+" total bookings later canceled. ":"")+n(report.unattributed)+" actions have no linked contact. Contact records are distinct within each pipeline; the same person may appear across pipelines.";
     const rows=[];
