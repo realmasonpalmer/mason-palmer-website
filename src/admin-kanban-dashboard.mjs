@@ -29,12 +29,11 @@ export const kanbanDashboardMarkup=`<section data-kanban-dashboard aria-label="B
  <div data-history-body hidden>
   <div class="kd-funnel" aria-label="Revenue funnel, relative period volumes">
    <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-actions" data-history-band-0 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-total>—</strong><span>Revenue actions</span><small>Top of funnel</small></div></div>
-   <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-people" data-history-band-1 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-contacts>—</strong><span>Contact records reached</span><small data-history-ratio-1></small></div></div>
-   <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-bookings" data-history-band-2 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-booked>—</strong><span>Appointments booked</span><small data-history-ratio-2></small><small class="kd-funnel-booking-split"><b data-history-free>—</b> free 30-min intros</small><small class="kd-funnel-booking-split"><b data-history-paid>—</b> paid bookings</small><small data-history-other></small><small data-history-cancelled></small></div></div>
+   <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-people" data-history-band-1 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-free>—</strong><span>Free 30-minute appointments booked</span><small data-history-ratio-1></small><small data-history-cancelled></small></div></div>
+   <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-bookings" data-history-band-2 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-paid>—</strong><span>Paid appointments booked</span><small data-history-ratio-2></small></div></div>
    <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-packages" data-history-band-3 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-packages>—</strong><span>Packages sold</span><small data-history-ratio-3></small></div></div>
   </div>
   <div class="kd-funnel-cash"><strong data-history-cash>—</strong><span>Cash collected</span><small>Stripe · net of refunds</small></div>
-  <p class="kd-body-note kd-funnel-rate" data-history-rate></p>
   <details class="kd-booked"><summary>Outreach breakdown</summary><dl class="kd-metrics" data-history-breakdown></dl><p class="kd-body-note" data-history-note></p></details>
   <p class="kd-body-note">Widths reflect recorded counts. Percentages compare adjacent period volumes, not linked client conversions. Cash uses a separate dollar scale.</p>
  </div>
@@ -408,28 +407,26 @@ export const revenueActionsScript=String.raw`
    try{
     const r=await fetch(endpoint+"?history="+encodeURIComponent(h("period").value),{cache:"no-store",signal:AbortSignal.timeout(10000)});
     if(!r.ok)throw Error();const report=await r.json();if(v!==historyVersion||!historyDrawer.open)return;
-    if(!Number.isSafeInteger(report.total)||!Number.isSafeInteger(report.knownContacts))throw Error();
+    if(!Number.isSafeInteger(report.total))throw Error();
     const n=x=>Number.isSafeInteger(x)?x.toLocaleString("en-US"):"Unavailable";
     h("status").textContent=(report.from?report.from+" – ":"Through ")+report.through;
-    h("total").textContent=n(report.total);h("contacts").textContent=n(report.knownContacts);h("free").textContent=n(report.freeBookings);
-    h("booked").textContent=n(report.appointmentsBooked);h("packages").textContent=n(report.packagesSold);
+    h("total").textContent=n(report.total);h("free").textContent=n(report.freeBookings);
+    h("packages").textContent=n(report.packagesSold);
     h("paid").textContent=n(report.verifiedPaidBookings);
-    h("other").textContent=[report.packageVisitBookings>0?n(report.packageVisitBookings)+" package-credit visits":"",report.otherBookings>0?n(report.otherBookings)+" other/unpaid":""].filter(Boolean).join(" · ");
-    h("cancelled").textContent=report.appointmentsCanceled>0?n(report.appointmentsCanceled)+" later canceled":"";
+    h("cancelled").textContent=report.freeCanceled>0?n(report.freeCanceled)+" later canceled":"";
     h("cash").textContent=Number.isSafeInteger(report.cashCents)?new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",minimumFractionDigits:0,maximumFractionDigits:2}).format(report.cashCents/100):"Unavailable";
-    const counts=[report.total,report.knownContacts,report.appointmentsBooked,report.packagesSold];
+    const counts=[report.total,report.freeBookings,report.verifiedPaidBookings,report.packagesSold];
     const valid=x=>Number.isSafeInteger(x)&&x>=0;
     const max=Math.max(1,...counts.filter(valid));
     const half=x=>valid(x)?50*x/max:0;
-    const ratioNames=["","of revenue actions","of contact records","of bookings"];
+    const ratioNames=["","of revenue actions","of free appointments","of paid appointments"];
     for(let i=0;i<counts.length;i++){
      const current=counts[i],next=counts[i+1],top=half(current),bottom=valid(next)&&valid(current)?half(next):top;
      const band=h("band-"+i);
      band.style.clipPath="polygon("+(50-top)+"% 0,"+(50+top)+"% 0,"+(50+bottom)+"% 100%,"+(50-bottom)+"% 100%)";
      if(i)h("ratio-"+i).textContent=valid(current)&&valid(counts[i-1])&&counts[i-1]>0?(100*current/counts[i-1]).toFixed(1)+"% "+ratioNames[i]:"Ratio unavailable";
     }
-    h("rate").textContent=Number.isSafeInteger(report.appointmentsBooked)&&report.total>0?(100*report.appointmentsBooked/report.total).toFixed(1)+" appointments booked per 100 actions":"";
-    h("note").textContent=(Number.isSafeInteger(report.freeCanceled)?n(report.freeCanceled)+" free bookings later canceled. ":"")+(Number.isSafeInteger(report.appointmentsCanceled)?n(report.appointmentsCanceled)+" total bookings later canceled. ":"")+n(report.unattributed)+" actions have no linked contact. Contact records are distinct within each pipeline; the same person may appear across pipelines.";
+    h("note").textContent=[report.packageVisitBookings>0?n(report.packageVisitBookings)+" package-credit visits":null,report.otherBookings>0?n(report.otherBookings)+" other/unpaid visits":null].filter(Boolean).join(" · ")+(report.packageVisitBookings>0||report.otherBookings>0?". Not included in the free or paid stages.":"")+(report.appointmentsCanceled>0?" "+n(report.appointmentsCanceled)+" bookings later canceled.":"");
     const rows=[];
     for(const [key,label] of Object.entries(labels)){
      const row=document.createElement("div"),term=document.createElement("dt"),value=document.createElement("dd");
