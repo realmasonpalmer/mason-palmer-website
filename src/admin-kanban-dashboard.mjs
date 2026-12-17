@@ -4,7 +4,7 @@ export const kanbanDashboardPath=endpoint;
 export const kanbanDashboardMarkup=`<section data-kanban-dashboard aria-label="Booking and cash dashboard">
  <button type="button" class="kd-cash" data-kd-cash aria-haspopup="dialog" disabled><span>Cash this year</span><span class="kd-total"><strong data-kd-total>—</strong><span data-kd-goal></span></span></button>
  <progress class="kd-progress" aria-label="Annual cash goal progress" max="100" value="0" data-kd-progress></progress>
- <button type="button" class="kd-revenue" data-kd-revenue aria-haspopup="dialog"><span>Revenue actions today</span><span class="kd-total"><strong data-revenue-total>—</strong><span>/ 100</span></span><small>+ Log action</small></button>
+ <div class="kd-revenue-group"><button type="button" class="kd-revenue" data-kd-revenue aria-haspopup="dialog"><span>Revenue actions today</span><span class="kd-total"><strong data-revenue-total>—</strong><span>/ 100</span></span><small>+ Log action</small></button><button type="button" class="kd-history-link" data-kd-history aria-haspopup="dialog">View history →</button></div>
  <button type="button" class="kd-fill" data-kd-open aria-haspopup="dialog"><span><strong data-kd-cta>Checking openings…</strong><small data-kd-fine>This week</small></span><span class="kd-arrow" aria-hidden="true">→</span></button>
 </section>
 <dialog class="kd-drawer" data-revenue-drawer aria-labelledby="kd-revenue-heading">
@@ -20,6 +20,18 @@ export const kanbanDashboardMarkup=`<section data-kanban-dashboard aria-label="B
  </form>
  <details class="kd-booked"><summary>Today’s breakdown</summary><dl class="kd-metrics" data-revenue-breakdown></dl></details>
 </dialog>
+<dialog class="kd-drawer" data-history-drawer aria-labelledby="kd-history-heading">
+ <button type="button" class="kd-close" data-history-close aria-label="Close revenue history">×</button>
+ <p class="kd-eyebrow">Practice growth · Pacific time</p>
+ <h2 id="kd-history-heading">Revenue history</h2>
+ <label class="kd-history-period">Date range <select data-history-period><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="all">All time</option></select></label>
+ <p role="status" class="kd-body-note" data-history-status>Choose a date range.</p>
+ <div data-history-body hidden>
+  <div class="kd-history-stats"><div><strong data-history-total>—</strong><span>Revenue actions</span></div><div><strong data-history-contacts>—</strong><span>Known contacts</span></div><div><strong data-history-free>—</strong><span>Free 30-minute bookings</span></div></div>
+  <p class="kd-body-note" data-history-note></p>
+  <h3>Outreach breakdown</h3><dl class="kd-metrics" data-history-breakdown></dl>
+ </div>
+</dialog>
 <dialog class="kd-drawer" data-kd-drawer aria-labelledby="kd-drawer-heading"><p class="kd-eyebrow" data-kd-eyebrow></p><h2 id="kd-drawer-heading" data-kd-heading></h2><button type="button" class="kd-close" data-kd-close aria-label="Close dashboard drawer">×</button><div data-kd-body></div></dialog>
 <dialog class="kd-drawer kd-client" data-kd-client aria-labelledby="kd-client-heading"><p class="kd-eyebrow"></p><h2 id="kd-client-heading">Client</h2><button type="button" class="kd-close" data-kd-client-close aria-label="Close client drawer">×</button><iframe title="Client conversation" allow="microphone 'self'"></iframe><p role="status" data-kd-client-status></p><button type="button" class="kd-slot" data-kd-client-next>Next contact →</button></dialog>`;
 
@@ -32,7 +44,11 @@ export const kanbanDashboardCss=`
 .kd-total strong.kd-unavailable{font-size:17px;letter-spacing:0;line-height:1.5}.kd-progress{grid-area:bar;width:100%;height:4px;border:0;border-radius:999px;overflow:hidden;background:#edece5;appearance:none}
 .kd-progress::-webkit-progress-bar{background:#edece5}.kd-progress::-webkit-progress-value{background:#ad8243;transition:width 650ms ease-out}.kd-progress::-moz-progress-bar{background:#ad8243;transition:width 650ms ease-out}.kd-progress:indeterminate{background:#edece5}
 [data-kanban-dashboard] .kd-fill{grid-area:fill;min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:20px;min-width:156px;background:#1e1e20;border:0;border-radius:11px;padding:13px 18px;color:#fffefa;text-align:left;transition:background 150ms,transform 150ms}
-.kd-revenue{grid-area:revenue;border:0;border-left:1px solid #e5e2da;background:transparent;color:#655f56;padding:0 0 0 clamp(10px,2vw,22px);display:grid;gap:2px;text-align:left;justify-self:start}
+.kd-revenue-group{grid-area:revenue;min-width:0;border-left:1px solid #e5e2da;padding-left:clamp(10px,2vw,22px);display:grid;gap:5px;justify-self:start}
+.kd-revenue{border:0;background:transparent;color:#655f56;padding:0;display:grid;gap:2px;text-align:left;justify-self:start}
+[data-kanban-dashboard] .kd-history-link{background:transparent;color:#69452e;border:0;padding:3px 0;text-align:left;min-height:32px;font-size:13px;text-decoration:underline;text-underline-offset:3px}
+.kd-history-period{display:grid;gap:4px;font-size:14px}.kd-history-period select{font:inherit;padding:10px;border:1px solid #ccc2b3;border-radius:8px;background:#fff}
+.kd-history-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.kd-history-stats>div{display:grid;gap:4px;padding:14px;background:#f3eee5;border-radius:10px}.kd-history-stats>div:last-child{grid-column:1/-1}.kd-history-stats strong{font-size:30px;font-weight:600;letter-spacing:-.03em}.kd-history-stats span{font-size:13px;color:#655f56}.kd-history-stats+h3,[data-history-body]>h3{font-size:15px;margin:22px 0 0}
 .kd-revenue>span:first-child,.kd-revenue small{font-size:13px}.kd-revenue small{color:#69452e;font-weight:650}.kd-revenue [data-revenue-total].kd-unavailable{font-size:19px}
 .kd-revenue-form{display:grid;gap:12px}.kd-revenue-form label{display:grid;gap:3px;font-size:14px}.kd-revenue-form select,.kd-revenue-form input{font:inherit;padding:9px;border:1px solid #ccc2b3;border-radius:8px;background:#fff}.kd-revenue-form p{margin:0}
 .kd-fill:hover{background:#303032}.kd-fill:active,.kd-slot:active{transform:scale(.97)}.kd-fill strong,.kd-fill small{display:block}.kd-fill strong{font-size:15px;font-weight:650}.kd-fill small{font-size:12px;color:#d6d1c8}.kd-arrow{font-size:18px}
@@ -317,6 +333,7 @@ window.setInterval(()=>{if(!document.hidden&&!visibleDrafts()&&Date.now()-last>4
 export const revenueActionsScript=String.raw`
 ;(()=>{
  const trigger=document.querySelector("[data-kd-revenue]"),drawer=document.querySelector("[data-revenue-drawer]");
+ const historyTrigger=document.querySelector("[data-kd-history]"),historyDrawer=document.querySelector("[data-history-drawer]");
  if(!trigger||!drawer)return;
  const endpoint=${JSON.stringify(revenueActionsPath)},labels=${JSON.stringify(revenueActionTypes)},form=drawer.querySelector("[data-revenue-form]"),out=trigger.querySelector("[data-revenue-total]");
  const summary=drawer.querySelector("[data-revenue-summary]"),status=drawer.querySelector("[data-revenue-status]"),details=drawer.querySelector("[data-revenue-breakdown]");
@@ -364,6 +381,32 @@ export const revenueActionsScript=String.raw`
   }catch{status.textContent="Couldn’t confirm the save. Retry with the same values.";}
   finally{pending=false;button.disabled=category.disabled=quantity.disabled=close.disabled=false;button.focus({preventScroll:true});}
  });
+ if(historyTrigger&&historyDrawer){
+  const h=k=>historyDrawer.querySelector("[data-history-"+k+"]");
+  let historyVersion=0;
+  const loadHistory=async()=>{
+   const v=++historyVersion;h("status").textContent="Loading history…";h("body").hidden=true;
+   try{
+    const r=await fetch(endpoint+"?history="+encodeURIComponent(h("period").value),{cache:"no-store",signal:AbortSignal.timeout(10000)});
+    if(!r.ok)throw Error();const report=await r.json();if(v!==historyVersion||!historyDrawer.open)return;
+    if(!Number.isSafeInteger(report.total)||!Number.isSafeInteger(report.knownContacts))throw Error();
+    const n=x=>Number.isSafeInteger(x)?x.toLocaleString("en-US"):"Unavailable";
+    h("status").textContent=(report.from?report.from+" – ":"Through ")+report.through;
+    h("total").textContent=n(report.total);h("contacts").textContent=n(report.knownContacts);h("free").textContent=n(report.freeBookings);
+    h("note").textContent=(Number.isSafeInteger(report.freeCanceled)?n(report.freeCanceled)+" free bookings later canceled. ":"")+n(report.unattributed)+" actions have no linked contact. Known contacts are distinct CRM records; duplicates across pipelines may remain.";
+    const rows=[];
+    for(const [key,label] of Object.entries(labels)){
+     const row=document.createElement("div"),term=document.createElement("dt"),value=document.createElement("dd");
+     term.textContent=label;value.textContent=n(report.breakdown?.[key]);row.append(term,value);rows.push(row);
+    }
+    h("breakdown").replaceChildren(...rows);h("body").hidden=false;
+   }catch{if(v===historyVersion)h("status").textContent="History unavailable. Change the date range to retry.";}
+  };
+  historyTrigger.addEventListener("click",()=>{historyDrawer.showModal();h("period").focus({preventScroll:true});void loadHistory();});
+  h("close").addEventListener("click",()=>historyDrawer.close());
+  historyDrawer.addEventListener("close",()=>{historyVersion++;historyTrigger.focus({preventScroll:true});});
+  h("period").addEventListener("change",loadHistory);
+ }
  void refresh();
  document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refresh();});
  window.addEventListener("focus",()=>void refresh());
@@ -371,3 +414,4 @@ export const revenueActionsScript=String.raw`
  window.setInterval(()=>{if(!document.hidden)void refresh();},12000);
 })();
 `;
+
