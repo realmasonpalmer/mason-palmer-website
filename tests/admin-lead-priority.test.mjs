@@ -53,7 +53,9 @@ test("rendered script opens the existing drawer without a POST and clears only a
  const globalEvents=new Map(),fetches=[];
  let signals=[{kind:"b2c",id:"a",smsAt:now-10000}];
  const doc={querySelector:s=>s===".all-board[data-crm-lead-board]"?{querySelectorAll:()=>[node]}:bell,getElementById:()=>dialog,createElement:tag=>{const e=new El();if(tag==="a")e.click=()=>{opened++;openedHref=e.href;};return e;},addEventListener:(k,v)=>globalEvents.set(k,v)};
- vm.runInNewContext(leadPriorityScript,{document:doc,fetch:async(url,init)=>{fetches.push([url,init]);return {ok:true,json:async()=>({asOf:now,signals})};}});
+ const bundled=leadPriorityScript.replace("const timestamp=v=>{","const timestamp=__name(v=>{").replace("};\n const list=[], seen=","}, \"timestamp\");\n const list=[], seen=");
+ assert.match(bundled,/const timestamp=__name/);
+ vm.runInNewContext(bundled,{document:doc,fetch:async(url,init)=>{fetches.push([url,init]);return {ok:true,json:async()=>({asOf:now,signals})};}});
  const flush=()=>new Promise(resolve=>setImmediate(resolve));
  await flush();assert.equal(badge.textContent,"1");assert.equal(badge.hidden,false);
  bell.events.get("click")();await flush();assert.equal(dialog.open,true);assert.equal(list.children.length,1);
