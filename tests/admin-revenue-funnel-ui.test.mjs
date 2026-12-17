@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import {kanbanDashboardMarkup,revenueActionsScript} from "../src/admin-kanban-dashboard.mjs";
 class Node{
- constructor(){this.textContent="";this.children=[];this.listeners={};this.classList={toggle(){}};this.open=false;this.hidden=false;}
+ constructor(){this.textContent="";this.children=[];this.listeners={};this.classList={toggle(){}};this.open=false;this.hidden=false;this.style={};}
  addEventListener(k,f){this.listeners[k]=f;}
  fire(k,e={}){return this.listeners[k]?.(e);}
  showModal(){this.open=true}
@@ -12,7 +12,7 @@ class Node{
  replaceChildren(...nodes){this.children=nodes}
  querySelector(s){return this.nodes?.[s]}
 }
-const names=["total","contacts","free","booked","packages","cash","rate","period","status","body","note","breakdown","close","cancelled"];
+const names=["total","contacts","free","booked","packages","cash","rate","period","status","body","note","breakdown","close","cancelled","band-0","band-1","band-2","band-3","ratio-1","ratio-2","ratio-3"];
 for(const id of names)assert.match(kanbanDashboardMarkup,new RegExp("data-history-"+id+"(?:[ >])"));
 const history=new Node(),drawer=new Node(),trigger=new Node(),open=new Node();
 history.nodes=Object.fromEntries(names.map(k=>["[data-history-"+k+"]",new Node()]));
@@ -33,6 +33,21 @@ assert.equal(history.nodes["[data-history-packages]"].textContent,"3");
 assert.equal(history.nodes["[data-history-free]"].textContent,"12");
 assert.equal(history.nodes["[data-history-cancelled]"].textContent,"2 later canceled");
 assert.equal(history.nodes["[data-history-rate]"].textContent,"5.7 appointments booked per 100 actions");
+assert.equal(history.nodes["[data-history-ratio-1]"].textContent,"44.0% of revenue actions");
+assert.equal(history.nodes["[data-history-ratio-2]"].textContent,"13.0% of contact records");
+assert.equal(history.nodes["[data-history-ratio-3]"].textContent,"12.5% of bookings");
+const band0=history.nodes["[data-history-band-0]"].style.clipPath;
+assert.match(band0,/^polygon\(0% 0,100% 0,/);
+const band3=history.nodes["[data-history-band-3]"].style.clipPath;
+assert.ok(band3.startsWith("polygon(49."));
+report.total=10;report.knownContacts=5;report.appointmentsBooked=8;report.packagesSold=0;
+await history.nodes["[data-history-period]"].fire("change");
+assert.equal(history.nodes["[data-history-ratio-2]"].textContent,"160.0% of contact records");
+assert.equal(history.nodes["[data-history-ratio-3]"].textContent,"0.0% of bookings");
+report.total=0;report.knownContacts=0;report.appointmentsBooked=0;report.packagesSold=0;
+await history.nodes["[data-history-period]"].fire("change");
+assert.equal(history.nodes["[data-history-ratio-1]"].textContent,"Ratio unavailable");
+assert.equal(history.nodes["[data-history-band-0]"].style.clipPath,"polygon(50% 0,50% 0,50% 100%,50% 100%)");
 history.nodes["[data-history-period]"].value="all";await history.nodes["[data-history-period]"].fire("change");
 assert.ok(requests.some(x=>x.includes("history=all")));
 history.nodes["[data-history-close]"].fire("click");assert.equal(history.open,false);
