@@ -59,3 +59,8 @@ body.public-promo .embody-hero .hero-rating{margin:1.1rem 0 0;color:var(--paper)
 .massage-section[aria-labelledby="pricing"] .pricing-grid .btn.care-secondary{background:transparent;border:1px solid #d39a6b;color:#f5efe6}
 .massage-section[aria-labelledby="pricing"] .pricing-grid .btn.care-secondary:hover{background:#d39a6b;color:#2a1812}
 .massage-section[aria-labelledby="pricing"] a:not(.btn){color:#f1d4ab}
+/* Alternate section tones */
+.massage-section.method-light{--section-tone:#eadfce;box-shadow:0 0 0 100vmax var(--section-tone);clip-path:inset(0 -100vmax);background:var(--section-tone)}
+.massage-section[aria-labelledby="reviews"]{--section-tone:#e9dccb}
+.massage-section[aria-labelledby="faq"]{--section-tone:#f7f2ea}
+.massage-section.method-light .method-grid article{background:#f5efe6}
