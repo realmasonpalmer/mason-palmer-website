@@ -51,14 +51,14 @@ export async function readRevenueActions(db,now=Date.now()){
 
 // Historical aggregate of the same receipts behind today's counter.
 // Identity is a CRM record key, not an inferred unique human across pipelines.
-export async function readRevenueHistory(db,period="30",now=Date.now()){
+export async function readRevenueHistory(db,period="30",now=Date.now(),loadCash){
  const days={"7":7,"30":30,"90":90,all:null};
  if(!Object.hasOwn(days,period))throw new RangeError("Invalid history period");
  const today=dashboardDay(now),date=Date.parse(today.day+"T12:00:00Z");
  const start=days[period]===null?0:dashboardDay(date-(days[period]-1)*86400000).start;
  const end=today.end,iso=t=>new Date(t).toISOString().slice(0,19);
  const tables=new Set((await db.prepare(`SELECT name FROM sqlite_schema WHERE type='table' AND name IN
- ('practice_revenue_actions','practice_communications','practice_lead_touches','practice_lead_social_receipts','practice_confirmation_resends','practice_appointment_reminder_receipts','practice_manual_visits')`).all()).results.map(r=>r.name));
+ ('practice_revenue_actions','practice_communications','practice_lead_touches','practice_lead_social_receipts','practice_confirmation_resends','practice_appointment_reminder_receipts','practice_manual_visits','practice_bookings','practice_payments','purchases')`).all()).results.map(r=>r.name));
  const parts=[],args=[];
  const add=(table,select,where,values)=>{if(tables.has(table)){parts.push("SELECT "+select+" FROM "+table+" WHERE "+where);args.push(...values);}};
  add("practice_revenue_actions","category,quantity,NULL as person","at>=? AND at<?",[start,end]);
@@ -74,22 +74,43 @@ export async function readRevenueHistory(db,period="30",now=Date.now()){
   const {results=[]}=await db.prepare("WITH events(category,quantity,person) AS ("+parts.join(" UNION ALL ")+") SELECT category,SUM(quantity) n,0 known,0 unlinked FROM events GROUP BY category UNION ALL SELECT '__summary',0,COUNT(DISTINCT person),COALESCE(SUM(CASE WHEN person IS NULL THEN quantity ELSE 0 END),0) FROM events").bind(...args).all();
   for(const r of results){if(r.category==="__summary"){knownContacts=Number(r.known);unattributed=Number(r.unlinked);}else if(Object.hasOwn(breakdown,r.category))breakdown[r.category]=Number(r.n);}
  }
- let freeBookings=null,freeCanceled=null;
+ let freeBookings=null,freeCanceled=null,manualBookings=null,manualCanceled=null,paidBookings=null,paidCanceled=null,packagesSold=null;
  if(tables.has("practice_manual_visits")){
   const columns=new Set((await db.prepare("PRAGMA table_info(practice_manual_visits)").all()).results.map(r=>r.name));
   if(["duration_minutes","package_id","booked_at","state","cancelled_at"].every(c=>columns.has(c))){
-   const row=await db.prepare("SELECT COUNT(*) n,COALESCE(SUM(CASE WHEN cancelled_at IS NOT NULL OR state<>'confirmed' THEN 1 ELSE 0 END),0) canceled FROM practice_manual_visits WHERE duration_minutes=30 AND package_id IS NULL AND booked_at>=? AND booked_at<?").bind(iso(start),iso(end)).first();
-   freeBookings=Number(row.n);freeCanceled=Number(row.canceled);
+   const row=await db.prepare(`SELECT COUNT(*) n,
+    COALESCE(SUM(CASE WHEN cancelled_at IS NOT NULL OR state<>'confirmed' THEN 1 ELSE 0 END),0) canceled,
+    COALESCE(SUM(CASE WHEN duration_minutes=30 AND package_id IS NULL THEN 1 ELSE 0 END),0) free,
+    COALESCE(SUM(CASE WHEN duration_minutes=30 AND package_id IS NULL AND (cancelled_at IS NOT NULL OR state<>'confirmed') THEN 1 ELSE 0 END),0) free_canceled
+    FROM practice_manual_visits WHERE state IN ('confirmed','released') AND unixepoch(booked_at)>=? AND unixepoch(booked_at)<?`).bind(start/1000,end/1000).first();
+   manualBookings=Number(row.n);manualCanceled=Number(row.canceled);freeBookings=Number(row.free);freeCanceled=Number(row.free_canceled);
   }
- }else{freeBookings=0;freeCanceled=0;}
- return {period,from:days[period]===null?null:dashboardDay(start+12*3600000).day,through:today.day,total:Object.values(breakdown).reduce((a,b)=>a+b,0),breakdown,knownContacts,unattributed,freeBookings,freeCanceled};
+ }else{manualBookings=manualCanceled=freeBookings=freeCanceled=0;}
+ if(tables.has("practice_bookings")){
+  const columns=new Set((await db.prepare("PRAGMA table_info(practice_bookings)").all()).results.map(r=>r.name));
+  if(["calendar_status","created_at","cancelled_at"].every(c=>columns.has(c))){
+   const row=await db.prepare(`SELECT COUNT(*) n,COALESCE(SUM(CASE WHEN cancelled_at IS NOT NULL THEN 1 ELSE 0 END),0) canceled
+    FROM practice_bookings WHERE calendar_status='confirmed' AND unixepoch(created_at)>=? AND unixepoch(created_at)<?`).bind(start/1000,end/1000).first();
+   paidBookings=Number(row.n);paidCanceled=Number(row.canceled);
+  }
+ }else{paidBookings=paidCanceled=0;}
+ if(["practice_bookings","practice_payments","purchases"].every(t=>tables.has(t))){
+  const row=await db.prepare(`SELECT COUNT(DISTINCT p.id) n FROM purchases p JOIN practice_bookings b ON b.purchase_id=p.id
+    JOIN practice_payments q ON q.booking_id=b.id WHERE p.sessions>1 AND q.amount_cents>0 AND unixepoch(q.paid_at)>=? AND unixepoch(q.paid_at)<?`).bind(start/1000,end/1000).first();
+  packagesSold=Number(row.n);
+ }else{packagesSold=0;}
+ let cashCents=null;
+ if(loadCash)try{const cash=await loadCash({start,end});if(cash?.status==="ready"&&Number.isSafeInteger(cash.cashCents))cashCents=cash.cashCents;}catch{}
+ const appointmentsBooked=manualBookings===null||paidBookings===null?null:manualBookings+paidBookings;
+ const appointmentsCanceled=manualCanceled===null||paidCanceled===null?null:manualCanceled+paidCanceled;
+ return {period,from:days[period]===null?null:dashboardDay(start+12*3600000).day,through:today.day,total:Object.values(breakdown).reduce((a,b)=>a+b,0),breakdown,knownContacts,unattributed,freeBookings,freeCanceled,appointmentsBooked,appointmentsCanceled,packagesSold,cashCents};
 }
 
-export async function revenueActionsApi(req,db,origin,now=Date.now()){
+export async function revenueActionsApi(req,db,origin,now=Date.now(),loadCash){
  if(!db)return reply({error:"Revenue actions are unavailable."},503);
  if(req.method==="GET"){
   const period=new URL(req.url).searchParams.get("history");
-  if(period!==null){if(!["7","30","90","all"].includes(period))return reply({error:"Choose a valid date range."},400);return reply(await readRevenueHistory(db,period,now));}
+  if(period!==null){if(!["7","30","90","all"].includes(period))return reply({error:"Choose a valid date range."},400);return reply(await readRevenueHistory(db,period,now,loadCash));}
   return reply(await readRevenueActions(db,now));
  }
  if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>1024)return reply({error:"Not allowed."},403);
