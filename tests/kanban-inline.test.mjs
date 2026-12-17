@@ -48,8 +48,9 @@ function fixture(leads,{view="kanban",mockFetch,audio=false,prefs=new Map(),stag
   function click(k){const action=k==="action", target=action?slot.children[0]:toggle;
    const finder=action?"[data-kanban-next]":list?"[data-task-open]":"[data-kanban-toggle]";
    handlers.click({target:{closest:q=>q==="[data-task]"?data:q===finder?target:null},button:0});}
-  function clickEmail(tab="email"){
+  function clickEmail(tab="email",quick=false){
    const link=Object.assign(make("a"),{href:"https://masonpalmer.co/admin/contact?kind="+x.kind+"&id="+x.id+"&tab="+tab});
+   if(quick)link.classList.add("kanban-phone");
    const event={target:{closest:q=>q==="[data-task]"?data:q.startsWith("a[href")?link:null},button:0,preventDefault(){this.prevented=true;},stopPropagation(){}};
    handlers.click(event);
    return {link,event};
@@ -281,5 +282,18 @@ test("Review DM gives a stuck Instagram lead a direct Contacted move without a s
   assert.ok(t.elm(e=>e.textContent==="DM already logged. Move this lead to Contacted."));
   t.elm(e=>e.textContent==="Move to Contacted").onclick();
   assert.deepEqual(t.calls.filter(c=>c[0]!=="GET"),[["move",stageValue]]);
+ }
+});
+
+
+test("quick-call link opens the in-app dialer even on a Facebook card",()=>{
+ for(const facebook of [false,true]){
+  const t=fixture([{kind:"b2c",id:"abc",name:"Sample",stage:"new",phone:"5035550100",communication:true,facebook}]);
+  const {event}=t.cards[0].clickEmail("call",true);
+  assert.equal(event.prevented,true);assert.equal(t.box().open,true);
+  const frame=t.elm(e=>e.tag==="iframe");assert.ok(frame);
+  assert.equal(new URL(frame.src).searchParams.get("tab"),"call");
+  assert.equal(new URL(frame.src).searchParams.get("id"),"abc");
+  assert.equal(t.calls.some(([method])=>method==="POST"),false);
  }
 });
