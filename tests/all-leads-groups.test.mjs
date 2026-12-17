@@ -4,13 +4,13 @@ import vm from "node:vm";
 import {ALL_STAGES,ALL_BOARD_GROUPS,allBoardGroup} from "../src/admin-all-leads.mjs";
 import {pipelineScript} from "../src/admin-lead-pipelines.mjs";
 import {nextTask} from "../src/next-task.mjs";
-test("All Leads has five active lanes, every underlying stage remains represented once",()=>{
+test("All Leads has four active lanes, every underlying stage remains represented once",()=>{
  const active=ALL_BOARD_GROUPS.filter(([id])=>id!=="closed");
- assert.equal(active.length,5);
- assert.deepEqual(active.map(([,title])=>title),["To Contact","Engaged","Contacted","In Conversation","Bookings & Clients"]);
+ assert.equal(active.length,4);
+ assert.deepEqual(active.map(([,title])=>title),["To Contact","Contacted","Engaged","Bookings & Clients"]);
  assert.deepEqual(ALL_BOARD_GROUPS.flatMap(([, ,stages])=>stages).sort(),ALL_STAGES.map(([id])=>id).sort());
  for(const state of ["checkout","booked","won","paid","client"])assert.equal(allBoardGroup(state),"booking_group");
- assert.equal(allBoardGroup("past"),"to_contact");assert.equal(allBoardGroup("closed"),"closed");
+ assert.equal(allBoardGroup("past"),"to_contact");assert.equal(allBoardGroup("liked"),"to_contact");assert.equal(allBoardGroup("engaged"),"to_contact");assert.equal(allBoardGroup("conversation"),"engaged_group");assert.equal(allBoardGroup("closed"),"closed");
  assert.equal(ALL_BOARD_GROUPS.find(([name])=>name==="booking_group")[3].length,0);
  const task=nextTask({kind:"b2c",id:"demo",name:"Demo",stage:"past",boardGroup:allBoardGroup("past")});
  assert.equal(task.stage,"past");assert.equal(task.boardGroup,"to_contact");
