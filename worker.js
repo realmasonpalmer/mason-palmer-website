@@ -276,7 +276,7 @@ const ONLINE_BOOKING_NOTICE=24*60*60*1000;
 // Temporary online-only closure. Future openings remain bookable and this
 // stops applying automatically; existing reservations and staff are unaffected.
 const ONLINE_CLOSURE_START=Date.parse("2026-12-10T17:28:00Z");
-const ONLINE_CLOSURE_END=Date.parse("2026-12-24T17:28:00Z");
+const ONLINE_CLOSURE_END=Date.parse("2026-12-21T08:00:00Z");
 // One public exception to the December closure: Tuesday, December 15, Pacific.
 const TUESDAY_WINDOW_START=Date.parse("2026-12-15T19:30:00Z");
 const TUESDAY_WINDOW_END=Date.parse("2026-12-16T02:00:00Z");
