@@ -64,3 +64,13 @@ body.public-promo .embody-hero .hero-rating{margin:1.1rem 0 0;color:var(--paper)
 .massage-section[aria-labelledby="reviews"]{--section-tone:#e9dccb}
 .massage-section[aria-labelledby="faq"]{--section-tone:#f7f2ea}
 .massage-section.method-light .method-grid article{background:#f5efe6}
+/* Palette sampled from the hero videos: wall cream #e1d1c5, clay skin #c49073, massage-room brown #311a12 / #4e3124 / #784e3a */
+.massage-section.method-light{--section-tone:#e1d1c5}
+.massage-section.method-light .method-grid article:nth-child(1){--phase:#f1d4ab}.massage-section.method-light .method-grid article:nth-child(2){--phase:#c49073}.massage-section.method-light .method-grid article:nth-child(3){--phase:#8b5035}
+.massage-section[aria-labelledby="reviews"]{--section-tone:#dacbbf}
+.massage-section[aria-labelledby="pricing"]{--section-tone:#311a12}
+.massage-section[aria-labelledby="pricing"] .massage-grid article{background:#3e2519;border-color:#784e3a}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .care-recommended{background:#4e3124;border-color:#c49073;box-shadow:0 0 0 1px #c49073}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .care-badge{background:#c49073;color:#211b16}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .btn.care-secondary{border-color:#c49073}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .btn.care-secondary:hover{background:#c49073;color:#211b16}
