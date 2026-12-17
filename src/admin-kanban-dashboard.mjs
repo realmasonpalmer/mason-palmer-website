@@ -24,18 +24,18 @@ export const kanbanDashboardMarkup=`<section data-kanban-dashboard aria-label="B
  <button type="button" class="kd-close" data-history-close aria-label="Close revenue history">×</button>
  <p class="kd-eyebrow">Practice growth · Pacific time</p>
  <h2 id="kd-history-heading">Revenue funnel</h2>
- <label class="kd-history-period">Date range <select data-history-period><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="all">All time</option></select></label>
+ <label class="kd-history-period">Date range <select data-history-period><option value="today">Today</option><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="all">All time</option></select></label>
  <p role="status" class="kd-body-note" data-history-status>Choose a date range.</p>
  <div data-history-body hidden>
   <div class="kd-funnel" aria-label="Revenue funnel, relative period volumes">
-   <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-actions" data-history-band-0 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-total>—</strong><span>Revenue actions</span><small>Top of funnel</small></div></div>
+   <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-actions" data-history-band-0 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-total>—</strong><span>Revenue actions</span><small data-history-action-mix>Recorded actions, not unique lead cards</small></div></div>
    <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-people" data-history-band-1 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-free>—</strong><span>Free 30-minute appointments booked</span><small data-history-ratio-1></small><small data-history-cancelled></small></div></div>
    <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-bookings" data-history-band-2 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-paid>—</strong><span>Paid appointments booked</span><small data-history-ratio-2></small></div></div>
    <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-packages" data-history-band-3 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-packages>—</strong><span>Packages sold</span><small data-history-ratio-3></small></div></div>
   </div>
   <div class="kd-funnel-cash"><strong data-history-cash>—</strong><span>Cash collected</span><small>Stripe · net of refunds</small></div>
   <details class="kd-booked"><summary>Outreach breakdown</summary><dl class="kd-metrics" data-history-breakdown></dl><p class="kd-body-note" data-history-note></p></details>
-  <p class="kd-body-note">Widths reflect recorded counts. Percentages compare adjacent period volumes, not linked client conversions. Cash uses a separate dollar scale.</p>
+  <p class="kd-body-note">The board shows current lead/client cards; this funnel shows dated activity and bookings, including bookings later canceled. One person can generate multiple actions or appointments. Percentages compare period volumes, not linked-client conversions. Cash uses a separate dollar scale.</p>
  </div>
 </dialog>
 <dialog class="kd-drawer" data-kd-drawer aria-labelledby="kd-drawer-heading"><p class="kd-eyebrow" data-kd-eyebrow></p><h2 id="kd-drawer-heading" data-kd-heading></h2><button type="button" class="kd-close" data-kd-close aria-label="Close dashboard drawer">×</button><div data-kd-body></div></dialog>
@@ -410,7 +410,7 @@ export const revenueActionsScript=String.raw`
     if(!Number.isSafeInteger(report.total))throw Error();
     const n=x=>Number.isSafeInteger(x)?x.toLocaleString("en-US"):"Unavailable";
     h("status").textContent=(report.from?report.from+" – ":"Through ")+report.through;
-    h("total").textContent=n(report.total);h("free").textContent=n(report.freeBookings);
+    h("total").textContent=n(report.total);const stage=report.breakdown?.stage||0,other=report.breakdown?.other||0;h("action-mix").textContent=n(report.total-stage-other)+" outreach · "+n(stage)+" stage moves"+(other?" · "+n(other)+" other":"");h("free").textContent=n(report.freeBookings);
     h("packages").textContent=n(report.packagesSold);
     h("paid").textContent=n(report.verifiedPaidBookings);
     h("cancelled").textContent=report.freeCanceled>0?n(report.freeCanceled)+" later canceled":"";
