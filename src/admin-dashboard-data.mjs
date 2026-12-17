@@ -111,8 +111,8 @@ export async function readDashboardGifts(db){
   return result.results;
 }
 
-export async function readAnnualDashboardCash({listStripe,now=Date.now(),goalCents=DEFAULT_DASHBOARD_GOAL_CENTS,loadGifts,loadManualPayments}={}){
-  const year=dashboardYear(now);
+export async function readAnnualDashboardCash({listStripe,now=Date.now(),goalCents=DEFAULT_DASHBOARD_GOAL_CENTS,loadGifts,loadManualPayments,range}={}){
+  const year={...dashboardYear(now),...(range?{start:range.start,end:range.end}:{})};
   // Worker Settings may provide cents as an environment variable (a string).
   const configured=typeof goalCents==="string"&&/^\d+$/.test(goalCents)?Number(goalCents):goalCents;
   const goal=positive(configured)?configured:DEFAULT_DASHBOARD_GOAL_CENTS;
@@ -214,3 +214,4 @@ export async function readAnnualDashboardCash({listStripe,now=Date.now(),goalCen
   return {status:"ready",...base,cashCents:cash,giftCents,
     paceCents:cash-Math.round(goal*year.fraction),remainingCents:Math.max(0,goal-cash)};
 }
+
