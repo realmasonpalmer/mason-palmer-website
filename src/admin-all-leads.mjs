@@ -18,11 +18,50 @@ export const ALL_STAGES=Object.freeze([
 export const ALL_BOARD_GROUPS=Object.freeze([
  ["to_contact","To Contact",["new","past","engaged","liked","commented"],["new"]],
  ["contacted_group","Contacted",["contacted","followed_up"],["contacted"]],
- ["engaged_group","Engaged",["replied","conversation"],["conversation","replied"]],
- ["booking_group","Bookings & Clients",["checkout","booked","won","paid","client"],[]],
+ ["engaged_group","Engaged",["replied","conversation","checkout","booked","won","client"],["conversation","replied"]],
+ ["free_group","Free 30-Minute Massage",[],[]],
+ ["paid_group","Paid Bookings & Clients",["paid"],[]],
+ ["packages_group","Packages",[],[]],
  ["closed","Not moving forward",["closed"],[]]
 ]);
-export const allBoardGroup=stage=>ALL_BOARD_GROUPS.find(([, ,stages])=>stages.includes(stage))?.[0]||"to_contact";
+export const allBoardGroup=lead=>{
+ const stage=typeof lead==="string"?lead:lead.stage;
+ if(stage==="closed")return "closed";
+ if(typeof lead==="object"&&lead.bookingGroup)return lead.bookingGroup;
+ return ALL_BOARD_GROUPS.find(([, ,stages])=>stages.includes(stage))?.[0]||"to_contact";
+};
+// Derive booking lanes from records, without writing or changing lead stages.
+export async function readClientBookingGroups(db){
+ const tables=new Set((await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('practice_manual_visits','practice_bookings','practice_payments','purchases','practice_appointment_checkouts')").all()).results.map(r=>r.name));
+ const parts=[];
+ if(tables.has("practice_manual_visits")){
+  const paid=tables.has("practice_appointment_checkouts")?"EXISTS(SELECT 1 FROM practice_appointment_checkouts a WHERE a.visit_id=v.id AND a.status='paid' AND a.amount_cents>COALESCE(a.refunded_cents,0))":"0";
+  parts.push(`SELECT v.client_id,CASE WHEN ${paid} THEN 2 WHEN v.duration_minutes=30 AND v.package_id IS NULL THEN 1 ELSE 0 END AS rank,v.starts_at,v.phone_e164 AS phone FROM practice_manual_visits v WHERE v.state='confirmed' AND v.cancelled_at IS NULL AND v.package_id IS NULL`);
+ }
+ if(["practice_bookings","practice_payments","purchases"].every(t=>tables.has(t))){
+  parts.push(`SELECT b.client_id,CASE WHEN p.sessions>1 THEN 3 ELSE 2 END AS rank,b.starts_at,'' AS phone FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id WHERE (p.sessions>1 OR (b.calendar_status='confirmed' AND b.cancelled_at IS NULL)) AND EXISTS(SELECT 1 FROM practice_payments q WHERE q.booking_id=b.id AND q.amount_cents>0)`);
+ }
+ if(!parts.length)return [];
+ const {results=[]}=await db.prepare(`WITH outcomes AS (${parts.join(" UNION ALL ")}) SELECT c.id,c.name,c.email,MAX(o.rank) AS rank,MAX(o.starts_at) AS starts_at,MAX(COALESCE(o.phone,'')) AS phone FROM outcomes o JOIN clients c ON c.id=o.client_id WHERE o.rank>0 GROUP BY c.id,c.name,c.email`).all();
+ return results;
+}
+const exactEmail=v=>String(v||"").trim().toLowerCase();
+const bookingLane=rank=>({1:"free_group",2:"paid_group",3:"packages_group"})[Number(rank)]||"";
+export function applyClientBookingGroups(rows,clients){
+ const result=rows.map(r=>({...r}));
+ for(const c of clients){
+  const group=bookingLane(c.rank),email=exactEmail(c.email);
+  if(!group||!email)continue;
+  const matches=result.filter(r=>r.kind!=="client"&&exactEmail(r.email)===email);
+  const consumer=matches.filter(r=>r.kind==="b2c");
+  const matched=consumer.length===1?consumer[0]:matches.length===1?matches[0]:null;
+  if(matched){matched.bookingGroup=group;matched.clientId=c.id;continue;}
+  if(matches.some(r=>r.stage==="closed"))continue;
+  // Promo/staff bookings need not originate from a checkout lead.
+  result.push({kind:"client",type:"Client",id:c.id,clientId:c.id,name:c.name,email:c.email,phone:c.phone,detail:"Confirmed client",stage:"booked",bookingGroup:group,added:c.starts_at});
+ }
+ return result;
+}
 const allInstagramStage=key=>key==="not_now"?"closed":key==="dmed"?"contacted":key;
 const storedInstagramStage=key=>key==="closed"?"not_now":key==="contacted"?"dmed":key;
 const label=key=>ALL_STAGES.find(x=>x[0]===key)?.[1]||key;
@@ -64,14 +103,16 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
  }
  if(!["GET","HEAD"].includes(req.method))return fail("Method not allowed.",405);
  const rawRows=await loadAll(db,{consumers,pretty});
- const {rows,archive}=await leadArchiveBoard(req,db,rawRows,r=>({...r,source:r.type,stage:label(r.stage),back:allUrl(view)}));
+ const archived=await leadArchiveBoard(req,db,rawRows,r=>({...r,source:r.type,stage:label(r.stage),back:allUrl(view)}));
+ const {archive}=archived;let rows=archived.rows,bookingUnavailable=false;
+ if(view==="kanban")try{const enriched=applyClientBookingGroups(rawRows,await readClientBookingGroups(db));const byKey=new Map(enriched.map(r=>[r.kind+":"+r.id,r]));rows=rows.map(r=>({...r,bookingGroup:byKey.get(r.kind+":"+r.id)?.bookingGroup,clientId:byKey.get(r.kind+":"+r.id)?.clientId})).concat(enriched.filter(r=>r.kind==="client"));}catch{bookingUnavailable=true;}
  const move=async r=>{
   if(r.stage==="paid")return '<span class="pipe-tag">Paid</span>';
   const proof=await signAdminForm(req,{action:"lead-all-move",kind:r.kind,id:r.id,revision:r.revision??0,from:r.stage});
   const current=MOVES[r.kind].includes(r.stage)?"":'<option value="" selected disabled>'+e(label(r.stage))+'</option>';
   return '<form class="pipe-move" data-lead-move-ref="'+e(leadMoveRef(r.kind,r.id,r.stage,r.revision??0))+'" method="post" action="'+allUrl(view)+'"><input type="hidden" name="proof" value="'+e(proof)+'"><label><span class="pipe-sr">Stage for '+e(r.name)+'</span><select name="stage">'+current+MOVES[r.kind].map(k=>'<option value="'+k+'"'+(k===r.stage?" selected":"")+'>'+e(label(k))+'</option>').join("")+'</select></label><button>Move</button></form>';
  };
- const task=r=>taskAttr({...r,communication,facebook:r.type==="Facebook",boardGroup:allBoardGroup(r.stage),filterStage:r.stage,stage:r.kind==="instagram"?storedInstagramStage(r.stage):r.stage});
+ const task=r=>taskAttr({...r,communication,facebook:r.type==="Facebook",boardGroup:allBoardGroup(r),filterStage:r.bookingGroup&&r.stage!=="closed"?"booked":r.stage,stage:r.bookingGroup&&r.stage!=="closed"?"booked":r.kind==="instagram"?storedInstagramStage(r.stage):r.stage});
  let body;
  if(view==="list"){
   const columns=[["name","Lead"],["type","Source"],["company","Company"],["niche","Niche"],["stage","Stage"],["added","Added"],["email","Email"],["phone","Phone"],["instagram","Instagram handle"],["facebook","Facebook profile"]];
@@ -114,20 +155,20 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
   body='<style>'+leadTableStyles+'</style>'+picker+'<div class="table-scroll lead-table-wrap" tabindex="0" aria-label="All leads list"><table data-all-lead-table><thead><tr>'+columns.map(([k,title])=>'<th scope="col"'+colAttr(k)+'><button type="button" data-lead-sort="'+k+'">'+e(title)+' <span aria-hidden="true">↕</span></button></th>').join("")+'</tr></thead><tbody>'+(lines.join("")||'<tr><td colspan="'+count+'">No leads yet.</td></tr>')+'</tbody></table></div>';
  }else{
   const lanes=await Promise.all(ALL_BOARD_GROUPS.map(async([key,title,stages,dropStages])=>{
-   const column=rows.filter(r=>stages.includes(r.stage));
+   const column=rows.filter(r=>allBoardGroup(r)===key);
    const cards=await Promise.all(column.map(async r=>{
     const name=r.kind==="b2b"&&r.company&&/^general business contact$/i.test(r.name||"")?r.company:r.name;
     const detail=[r.type,name===r.company?"General business contact":r.detail].filter(Boolean).join(" · ");
     const facts=[r.email,r.phone].filter(Boolean);
     const extra=facts.length?'<details><summary>Contact details</summary><p class="pipe-contact">'+facts.map(e).join("<br>")+'</p></details>':"";
     const history=r.history?.length?'<details data-kanban-booking><summary>Booking details</summary><ul class="kanban-timeline">'+r.history.map(x=>'<li>'+e(x)+'</li>').join("")+'</ul></details>':"";
-    const stage=r.stage==="paid"?await move(r):'<details><summary>Move to…</summary>'+await move(r)+'</details>';
-    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(r.stage==="paid"?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail:[detail,["engaged","liked","commented"].includes(r.stage)?"Warm activity: "+label(r.stage):label(r.stage)].filter(Boolean).join(" · "),content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
+    const stage=r.kind==="client"||r.bookingGroup?'<a href="/admin/clients/'+e(r.clientId)+'" data-client-name="'+e(r.name)+'">Open client profile</a>':r.stage==="paid"?await move(r):'<details><summary>Move to…</summary>'+await move(r)+'</details>';
+    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(r.stage==="paid"||r.bookingGroup?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail:[detail,r.bookingGroup?ALL_BOARD_GROUPS.find(([key])=>key===r.bookingGroup)?.[1]:["engaged","liked","commented"].includes(r.stage)?"Warm activity: "+label(r.stage):label(r.stage)].filter(Boolean).join(" · "),content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
    }));
    return '<section class="pipe-lane" data-board-group="'+e(key)+'" aria-label="'+e(title)+'"'+(key==="closed"?" hidden":"")+(dropStages.length?' data-drop-stages="'+e(dropStages.join(","))+'"':"")+'><h2>'+e(title)+' <span class="pipe-count">'+column.length+'</span></h2>'+(cards.join("")||'<p class="pipe-empty">No leads</p>')+'</section>';
   }));
-  body='<p class="pipe-help">Drag to a supported lane, or use Move in the card drawer for exact stages. Bookings &amp; Clients keeps checkout and payment status intact.</p><div class="pipe-board all-board" data-crm-lead-board data-consolidated-board tabindex="0" aria-label="All leads Kanban board">'+lanes.join("")+'</div>';
+  body=(bookingUnavailable?'<p role="status">Booking classifications temporarily unavailable. Existing lead stages are unchanged.</p>':"")+'<p class="pipe-help">Drag to a supported lane, or use Move in the card drawer for exact stages. Booking lanes are updated automatically from confirmed visits and recorded payments.</p><div class="pipe-board all-board" data-crm-lead-board data-consolidated-board tabindex="0" aria-label="All leads Kanban board">'+lanes.join("")+'</div>';
  }
  const views='<nav aria-label="Lead view" class="pipe-tabs">'+["list","kanban"].map(v=>'<a '+(v===view?'aria-current="page" ':"")+'href="'+allUrl(v)+'">'+(v==="list"?"List":"Kanban")+'</a>').join("")+'</nav>';
- return render('<style>'+pipelineStyles+(view==="kanban"?leadPriorityStyles:"")+'.all-board{grid-template-columns:repeat(4,minmax(202px,1fr))}.all-board[data-closed-view]{grid-template-columns:minmax(202px,1fr)}.all-board [data-board-group][hidden]{display:none!important}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+rows.length+' leads · every type</p></div>'+(view==="kanban"?leadPriorityMarkup:"")+'</header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+'</div>'+leadFinder(view==="kanban"?ALL_BOARD_GROUPS.map(([id,title])=>[id,title]):ALL_STAGES)+body,200);
+ return render('<style>'+pipelineStyles+(view==="kanban"?leadPriorityStyles:"")+'.all-board{grid-template-columns:repeat(6,minmax(202px,1fr))}.all-board[data-closed-view]{grid-template-columns:minmax(202px,1fr)}.all-board [data-board-group][hidden]{display:none!important}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+rows.length+' leads · every type</p></div>'+(view==="kanban"?leadPriorityMarkup:"")+'</header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+'</div>'+leadFinder(view==="kanban"?ALL_BOARD_GROUPS.map(([id,title])=>[id,title]):ALL_STAGES)+body,200);
 }
