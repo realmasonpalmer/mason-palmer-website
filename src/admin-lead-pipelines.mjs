@@ -248,7 +248,8 @@ if(finder){
   try{return [{el,info:JSON.parse(el.dataset.task)}];}catch{return [];}
  });
  const scope=document.querySelector('nav[aria-label="Lead type"] [aria-current="page"]')?.textContent.trim()||"All";
- const navKey="practice.leadFilters.v1."+scope;
+ const consolidated=document.querySelector("[data-consolidated-board]");
+ const navKey="practice.leadFilters.v1."+scope+(consolidated?".grouped":"");
  const restore=()=>{
   try{
    const saved=JSON.parse(sessionStorage.getItem(navKey));
@@ -263,10 +264,12 @@ if(finder){
  });
  const filter=()=>{
   const query=q.value.trim().toLowerCase(), digits=query.replace(/\D/g,"");let shown=0;
+  const closedView=Boolean(consolidated&&stage.value==="closed");
+  if(consolidated){consolidated.toggleAttribute("data-closed-view",closedView);for(const lane of consolidated.querySelectorAll("[data-board-group]"))lane.hidden=closedView?lane.dataset.boardGroup!=="closed":lane.dataset.boardGroup==="closed";}
   for(const {el,info} of items){
    const hay=[info.name,info.type,info.detail,info.email,info.phone].filter(Boolean).join(" ").toLowerCase();
    const phoneMatch=/^[+(). 0-9-]+$/.test(query)&&digits.length>=3&&String(info.phone||"").replace(/\D/g,"").includes(digits);
-   const show=(!stage.value||info.stage===stage.value)&&(!query||hay.includes(query)||phoneMatch);
+   const show=(!consolidated||info.boardGroup!=="closed"||closedView)&&(!stage.value||info.stage===stage.value||info.boardGroup===stage.value)&&(!query||hay.includes(query)||phoneMatch);
    el.hidden=!show;if(show)shown++;
    if(!show&&el.matches("tr[data-pipe-expand]")){
     const b=el.querySelector(".pipe-expand");const history=b&&document.getElementById(b.getAttribute("aria-controls"));
@@ -299,6 +302,13 @@ const stageSelector="form.pipe-move:not([data-lead-archive-form])";
 const stageSource=c=>c?.querySelector("[data-kanban-content]")?.content.querySelector(stageSelector)||c?.querySelector(stageSelector);
 const stageOptions=form=>Array.from(form?.querySelector("select")?.options||[]);
 const allowsStage=(form,stage)=>stageOptions(form).some(o=>!o.disabled&&o.value===stage);
+const dropTarget=(c,lane)=>{
+ if(lane.dataset.dropStages!==undefined){
+  if(c.closest?.("[data-board-group]")===lane)return "";
+  return lane.dataset.dropStages.split(",").find(stage=>allowsStage(stageSource(c),stage))||"";
+ }
+ return lane.dataset.dropStage||"";
+};
 function moveCard(c,stage){
  const source=stageSource(c), sourceSelect=source?.querySelector("select");
  if(!sourceSelect||sourceSelect.value===stage||!allowsStage(source,stage))return;
@@ -326,7 +336,7 @@ bin.addEventListener("dragleave",()=>bin.removeAttribute("data-over"));
 bin.addEventListener("drop",ev=>{if(!card||!canArchive(card))return;ev.preventDefault();archiveCard(card);card=null;hideBin();clear();});
 board.addEventListener("dragstart",ev=>{card=ev.target.closest("article[data-lead-card][draggable=true]");if(card){ev.dataTransfer.setData("text/plain","lead");ev.dataTransfer.effectAllowed="move";if(canArchive(card))bin.hidden=false;}});
 board.addEventListener("dragend",()=>{card=null;clear();hideBin();});
-board.addEventListener("dragover",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;clear();if(!allowsStage(stageSource(card),lane.dataset.dropStage)){ev.dataTransfer.dropEffect="none";return;}ev.preventDefault();lane.dataset.over="yes";ev.dataTransfer.dropEffect="move";});
-board.addEventListener("drop",ev=>{const lane=ev.target.closest("[data-drop-stage]");if(!card||!lane)return;ev.preventDefault();moveCard(card,lane.dataset.dropStage);card=null;clear();});
+board.addEventListener("dragover",ev=>{const lane=ev.target.closest("[data-drop-stage]")||ev.target.closest("[data-drop-stages]");if(!card||!lane)return;clear();if(!allowsStage(stageSource(card),dropTarget(card,lane))){ev.dataTransfer.dropEffect="none";return;}ev.preventDefault();lane.dataset.over="yes";ev.dataTransfer.dropEffect="move";});
+board.addEventListener("drop",ev=>{const lane=ev.target.closest("[data-drop-stage]")||ev.target.closest("[data-drop-stages]");if(!card||!lane)return;const target=dropTarget(card,lane);if(!target)return;ev.preventDefault();moveCard(card,target);card=null;clear();});
 })();
 `;
