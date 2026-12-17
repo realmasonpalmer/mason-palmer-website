@@ -76,3 +76,16 @@ body.public-promo .embody-hero .hero-rating{margin:1.1rem 0 0;color:var(--paper)
 .massage-section[aria-labelledby="pricing"] .pricing-grid .btn.care-secondary:hover{background:#c49073;color:#211b16}
 .massage-section#about{--section-tone:#d5b9a4;box-shadow:0 0 0 100vmax var(--section-tone);clip-path:inset(0 -100vmax);background:var(--section-tone)}
 @media(max-width:760px){.massage-split>div{display:contents}.massage-split>div>*{order:4}.massage-split>div>h2,.massage-split>div>.meet-lead,.massage-split>div>.meet-lead+p{order:2}.massage-split>.massage-portrait{order:3}.massage-split>div>h2{order:1}.massage-split{gap:1rem}}
+/* Final rhythm: ivory (clarity) / sand (warmth) / dark (focus) with copper reserved for the money section */
+.massage-section.method-light{--section-tone:#f6f0e6}
+.massage-section.method-light .method-grid article{background:#fffdf8;border-color:#d8c8b3}
+.massage-section.method-light .method-grid article:nth-child(1){--phase:#e0b987}
+.massage-section.method-light .method-grid article:nth-child(2){--phase:#c49073}
+.massage-section.method-light .method-grid article:nth-child(3){--phase:#8b5035}
+.massage-section#about{--section-tone:#e8d6bd}
+.massage-section[aria-labelledby="reviews"]{--section-tone:#f6f0e6}
+.massage-section[aria-labelledby="reviews"] .massage-grid article{background:#fffdf8;border-color:#d8c8b3}
+.massage-section[aria-labelledby="faq"]{--section-tone:#ebdfcb}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .care-recommended .btn.primary{background:#d9a679;border-color:#d9a679;color:#211b16}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .care-recommended .btn.primary:hover{background:#e6b88c}
+.massage-section.method-light .btn.primary,.massage-section[aria-labelledby="reviews"] .btn.primary{background:#8b5035;border-color:#8b5035;color:#fffdf8}
