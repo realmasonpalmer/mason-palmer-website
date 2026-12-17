@@ -895,8 +895,8 @@ function showEntry(enabled,smsOptIn=false){
     }
   }else if(requested==="6"||requested==="12"){
     const six=requested==="6";
-    $("#entry-intro").textContent=requestedShort?"6 × 60-minute massages · $950 upfront or 3 monthly payments of $350 ($1,050 total)":six?"6 sessions · $1,350 upfront or 3 monthly payments of $500 ($1,500 total)":
-      "12 sessions · $2,400 upfront or 3 monthly payments of $1,000 ($3,000 total)";
+    $("#entry-intro").textContent=requestedShort?"6 × 60-minute massages · $950 or 3 monthly payments of $350 ($1,050 total)":six?"6 sessions · $1,350 or 3 monthly payments of $500 ($1,500 total)":
+      "12 sessions · $2,400 or 3 monthly payments of $1,000 ($3,000 total)";
     $("#entry-submit").textContent="Next: Choose payment option";
   }else if(requested==="single"){
     $("#entry-intro").textContent=requestedShort?"60-minute massage · $175":"90-minute massage · $250";
