@@ -41,3 +41,7 @@ body.public-promo .embody-hero-copy .hero-audience{text-wrap:balance}
 @media(max-width:700px){body.public-promo #restore-title{font-size:clamp(2.04rem,8.4vw,3.27rem)}body.public-promo .embody-hero-copy .hero-points{margin-top:1.15rem}body.public-promo .embody-hero .hero-offer .offer-break{display:block}}
 @media(max-width:700px){body.public-promo .embody-hero .hero-offer strong{display:block}body.public-promo .embody-hero .hero-offer br{display:none}}
 body.public-promo .embody-hero .hero-rating{margin:1.1rem 0 0;color:var(--paper);font-size:.95rem;letter-spacing:.01em}body.public-promo .embody-hero .hero-rating .stars{color:#f1d4ab;letter-spacing:.12em;margin-right:.2em}
+.method-light > h2,.method-light > .benefits-intro{max-width:none;text-align:center;margin-inline:auto}
+.method-light .method-grid article{background:transparent;border:1px solid #a89b8b66;border-top:3px solid var(--phase);color:inherit}
+.method-light .method-grid article:nth-child(1){--phase:#e0b987}.method-light .method-grid article:nth-child(2){--phase:#c98a5a}.method-light .method-grid article:nth-child(3){--phase:#8b5035}
+.method-light .method-grid h3{color:inherit}
