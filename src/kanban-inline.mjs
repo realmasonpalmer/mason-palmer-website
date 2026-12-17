@@ -24,6 +24,11 @@ ${socialDrawerCss}
 .kanban-action-slot .kanban-primary,.kanban-lead-details .kanban-primary{display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;min-height:44px;margin:0 0 .55rem;background:#292723;color:#fffdf8;border:1px solid #292723;border-radius:9px;text-decoration:none;padding:.45rem .55rem;font:inherit;font-weight:700;text-align:center;cursor:pointer}
 .kanban-inline .kanban-quiet{display:inline-flex;align-items:center;min-height:32px;margin:0 .55rem .15rem 0;padding:0;color:#654530;text-decoration:underline;text-underline-offset:3px;font:inherit;font-size:.82rem;background:none;border:0;cursor:pointer}
 .kanban-action-slot .kanban-primary{margin:.45rem 0 0}
+.kanban-action-slot:has(.kanban-phone){display:flex;gap:7px;align-items:stretch;margin-top:.45rem}
+.kanban-action-slot:has(.kanban-phone) .kanban-primary{flex:1;min-width:0;width:auto;margin:0}
+.kanban-action-slot .kanban-phone{display:flex;align-items:center;justify-content:center;flex:0 0 44px;min-height:44px;border-radius:9px;background:#168044;color:white;text-decoration:none;font-size:20px;line-height:1}
+.kanban-action-slot .kanban-phone:hover{background:#126735}.kanban-action-slot .kanban-phone:focus-visible{outline:2px solid #168044;outline-offset:3px}
+.kanban-phone svg{width:20px;height:20px;fill:currentColor;pointer-events:none}
 .lead-drawer.kanban-details-dialog{width:min(34rem,100vw);padding:0;box-sizing:border-box}
 
 .kanban-drawer-layout{height:100%}
@@ -102,13 +107,24 @@ const mainAction=t=>t.kind==="record"?t.next||"View details":kanbanSocial(t)
  t.links?.some(l=>l.label==="Review coffee invite")?"Review coffee invite":t.title==="No task"?"View details":t.title||"View details";
 for(const card of document.querySelectorAll?.("[data-kanban-inline]")||[]){
  const t=getCardTask(card),slot=card.querySelector("[data-kanban-actions]");
- if(t&&slot){const action=makeButton(mainAction(t),null,"kanban-primary");action.dataset.kanbanNext="";slot.append(action);}
+ if(t&&slot){
+  const action=makeButton(mainAction(t),null,"kanban-primary");action.dataset.kanbanNext="";slot.append(action);
+  if(/^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/.test(t.phoneDial||"")){
+   const call=el("a","","kanban-phone"),internal=Boolean(t.tools&&["b2b","b2c"].includes(t.kind));
+   call.href=internal?"/admin/contact?kind="+encodeURIComponent(t.kind)+"&id="+encodeURIComponent(t.id)+"&tab=call":"tel:"+t.phoneDial;
+   call.setAttribute("aria-label",(internal?"Open CRM dialer for ":"Open phone app for ")+(t.name||"lead")+" ("+t.phoneDial+")");
+   call.title=(internal?"Call ":"Open phone app: ")+(t.phone||t.phoneDial);
+   call.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6.6 2h3.1l1.1 5.5-2.2 2.1a16 16 0 0 0 5.8 5.8l2.1-2.2 5.5 1.1v3.1c0 2-1.1 3.6-3.4 3.6C9.7 20.8 3.2 14.3 3 5.4 3 3.1 4.6 2 6.6 2z"/></svg>';
+   slot.append(call);
+  }
+ }
 }
 function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,pane,frame,note,action,contactLink,queueMode,fromList}){
  d.className="task-dialog lead-drawer kanban-details-dialog";
  d.setAttribute("aria-label",t.name||"Lead details");
  x.setAttribute("aria-label","Close lead drawer");
- if(kanbanSocial(t)){presentSocialDrawer(t,card,opener,{d,x,bar,fromList});return;}
+ const quickCall=Boolean(contactLink?.classList?.contains("kanban-phone")&&t.tools);
+ if(kanbanSocial(t)&&!quickCall){presentSocialDrawer(t,card,opener,{d,x,bar,fromList});return;}
 
  if(t.kind==="record"){
   const layout=el("div","","kanban-drawer-layout"),right=el("div","","kanban-lead-details");
@@ -151,7 +167,7 @@ function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFr
   try{const p=navigator.clipboard?.writeText(value);if(p){p.then(()=>result(true),()=>result(fallback()));return;}}catch{}
   result(fallback());
  }
- const conversationFirst=opensConversation(t);
+ const conversationFirst=opensConversation(t)||quickCall;
  const details=card.querySelector("[data-kanban-content]")?.content.cloneNode(true);
  const slotDraft=typeof window!=="undefined"?window.crmSlotOutreach?.draft(t):"";
  if(conversationFirst){right.classList.add("lead-conversation-first");pane.append(note,frame);right.append(bar);window.crmSlotOutreach?.selected(t,right);right.append(pane);}
