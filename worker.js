@@ -1771,9 +1771,10 @@ const dialDrawerScript = `
 function practiceHtml(body, status = 200, active = "", datePicker = "", extra = {}) {
   if(active.startsWith("leads-")&&(body.includes("data-archive-ref=")||body.includes("data-lead-move-ref=")))
     extra={...extra,script:(extra.script||"")+"\n"+leadArchiveScript};
-  const leadBoard=active.startsWith("leads-")&&!extra.embedded&&/<div class="pipe-board[^"]*" data-crm-lead-board/.test(body);
+  const leadBoardPattern=/<div class="pipe-board[^"]*"[^>]*\sdata-crm-lead-board(?=[\s=>])/;
+  const leadBoard=active.startsWith("leads-")&&!extra.embedded&&leadBoardPattern.test(body);
   if(leadBoard){
-    body=body.replace(/<div class="pipe-board[^"]*" data-crm-lead-board/,match=>kanbanDashboardMarkup+match);
+    body=body.replace(leadBoardPattern,match=>kanbanDashboardMarkup+match);
     extra={...extra,css:(extra.css||"")+kanbanDashboardCss,script:(extra.script||"")+"\n"+kanbanDashboardScript+"\n"+revenueActionsScript};
   }
   const picker=body.includes('aria-label="Quick booking"');
