@@ -74,3 +74,4 @@ body.public-promo .embody-hero .hero-rating{margin:1.1rem 0 0;color:var(--paper)
 .massage-section[aria-labelledby="pricing"] .pricing-grid .care-badge{background:#c49073;color:#211b16}
 .massage-section[aria-labelledby="pricing"] .pricing-grid .btn.care-secondary{border-color:#c49073}
 .massage-section[aria-labelledby="pricing"] .pricing-grid .btn.care-secondary:hover{background:#c49073;color:#211b16}
+.massage-section#about{--section-tone:#d5b9a4;box-shadow:0 0 0 100vmax var(--section-tone);clip-path:inset(0 -100vmax);background:var(--section-tone)}
