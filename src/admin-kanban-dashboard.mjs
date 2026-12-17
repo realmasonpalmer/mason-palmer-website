@@ -30,7 +30,7 @@ export const kanbanDashboardMarkup=`<section data-kanban-dashboard aria-label="B
   <div class="kd-funnel" aria-label="Revenue funnel, relative period volumes">
    <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-actions" data-history-band-0 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-total>—</strong><span>Revenue actions</span><small>Top of funnel</small></div></div>
    <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-people" data-history-band-1 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-contacts>—</strong><span>Contact records reached</span><small data-history-ratio-1></small></div></div>
-   <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-bookings" data-history-band-2 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-booked>—</strong><span>Appointments booked</span><small data-history-ratio-2></small><small><b data-history-free>—</b> free 30-min intros</small><small data-history-cancelled></small></div></div>
+   <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-bookings" data-history-band-2 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-booked>—</strong><span>Appointments booked</span><small data-history-ratio-2></small><small class="kd-funnel-booking-split"><b data-history-free>—</b> free 30-min intros</small><small class="kd-funnel-booking-split"><b data-history-paid>—</b> paid bookings</small><small data-history-other></small><small data-history-cancelled></small></div></div>
    <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-packages" data-history-band-3 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-packages>—</strong><span>Packages sold</span><small data-history-ratio-3></small></div></div>
   </div>
   <div class="kd-funnel-cash"><strong data-history-cash>—</strong><span>Cash collected</span><small>Stripe · net of refunds</small></div>
@@ -61,7 +61,7 @@ export const kanbanDashboardCss=`
 .kd-funnel-label{min-width:0;align-self:center;display:grid;gap:3px;padding:5px 0;line-height:1.24;overflow-wrap:anywhere}
 .kd-funnel-label strong,.kd-funnel-cash strong{font-size:29px;line-height:1.12;font-weight:640;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
 .kd-funnel-label span,.kd-funnel-cash span{font-size:13px;font-weight:650}.kd-funnel-label small,.kd-funnel-cash small{font-size:11px;color:#655f56}
-.kd-funnel-label small[data-history-ratio-1],.kd-funnel-label small[data-history-ratio-2],.kd-funnel-label small[data-history-ratio-3]{font-weight:650;color:#805f30}
+.kd-funnel-booking-split b{font-weight:750;color:#362d24}.kd-funnel-label small[data-history-ratio-1],.kd-funnel-label small[data-history-ratio-2],.kd-funnel-label small[data-history-ratio-3]{font-weight:650;color:#805f30}
 .kd-funnel-actions{background:#ede6da}.kd-funnel-people{background:#e2d2bb}.kd-funnel-bookings{background:#d2b68f}.kd-funnel-packages{background:#b99563}
 .kd-funnel-cash{display:grid;justify-items:center;gap:4px;padding:16px;background:#252423;color:#fffefa;border-radius:10px;margin:12px 0}.kd-funnel-cash small{color:#d6d1c8}
 .kd-funnel-rate{text-align:center;font-weight:600}
@@ -413,6 +413,8 @@ export const revenueActionsScript=String.raw`
     h("status").textContent=(report.from?report.from+" – ":"Through ")+report.through;
     h("total").textContent=n(report.total);h("contacts").textContent=n(report.knownContacts);h("free").textContent=n(report.freeBookings);
     h("booked").textContent=n(report.appointmentsBooked);h("packages").textContent=n(report.packagesSold);
+    h("paid").textContent=n(report.verifiedPaidBookings);
+    h("other").textContent=[report.packageVisitBookings>0?n(report.packageVisitBookings)+" package-credit visits":"",report.otherBookings>0?n(report.otherBookings)+" other/unpaid":""].filter(Boolean).join(" · ");
     h("cancelled").textContent=report.appointmentsCanceled>0?n(report.appointmentsCanceled)+" later canceled":"";
     h("cash").textContent=Number.isSafeInteger(report.cashCents)?new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",minimumFractionDigits:0,maximumFractionDigits:2}).format(report.cashCents/100):"Unavailable";
     const counts=[report.total,report.knownContacts,report.appointmentsBooked,report.packagesSold];
