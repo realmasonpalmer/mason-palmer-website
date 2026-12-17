@@ -49,9 +49,49 @@ export async function readRevenueActions(db,now=Date.now()){
  return {day,goal:100,total:Object.values(breakdown).reduce((a,b)=>a+b,0),breakdown};
 }
 
+// Historical aggregate of the same receipts behind today's counter.
+// Identity is a CRM record key, not an inferred unique human across pipelines.
+export async function readRevenueHistory(db,period="30",now=Date.now()){
+ const days={"7":7,"30":30,"90":90,all:null};
+ if(!Object.hasOwn(days,period))throw new RangeError("Invalid history period");
+ const today=dashboardDay(now),date=Date.parse(today.day+"T12:00:00Z");
+ const start=days[period]===null?0:dashboardDay(date-(days[period]-1)*86400000).start;
+ const end=today.end,iso=t=>new Date(t).toISOString().slice(0,19);
+ const tables=new Set((await db.prepare(`SELECT name FROM sqlite_schema WHERE type='table' AND name IN
+ ('practice_revenue_actions','practice_communications','practice_lead_touches','practice_lead_social_receipts','practice_confirmation_resends','practice_appointment_reminder_receipts','practice_manual_visits')`).all()).results.map(r=>r.name));
+ const parts=[],args=[];
+ const add=(table,select,where,values)=>{if(tables.has(table)){parts.push("SELECT "+select+" FROM "+table+" WHERE "+where);args.push(...values);}};
+ add("practice_revenue_actions","category,quantity,NULL as person","at>=? AND at<?",[start,end]);
+ add("practice_communications","CASE channel WHEN 'sms' THEN 'text' ELSE channel END,1,kind||':'||contact_id",`created_at>=? AND created_at<? AND ${tables.has("practice_appointment_reminder_receipts")?"NOT EXISTS(SELECT 1 FROM practice_appointment_reminder_receipts r WHERE r.id=practice_communications.id) AND":""}
+ ((channel='email' AND status='accepted' ${tables.has("practice_confirmation_resends")?"AND NOT EXISTS(SELECT 1 FROM practice_confirmation_resends r WHERE r.id=practice_communications.id)":""}) OR
+ (channel='sms' AND status IN ('accepted','sent','delivered') AND COALESCE(subject,'')<>'Booking confirmation') OR
+ (channel='call' AND provider_id GLOB 'CA*' AND status IN ('initiated','ringing','in-progress','completed','busy','no-answer','canceled')))`,[start,end]);
+ add("practice_lead_touches","channel,1,kind||':'||lead_id","at>=? AND at<? AND channel IN ('call','text','email','dm')",[iso(start),iso(end)]);
+ add("practice_lead_social_receipts","CASE WHEN task GLOB 'comment-*' THEN 'social' ELSE 'dm' END,1,kind||':'||lead_id","at>=? AND at<?",[iso(start),iso(end)]);
+ const breakdown=Object.fromEntries(Object.keys(revenueActionTypes).map(k=>[k,0]));
+ let knownContacts=0,unattributed=0;
+ if(parts.length){
+  const {results=[]}=await db.prepare("WITH events(category,quantity,person) AS ("+parts.join(" UNION ALL ")+") SELECT category,SUM(quantity) n,0 known,0 unlinked FROM events GROUP BY category UNION ALL SELECT '__summary',0,COUNT(DISTINCT person),COALESCE(SUM(CASE WHEN person IS NULL THEN quantity ELSE 0 END),0) FROM events").bind(...args).all();
+  for(const r of results){if(r.category==="__summary"){knownContacts=Number(r.known);unattributed=Number(r.unlinked);}else if(Object.hasOwn(breakdown,r.category))breakdown[r.category]=Number(r.n);}
+ }
+ let freeBookings=null,freeCanceled=null;
+ if(tables.has("practice_manual_visits")){
+  const columns=new Set((await db.prepare("PRAGMA table_info(practice_manual_visits)").all()).results.map(r=>r.name));
+  if(["duration_minutes","package_id","booked_at","state","cancelled_at"].every(c=>columns.has(c))){
+   const row=await db.prepare("SELECT COUNT(*) n,COALESCE(SUM(CASE WHEN cancelled_at IS NOT NULL OR state<>'confirmed' THEN 1 ELSE 0 END),0) canceled FROM practice_manual_visits WHERE duration_minutes=30 AND package_id IS NULL AND booked_at>=? AND booked_at<?").bind(iso(start),iso(end)).first();
+   freeBookings=Number(row.n);freeCanceled=Number(row.canceled);
+  }
+ }else{freeBookings=0;freeCanceled=0;}
+ return {period,from:days[period]===null?null:dashboardDay(start+12*3600000).day,through:today.day,total:Object.values(breakdown).reduce((a,b)=>a+b,0),breakdown,knownContacts,unattributed,freeBookings,freeCanceled};
+}
+
 export async function revenueActionsApi(req,db,origin,now=Date.now()){
  if(!db)return reply({error:"Revenue actions are unavailable."},503);
- if(req.method==="GET")return reply(await readRevenueActions(db,now));
+ if(req.method==="GET"){
+  const period=new URL(req.url).searchParams.get("history");
+  if(period!==null){if(!["7","30","90","all"].includes(period))return reply({error:"Choose a valid date range."},400);return reply(await readRevenueHistory(db,period,now));}
+  return reply(await readRevenueActions(db,now));
+ }
  if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>1024)return reply({error:"Not allowed."},403);
  const raw=await req.text();
  if(raw.length>1024)return reply({error:"Invalid action."},400);
@@ -62,3 +102,4 @@ export async function revenueActionsApi(req,db,origin,now=Date.now()){
  await db.prepare("INSERT INTO practice_revenue_actions(id,category,quantity,source,at) VALUES(?,?,?,'manual',?) ON CONFLICT(id) DO NOTHING").bind(id,category,Number(quantity),now).run();
  return reply(await readRevenueActions(db,now));
 }
+
