@@ -1,0 +1,33 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import {ALL_STAGES,ALL_BOARD_GROUPS,allBoardGroup} from "../src/admin-all-leads.mjs";
+import {pipelineScript} from "../src/admin-lead-pipelines.mjs";
+import {nextTask} from "../src/next-task.mjs";
+test("All Leads has five active lanes, every underlying stage remains represented once",()=>{
+ const active=ALL_BOARD_GROUPS.filter(([id])=>id!=="closed");
+ assert.equal(active.length,5);
+ assert.deepEqual(active.map(([,title])=>title),["To Contact","Engaged","Contacted","In Conversation","Bookings & Clients"]);
+ assert.deepEqual(ALL_BOARD_GROUPS.flatMap(([, ,stages])=>stages).sort(),ALL_STAGES.map(([id])=>id).sort());
+ for(const state of ["checkout","booked","won","paid","client"])assert.equal(allBoardGroup(state),"booking_group");
+ assert.equal(allBoardGroup("past"),"to_contact");assert.equal(allBoardGroup("closed"),"closed");
+ assert.equal(ALL_BOARD_GROUPS.find(([name])=>name==="booking_group")[3].length,0);
+ const task=nextTask({kind:"b2c",id:"demo",name:"Demo",stage:"past",boardGroup:allBoardGroup("past")});
+ assert.equal(task.stage,"past");assert.equal(task.boardGroup,"to_contact");
+});
+test("grouped lane selects only an allowed underlying destination; never marks a booking paid",()=>{
+ const boardHandlers={},submissions=[];
+ const select={value:"contacted",options:[{value:"contacted"},{value:"replied"},{value:"paid",disabled:true}]};
+ const form={isConnected:false,querySelector:()=>select,requestSubmit(){submissions.push(select.value);}};
+ const old={dataset:{dropStages:"contacted"}},next={dataset:{dropStages:"conversation,replied"}};
+ const card={closest:q=>q==="[data-board-group]"?old:null,querySelector:key=>key==="[data-kanban-content]"?{content:{querySelector:()=>({querySelector:()=>select,cloneNode:()=>form})}}:null,append(f){f.isConnected=true;}};
+ const board={addEventListener:(event,fn)=>{boardHandlers[event]=fn;},querySelectorAll:()=>[]};
+ vm.runInNewContext(pipelineScript,{document:{addEventListener(){},querySelector:q=>q===".pipe-board"?board:null,createElement:()=>({dataset:{},setAttribute(){},removeAttribute(){},addEventListener(){}}),body:{append(){}}},URL,URLSearchParams});
+ const start=()=>boardHandlers.dragstart({target:{closest:()=>card},dataTransfer:{setData(){}}});
+ start();boardHandlers.drop({target:{closest:q=>q==="[data-drop-stages]"?old:null},preventDefault(){assert.fail("same lane accepted");}});
+ assert.deepEqual(submissions,[]);
+ start();boardHandlers.drop({target:{closest:q=>q==="[data-drop-stages]"?{dataset:{dropStages:"paid"}}:null},preventDefault(){assert.fail("disabled paid stage accepted");}});
+ assert.deepEqual(submissions,[]);
+ start();boardHandlers.drop({target:{closest:q=>q==="[data-drop-stages]"?next:null},preventDefault(){}});
+ assert.deepEqual(submissions,["replied"]);
+});
