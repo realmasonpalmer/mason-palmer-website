@@ -8,7 +8,7 @@ import {coffeeLink} from "./coffee-invite.mjs";
 import {socialUrl} from "./social-url.mjs";
 const STAGES={
  b2b:[["new","New"],["contacted","Contacted"],["conversation","In conversation"],["won","Won"],["closed","Not moving forward"]],
- b2c:[["new","New"],["engaged","Engaged"],["contacted","Contacted"],["checkout","Checkout started"],["paid","Paid"],["closed","Not moving forward"]],
+ b2c:[["new","New"],["past","Past clients"],["engaged","Engaged"],["contacted","Contacted"],["checkout","Checkout started"],["paid","Paid"],["closed","Not moving forward"]],
 };
 // Concrete boards share the stage catalog with draft sequence triggers.
 export const pipelineStages = segment => segment==="b2b" ? STAGES.b2b

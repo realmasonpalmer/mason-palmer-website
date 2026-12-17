@@ -10,7 +10,7 @@ import {taskAttr,taskName} from "./next-task.mjs";
 
 // The combined board maps Instagram DMed to Contacted and Not now to Closed.
 export const ALL_STAGES=Object.freeze([
- ["new","New"],["engaged","Engaged"],["liked","Liked + followed"],["commented","Commented"],["contacted","Contacted"],
+ ["new","New"],["past","Past clients"],["engaged","Engaged"],["liked","Liked + followed"],["commented","Commented"],["contacted","Contacted"],
  ["followed_up","Followed up"],["replied","Replied"],["conversation","In conversation"],
  ["checkout","Checkout started"],["booked","Booked"],["won","Won"],["paid","Paid"],["client","Client"],["closed","Not moving forward"]]);
 const allInstagramStage=key=>key==="not_now"?"closed":key==="dmed"?"contacted":key;
@@ -19,7 +19,7 @@ const label=key=>ALL_STAGES.find(x=>x[0]===key)?.[1]||key;
 // The stages each kind of lead can be moved to by hand.
 const MOVES={
  b2b:["new","contacted","conversation","won","closed"],
- b2c:["new","contacted","checkout","closed"],
+ b2c:["new","past","contacted","checkout","closed"],
  instagram:IG_STAGES.map(([k])=>allInstagramStage(k)),
 };
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);

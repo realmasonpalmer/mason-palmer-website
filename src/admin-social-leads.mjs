@@ -7,6 +7,7 @@ export const ADMIN_LEAD_SOURCES=Object.freeze([
  ["admin-instagram","Instagram"],
  ["admin-facebook-engaged","Facebook engagement"],
  ["admin-instagram-engaged","Instagram engagement"],
+ ["admin-past-client","Past client"],
 ]);
 export const SOCIAL_LEAD_SOURCES=Object.freeze(["admin-facebook","admin-instagram","admin-facebook-engaged","admin-instagram-engaged"]);
 export const adminSourceLabel=key=>ADMIN_LEAD_SOURCES.find(x=>x[0]===key)?.[1]||null;
