@@ -46,21 +46,32 @@ body.public-promo .embody-hero .hero-rating{margin:1.1rem 0 0;color:var(--paper)
 .method-light .method-grid article:nth-child(1){--phase:#e0b987}.method-light .method-grid article:nth-child(2){--phase:#c98a5a}.method-light .method-grid article:nth-child(3){--phase:#8b5035}
 .method-light .method-grid h3{color:inherit}
 /* Pricing: deep tarnished-copper brown */
+.massage-section[aria-labelledby="pricing"]{--section-tone:#34201a;color:#f5efe6}
+.massage-section[aria-labelledby="pricing"] h2,.massage-section[aria-labelledby="pricing"] h3,.massage-section[aria-labelledby="pricing"] .massage-price{color:#f5efe6}
+.massage-section[aria-labelledby="pricing"] p,.massage-section[aria-labelledby="pricing"] .care-upfront{color:#e6d6c4}
+.massage-section[aria-labelledby="pricing"] .massage-grid article{background:#42281d;border:1px solid #8a5a3c}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .care-recommended{background:#4d2f20;border-color:#d39a6b;box-shadow:0 0 0 1px #d39a6b}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .care-badge{background:#d39a6b;color:#2a1812;padding:.2rem .55rem;border-radius:2px}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .care-monthly,.massage-section[aria-labelledby="pricing"] .pricing-grid .care-monthly span{color:#d9c3ad}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .care-discount,.massage-section[aria-labelledby="pricing"] .pricing-grid .care-discount.is-circled{color:#9fe0b8}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .care-discount-ring{stroke:#7fcf9f}
+.massage-section[aria-labelledby="pricing"] .btn.primary{background:#f5efe6;border-color:#f5efe6;color:#2a1812}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .btn.care-secondary{background:transparent;border:1px solid #d39a6b;color:#f5efe6}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .btn.care-secondary:hover{background:#d39a6b;color:#2a1812}
+.massage-section[aria-labelledby="pricing"] a:not(.btn){color:#f1d4ab}
 /* Alternate section tones */
 .massage-section.method-light{--section-tone:#eadfce;box-shadow:0 0 0 100vmax var(--section-tone);clip-path:inset(0 -100vmax);background:var(--section-tone)}
+.massage-section[aria-labelledby="reviews"]{--section-tone:#e9dccb}
 .massage-section[aria-labelledby="faq"]{--section-tone:#f7f2ea}
 .massage-section.method-light .method-grid article{background:#f5efe6}
 /* Palette sampled from the hero videos: wall cream #e1d1c5, clay skin #c49073, massage-room brown #311a12 / #4e3124 / #784e3a */
 .massage-section.method-light{--section-tone:#e1d1c5}
 .massage-section.method-light .method-grid article:nth-child(1){--phase:#f1d4ab}.massage-section.method-light .method-grid article:nth-child(2){--phase:#c49073}.massage-section.method-light .method-grid article:nth-child(3){--phase:#8b5035}
+.massage-section[aria-labelledby="reviews"]{--section-tone:#dacbbf}
+.massage-section[aria-labelledby="pricing"]{--section-tone:#311a12}
+.massage-section[aria-labelledby="pricing"] .massage-grid article{background:#3e2519;border-color:#784e3a}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .care-recommended{background:#4e3124;border-color:#c49073;box-shadow:0 0 0 1px #c49073}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .care-badge{background:#c49073;color:#211b16}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .btn.care-secondary{border-color:#c49073}
+.massage-section[aria-labelledby="pricing"] .pricing-grid .btn.care-secondary:hover{background:#c49073;color:#211b16}
 .massage-section#about{--section-tone:#d5b9a4;box-shadow:0 0 0 100vmax var(--section-tone);clip-path:inset(0 -100vmax);background:var(--section-tone)}
-
-/* Pricing light (sand), reviews dark (copper-brown from the massage clips) */
-.massage-section[aria-labelledby="pricing"]{--section-tone:#dacbbf}
-.massage-section[aria-labelledby="reviews"]{--section-tone:#311a12;color:#f5efe6}
-.massage-section[aria-labelledby="reviews"] h2,.massage-section[aria-labelledby="reviews"] blockquote,.massage-section[aria-labelledby="reviews"] strong{color:#f5efe6}
-.massage-section[aria-labelledby="reviews"] .eyebrow{color:#c49073}
-.massage-section[aria-labelledby="reviews"] p,.massage-section[aria-labelledby="reviews"] summary{color:#e6d6c4}
-.massage-section[aria-labelledby="reviews"] .review-stars{color:#f1d4ab}
-.massage-section[aria-labelledby="reviews"] .massage-grid article{background:#3e2519;border:1px solid #784e3a}
-.massage-section[aria-labelledby="reviews"] details{border-top-color:#784e3a}
