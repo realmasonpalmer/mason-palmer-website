@@ -35,3 +35,14 @@ assert.equal((await readRevenueActions(db,now)).total,5);
 assert.equal((await revenueActionsApi(new Request('https://masonpalmer.co/admin/api/revenue-actions?history=bad'),db,'https://masonpalmer.co',now)).status,400);
 assert.equal((await (await revenueActionsApi(new Request('https://masonpalmer.co/admin/api/revenue-actions?history=7'),db,'https://masonpalmer.co',now)).json()).total,8);
 console.log('History, all-time, distinct contact records, cancellations, exclusions, existing daily counter and API passed.');
+
+// Compare identical Pacific-day ranges; legacy SQLite and ISO timestamps agree at midnight.
+sql.exec("INSERT INTO practice_lead_touches VALUES ('dm','instagram','A','2026-12-17 08:00:00'),('call','b2c','B','2026-12-17T08:00:00Z'),('dm','instagram','C','2026-12-18T08:00:00Z'),('dm','instagram','D','2026-12-17T07:59:59Z')");
+const daily=await readRevenueActions(db,now), sameDay=await readRevenueHistory(db,'today',now);
+assert.equal(daily.total,7);assert.equal(sameDay.total,daily.total);assert.deepEqual(sameDay.breakdown,daily.breakdown);
+assert.equal((await (await revenueActionsApi(new Request('https://masonpalmer.co/admin/api/revenue-actions?history=today'),db,'https://masonpalmer.co',now)).json()).total,7);
+
+// Manual checkout receipts also count as paid bookings, not complimentary/unpaid visits.
+sql.exec("ALTER TABLE practice_manual_visits ADD COLUMN id; UPDATE practice_manual_visits SET id='manual-'||rowid; CREATE TABLE practice_appointment_checkouts(visit_id,status,amount_cents); INSERT INTO practice_appointment_checkouts VALUES ('manual-4','paid',25000),('manual-1','paid',2500)");
+const withManual=await readRevenueHistory(db,'7',now);
+assert.equal(withManual.verifiedPaidBookings,4);assert.equal(withManual.freeBookings,1);assert.equal(withManual.otherBookings,0);assert.equal(withManual.appointmentsBooked,6);
