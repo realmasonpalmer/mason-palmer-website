@@ -1,3 +1,4 @@
+import {ensureScheduleOwnerCopies,scheduleOwnerCopyReceipt,scheduleOwnerCopy} from "./admin-schedule-owner-cc.mjs";
 import { approvedBookingGuest, inviteBookingGuest } from "./booking-calendar-invite.mjs";
 import {shortPackageId} from "./short-booking.mjs";
 import {encodeInviteCash,manualVisitMinutes} from "./invite-cash.mjs";
@@ -422,7 +423,7 @@ export async function canMoveManualVisit({db,env,gcal,busyTimes,slotOk,length,bu
        WHERE o.id=? AND p.id=? AND p.client_id=? AND p.first_visit<? AND date(?)<p.expires_on`)
        .bind(visitId,v.package_id,v.client_id,target,target).first());
 }
-export async function changeManualVisit({db,env,gcal,busyTimes,slotOk,length,buffer,sendMail,emailFactory,now},input){
+export async function changeManualVisit({db,env,gcal,busyTimes,slotOk,length,buffer,sendMail,emailFactory,now,ownerCopies=false},input){
   const {operationId,visitId,kind,expectedStart,targetStart}=input;
   const target=kind==="move"?targetStart:null,old=canonical(expectedStart);
   assert(OP.test(operationId||"")&&OP.test(visitId||"")&&Number.isFinite(old)&&
@@ -439,9 +440,10 @@ export async function changeManualVisit({db,env,gcal,busyTimes,slotOk,length,buf
     assert(v.state==="confirmed"&&v.starts_at===expectedStart&&old>now,"visit_changed");
     if(kind==="move")assert(await canMoveManualVisit({db,env,gcal,busyTimes,slotOk,length,buffer,now},visitId,target),"slot_changed");
     try{
-      await db.prepare(`INSERT INTO practice_manual_schedule_actions(id,visit_id,kind,expected_start,target_start,started_at,recipient_email,recipient_name)
+      const create=db.prepare(`INSERT INTO practice_manual_schedule_actions(id,visit_id,kind,expected_start,target_start,started_at,recipient_email,recipient_name)
        SELECT ?,v.id,?,?,?,?,?,? FROM practice_manual_visits v WHERE v.id=? AND v.state='confirmed' AND v.starts_at=?
-       ON CONFLICT(id) DO NOTHING`).bind(operationId,kind,expectedStart,target,new Date(now).toISOString(),toEmail,toName,visitId,expectedStart).run();
+       ON CONFLICT(id) DO NOTHING`).bind(operationId,kind,expectedStart,target,new Date(now).toISOString(),toEmail,toName,visitId,expectedStart);
+      if(ownerCopies){await ensureScheduleOwnerCopies(db);await db.batch([create,scheduleOwnerCopyReceipt(db,"manual",operationId)]);}else await create.run();
     }catch(e){
       if(/UNIQUE constraint failed: practice_manual_schedule_actions/.test(e?.message||""))assert(false,"change_pending");
       throw e;
@@ -502,7 +504,8 @@ export async function changeManualVisit({db,env,gcal,busyTimes,slotOk,length,buf
     }else{
       await db.prepare("UPDATE practice_manual_schedule_actions SET mail_state='pending',mail_attempted_at=COALESCE(mail_attempted_at,?) WHERE id=?")
        .bind(now,operationId).run();
-      const receipt=await sendMail(env,"quick-booking/change/"+operationId,emailFactory(v,a)).catch(()=>null);
+      const message=emailFactory(v,a),cc=ownerCopies&&await scheduleOwnerCopy(db,"manual",operationId);
+      const receipt=await sendMail(env,"quick-booking/change/"+operationId,{...message,...(cc?{ccOwner:true}:{})}).catch(()=>null);
       if(receipt)await db.prepare("UPDATE practice_manual_schedule_actions SET mail_state='accepted' WHERE id=?").bind(operationId).run();
     }
     a=await loadManualChange(db,operationId);
