@@ -44,24 +44,42 @@ test("rendered script opens the existing drawer without a POST and clears only a
   addEventListener(k,fn){this.events.set(k,fn);} append(...els){this.children.push(...els);} replaceChildren(){this.children=[];}
   showModal(){this.open=true;} close(){this.open=false;} remove(){this.removed=true;}
  }
- const bell=new El(),badge=new El(),dialog=new El(),list=new El(),status=new El(),more=new El(),close=new El(),node=new El(),toggle=new El();
- bell.nodes.set("[data-lead-priority-count]",badge);
+ const bell=new El(),badge=new El(),mobile=new El(),mobileBadge=new El(),dialog=new El(),list=new El(),status=new El(),more=new El(),close=new El(),node=new El(),toggle=new El();
+ bell.nodes.set("[data-lead-priority-count]",badge); mobile.nodes.set("[data-lead-priority-count]",mobileBadge);mobile.classList={contains:x=>x==="lead-priority-mobile-button"};
  for(const [key,el] of Object.entries({items:list,status,more,close}))dialog.nodes.set("[data-lead-priority-"+key+"]",el);
  node.nodes.set("[data-kanban-toggle]",toggle);
  node.dataset={task:JSON.stringify({kind:"b2c",id:"a",stage:"new",name:"Fixture",email:"a@example.org",tools:"/admin/contact?kind=b2c&id=a&tab=email"})};
  let opened=0,openedHref="";toggle.click=()=>opened++;
  const globalEvents=new Map(),fetches=[];
  let signals=[{kind:"b2c",id:"a",smsAt:now-10000}];
- const doc={querySelector:s=>s===".all-board[data-crm-lead-board]"?{querySelectorAll:()=>[node]}:bell,getElementById:()=>dialog,createElement:tag=>{const e=new El();if(tag==="a")e.click=()=>{opened++;openedHref=e.href;};return e;},addEventListener:(k,v)=>globalEvents.set(k,v)};
+ const doc={querySelectorAll:s=>s==="[data-lead-priority-open]"?[bell,mobile]:[],querySelector:s=>s===".all-board[data-crm-lead-board]"?{querySelectorAll:()=>[node]}:bell,getElementById:()=>dialog,createElement:tag=>{const e=new El();if(tag==="a")e.click=()=>{opened++;openedHref=e.href;};return e;},addEventListener:(k,v)=>globalEvents.set(k,v)};
  const bundled=leadPriorityScript.replace("const timestamp=v=>{","const timestamp=__name(v=>{").replace("};\n const list=[], seen=","}, \"timestamp\");\n const list=[], seen=");
  assert.match(bundled,/const timestamp=__name/);
  vm.runInNewContext(bundled,{document:doc,fetch:async(url,init)=>{fetches.push([url,init]);return {ok:true,json:async()=>({asOf:now,signals})};}});
  const flush=()=>new Promise(resolve=>setImmediate(resolve));
- await flush();assert.equal(badge.textContent,"1");assert.equal(badge.hidden,false);
- bell.events.get("click")();await flush();assert.equal(dialog.open,true);assert.equal(list.children.length,1);
+ await flush();assert.equal(badge.textContent,"1");assert.equal(badge.hidden,false);assert.equal(mobileBadge.textContent,"1");assert.equal(mobileBadge.hidden,false);
+ mobile.events.get("click")();await flush();assert.equal(dialog.open,true);assert.equal(list.children.length,1);
  list.children[0].children[1].events.get("click")();assert.equal(opened,1);assert.equal(openedHref,"/admin/contact?kind=b2c&id=a&tab=text");assert.equal(dialog.open,false);assert.equal(badge.textContent,"1");
  signals=[{kind:"b2c",id:"a",smsAt:now-10000,outboundAt:now-5000}];
  globalEvents.get("close")({target:{matches:()=>true}});await flush();
- assert.equal(badge.hidden,true);
+ assert.equal(badge.hidden,true);assert.equal(mobileBadge.hidden,false);assert.equal(mobileBadge.textContent,"0");
  assert.ok(fetches.every(([url,init])=>url===leadPriorityPath&&!init.method));
+});
+
+test("mobile column controls traverse every visible stage including empty lanes",async()=>{
+ const names=["To Contact","Contacted","Engaged","Free 30-Minute Massage","Paid Bookings & Clients","Packages"];
+ let left=0, pageScrolled=0, fetches=0;
+ const events=new Map(), made=()=>({nodes:new Map(),events:new Map(),querySelector(s){return this.nodes.get(s)},addEventListener(k,fn){this.events.set(k,fn)},setAttribute(){},replaceChildren(){},showModal(){},close(){}});
+ const prev=made(),next=made(),label=made(),nav=made(),mobile=made(),badge=made(),modal=made(),status=made(),list=made(),more=made(),close=made(),stage=made();
+ nav.nodes.set("[data-lead-stage-prev]",prev);nav.nodes.set("[data-lead-stage-next]",next);nav.nodes.set("[data-lead-stage-label]",label);mobile.nodes.set("[data-lead-priority-count]",badge);
+ for(const [k,v] of Object.entries({status,items:list,more,close}))modal.nodes.set("[data-lead-priority-"+k+"]",v);
+ const lanes=names.map((name,i)=>({dataset:{boardGroup:"stage"+i},getAttribute:()=>name,getBoundingClientRect:()=>({left:12+i*280-left})}));
+ const board={querySelectorAll:s=>s===".pipe-lane:not([hidden])"?lanes:[],getBoundingClientRect:()=>({left:12,top:900}),get scrollLeft(){return left},scrollTo({left:v}){left=v;events.get("scroll")?.();},scrollIntoView(){pageScrolled++},addEventListener:(k,v)=>events.set(k,v)};
+ const doc={querySelectorAll:()=>[mobile],getElementById:()=>modal,querySelector:s=>s===".all-board[data-crm-lead-board]"?board:s==="[data-lead-mobile-controls]"?nav:s==="[data-lead-stage]"?stage:null,addEventListener(){}};
+ const window={innerHeight:800,addEventListener(){},setInterval(){},matchMedia:()=>({matches:true})};
+ vm.runInNewContext(leadPriorityScript,{document:doc,window,fetch:async()=>({ok:true,json:async()=>({signals:[],asOf:now})})});
+ assert.match(label.textContent,/To Contact.*1\/6/);assert.equal(prev.disabled,true);
+ for(let i=1;i<6;i++){next.events.get("click")();assert.match(label.textContent,new RegExp(names[i].replace("&","&").replace("-","-")));}assert.equal(next.disabled,true);assert.equal(pageScrolled,5);
+ prev.events.get("click")();assert.match(label.textContent,/Paid Bookings/);
+ stage.events.get("change")({target:{value:"stage1"}});assert.match(label.textContent,/Contacted.*2\/6/);
 });
