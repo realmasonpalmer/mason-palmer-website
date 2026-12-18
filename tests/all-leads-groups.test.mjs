@@ -53,3 +53,15 @@ test("booking classification query uses actual confirmed visits, successful paym
  assert.deepEqual(Object.fromEntries(actual.map(c=>[c.id,c.rank])),{free:1,manualpaid:2,paid:2,pkg:3});
  sql.close();
 });
+
+test("name matching reconciles only unique contacted full names without conflicts",()=>{
+ const leads=[{kind:"instagram",id:"ig1",name:"Ari Example",stage:"contacted",email:""},{kind:"instagram",id:"ig2",name:"Sam Example",stage:"contacted",email:"wrong@example.test"},{kind:"instagram",id:"ig3",name:"Pat Example",stage:"contacted"},{kind:"b2c",id:"other",name:"Pat Example",stage:"new"},{kind:"b2c",id:"paid",name:"Lee Example",stage:"paid",email:"lee@example.test"},{kind:"instagram",id:"ig4",name:"Lee Example",stage:"contacted"}];
+ const clients=[{id:"c1",name:"ari example",email:"ari@example.test",rank:1},{id:"c2",name:"Sam Example",email:"sam@example.test",rank:1},{id:"c3",name:"Pat Example",email:"pat@example.test",rank:1},{id:"c4",name:"Lee Example",email:"lee@example.test",rank:2}];
+ const result=applyClientBookingGroups(leads,clients);
+ assert.equal(result[0].bookingGroup,"free_group");assert.equal(result[0].stage,"contacted");assert.equal(result[0].matchedByName,true);
+ assert.equal(result[1].bookingGroup,undefined);assert.equal(result[1].bookingMatchReview,true);
+ assert.equal(result[2].bookingGroup,undefined);assert.equal(result[2].bookingMatchReview,true);
+ assert.equal(result[4].bookingGroup,"paid_group");assert.equal(result[5].visualDuplicateOf,"b2c:paid");
+ assert.equal(result.filter(r=>r.kind==="client").length,2);
+ assert.equal(leads[0].bookingGroup,undefined);
+});
