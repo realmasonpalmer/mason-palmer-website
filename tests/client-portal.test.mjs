@@ -225,9 +225,14 @@ test("the full calendar lists and books times up to 90 days out",async t=>{
  assert.equal((await w.visit({proof:p.proof,action:"book",slot:"2027-04-06T17:00:00.000Z",operation:second})).status,409);
 });
 
-test("the booking page opens on the package choice, with packages linking straight to payment",()=>{
+test("the booking page opens on the package choice, and packages collect a lead before payment",()=>{
  const html=readFileSync(new URL("../public/book/index.html",import.meta.url),"utf8"),choose=html.match(/<section id="choose"[\s\S]*?<\/section>/)[0];
  const links=[...choose.matchAll(/class="offer[^"]*"[^>]*href="([^"]+)"/g)].map(m=>m[1]);
- assert.deepEqual(links,["/book/package/buy/?pack=6","/book/package/buy/?pack=12","/book/?plan=single"]);
- assert.match(html,/if\(!requested&&!gift&&!q\.get\("session_id"\)&&!q\.get\("release"\)\)\{[\s\S]{0,220}#choose"\)\.hidden=false;return;/);
+ assert.deepEqual(links,["/book/?plan=6","/book/?plan=12","/book/?plan=single"]);
+ for(const p of ["promo.html","book/invite/index.html","massage-therapy-portland-oregon/index.html"])
+  assert.doesNotMatch(readFileSync(new URL("../public/"+p,import.meta.url),"utf8"),/href="\/book\/package\/buy\//);
+ // Saving the contact form comes before the package checkout.
+ assert.match(html,/entryId=submittedId;[\s\S]+?if\(buyingPackage\(\)\)return beginBooking\(\);/);
+ assert.doesNotMatch(html,/return buyPackage\(requested\);/);
+ assert.match(html,/if\(!requested&&!gift&&!q\.get\("session_id"\)&&!q\.get\("release"\)\)\{[\s\S]{0,260}#choose"\)\.hidden=false;return;/);
 });

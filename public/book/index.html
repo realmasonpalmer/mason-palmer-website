@@ -234,8 +234,8 @@ button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left
   <h1>Book a massage.</h1>
   <p class="sub">Private, 90-minute sessions in Sellwood, Portland.</p>
   <div class="offers">
-    <a class="offer lead on-dark" href="/book/package/buy/?pack=6"><span class="badge">Recommended</span><b>6 sessions</b><strong class="price">$1,350</strong><small class="each">$225 per session</small><small class="save">Save $150</small><span class="go">Buy 6 sessions</span></a>
-    <a class="offer" href="/book/package/buy/?pack=12"><b>12 sessions</b><strong class="price">$2,400</strong><small class="each">$200 per session</small><small class="save ringed"><svg class="save-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path pathLength="100" d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>Save $600</small><span class="go">Buy 12 sessions</span></a>
+    <a class="offer lead on-dark" href="/book/?plan=6"><span class="badge">Recommended</span><b>6 sessions</b><strong class="price">$1,350</strong><small class="each">$225 per session</small><small class="save">Save $150</small><span class="go">Buy 6 sessions</span></a>
+    <a class="offer" href="/book/?plan=12"><b>12 sessions</b><strong class="price">$2,400</strong><small class="each">$200 per session</small><small class="save ringed"><svg class="save-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path pathLength="100" d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>Save $600</small><span class="go">Buy 12 sessions</span></a>
     <a class="offer" id="choose-single" href="/book/?plan=single"><b>1 session</b><strong class="price">$250</strong><small class="each">$250 per session</small><small></small><span class="go">Choose a time</span></a>
   </div>
   <p class="offers-note">Buy a package now and schedule whenever you’re ready. Use it within six months of your first visit.</p>
@@ -907,7 +907,7 @@ const gift=["250","500","750"].includes(q.get("gift"))?q.get("gift"):null;
 let requested=["single","6","12"].includes(q.get("plan"))?q.get("plan"):null;
 let requestedShort=q.get("minutes")==="60"&&["single","6"].includes(requested);
 const placement=["booking-header","booking-hero","booking-final"].includes(q.get("from"))?q.get("from"):"booking-direct";
-const source=gift?"gift-"+gift:requested&&!(requested==="single"&&q.has("from"))?"pricing-"+requested:placement;
+const source=gift?"gift-"+gift:requested&&!q.has("from")?"pricing-"+requested:placement;
 const entryMessage=text=>{$("#entry-status").textContent=text;$("#entry-status").hidden=!text;};
 function clearUnavailableShort(){
   if(!requestedShort||state.shortAvailable)return;
@@ -916,8 +916,10 @@ function clearUnavailableShort(){
   current.searchParams.delete("minutes");current.searchParams.delete("plan");
   history.replaceState(null,"",current.pathname+current.search+current.hash);
 }
+const buyingPackage=()=>(requested==="6"||requested==="12")&&!requestedShort;
 function beginBooking(defaultToSingle=false){
   clearUnavailableShort();
+  if(buyingPackage())return buyPackage(requested,entryId?knownBuyer():undefined);
   $("#booking").hidden=false;
   if(requested||(defaultToSingle&&!state.shortAvailable)){ state.kind=requested||"single"; state.preset=true; }
   state.minutes=requestedShort?60:90;
@@ -945,9 +947,11 @@ function showEntry(enabled,smsOptIn=false){
     }
   }else if(requested==="6"||requested==="12"){
     const six=requested==="6";
-    $("#entry-intro").textContent=requestedShort?"6 × 60-minute massages · $950":six?"6 sessions · $1,350":
-      "12 sessions · $2,400";
-    $("#entry-submit").textContent="Next: Choose payment option";
+    $("#entry-intro").textContent=requestedShort?"6 × 60-minute massages · $950":six?"6 sessions · $1,350 · $225 per session":
+      "12 sessions · $2,400 · $200 per session";
+    $("#entry-title").textContent=requestedShort?"Book a massage.":"Your massage package";
+    $("#entry-submit").textContent=requestedShort?"Next: Choose payment option":"Continue to payment";
+    if(!requestedShort)$("#entry-use").textContent="Next you’ll pay, then choose your first appointment.";
   }else if(requested==="single"){
     $("#entry-intro").textContent=requestedShort?"60-minute massage · $175":"90-minute massage · $250";
   }
@@ -976,6 +980,7 @@ $("#entry-form").onsubmit=async e=>{
     $("#email").value=fields.email.trim();$("#phone").value=fields.phone.trim();
     $("#booking-contact-fields").hidden=true;
     $("#review-sms-slot").append($("#smsConsent"));
+    if(buyingPackage())return beginBooking();
     $("#entry-contact").hidden=true;beginBooking(true);
     const heading=$("#booking h1");heading.tabIndex=-1;heading.focus();
   }catch{entryMessage("Could not save your details. Try again.");}
@@ -1035,10 +1040,9 @@ $("#inline-gift-form").onsubmit=async e=>{
   finally{button.disabled=false;form.elements.amount.disabled=false;}
 };
 async function startFlow(){
-  if((requested==="6"||requested==="12")&&!requestedShort&&!gift&&!q.get("session_id")&&!q.get("release"))return buyPackage(requested);
-  // The choice comes first: packages go straight to payment, one visit continues to the calendar.
+  // The choice comes first, then contact details; packages continue to payment, one visit to the calendar.
   if(!requested&&!gift&&!q.get("session_id")&&!q.get("release")){
-    if(q.has("from"))$("#choose-single").href+="&from="+encodeURIComponent(placement);
+    if(q.has("from"))document.querySelectorAll("#choose .offer").forEach(a=>{a.href+="&from="+encodeURIComponent(placement);});
     $("#entry-loading").hidden=true;$("#choose").hidden=false;return;
   }
   $("#entry-loading").hidden=true;
