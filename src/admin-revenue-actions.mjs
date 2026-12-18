@@ -70,7 +70,7 @@ export async function readRevenueHistory(db,period="30",now=Date.now(),loadCash)
    const paidManual=tables.has("practice_appointment_checkouts")?"EXISTS(SELECT 1 FROM practice_appointment_checkouts a WHERE a.visit_id=practice_manual_visits.id AND a.status='paid' AND a.amount_cents>0)":"0";
    const introOrigin=tables.has("practice_manual_visit_type_origin")?`EXISTS(SELECT 1 FROM practice_manual_visit_type_origin o WHERE o.visit_id=practice_manual_visits.id AND o.original_minutes=30)`:"0";
    const upgradeColumn=tables.has("practice_appointment_checkouts")&&(await db.prepare("PRAGMA table_info(practice_appointment_checkouts)").all()).results.some(c=>c.name==="upgrade_minutes");
-   const exactIntroUpgrade=upgradeColumn?`EXISTS(SELECT 1 FROM practice_appointment_checkouts a WHERE a.visit_id=practice_manual_visits.id AND ((a.upgrade_minutes=60 AND a.amount_cents=7500) OR (a.upgrade_minutes=90 AND a.amount_cents=15000)))`:"0";
+   const exactIntroUpgrade=upgradeColumn?`EXISTS(SELECT 1 FROM practice_appointment_checkouts a WHERE a.visit_id=practice_manual_visits.id AND ((a.upgrade_minutes=60 AND a.amount_cents IN (7500,17500)) OR (a.upgrade_minutes=90 AND a.amount_cents IN (15000,25000))))`:"0";
    const freeManual=`package_id IS NULL AND (${introOrigin} OR (duration_minutes=30 AND (NOT (${paidManual}) OR ${exactIntroUpgrade})))`;
    const row=await db.prepare(`SELECT COUNT(*) n,
     COALESCE(SUM(CASE WHEN cancelled_at IS NOT NULL OR state<>'confirmed' THEN 1 ELSE 0 END),0) canceled,

@@ -127,3 +127,15 @@ assert.equal(direct.freeBookings,2);
 assert.equal(direct.verifiedPaidBookings,4);
 assert.equal(direct.appointmentsBooked,2);
 assert.equal(direct.otherBookings,0);
+
+sql.exec(`INSERT INTO practice_manual_visits(id,client_id,starts_at,booked_at,duration_minutes,state) VALUES
+ ('direct-regular-60','fixture','2026-12-17T14:00:00Z','2026-12-17T09:00:00Z',30,'confirmed'),
+ ('direct-regular-90','fixture','2026-12-17T15:00:00Z','2026-12-17T09:00:00Z',30,'confirmed');
+ INSERT INTO practice_appointment_checkouts(visit_id,client_id,operation,starts_at,email,amount_cents,created_ms,status,paid_at,upgrade_minutes)
+ VALUES ('direct-regular-60','fixture','direct-regular-60','2026-12-17T14:00:00Z','fixture@example.invalid',17500,1797500000000,'paid','2026-12-17T15:00:00Z',60),
+ ('direct-regular-90','fixture','direct-regular-90','2026-12-17T15:00:00Z','fixture@example.invalid',25000,1797500000000,'paid','2026-12-17T16:00:00Z',90)`);
+const regular=await readRevenueHistory(db,'today',now);
+assert.equal(regular.freeBookings,4);
+assert.equal(regular.verifiedPaidBookings,6);
+assert.equal(regular.appointmentsBooked,4);
+assert.equal(regular.otherBookings,0);
