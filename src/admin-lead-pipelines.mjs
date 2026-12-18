@@ -219,8 +219,10 @@ export const pipelineStyles=taskStyles+`.pipe-dm{margin:6px 0}.pipe-dm .ig-draft
 .pipe-board{display:grid;grid-template-columns:repeat(5,minmax(202px,1fr));gap:.7rem;overflow:auto;padding:0 .15rem .9rem;align-items:start}
 @media(max-width:680px){
  .pipe-board{grid-template-columns:minmax(0,1fr)!important;overflow:visible;padding-inline:0}
- .pipe-board .pipe-lane[aria-label]{min-height:0}
- .pipe-board[data-crm-lead-board] .pipe-lane:not(:has(.pipe-card:not([hidden]))){display:none}
+ .pipe-board[data-crm-lead-board]{grid-template-columns:none!important;grid-auto-flow:column;grid-auto-columns:calc(100% - 20px);width:100%;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;align-items:stretch;scroll-snap-type:x proximity;scroll-margin-top:76px;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y}
+ .pipe-board[data-crm-lead-board] .pipe-lane{min-width:0;min-height:0;height:clamp(300px,65dvh,680px);overflow-y:auto;overscroll-behavior-y:contain;scroll-snap-align:start}
+ .pipe-board[data-crm-lead-board] .pipe-lane[hidden]{display:none!important}
+ .pipe-board[data-crm-lead-board][data-closed-view]{grid-auto-columns:100%}
  .pipe-board .pipe-card :is(a,button,select,summary){min-height:44px}
  .pipe-board .pipe-card :is(a,summary){align-content:center}
  .pipe-help{display:none}
