@@ -211,7 +211,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 #options .offer:has(:focus-visible){outline:3px solid #80593c;outline-offset:4px}
 #details-heading{margin:0 0 14px}.with-options #entry-submit{width:100%;padding:19px 26px}.pair .field{scroll-margin:24px}
 @media(min-width:620px){.pair{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}}
-@media(max-width:519px){.with-options #package-entry a{border:0;background:none;padding:0;font-size:14px;text-decoration:underline}}
+#package-entry{margin-top:28px}
 .offers{display:grid;gap:12px}
 .offer{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 16px;padding:22px 24px;border-radius:20px;background:var(--card);box-shadow:0 0 0 1px var(--line);text-decoration:none;transition:box-shadow .15s,background .15s,transform .1s}
 button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left;width:100%;cursor:pointer}
@@ -242,7 +242,6 @@ button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left
   <p class="sub" id="entry-intro" hidden></p>
   <p class="note entry-visit" hidden>Sellwood, Portland<span class="entry-hours"> · Mon–Wed, 10 am–6 pm Pacific</span></p>
   <p class="msg" id="entry-status" role="status" hidden></p>
-  <nav class="note package-entry return-booking" id="package-entry" aria-label="Other ways to book"><a class="package-credit-link" data-package-entry href="/book/package/">Use my package credits</a><a href="/book/gift/redeem/">Redeem a gift card</a></nav>
   <form id="entry-form">
     <div id="options" hidden>
     <fieldset class="offers"><legend class="visually-hidden">Choose your option</legend>
@@ -266,6 +265,7 @@ button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left
     <p class="msg" id="option-status" role="alert" hidden></p>
     <button class="cta" id="entry-submit">Choose a time</button>
   </form>
+  <nav class="note package-entry return-booking" id="package-entry" aria-label="Other ways to book"><a class="package-credit-link" data-package-entry href="/book/package/">Use my package credits</a><a href="/book/gift/redeem/">Redeem a gift card</a></nav>
   
   <p id="entry-gift-fallback" hidden><a id="entry-gift-email">Email Mason to request this gift card</a></p>
   <a class="back" id="entry-done-back" href="/massage-therapy-portland-oregon/" hidden>‹ Massage</a>
