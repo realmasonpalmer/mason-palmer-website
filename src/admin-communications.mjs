@@ -256,7 +256,15 @@ export async function communicationAction(req,e,c,sendMail,origin){
     stageChanged=Number(updated.meta?.changes)===1;
    }catch{stagePending=a.advance===true;}
   }
-  return j({id:a.id,ok:true,...(a.advance===true&&channel==="email"?{stageChanged,stagePending}:{})});
+  if(channel==="sms"&&c.kind==="b2c"){
+   // Only a provider-accepted direct text advances a past-client lead.
+   // Preserve newer/closed/booking stages and don't add a second revenue action.
+   try{
+    const updated=await run(db,"UPDATE practice_lead_pipeline_stages SET stage='contacted',revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE segment='b2c' AND lead_id=? AND stage='past' AND EXISTS(SELECT 1 FROM practice_checkout_leads WHERE id=?)",c.id,c.id);
+    stageChanged=Number(updated.meta?.changes)===1;
+   }catch{stagePending=true;}
+  }
+  return j({id:a.id,ok:true,...(a.advance===true&&channel==="email"||channel==="sms"&&c.kind==="b2c"?{stageChanged,stagePending}:{})});
  }catch{await run(db,"UPDATE practice_communications SET status='review' WHERE id=? AND status='dispatching'",a.id);return j({error:"Delivery could not be confirmed. Check Activity before trying again."},503);}
 }
 // Resolve current numbers, including a number saved on the client profile.

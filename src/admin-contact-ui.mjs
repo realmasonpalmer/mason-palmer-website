@@ -237,7 +237,10 @@ const sendDirect=async(form,button,payload,advance)=>{
   if(advance)queueEvent("intent",payload);
   const result=await request(advance?{...payload,advance:true}:payload);
   if(advance&&!messageAccepted(payload,result))throw Error("Check Activity before trying again. Sending could not be confirmed.");
-  markAccepted(form,payload);refreshCounter();accepted={...payload,stageChanged:result.stageChanged,stagePending:result.stagePending};
+  markAccepted(form,payload);refreshCounter();
+  if(result.stageChanged)try{window.parent.dispatchEvent(new Event("crm-lead-stage-changed"));}catch{}
+  if(result.stagePending)note((payload.action==="sms"?"Text":"Email")+" sent, but the lead stage couldn’t be updated. Don’t resend.");
+  accepted={...payload,stageChanged:result.stageChanged,stagePending:result.stagePending};
  }catch(error){note(error.message);}
  finally{delete form.dataset.contactSending;button.disabled=false;button.focus();}
  if(advance&&accepted)queueEvent("accepted",accepted);

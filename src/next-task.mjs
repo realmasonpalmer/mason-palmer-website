@@ -75,6 +75,7 @@ export const taskScript=`
 (() => {
 if(typeof document.addEventListener!=="function")return;
 let d=null, exitDrawer=()=>{}, refreshBoardOnExit=false;
+if(typeof window!=="undefined")window.addEventListener?.("crm-lead-stage-changed",()=>{if(d?.open)refreshBoardOnExit=true;});
 const boardScrollKey=typeof location!=="undefined"?"crm-send-next-scroll:"+location.pathname+location.search:"";
 try{
  const scroll=JSON.parse(sessionStorage.getItem(boardScrollKey)||"null");
@@ -166,7 +167,7 @@ document.addEventListener("click",ev=>{
     doc.addEventListener("crm-outreach-accepted",e=>{
      if(!forChannel(e)||!stillHere()||!e.detail?.id)return;
      if(e.detail.stageChanged)refreshBoardOnExit=true;
-     if(e.detail.stagePending){note.textContent="Email sent, but the stage couldn’t be updated. Don’t resend.";note.tabIndex=-1;note.focus({preventScroll:true});return;}
+     if(e.detail.stagePending){note.textContent=(e.detail.action==="sms"?"Text":"Email")+" sent, but the stage couldn’t be updated. Don’t resend.";note.tabIndex=-1;note.focus({preventScroll:true});return;}
      const keys=outreachIdentity(t);
      if(keys.some(key=>visits[mode].has(key)))return;
      keys.forEach(key=>visits[mode].add(key));
