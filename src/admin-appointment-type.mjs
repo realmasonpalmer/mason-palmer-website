@@ -15,15 +15,17 @@ export async function reserveAppointmentType(db,a){
   return pendingAppointmentType(db,a.visitId);
 }
 export async function finishAppointmentType(db,a){
+  await db.prepare(`CREATE TABLE IF NOT EXISTS practice_manual_visit_type_origin(visit_id TEXT PRIMARY KEY REFERENCES practice_manual_visits(id), original_minutes INTEGER NOT NULL CHECK(original_minutes IN (30,60,90)))`).run();
   const r=await db.batch([
     db.prepare(`UPDATE practice_manual_visits SET duration_minutes=?,appointment_duration_override=?,last_change_id=?
       WHERE id=? AND client_id=? AND starts_at=? AND state='confirmed' AND package_id IS NULL
         AND COALESCE(appointment_duration_override,duration_minutes)=?
         AND EXISTS(SELECT 1 FROM ${table} t WHERE t.visit_id=? AND t.operation=?)`)
       .bind(a.newMinutes===30?30:90,a.newMinutes===60?60:null,a.operation,a.visitId,a.clientId,a.startsAt,a.minutes,a.visitId,a.operation),
+    db.prepare(`INSERT INTO practice_manual_visit_type_origin(visit_id,original_minutes) SELECT visit_id,old_minutes FROM ${table} WHERE visit_id=? AND operation=? AND changes()=1 ON CONFLICT(visit_id) DO NOTHING`).bind(a.visitId,a.operation),
     db.prepare(`DELETE FROM ${table} WHERE visit_id=? AND operation=?
       AND EXISTS(SELECT 1 FROM practice_manual_visits WHERE id=? AND last_change_id=? AND COALESCE(appointment_duration_override,duration_minutes)=?)`)
       .bind(a.visitId,a.operation,a.visitId,a.operation,a.newMinutes),
   ]);
-  return r[0]?.meta?.changes===1&&r[1]?.meta?.changes===1;
+  return r[0]?.meta?.changes===1&&r[2]?.meta?.changes===1;
 }
