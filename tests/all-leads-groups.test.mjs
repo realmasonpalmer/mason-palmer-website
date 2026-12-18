@@ -45,12 +45,13 @@ test("verified booking outcomes place clients in exactly one lane and preserve o
 test("booking classification query uses actual confirmed visits, successful payments and package size",async()=>{
  const {DatabaseSync}=await import("node:sqlite"),sql=new DatabaseSync(":memory:");
  sql.exec(`CREATE TABLE clients(id TEXT,name TEXT,email TEXT);CREATE TABLE practice_manual_visits(id TEXT,client_id TEXT,duration_minutes INT,package_id TEXT,starts_at TEXT,phone_e164 TEXT,state TEXT,cancelled_at TEXT);CREATE TABLE purchases(id TEXT,sessions INT);CREATE TABLE practice_bookings(id TEXT,client_id TEXT,purchase_id TEXT,starts_at TEXT,calendar_status TEXT,cancelled_at TEXT);CREATE TABLE practice_payments(booking_id TEXT,amount_cents INT);CREATE TABLE practice_appointment_checkouts(visit_id TEXT,status TEXT,amount_cents INT,refunded_cents INT);
- INSERT INTO clients VALUES ('free','Free','free@x.test'),('paid','Paid','paid@x.test'),('pkg','Package','pkg@x.test'),('cancel','Canceled','cancel@x.test'),('hold','Hold','hold@x.test'),('manualpaid','Manual','manual@x.test');
- INSERT INTO practice_manual_visits VALUES ('a','free',30,NULL,'2026-12-21','', 'confirmed',NULL),('b','paid',30,NULL,'2026-12-21','','confirmed',NULL),('c','pkg',30,NULL,'2026-12-21','','confirmed',NULL),('d','cancel',30,NULL,'2026-12-21','','released','2026-12-17'),('e','hold',30,NULL,'2026-12-21','','pending',NULL),('f','manualpaid',90,NULL,'2026-12-21','','confirmed',NULL);
+ INSERT INTO clients VALUES ('free','Free','free@x.test'),('paid','Paid','paid@x.test'),('pkg','Package','pkg@x.test'),('cancel','Canceled','cancel@x.test'),('hold','Hold','hold@x.test'),('manualpaid','Manual','manual@x.test'),('unpaid','Unpaid','unpaid@x.test');
+ INSERT INTO practice_manual_visits VALUES ('a','free',30,NULL,'2026-12-21','', 'confirmed',NULL),('b','paid',30,NULL,'2026-12-21','','confirmed',NULL),('c','pkg',30,NULL,'2026-12-21','','confirmed',NULL),('d','cancel',30,NULL,'2026-12-21','','released','2026-12-17'),('e','hold',30,NULL,'2026-12-21','','pending',NULL),('f','manualpaid',90,NULL,'2026-12-21','','confirmed',NULL),('g','unpaid',60,NULL,'2026-12-30','','confirmed',NULL);
  INSERT INTO purchases VALUES ('p',1),('q',6);INSERT INTO practice_bookings VALUES ('bp','paid','p','2026-12-21','confirmed',NULL),('bq','pkg','q','2026-12-21','confirmed',NULL);INSERT INTO practice_payments VALUES ('bp',7500),('bq',50000);INSERT INTO practice_appointment_checkouts VALUES ('f','paid',25000,0);`);
  const db={prepare(query){return {all:async()=>({results:sql.prepare(query).all()})}}};
  const actual=await readClientBookingGroups(db);
- assert.deepEqual(Object.fromEntries(actual.map(c=>[c.id,c.rank])),{free:1,manualpaid:2,paid:2,pkg:3});
+ assert.deepEqual(Object.fromEntries(actual.map(c=>[c.id,c.rank])),{free:1,manualpaid:2,paid:2,pkg:3,unpaid:2});
+ assert.equal(actual.find(c=>c.id==='unpaid').paid,0);assert.equal(actual.find(c=>c.id==='manualpaid').paid,1);
  sql.close();
 });
 
@@ -64,4 +65,12 @@ test("name matching reconciles only unique contacted full names without conflict
  assert.equal(result[4].bookingGroup,"paid_group");assert.equal(result[5].visualDuplicateOf,"b2c:paid");
  assert.equal(result.filter(r=>r.kind==="client").length,2);
  assert.equal(leads[0].bookingGroup,undefined);
+});
+
+test("confirmed unpaid 60-minute visit matches Instagram and Facebook records by unique full name",()=>{
+ const leads=[{kind:"instagram",type:"Instagram",id:"ig",name:"Christopher Example",stage:"contacted"},{kind:"b2c",type:"Facebook",id:"fb",name:"Christopher Example",stage:"contacted"}];
+ const results=applyClientBookingGroups(leads,[{id:"client",name:"Christopher Example",email:"client@example.test",rank:2,paid:0,nameCount:1}]);
+ assert.equal(results.length,2);assert.equal(results[1].bookingGroup,"paid_group");assert.equal(results[1].paymentRecorded,0);assert.equal(results[0].visualDuplicateOf,"b2c:fb");assert.equal(results[1].stage,"contacted");
+ const ambiguous=applyClientBookingGroups(leads,[{id:"client",name:"Christopher Example",email:"client@example.test",rank:2,paid:0,nameCount:2}]);
+ assert.equal(ambiguous[0].bookingGroup,undefined);assert.equal(ambiguous[1].bookingGroup,undefined);assert.equal(ambiguous[2].kind,"client");
 });
