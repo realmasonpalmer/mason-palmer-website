@@ -4,8 +4,8 @@ export const leadMoveRef=(kind,id,stage,revision=0)=>[kind,id,stage,revision].ma
 export const leadArchivePath="/admin/leads/archived";
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const keyPattern=/^[a-f0-9]{64}$/;
-const originKinds=new Set(["b2b","b2c","instagram"]);
-const sources=new Set(["B2B","B2C","Instagram","Facebook"]);
+const originKinds=new Set(["b2b","b2c","instagram","client"]);
+const sources=new Set(["B2B","B2C","Instagram","Facebook","Client"]);
 const archivedTableMissing=err=>/no such table: (?:\w+\.)?practice_lead_archive\b/i.test(String(err));
 const maxPageSize=40;
 const listPath=n=>leadArchivePath+(n>1?"?page="+n:"");
@@ -51,7 +51,7 @@ export async function leadArchiveBoard(req,db,rows,info){
  }
  const mapped=await Promise.all(keyed.map(async ({row,fields,key})=>{
   // Paid client rows stay visible, even if an earlier lead was archived.
-  if(row.stage==="paid")return row;
+  if(row.stage==="paid"&&fields.kind!=="client")return row;
   if(archived.has(key))return null;
   const token=key&&await signAdminForm(req,{action:"lead-archive",key,name:String(fields.name||"Unnamed lead").slice(0,120),source:fields.source,stage:String(fields.stage||"").slice(0,80),back:safeReturn(fields.back)});
   return {...row,archiveMarkup:token?form(token,"Archive","archive","archive-"+key):""};
@@ -94,7 +94,7 @@ export async function leadArchivePage(req,{db,origin,render}){
   return '<tr><th scope="row">'+e(r.lead_name)+'</th><td>'+e(r.lead_source)+'</td><td>'+e(r.stage_label||"—")+'</td><td>'+form(proof,"Restore","restore","restore-"+r.archive_key+"-"+r.archived_at)+'</td></tr>';
  }));
  const pages=(page>1?'<a href="'+listPath(page-1)+'">Previous</a> ':"")+(results.length>maxPageSize?'<a href="'+listPath(page+1)+'">Next</a>':"");
- return render(back+'<h1>Archived leads</h1><p>These leads are hidden from List and Kanban. Restoring a lead does not change its stage or history.</p>'+
+ return render(back+'<h1>Archived leads</h1><p>These cards are hidden from the lead board. Restoring a card does not change its stage, appointment, payment or history.</p>'+
   (lines.length?'<div class="table-scroll"><table><thead><tr><th>Lead</th><th>Source</th><th>Stage when archived</th><th>Action</th></tr></thead><tbody>'+lines.join("")+'</tbody></table></div>':'<p>'+(page===1?"No archived leads.":"No more archived leads.")+'</p>')+
   (pages?'<nav aria-label="Archived lead pages">'+pages+'</nav>':""),200);
 }
@@ -107,7 +107,7 @@ export const leadArchiveScript=`
  const pending=new WeakSet();
  document.addEventListener("submit",async event=>{
   const form=event.target,move=form?.dataset?.leadMoveRef,ref=move||form?.dataset?.archiveRef;
-  if(move?!/^(?:b2b|b2c|instagram):[A-Za-z0-9.%_-]{1,120}:[a-z_]+:[0-9]+$/.test(move):!/^(?:archive-[a-f0-9]{64}|restore-[a-f0-9]{64}-[0-9]+)$/.test(ref||""))return;
+  if(move?!/^(?:b2b|b2c|instagram|client):[A-Za-z0-9.%_-]{1,120}:[a-z_]+:[0-9]+$/.test(move):!/^(?:archive-[a-f0-9]{64}|restore-[a-f0-9]{64}-[0-9]+)$/.test(ref||""))return;
   event.preventDefault();
   if(pending.has(form))return;
   pending.add(form);

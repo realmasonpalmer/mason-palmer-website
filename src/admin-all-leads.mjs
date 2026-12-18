@@ -26,6 +26,7 @@ export const ALL_BOARD_GROUPS=Object.freeze([
 ]);
 export const allBoardGroup=lead=>{
  const stage=typeof lead==="string"?lead:lead.stage;
+ if(typeof lead==="object"&&lead.manualBoardGroup)return lead.manualBoardGroup;
  if(stage==="closed")return "closed";
  if(typeof lead==="object"&&lead.bookingGroup)return lead.bookingGroup;
  return ALL_BOARD_GROUPS.find(([, ,stages])=>stages.includes(stage))?.[0]||"to_contact";
@@ -59,6 +60,32 @@ const exactName=v=>{const s=String(v||"").normalize("NFKC").toLowerCase().trim()
 const digits=v=>String(v||"").replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
 const contactCompatible=(r,c)=>!(r.email&&c.email&&exactEmail(r.email)!==exactEmail(c.email))&&!(digits(r.phone)&&digits(c.phone)&&digits(r.phone)!==digits(c.phone));
 const bookingLane=rank=>({1:"free_group",2:"paid_group",3:"packages_group"})[Number(rank)]||"";
+// An explicit board placement is independent of the true booking outcome.
+// A later change in actual booking outcome naturally replaces the override.
+const BOOKED_MOVES={new:"to_contact",contacted:"contacted_group",conversation:"engaged_group",closed:"closed",auto:"auto"};
+const BOOKED_LABELS={new:"To Contact",contacted:"Contacted",conversation:"Engaged",closed:"Not moving forward",auto:"Automatic booking lane"};
+const BOOKED_POSITIONS="practice_booked_card_positions";
+const BOOKED_SCHEMA="CREATE TABLE IF NOT EXISTS "+BOOKED_POSITIONS+"(client_id TEXT PRIMARY KEY,booking_group TEXT NOT NULL,board_group TEXT NOT NULL,revision INTEGER NOT NULL)";
+export async function readBookedPositions(db){
+ try{return new Map((await db.prepare("SELECT client_id,booking_group,board_group,revision FROM "+BOOKED_POSITIONS).all()).results.map(r=>[r.client_id,r]));}
+ catch(err){if(/no such table/i.test(String(err)))return new Map();throw err;}
+}
+export function applyBookedPosition(row,positions){
+ if(!row.bookingGroup||!row.clientId)return row;
+ const prior=positions.get(row.clientId);
+ return {...row,bookedRevision:Number(prior?.revision||0),manualBoardGroup:prior?.booking_group===row.bookingGroup&&Object.values(BOOKED_MOVES).includes(prior.board_group)&&prior.board_group!=="auto"?prior.board_group:""};
+}
+export async function moveBookedCard(db,proof,stage){
+ if(!Object.hasOwn(BOOKED_MOVES,stage)||!proof?.id||!Number.isSafeInteger(proof.revision)||proof.revision<0)return false;
+ const client=(await readClientBookingGroups(db)).find(c=>c.id===proof.id);
+ if(!client||bookingLane(client.rank)!==proof.bookingGroup)return false;
+ const positions=await readBookedPositions(db),prior=positions.get(proof.id);
+ if(Number(prior?.revision||0)!==proof.revision)return false;
+ await db.prepare(BOOKED_SCHEMA).run();
+ const result=await db.prepare("INSERT INTO "+BOOKED_POSITIONS+" (client_id,booking_group,board_group,revision) VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET booking_group=excluded.booking_group,board_group=excluded.board_group,revision=excluded.revision WHERE "+BOOKED_POSITIONS+".revision=?").bind(proof.id,proof.bookingGroup,BOOKED_MOVES[stage],proof.revision+1,proof.revision).run();
+ return Number(result.meta?.changes||0)===1;
+}
+
 export function applyClientBookingGroups(rows,clients){
  const result=rows.map(r=>({...r}));
  for(const c of clients){
@@ -123,6 +150,10 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
  if(req.method==="POST"){
   if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>8192)return fail("Form not available.",403);
   const f=new URLSearchParams(await req.text()),p=await verifyAdminForm(req,f.get("proof"),"lead-all-move"),stage=f.get("stage");
+  if(p?.kind==="client"){
+   const ok=await moveBookedCard(db,p,stage);
+   return ok?new Response(null,{status:303,headers:{Location:allUrl(view),"Cache-Control":"no-store"}}):fail("That booked card changed. Reopen the view and try again.",409);
+  }
   if(!p||!Object.hasOwn(MOVES,p.kind))return fail("This form expired. Reopen the view and try again.",403);
   if(!MOVES[p.kind].includes(stage))return fail("That stage isn’t used for this kind of lead.",409);
   const ok=p.kind==="instagram"
@@ -132,10 +163,22 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
  }
  if(!["GET","HEAD"].includes(req.method))return fail("Method not allowed.",405);
  const rawRows=await loadAll(db,{consumers,pretty});
- const archived=await leadArchiveBoard(req,db,rawRows,r=>({...r,source:r.type,stage:label(r.stage),back:allUrl(view)}));
- const {archive}=archived;let rows=archived.rows,bookingUnavailable=false,visualDuplicates=0;
- if(view==="kanban")try{const enriched=applyClientBookingGroups(rows,await readClientBookingGroups(db));const byKey=new Map(enriched.map(r=>[r.kind+":"+r.id,r]));const activeKeys=new Set(rows.map(r=>r.kind+":"+r.id));rows=rows.map(r=>({...r,...byKey.get(r.kind+":"+r.id)})).filter(r=>{if(r.visualDuplicateOf&&activeKeys.has(r.visualDuplicateOf)){visualDuplicates++;return false;}return true;}).concat(enriched.filter(r=>r.kind==="client"));}catch{bookingUnavailable=true;}
+ let rows=rawRows,bookingUnavailable=false,visualDuplicates=0;
+ try{
+  const enriched=applyClientBookingGroups(rawRows,await readClientBookingGroups(db)),positions=await readBookedPositions(db);
+  // Match before archiving so a hidden representative cannot be recreated as
+  // a synthetic client card or reappear as a second social lead.
+  const activeKeys=new Set(enriched.map(r=>r.kind+":"+r.id));
+  rows=enriched.filter(r=>{if(r.visualDuplicateOf&&activeKeys.has(r.visualDuplicateOf)){visualDuplicates++;return false;}return true;}).map(r=>applyBookedPosition(r,positions));
+ }catch{bookingUnavailable=true;}
+ const archived=await leadArchiveBoard(req,db,rows,r=>r.bookingGroup&&r.clientId?{...r,kind:"client",id:r.clientId,source:"Client",stage:ALL_BOARD_GROUPS.find(([key])=>key===allBoardGroup(r))?.[1]||label(r.stage),back:allUrl(view)}:{...r,source:r.type,stage:label(r.stage),back:allUrl(view)});
+ const {archive}=archived;rows=archived.rows;
  const move=async r=>{
+  if(r.bookingGroup&&r.clientId){
+   const current=Object.keys(BOOKED_MOVES).find(k=>BOOKED_MOVES[k]===r.manualBoardGroup)||"auto";
+   const proof=await signAdminForm(req,{action:"lead-all-move",kind:"client",id:r.clientId,bookingGroup:r.bookingGroup,from:current,revision:r.bookedRevision??0});
+   return '<form class="pipe-move" data-lead-move-ref="'+e(leadMoveRef("client",r.clientId,current,r.bookedRevision??0))+'" method="post" action="'+allUrl(view)+'"><input type="hidden" name="proof" value="'+e(proof)+'"><label><span class="pipe-sr">Board placement for '+e(r.name)+'</span><select name="stage">'+Object.keys(BOOKED_MOVES).map(k=>'<option value="'+k+'"'+(k===current?" selected":"")+'>'+e(BOOKED_LABELS[k])+'</option>').join("")+'</select></label><button type="submit">Move</button><small>Board only · appointment and payment unchanged.</small></form>';
+  }
   if(r.stage==="paid")return '<span class="pipe-tag">Paid</span>';
   const proof=await signAdminForm(req,{action:"lead-all-move",kind:r.kind,id:r.id,revision:r.revision??0,from:r.stage});
   const current=MOVES[r.kind].includes(r.stage)?"":'<option value="" selected disabled>'+e(label(r.stage))+'</option>';
@@ -164,7 +207,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
     return url?[url.pathname+url.search,link(url,"Open profile")]:["",""];
    }
    if(key==="name")return [r.name,taskName(r.name)];
-   if(key==="stage")return [label(r.stage),'<span class="pipe-tag">'+e(label(r.stage))+'</span>'];
+   if(key==="stage"){const title=r.bookingGroup?ALL_BOARD_GROUPS.find(([key])=>key===allBoardGroup(r))?.[1]||label(r.stage):label(r.stage);return [title,'<span class="pipe-tag">'+e(title)+'</span>'];}
    if(key==="added"){
     const added=r.added||"",d=new Date(/^\d{4}-\d\d-\d\d \d/.test(added)?added.replace(" ","T")+"Z":added);
     return [Number.isFinite(d.getTime())?d.toISOString():"",Number.isFinite(d.getTime())?formatAdded.format(d):""];
@@ -173,10 +216,10 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
    return [value,value&&communication&&r.kind!=="instagram"&&(key==="email"||key==="phone")?contactLink(r.kind,r.id,value,key,value):e(value)];
   };
   const lines=await Promise.all(rows.map(async r=>{
-   const actions=r.stage!=="paid"?await move(r)+(r.archiveMarkup||""):"";
+   const actions=r.bookingGroup||r.stage!=="paid"?await move(r)+(r.archiveMarkup||""):"";
    return '<tr'+task(r)+'>'+columns.map(([k])=>{
    const [value,html]=field(r,k);
-   return '<td'+colAttr(k)+' data-sort-value="'+e(value)+'">'+(k==="stage"&&r.stage!=="paid"?'<details class="lead-stage-control"><summary>'+html+'</summary>'+actions+'</details>':html||'<span aria-label="Not recorded">—</span>')+(k==="name"?mobileLeadSummary(label(r.stage),actions):"")+'</td>';
+   return '<td'+colAttr(k)+' data-sort-value="'+e(value)+'">'+(k==="stage"&&(r.bookingGroup||r.stage!=="paid")?'<details class="lead-stage-control"><summary>'+html+'</summary>'+actions+'</details>':html||'<span aria-label="Not recorded">—</span>')+(k==="name"?mobileLeadSummary(label(r.stage),actions):"")+'</td>';
    }).join("")+'</tr>';
   }));
   const count=columns.length;
@@ -191,12 +234,12 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
     const facts=[r.email,r.phone].filter(Boolean);
     const extra=facts.length?'<details><summary>Contact details</summary><p class="pipe-contact">'+facts.map(e).join("<br>")+'</p></details>':"";
     const history=r.history?.length?'<details data-kanban-booking><summary>Booking details</summary><ul class="kanban-timeline">'+r.history.map(x=>'<li>'+e(x)+'</li>').join("")+'</ul></details>':"";
-    const stage=r.kind==="client"||r.bookingGroup?'<a href="/admin/clients/'+e(r.clientId)+'" data-client-name="'+e(r.name)+'">Open client profile</a>':r.stage==="paid"?await move(r):'<details><summary>Move to…</summary>'+await move(r)+'</details>';
-    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(r.stage==="paid"||r.bookingGroup?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail:[detail,r.bookingGroup?ALL_BOARD_GROUPS.find(([key])=>key===r.bookingGroup)?.[1]+(r.bookingGroup==="paid_group"&&Number(r.paymentRecorded)===0?" · Confirmed, no payment recorded":"")+(r.matchedByName?" · Name matched":""):r.bookingMatchReview?"Possible booking match · verify contact":["engaged","liked","commented"].includes(r.stage)?"Warm activity: "+label(r.stage):label(r.stage)].filter(Boolean).join(" · "),content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
+    const stage=r.bookingGroup&&r.clientId?'<a href="/admin/clients/'+e(r.clientId)+'" data-client-name="'+e(r.name)+'">Open client profile</a>'+await move(r):r.stage==="paid"?await move(r):'<details><summary>Move to…</summary>'+await move(r)+'</details>';
+    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(r.stage==="paid"&&!r.bookingGroup?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail:[detail,r.bookingGroup?ALL_BOARD_GROUPS.find(([key])=>key===r.bookingGroup)?.[1]+(r.bookingGroup==="paid_group"&&Number(r.paymentRecorded)===0?" · Confirmed, no payment recorded":"")+(r.matchedByName?" · Name matched":"")+(r.manualBoardGroup?" · Board placement set manually":""):r.bookingMatchReview?"Possible booking match · verify contact":["engaged","liked","commented"].includes(r.stage)?"Warm activity: "+label(r.stage):label(r.stage)].filter(Boolean).join(" · "),content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
    }));
    return '<section class="pipe-lane" data-board-group="'+e(key)+'" aria-label="'+e(title)+'"'+(key==="closed"?" hidden":"")+(dropStages.length?' data-drop-stages="'+e(dropStages.join(","))+'"':"")+'><h2>'+e(title)+' <span class="pipe-count">'+column.length+'</span></h2>'+(cards.join("")||'<p class="pipe-empty">No leads</p>')+'</section>';
   }));
-  body=(bookingUnavailable?'<p role="status">Booking classifications temporarily unavailable. Existing lead stages are unchanged.</p>':"")+'<p class="pipe-help">Drag to a supported lane, or use Move in the card drawer for exact stages. Booking lanes are updated automatically from confirmed visits and recorded payments.</p>'+leadPriorityMobileMarkup+'<div class="pipe-board all-board" data-crm-lead-board data-consolidated-board tabindex="0" aria-label="All leads Kanban board">'+lanes.join("")+'</div>';
+  body=(bookingUnavailable?'<p role="status">Booking classifications temporarily unavailable. Existing lead stages are unchanged.</p>':"")+'<p class="pipe-help">Drag to a supported lane, or use Move in the card drawer for exact stages. Booking lanes follow actual bookings and payments unless you choose a manual board placement.</p>'+leadPriorityMobileMarkup+'<div class="pipe-board all-board" data-crm-lead-board data-consolidated-board tabindex="0" aria-label="All leads Kanban board">'+lanes.join("")+'</div>';
  }
  const activeCount=rows.filter(r=>allBoardGroup(r)!=="closed").length,closedCount=rows.length-activeCount;
  const views='<nav aria-label="Lead view" class="pipe-tabs">'+["list","kanban"].map(v=>'<a '+(v===view?'aria-current="page" ':"")+'href="'+allUrl(v)+'">'+(v==="list"?"List":"Kanban")+'</a>').join("")+'</nav>';
