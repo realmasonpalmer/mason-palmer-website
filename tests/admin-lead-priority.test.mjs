@@ -5,7 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {leadPriorityPath,leadPriorityApi,leadPriorityScript,rankLeadPriorities,readLeadPrioritySignals} from "../src/admin-lead-priority.mjs";
 const now=Date.UTC(2026,11,17,23),day=86400000;
 const fixture=()=>{const db=new DatabaseSync(":memory:");
- const wrap=(q,args=[])=>({bind:(...args)=>wrap(q,args),all:async()=>({results:db.prepare(q).all(...args)})});
+ const wrap=(q,args=[])=>({bind:(...args)=>wrap(q,args),all:async()=>({results:db.prepare(q).all(...args)}),run:async()=>db.prepare(q).run(...args)});
  return {db,d1:{prepare:wrap,batch:async statements=>Promise.all(statements.map(x=>x.all()))}};
 };
 test("GET returns only lead timestamps, excludes automated sends, STOP, unmatched calls and unrelated records",async()=>{
@@ -29,7 +29,7 @@ test("GET returns only lead timestamps, excludes automated sends, STOP, unmatche
  assert.doesNotMatch(JSON.stringify(data),/secret|9715551234/i);
  const res=await leadPriorityApi(new Request("https://example.org"+leadPriorityPath),d1);
  assert.equal(res.status,200);assert.equal(res.headers.get("Cache-Control"),"private, no-store");
- assert.equal((await leadPriorityApi(new Request("https://example.org"+leadPriorityPath,{method:"POST"}),d1)).status,405);
+ assert.equal((await leadPriorityApi(new Request("https://example.org"+leadPriorityPath,{method:"POST"}),d1)).status,403);
 });
 test("ranks distinct real work, exact aliases only, recent checkout/cooldown and uncontactable exclusions",()=>{
  const make=(id,stage,attrs={})=>({id,kind:"b2c",stage,name:id,email:"fixture@example.org",priorityAddedAt:now-10*day,...attrs});
@@ -53,13 +53,13 @@ test("rendered script opens the existing drawer without a POST and clears only a
  const globalEvents=new Map(),fetches=[];
  let signals=[{kind:"b2c",id:"a",smsAt:now-10000}];
  const doc={querySelectorAll:s=>s==="[data-lead-priority-open]"?[bell,mobile]:[],querySelector:s=>s===".all-board[data-crm-lead-board]"?{querySelectorAll:()=>[node]}:bell,getElementById:()=>dialog,createElement:tag=>{const e=new El();if(tag==="a")e.click=()=>{opened++;openedHref=e.href;};return e;},addEventListener:(k,v)=>globalEvents.set(k,v)};
- const bundled=leadPriorityScript.replace("const timestamp=v=>{","const timestamp=__name(v=>{").replace("};\n const list=[], seen=","}, \"timestamp\");\n const list=[], seen=");
+ const bundled=leadPriorityScript.replace("const timestamp=v=>{","const timestamp=__name(v=>{").replace("};\n const archivedThrough=","}, \"timestamp\");\n const archivedThrough=");
  assert.match(bundled,/const timestamp=__name/);
  vm.runInNewContext(bundled,{document:doc,fetch:async(url,init)=>{fetches.push([url,init]);return {ok:true,json:async()=>({asOf:now,signals})};}});
  const flush=()=>new Promise(resolve=>setImmediate(resolve));
  await flush();assert.equal(badge.textContent,"1");assert.equal(badge.hidden,false);assert.equal(mobileBadge.textContent,"1");assert.equal(mobileBadge.hidden,false);
  mobile.events.get("click")();await flush();assert.equal(dialog.open,true);assert.equal(list.children.length,1);
- list.children[0].children[1].events.get("click")();assert.equal(opened,1);assert.equal(openedHref,"/admin/contact?kind=b2c&id=a&tab=text");assert.equal(dialog.open,false);assert.equal(badge.textContent,"1");
+ list.children[0].children[1].children[0].events.get("click")();assert.equal(opened,1);assert.equal(openedHref,"/admin/contact?kind=b2c&id=a&tab=text");assert.equal(dialog.open,false);assert.equal(badge.textContent,"1");
  signals=[{kind:"b2c",id:"a",smsAt:now-10000,outboundAt:now-5000}];
  globalEvents.get("close")({target:{matches:()=>true}});await flush();
  assert.equal(badge.hidden,true);assert.equal(mobileBadge.hidden,false);assert.equal(mobileBadge.textContent,"0");
@@ -82,4 +82,53 @@ test("mobile column controls traverse every visible stage including empty lanes"
  for(let i=1;i<6;i++){next.events.get("click")();assert.match(label.textContent,new RegExp(names[i].replace("&","&").replace("-","-")));}assert.equal(next.disabled,true);assert.equal(pageScrolled,5);
  prev.events.get("click")();assert.match(label.textContent,/Paid Bookings/);
  stage.events.get("change")({target:{value:"stage1"}});assert.match(label.textContent,/Contacted.*2\/6/);
+});
+
+
+test("archives persist without touching leads, stale retries do not overwrite newer activity, and cross-site requests are rejected",async()=>{
+ const {db,d1}=fixture();
+ db.exec("CREATE TABLE practice_checkout_leads(id,phone);INSERT INTO practice_checkout_leads VALUES('a','fixture')");
+ const record={kind:"b2c",id:"a",reason:"Follow-up due",at:now-4*day};
+ const url="https://example.org"+leadPriorityPath;
+ const post=(record,origin="https://example.org",site="same-origin")=>leadPriorityApi(new Request(url,{method:"POST",headers:{"Origin":origin,"Sec-Fetch-Site":site,"Content-Type":"application/json"},body:JSON.stringify(record)}),d1);
+ assert.equal((await post(record,"https://evil.example")).status,403);
+ assert.equal((await post(record,undefined,"cross-site")).status,403);
+ assert.equal((await post({...record,reason:"anything"})).status,400);
+ assert.equal((await post({...record,id:"../"})).status,400);
+ assert.equal((await post(record)).status,200);
+ assert.equal((await post({...record,at:record.at-1000})).status,200);
+ const {archives}=await readLeadPrioritySignals(d1,now);
+ assert.deepEqual(archives.map(x=>({...x})),[record]);
+ assert.equal(db.prepare("SELECT count(*) AS n FROM practice_checkout_leads").get().n,1);
+ const make=(id,at=record.at)=>({kind:"b2c",id,name:id,email:"fixture@example.org",stage:"contacted",priorityStageAt:at});
+ assert.deepEqual(rankLeadPriorities([make("a"),make("b")],[],now,archives).map(x=>x.key),["b2c:b"]);
+ assert.deepEqual(rankLeadPriorities([make("a",now-3*day)],[],now,archives).map(x=>x.key),["b2c:a"]);
+ assert.equal(rankLeadPriorities([make("a")],[{kind:"b2c",id:"a",smsAt:now-10000}],now,archives)[0].reason,"Text reply");
+ const reply={kind:"b2c",id:"a",reason:"Text reply",at:now-10000};
+ await post(reply);
+ const saved=(await readLeadPrioritySignals(d1,now)).archives;
+ assert.equal(rankLeadPriorities([make("a")],[{kind:"b2c",id:"a",smsAt:reply.at}],now,saved).length,0);
+ assert.equal(rankLeadPriorities([make("a")],[{kind:"b2c",id:"a",smsAt:reply.at+1}],now,saved).length,1);
+});
+test("archive button saves the exact notification and updates both badges; failed save keeps the item",async()=>{
+ class El{
+  constructor(){this.events=new Map();this.children=[];this.nodes=new Map();this.attributes=new Map();this.open=false;}
+  querySelector(s){return this.nodes.get(s)} setAttribute(k,v){this.attributes.set(k,v)}
+  addEventListener(k,fn){this.events.set(k,fn)} append(...els){this.children.push(...els)} replaceChildren(){this.children=[]}
+  showModal(){this.open=true} close(){this.open=false}
+ }
+ const bell=new El(),badge=new El(),mobile=new El(),mobileBadge=new El(),dialog=new El(),list=new El(),status=new El(),more=new El(),close=new El(),node=new El();
+ bell.nodes.set("[data-lead-priority-count]",badge);mobile.nodes.set("[data-lead-priority-count]",mobileBadge);mobile.classList={contains:x=>x==="lead-priority-mobile-button"};
+ for(const [key,el] of Object.entries({items:list,status,more,close}))dialog.nodes.set("[data-lead-priority-"+key+"]",el);
+ node.dataset={task:JSON.stringify({kind:"b2c",id:"a",stage:"contacted",name:"Fixture",email:"a@example.org",priorityStageAt:now-4*day})};
+ const doc={querySelectorAll:s=>s==="[data-lead-priority-open]"?[bell,mobile]:[],querySelector:s=>s===".all-board[data-crm-lead-board]"?{querySelectorAll:()=>[node]}:null,getElementById:()=>dialog,createElement:()=>new El(),addEventListener(){}};
+ let fail=true,archives=[],posted=[];
+ vm.runInNewContext(leadPriorityScript,{document:doc,fetch:async(url,init)=>{if(init.method==="POST"){const record=JSON.parse(init.body);posted.push(record);if(fail)return {ok:false};archives.push(record);return {ok:true,json:async()=>({archived:true})}}return {ok:true,json:async()=>({asOf:now,signals:[],archives})}}});
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));await flush();bell.events.get("click")();await flush();
+ const archive=()=>list.children[0].children[1].children[1];
+ assert.equal(archive().textContent,"Archive notification");await archive().events.get("click")();
+ assert.equal(badge.textContent,"1");assert.equal(list.children[0].children[0].children[2].textContent,"Couldn’t archive. Try again.");
+ fail=false;await archive().events.get("click")();assert.equal(mobileBadge.textContent,"0");assert.equal(badge.hidden,true);assert.equal(list.children.length,0);
+ assert.deepEqual(posted.at(-1),{kind:"b2c",id:"a",reason:"Follow-up due",at:now-4*day});
+ bell.events.get("click")();await flush();assert.equal(list.children.length,0);
 });

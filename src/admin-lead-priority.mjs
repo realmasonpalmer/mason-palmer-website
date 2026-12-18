@@ -1,14 +1,17 @@
-// Owner-only priority feed. No writes, outreach, or revenue credits.
+// Owner-only priority feed and notification archives. No outreach or revenue credits.
 export const leadPriorityPath="/admin/api/lead-priorities";
 const DAY=86_400_000;
 const KINDS=["b2b","b2c","instagram"];
 const ID=/^[A-Za-z0-9._-]{1,128}$/;
+const ARCHIVE_REASONS=new Set(["Email reply","Text reply","Missed call","Marked replied","Checkout started","Follow-up due","Warm outreach"]);
+const ARCHIVE_TABLE="practice_lead_priority_archives";
+const ARCHIVE_SCHEMA="CREATE TABLE IF NOT EXISTS "+ARCHIVE_TABLE+" (kind TEXT NOT NULL, lead_id TEXT NOT NULL, reason TEXT NOT NULL, signal_at INTEGER NOT NULL, PRIMARY KEY(kind,lead_id,reason))";
 const digits=field=>"replace(replace(replace(replace(replace(replace(trim("+field+"),'+',''),'(',''),')',''),' ',''),'-',''),'.','')";
 const canonicalPhone=field=>"(CASE WHEN length("+digits(field)+")=10 THEN '+1'||"+digits(field)+" ELSE '+'||"+digits(field)+" END)";
 const json=(obj,status=200)=>Response.json(obj,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
 
 export async function readLeadPrioritySignals(db,now=Date.now()){
- const wanted=["practice_communications","practice_lead_touches","practice_lead_social_receipts","practice_inbound_calls","practice_contact_sms_consent","practice_business_leads","practice_checkout_leads","practice_instagram_leads"];
+ const wanted=["practice_communications","practice_lead_touches","practice_lead_social_receipts","practice_inbound_calls","practice_contact_sms_consent","practice_business_leads","practice_checkout_leads","practice_instagram_leads",ARCHIVE_TABLE];
  const available=await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ("+wanted.map(()=>"?").join(",")+")").bind(...wanted).all();
  const tables=new Set((available.results||[]).map(row=>row.name));
  const since=now-30*DAY,sinceIso=new Date(since).toISOString(), queries=[];
@@ -49,19 +52,33 @@ export async function readLeadPrioritySignals(db,now=Date.now()){
   if(row.blocked)item.blocked=true;
   if(Object.keys(item).length>2)merged.set(key,item);
  }
- return {asOf:now,signals:Array.from(merged.values())};
+ const archives=tables.has(ARCHIVE_TABLE)?(await db.prepare("SELECT kind,lead_id AS id,reason,signal_at AS at FROM "+ARCHIVE_TABLE).all()).results||[]:[];
+ return {asOf:now,signals:Array.from(merged.values()),archives};
 }
 
 // Install only below the existing adminIdentity guard in adminPageVerified.
-export async function leadPriorityApi(req,db){
- if(req.method!=="GET")return json({error:"Method not allowed"},405);
+export async function leadPriorityApi(req,db,origin=new URL(req.url).origin){
+ if(!["GET","POST"].includes(req.method))return json({error:"Method not allowed"},405);
  if(!db)return json({error:"Priority feed unavailable"},503);
- try{return json(await readLeadPrioritySignals(db));}
- catch{return json({error:"Priority feed unavailable"},503);}
+ if(req.method==="GET"){
+  try{return json(await readLeadPrioritySignals(db));}
+  catch{return json({error:"Priority feed unavailable"},503);}
+ }
+ if(req.headers.get("Origin")!==origin||["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")))return json({error:"Forbidden"},403);
+ if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get("Content-Type")||""))return json({error:"Invalid request"},400);
+ try{
+  const raw=await req.text();
+  if(raw.length>1024)return json({error:"Invalid request"},400);
+  let item;try{item=JSON.parse(raw);}catch{return json({error:"Invalid request"},400);}
+  if(!item||!KINDS.includes(item.kind)||typeof item.id!=="string"||!ID.test(item.id)||!ARCHIVE_REASONS.has(item.reason)||!Number.isSafeInteger(item.at)||item.at<=0||item.at>Date.now())return json({error:"Invalid notification"},400);
+  await db.prepare(ARCHIVE_SCHEMA).run();
+  await db.prepare("INSERT INTO "+ARCHIVE_TABLE+" (kind,lead_id,reason,signal_at) VALUES (?,?,?,?) ON CONFLICT(kind,lead_id,reason) DO UPDATE SET signal_at=MAX(signal_at,excluded.signal_at)").bind(item.kind,item.id,item.reason,item.at).run();
+  return json({archived:true});
+ }catch{return json({error:"Couldn’t archive notification. Try again."},503);}
 }
 
 // Self-contained so the existing practiceHtml script wrapper can inline it.
-export function rankLeadPriorities(cards,signals,now){
+export function rankLeadPriorities(cards,signals,now,archives=[]){
  const day=86400000, thirtyMinutes=1800000;
  const byKey=new Map(signals.map(s=>[s.kind+":"+s.id,s]));
  const timestamp=v=>{
@@ -69,6 +86,8 @@ export function rankLeadPriorities(cards,signals,now){
   const raw=String(v||"").trim(),iso=/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?$/.test(raw)?raw.replace(" ","T")+"Z":raw;
   const t=Date.parse(iso);return Number.isFinite(t)&&t>0&&t<=now?t:0;
  };
+ const archivedThrough=new Map();
+ for(const entry of archives){const k=entry.kind+":"+entry.id+":"+entry.reason;archivedThrough.set(k,Math.max(archivedThrough.get(k)||0,timestamp(entry.at)));}
  const list=[], seen=new Set();
  for(const lead of cards){
   if(!["b2b","b2c","instagram"].includes(lead.kind)||!lead.id||["closed","not_now","unsubscribed","archived"].includes(lead.stage)||lead.archived||lead.priorityExcluded)continue;
@@ -85,7 +104,7 @@ export function rankLeadPriorities(cards,signals,now){
   const call=Math.max(0,...exact.map(x=>timestamp(x.callAt)));
   const stageAt=timestamp(lead.priorityStageAt),added=timestamp(lead.priorityAddedAt);
   const contactable=Boolean(lead.phoneDial||lead.email||lead.profiles?.facebook||lead.profiles?.instagram);
-  const push=(rank,reason,action,at,tab=null)=>list.push({key,rank,reason,action,at,tab,name:lead.name||"Lead"});
+  const push=(rank,reason,action,at,tab=null)=>{if(at>(archivedThrough.get(key+":"+reason)||0))list.push({key,rank,reason,action,at,tab,name:lead.name||"Lead"});};
   const incoming=Math.max(email,sms,call);
   if(incoming>out){
    if(incoming===email)push(0,"Email reply","Review reply",email,"email");
@@ -120,7 +139,7 @@ export const leadPriorityMarkup='<div class="lead-priority"><button type="button
 
 export const leadPriorityMobileMarkup='<nav class="lead-mobile-controls" data-lead-mobile-controls aria-label="Kanban columns and follow-ups"><div class="lead-stage-nav"><button type="button" data-lead-stage-prev aria-label="Previous Kanban column">‹</button><span data-lead-stage-label aria-live="polite">To Contact</span><button type="button" data-lead-stage-next aria-label="Next Kanban column">›</button></div><button type="button" class="lead-priority-mobile-button" data-lead-priority-open aria-label="Priority follow-ups" aria-haspopup="dialog" aria-controls="lead-priority-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span>Follow-ups</span><span class="lead-priority-mobile-count" data-lead-priority-count>…</span></button></nav>';
 
-export const leadPriorityStyles=".pipe-head:has(.lead-priority){display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}.lead-priority{margin-left:auto}.lead-priority-bell{position:relative;display:grid;place-items:center;width:44px;height:44px;background:#fffdf8;color:#292723;border:1px solid #d9d0c2;border-radius:50%;cursor:pointer}.lead-priority-bell svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.lead-priority-count{position:absolute;right:-6px;top:-5px;min-width:20px;padding:2px 5px;border-radius:999px;background:#a94830;color:#fff;font-size:.72rem;line-height:1.3;text-align:center}.lead-priority-dialog{box-sizing:border-box;position:fixed;inset:0 0 0 auto;margin:0;width:min(100vw,440px);height:100dvh;max-height:100dvh;max-width:100vw;padding:1.2rem;background:#fffdf8;color:#292723;border:0;border-left:1px solid #ded5c9}.lead-priority-dialog::backdrop{background:#25242355}.lead-priority-head{display:flex;align-items:center;justify-content:space-between;gap:1rem}.lead-priority-head h2{margin:0}.lead-priority-head button{min-width:44px;min-height:44px}.lead-priority-dialog ol{margin:1rem 0;padding:0;list-style:none}.lead-priority-dialog li{border-top:1px solid #ded5c9;padding:.8rem 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.3rem .8rem;align-items:center}.lead-priority-dialog li small,.lead-priority-dialog li strong{display:block;overflow-wrap:anywhere}.lead-priority-dialog li small{color:#745842}.lead-priority-dialog li button,[data-lead-priority-more]{min-height:44px}.lead-mobile-controls{display:none}.lead-priority-mobile-button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.lead-priority-mobile-count{border-radius:999px;background:#a94830;color:white;min-width:20px;padding:1px 5px;text-align:center;font-size:.75rem;font-weight:700}.lead-stage-nav{display:flex;align-items:center;min-width:0;flex:1;gap:2px}.lead-stage-nav button{min-width:44px;min-height:44px;padding:0;color:#503827;background:transparent;border:0;font-size:1.65rem;cursor:pointer}.lead-stage-nav button:disabled{opacity:.3;cursor:default}.lead-stage-nav [data-lead-stage-label]{flex:1;min-width:0;font-size:.82rem;font-weight:650;text-align:center;line-height:1.2;overflow-wrap:anywhere}.lead-priority-mobile-button{display:flex;align-items:center;justify-content:center;gap:5px;background:#292723;color:#fffdf8;border:0;border-radius:8px;min-height:44px;padding:5px 8px;font-size:.78rem;font-weight:650;white-space:nowrap;cursor:pointer}.lead-priority-dialog{overflow-y:auto;overscroll-behavior:contain}@media(max-width:680px){.pipe-head .lead-priority{display:none}.lead-mobile-controls{position:sticky;top:0;z-index:12;display:flex;align-items:center;gap:5px;padding:6px 0;background:#f8f5ef;box-shadow:0 2px 0 #ded7ca;margin:0 0 .65rem;min-width:0;max-width:100%}.lead-priority-mobile-button{flex:none}.lead-priority-dialog{width:100vw;padding:1rem;padding-top:max(1rem,env(safe-area-inset-top));padding-bottom:max(1rem,env(safe-area-inset-bottom))}}";
+export const leadPriorityStyles=".pipe-head:has(.lead-priority){display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}.lead-priority{margin-left:auto}.lead-priority-bell{position:relative;display:grid;place-items:center;width:44px;height:44px;background:#fffdf8;color:#292723;border:1px solid #d9d0c2;border-radius:50%;cursor:pointer}.lead-priority-bell svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.lead-priority-count{position:absolute;right:-6px;top:-5px;min-width:20px;padding:2px 5px;border-radius:999px;background:#a94830;color:#fff;font-size:.72rem;line-height:1.3;text-align:center}.lead-priority-dialog{box-sizing:border-box;position:fixed;inset:0 0 0 auto;margin:0;width:min(100vw,440px);height:100dvh;max-height:100dvh;max-width:100vw;padding:1.2rem;background:#fffdf8;color:#292723;border:0;border-left:1px solid #ded5c9}.lead-priority-dialog::backdrop{background:#25242355}.lead-priority-head{display:flex;align-items:center;justify-content:space-between;gap:1rem}.lead-priority-head h2{margin:0}.lead-priority-head button{min-width:44px;min-height:44px}.lead-priority-dialog ol{margin:1rem 0;padding:0;list-style:none}.lead-priority-dialog li{border-top:1px solid #ded5c9;padding:.8rem 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.3rem .8rem;align-items:center}.lead-priority-dialog li small,.lead-priority-dialog li strong{display:block;overflow-wrap:anywhere}.lead-priority-dialog li small{color:#745842}.lead-priority-dialog li button,[data-lead-priority-more]{min-height:44px}.lead-priority-actions{display:flex;flex-direction:column;gap:4px;align-items:stretch}.lead-priority-actions .lead-priority-archive{background:transparent;color:#745842;border:1px solid #d9d0c2;border-radius:7px;font-size:.76rem;padding:4px 8px;cursor:pointer}.lead-priority-actions .lead-priority-archive:disabled{opacity:.55;cursor:wait}.lead-priority-error{color:#a94830;font-size:.8rem;margin:.3rem 0 0}.lead-mobile-controls{display:none}.lead-priority-mobile-button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.lead-priority-mobile-count{border-radius:999px;background:#a94830;color:white;min-width:20px;padding:1px 5px;text-align:center;font-size:.75rem;font-weight:700}.lead-stage-nav{display:flex;align-items:center;min-width:0;flex:1;gap:2px}.lead-stage-nav button{min-width:44px;min-height:44px;padding:0;color:#503827;background:transparent;border:0;font-size:1.65rem;cursor:pointer}.lead-stage-nav button:disabled{opacity:.3;cursor:default}.lead-stage-nav [data-lead-stage-label]{flex:1;min-width:0;font-size:.82rem;font-weight:650;text-align:center;line-height:1.2;overflow-wrap:anywhere}.lead-priority-mobile-button{display:flex;align-items:center;justify-content:center;gap:5px;background:#292723;color:#fffdf8;border:0;border-radius:8px;min-height:44px;padding:5px 8px;font-size:.78rem;font-weight:650;white-space:nowrap;cursor:pointer}.lead-priority-dialog{overflow-y:auto;overscroll-behavior:contain}@media(max-width:680px){.pipe-head .lead-priority{display:none}.lead-mobile-controls{position:sticky;top:0;z-index:12;display:flex;align-items:center;gap:5px;padding:6px 0;background:#f8f5ef;box-shadow:0 2px 0 #ded7ca;margin:0 0 .65rem;min-width:0;max-width:100%}.lead-priority-mobile-button{flex:none}.lead-priority-dialog{width:100vw;padding:1rem;padding-top:max(1rem,env(safe-area-inset-top));padding-bottom:max(1rem,env(safe-area-inset-bottom))}}";
 
 export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLeadPriorities.toString()+";const endpoint="+JSON.stringify(leadPriorityPath)+";"+String.raw`
  const bells=Array.from(document.querySelectorAll?.("[data-lead-priority-open]")||[document.querySelector("[data-lead-priority-open]")]).filter(Boolean), modal=document.getElementById("lead-priority-dialog"), board=document.querySelector(".all-board[data-crm-lead-board]");
@@ -131,6 +150,25 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
   try{const info=JSON.parse(node.dataset.task), key=info.kind+":"+info.id;if(!cardNodes.has(key)){cards.push(info);cardNodes.set(key,node);}}catch{}
  }
  let pending=null, queue=[], shown=12;
+ const savedArchives=new Map(), archiving=new Set();
+ const archiveKey=item=>item.kind+":"+item.id+":"+item.reason;
+ function rememberArchive(item){
+  const key=archiveKey(item),saved=savedArchives.get(key);
+  if(!saved||saved.at<item.at)savedArchives.set(key,item);
+ }
+ async function archiveNotification(item,button,error){
+  const split=item.key.indexOf(":"),record={kind:item.key.slice(0,split),id:item.key.slice(split+1),reason:item.reason,at:item.at},key=archiveKey(record);
+  if(archiving.has(key))return;
+  archiving.add(key);button.disabled=true;error.textContent="";
+  try{
+   const response=await fetch(endpoint,{method:"POST",cache:"no-store",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(record)});
+   if(!response.ok||!(await response.json()).archived)throw Error("archive failed");
+   rememberArchive(record);
+   archiving.delete(key);
+   queue=queue.filter(x=>!(x.key===item.key&&x.reason===item.reason&&x.at<=item.at));render();
+  }catch{error.textContent="Couldn’t archive. Try again.";button.disabled=false;}
+  finally{archiving.delete(key);}
+ }
  function openCard(item){
   const node=cardNodes.get(item.key), toggle=node?.querySelector("[data-kanban-toggle]");
   if(!toggle)return;
@@ -155,12 +193,18 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
   if(!modal.open)return;
   list.replaceChildren();
   for(const item of queue.slice(0,shown)){
-   const row=document.createElement("li"), detail=document.createElement("div"), name=document.createElement("strong"), reason=document.createElement("small"), action=document.createElement("button");
+   const row=document.createElement("li"), detail=document.createElement("div"), name=document.createElement("strong"), reason=document.createElement("small"), action=document.createElement("button"), actions=document.createElement("div"), archive=document.createElement("button"), error=document.createElement("small");
    name.textContent=item.name; reason.textContent=item.reason;
    action.textContent=item.action; action.type="button";
    action.setAttribute("aria-label",item.action+" for "+item.name);
    action.addEventListener("click",()=>openCard(item));
-   detail.append(name,reason);row.append(detail,action);list.append(row);
+   actions.className="lead-priority-actions";
+   archive.className="lead-priority-archive";archive.type="button";archive.textContent="Archive notification";
+   archive.setAttribute("aria-label","Archive notification for "+item.name);
+   archive.disabled=archiving.has(item.key+":"+item.reason);
+   error.className="lead-priority-error";error.setAttribute("role","status");
+   archive.addEventListener("click",()=>archiveNotification(item,archive,error));
+   actions.append(action,archive);detail.append(name,reason,error);row.append(detail,actions);list.append(row);
   }
   more.hidden=n<=shown;
  }
@@ -170,7 +214,8 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
    if(!response.ok)throw Error("unavailable");
    const data=await response.json();
    if(!Array.isArray(data.signals)||!Number.isFinite(data.asOf))throw Error("bad response");
-   queue=rank(cards,data.signals,data.asOf);render();
+   for(const record of data.archives||[])rememberArchive(record);
+   queue=rank(cards,data.signals,data.asOf,Array.from(savedArchives.values()));render();
   }).catch(()=>{
    for(const bell of bells){const badge=bell.querySelector("[data-lead-priority-count]");if(badge){badge.hidden=false;badge.textContent="!";}bell.setAttribute("aria-label","Priority follow-ups unavailable; tap to retry");}
    list.replaceChildren();more.hidden=true;status.textContent="Couldn’t load priorities. Reopen the bell to retry.";
@@ -208,3 +253,4 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
  }
  refresh();
 })();`;
+
