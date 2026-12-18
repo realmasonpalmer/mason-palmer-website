@@ -8,25 +8,25 @@ const fixture=()=>{const db=new DatabaseSync(":memory:");
  const wrap=(q,args=[])=>({bind:(...args)=>wrap(q,args),all:async()=>({results:db.prepare(q).all(...args)}),run:async()=>db.prepare(q).run(...args)});
  return {db,d1:{prepare:wrap,batch:async statements=>Promise.all(statements.map(x=>x.all()))}};
 };
-test("GET returns only lead timestamps, excludes automated sends, STOP, unmatched calls and unrelated records",async()=>{
+test("GET returns bounded incoming previews, excludes outbound body, STOP, unmatched calls and unrelated records",async()=>{
  const {db,d1}=fixture();
- db.exec("CREATE TABLE practice_communications(id,kind,contact_id,channel,destination,body,status,provider_id,created_at);CREATE TABLE practice_inbound_calls(kind,contact_id,status,created_at);CREATE TABLE practice_lead_touches(kind,lead_id,channel,at);CREATE TABLE practice_lead_social_receipts(kind,lead_id,task,at);CREATE TABLE practice_contact_sms_consent(phone,revoked_at);CREATE TABLE practice_checkout_leads(id,phone)");
- const put=(id,kind,key,channel,body,status,when=now-10000)=>db.prepare("INSERT INTO practice_communications VALUES(?,?,?,?,?,?,?,'provider',?)").run(id,kind,key,channel,"SECRET",body,status,when);
+ db.exec("CREATE TABLE practice_communications(id,kind,contact_id,channel,destination,body,status,provider_id,created_at,subject);CREATE TABLE practice_inbound_calls(kind,contact_id,status,created_at);CREATE TABLE practice_lead_touches(kind,lead_id,channel,at);CREATE TABLE practice_lead_social_receipts(kind,lead_id,task,at);CREATE TABLE practice_contact_sms_consent(phone,revoked_at);CREATE TABLE practice_checkout_leads(id,phone)");
+ const put=(id,kind,key,channel,body,status,when=now-10000)=>db.prepare("INSERT INTO practice_communications VALUES(?,?,?,?,?,?,?,'provider',?,NULL)").run(id,kind,key,channel,"PRIVATE_DESTINATION",body,status,when);
  put("gmail-123","b2c","alias","email","Secret message","received",now-20000);
  put("inbound-SM1","b2b","blocked","sms","STOP","received");
  put("inbound-SM2","b2c","alias","sms","Secret message","received");
- put("feedback-001","b2c","alias","email","Secret message","accepted");
+ put("feedback-001","b2c","alias","email","PRIVATE_OUTBOUND_BODY","accepted");
  put("01234567-89ab-4cde-8123-0123456789ab","b2b","followed","email","Secret","accepted");
  put("gmail-456","client","unmatched","email","Secret","received");
  db.exec("INSERT INTO practice_checkout_leads VALUES('revoked','(971) 555-1234');INSERT INTO practice_contact_sms_consent VALUES('+19715551234',8)");
  db.prepare("INSERT INTO practice_inbound_calls VALUES('b2c','alias','missed',?),('b2c',NULL,'missed',?),('b2c','old','missed',?)").run(now-5000,now-5000,now-31*day);
  db.prepare("INSERT INTO practice_lead_social_receipts VALUES('instagram','social','reply',?)").run(new Date(now-5000).toISOString());
  const data=await readLeadPrioritySignals(d1,now), map=Object.fromEntries(data.signals.map(s=>[s.kind+":"+s.id,s]));
- assert.deepEqual(map["b2c:alias"],{kind:"b2c",id:"alias",emailAt:now-20000,smsAt:now-10000,callAt:now-5000});
+ assert.deepEqual(map["b2c:alias"],{kind:"b2c",id:"alias",emailAt:now-20000,smsAt:now-10000,callAt:now-5000,emailPreview:{at:now-20000,subject:"",body:"Secret message"},smsPreview:{at:now-10000,subject:"",body:"Secret message"}});
  assert.deepEqual(map["b2c:revoked"],{kind:"b2c",id:"revoked",blocked:true});
  assert.equal(map["b2b:followed"].outboundAt,now-10000);assert.equal(map["instagram:social"].outboundAt,now-5000);
  assert.equal(map["b2b:blocked"],undefined);assert.equal(map["client:unmatched"],undefined);assert.equal(map["b2c:old"],undefined);
- assert.doesNotMatch(JSON.stringify(data),/secret|9715551234/i);
+ assert.doesNotMatch(JSON.stringify(data),/PRIVATE_DESTINATION|PRIVATE_OUTBOUND_BODY|9715551234|STOP/i);
  const res=await leadPriorityApi(new Request("https://example.org"+leadPriorityPath),d1);
  assert.equal(res.status,200);assert.equal(res.headers.get("Cache-Control"),"private, no-store");
  assert.equal((await leadPriorityApi(new Request("https://example.org"+leadPriorityPath,{method:"POST"}),d1)).status,403);
@@ -131,4 +131,22 @@ test("archive button saves the exact notification and updates both badges; faile
  fail=false;await archive().events.get("click")();assert.equal(mobileBadge.textContent,"0");assert.equal(badge.hidden,true);assert.equal(list.children.length,0);
  assert.deepEqual(posted.at(-1),{kind:"b2c",id:"a",reason:"Follow-up due",at:now-4*day});
  bell.events.get("click")();await flush();assert.equal(list.children.length,0);
+});
+
+test("new incoming text and email preview separately, link to exact contact, client without lead appears, archives are channel scoped",async()=>{
+ const {db,d1}=fixture();
+ db.exec("CREATE TABLE clients(id,name);INSERT INTO clients VALUES('c1','Existing Client'),('c2','No Lead Client');CREATE TABLE practice_communications(id,kind,contact_id,channel,destination,body,status,provider_id,created_at,subject)");
+ const put=(id,kind,contact,channel,body,at,subject="")=>db.prepare("INSERT INTO practice_communications VALUES(?,?,?,?,?,?,'received','fixture',?,?)").run(id,kind,contact,channel,"private-destination",body,at,subject);
+ put("gmail-one","client","c1","email","Email body",now-2000,"Booking question");
+ put("inbound-old","client","c1","sms","Old text",now-5000);
+ put("inbound-new","client","c1","sms","Hello <script> "+ "x".repeat(500),now-1000);
+ put("gmail-two","client","c2","email","Another reply",now-3000,"Hi");
+ const data=await readLeadPrioritySignals(d1,now),lead={kind:"b2c",id:"lead",clientId:"c1",stage:"booked",name:"Booked Client"};
+ const items=rankLeadPriorities([lead],data.signals,now);
+ assert.deepEqual(items.map(x=>[x.name,x.reason,x.contactKind,x.contactId]),[["Booked Client","Text reply","client","c1"],["Booked Client","Email reply","client","c1"],["No Lead Client","Email reply","client","c2"]]);
+ assert.equal(items[0].preview.body.length,240);assert.match(items[0].preview.body,/Hello <script>/);
+ assert.deepEqual(items[1].preview,{at:now-2000,subject:"Booking question",body:"Email body"});
+ assert.doesNotMatch(JSON.stringify(data),/private-destination|Old text/);
+ const archived=rankLeadPriorities([lead],data.signals,now,[{kind:"b2c",id:"lead",reason:"Text reply",at:now-1000}]);
+ assert.deepEqual(archived.map(x=>x.reason),["Email reply","Email reply"]);
 });
