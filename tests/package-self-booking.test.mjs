@@ -455,3 +455,39 @@ test("imported credits recover privately and self-book exactly once without Stri
  const no=await selfPackageProof(env,"l"+"0".repeat(32));
  assert.equal((await worker.fetch(req(no,{action:"view"}),env)).status,404);
 });
+
+test("client portal verifies once, remembers a device, restricts packages, decrements credit, signs out",async t=>{
+ t.mock.timers.enable({apis:["Date"],now});const {sql,env,db}=fixture();const {postPaths,messages}=calendarMock(t);
+ const id="73ce1d54-f73e-4895-9dbd-20cbea2f0763",email="portal@example.invalid",pkg="legacy-90:"+id;
+ await saveLegacyClient(db,{id,first:"Portal",last:"Client",email,phone:"+15035550123",credits:2});
+ let cookie="",tasks=[];
+ const p=(data,site=origin,withCookie=true)=>worker.fetch(new Request(origin+"/api/client-portal",{method:"POST",headers:{Origin:site,"Content-Type":"application/json",...(withCookie&&cookie?{Cookie:cookie}:{})},body:JSON.stringify(data)}),env,{waitUntil:x=>tasks.push(x)});
+ assert.equal((await p({action:"account"})).status,401);
+ assert.equal((await p({action:"request",email},"https://other.invalid")).status,400);
+ for(const e of [email,"unknown@example.invalid"])assert.deepEqual(await (await p({action:"request",email:e})).json(),{ok:true});
+ await Promise.all(tasks);assert.equal(messages.length,1);assert.equal(messages[0].to[0],email);
+ const token=messages[0].text.match(/#login=([a-f0-9]{64})/)[1];
+ assert.equal(sql.prepare("SELECT count(*) n FROM practice_client_portal_links WHERE token_hash=?").get(token).n,0);
+ const verified=await p({action:"verify",token});
+ assert.equal(verified.status,200,await verified.clone().text());
+ const set=verified.headers.get("Set-Cookie");assert.match(set,/HttpOnly/);assert.match(set,/Secure/);assert.match(set,/SameSite=Lax/);assert.match(set,/Max-Age=2592000/);
+ cookie=set.split(";")[0];assert.equal((await p({action:"verify",token})).status,401);
+ const account=await (await p({action:"account"})).json();assert.equal(account.firstName,"Portal");
+ assert.deepEqual(account.packages,[{id:legacyRecoveryId(pkg),remaining:2,minutes:90,expires:null}]);
+ assert.equal((await p({action:"view",packageId:first})).status,404);
+ assert.equal((await p({action:"view",packageId:legacyRecoveryId(pkg)},origin,false)).status,401);
+ const view=await (await p({action:"view",packageId:legacyRecoveryId(pkg)})).json();assert.ok(view.slots.includes(slot));
+ const book=()=>p({action:"book",packageId:legacyRecoveryId(pkg),slot,operation:nonce});
+ const result=await book();assert.equal(result.status,200,await result.clone().text());assert.equal((await result.json()).remaining,1);
+ assert.equal((await (await book()).json()).remaining,1);assert.equal(postPaths.length,1);
+ assert.equal((await (await p({action:"account"})).json()).packages[0].remaining,1);
+ assert.equal(sql.prepare("SELECT count(*) n FROM session_ledger WHERE purchase_id=?").get(pkg).n,1);
+ assert.equal((await p({action:"logout"})).status,200);assert.equal((await p({action:"account"})).status,401);
+});
+test("portal sign-in expires and does not disclose account existence",async t=>{
+ t.mock.timers.enable({apis:["Date"],now});const {env}=fixture();const {messages}=calendarMock(t);const tasks=[];
+ const p=data=>worker.fetch(req(null,data,origin,"/api/client-portal"),env,{waitUntil:x=>tasks.push(x)});
+ assert.deepEqual(await (await p({action:"request",email:"fixture@example.invalid"})).json(),{ok:true});
+ await Promise.all(tasks);const token=messages[0].text.match(/#login=([a-f0-9]{64})/)[1];
+ t.mock.timers.tick(16*60000);assert.equal((await p({action:"verify",token})).status,401);
+});

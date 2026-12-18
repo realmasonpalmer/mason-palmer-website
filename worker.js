@@ -38,6 +38,7 @@ import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.m
 import {OFFER_ID,DISCOUNT_CENTS,SHORT_OFFER_ID,SHORT_DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer,WELCOME_ID,WELCOME_CENTS,welcomeReady,welcomeEmail,welcomeMatch,knownOffer,requestWelcome} from "./src/first-visit-offer.mjs";
 import {reconcileGiftRefunds,reserveGiftRedemption,finishGiftRedemption} from "./src/gift-card-ledger.mjs";
 import {GIFT_FLOW,giftSku,giftLineItem,verifiedGift,issuePaidGift} from "./src/gift-card-cart.mjs";
+import {clientPortal,portalPath} from "./src/client-portal.mjs";
 import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,selfOperationId,pacificDate,availableForPackage,goodPackagePayment,claimRecovery,packageRecoveryKey,legacyRecoveryPackages} from "./src/package-self-booking.mjs";
 import { importB2BLeads } from "./src/b2b-lead-import.mjs";
 import { exportB2BLeads,markB2BContacted } from "./src/b2b-lead-export.mjs";
@@ -3380,6 +3381,7 @@ export default {
       return Response.redirect(LIVE_ORIGIN+promoRoot+u.search,302);
     if([promoRoot,promoRoot+"/",promoRoot+".html"].includes(u.pathname)&&!promoEnabled(env))
       return new Response("This promotion isn’t available.",{status:404});
+    if(u.pathname===portalPath)return clientPortal(req,env,u,ctx,{origin:LIVE_ORIGIN,parse:selfPayload,ready:selfLive(env),sendMail,packageRequest});
     if(u.pathname==="/api/booking/package/recovery"&&req.method==="POST")return packageRecovery(req,env,u,ctx);
     if(u.pathname==="/api/booking/package"&&req.method==="POST"){
       if(!selfLive(env)||!env.BOOKING_LOCK||u.origin!==LIVE_ORIGIN)return reply({error:"Package booking is unavailable."},404);

@@ -22,13 +22,14 @@ button:disabled{opacity:.5;cursor:not-allowed}button[aria-pressed=true]{backgrou
 #review{margin-top:1.1rem;padding:1rem;border:1px solid var(--line);border-radius:.65rem}
 #balance{font-weight:650;margin:.15rem 0 .1rem}
 #expiry{margin:0 0 .3rem;color:#57534f;font-size:.9rem}
-.package-action{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem .8rem;border-top:1px solid var(--line);padding-top:.65rem;margin-top:.65rem}
+.account-header{display:flex;align-items:center;justify-content:space-between;gap:1rem}.account-header h2{margin:.3rem 0}.portfolio{display:flex;flex-wrap:wrap;gap:.5rem;margin:.65rem 0}.portfolio button{font-weight:650}.portfolio button[aria-pressed=true]{background:#29251f;color:#fff}.package-action{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem .8rem;border-top:1px solid var(--line);padding-top:.65rem;margin-top:.65rem}
 </style>
 <header><a href="/">Mason Palmer</a></header>
 <main>
-<h1>Use your package credits</h1>
-<p id="status" role="status">Checking your private link…</p>
-<p id="booking-intake-next" hidden><a href="/intake">Complete your intake form</a></p>
+<h1>Client portal</h1>
+<p id="status" role="status">Checking your account…</p>
+<section id="account" hidden aria-label="Your account"><div class="account-header"><h2 id="welcome">Welcome back</h2><button id="signout" type="button">Sign out</button></div><p id="account-balance"></p><div id="portfolio" class="portfolio"></div><p id="account-empty" hidden>No available package credits. <a href="/book/">Book a new massage</a>.</p></section>
+<p id="booking-intake-next" hidden><a href="/intake">Complete your intake form</a></p><p><button type="button" id="book-another" class="primary" hidden>Book another appointment</button></p>
 <div id="booking" hidden>
   <p id="balance"></p>
   <p id="expiry"></p>
@@ -41,12 +42,12 @@ button:disabled{opacity:.5;cursor:not-allowed}button[aria-pressed=true]{backgrou
   <p id="notice" role="status" hidden></p>
 </div>
 <form id="recovery" hidden>
-  <h2>Get your booking link</h2>
-  <p>Enter the email associated with your package. We’ll send a private link so you can choose a time and book at $0.</p>
+  <h2>Sign in to your account</h2>
+  <p>Enter your email. We’ll send a one-time sign-in link and remember this device for your next visit.</p>
   <label for="email">Email address</label><input type="email" id="email" name="email" required autocomplete="email" maxlength="120">
-  <button id="send" class="primary">Send my booking link</button><p id="recovery-note" role="status"></p>
+  <button id="send" class="primary">Email my sign-in link</button><p id="recovery-note" role="status"></p>
 </form>
 <p><a href="/massage-therapy-portland-oregon/#pricing">Back to massage pricing</a></p>
 </main>
-<script src="/book/package/flow.js?v=package-credits" defer></script>
+<script src="/book/package/flow.js?v=client-portal" defer></script>
 </html>
