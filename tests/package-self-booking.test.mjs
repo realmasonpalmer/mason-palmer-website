@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {createHmac,generateKeyPairSync} from "node:crypto";
-import {selfPackageProof,readSelfPackageProof,claimRecovery,goodPackagePayment} from "../src/package-self-booking.mjs";
+import {selfPackageProof,readSelfPackageProof,claimRecovery,goodPackagePayment,legacyRecoveryId} from "../src/package-self-booking.mjs";
+import {saveLegacyClient} from "../src/admin-legacy-credits.mjs";
 import {createIntakeToken} from "../src/booking-intake.mjs";
 import {ensureCommunicationSchema} from "../src/admin-communications.mjs";
 import {saveBookingText,bookingSmsDefault} from "../src/appointment-confirmation-sms.mjs";
@@ -430,4 +431,27 @@ for(const removed of [false,true])test(removed?"a deleted promo never retries it
  assert.equal(mail.length,2);assert.deepEqual(mail[0],mail[1]);
  assert.equal(sql.prepare("SELECT mail_state FROM practice_manual_visits").get().mail_state,"accepted");
  assert.equal(events.size,1);assert.equal(postPaths.length,1);
+});
+
+test("imported credits recover privately and self-book exactly once without Stripe",async t=>{
+ t.mock.timers.enable({apis:["Date"],now});const {sql,env,db}=fixture();const {postPaths,messages}=calendarMock(t);
+ const original=globalThis.fetch;let stripeCalls=0;
+ t.mock.method(globalThis,"fetch",async(url,opts={})=>{if(url.includes("api.stripe.com"))stripeCalls++;return original(url,opts);});
+ const id="73ce1d54-f73e-4895-9dbd-20cbea2f0763",email="legacy@example.invalid",pkg="legacy-90:"+id;
+ await saveLegacyClient(db,{id,first:"Legacy",last:"Client",email,phone:"+15035550123",credits:2});
+ const recoveryTasks=[],recover=mail=>worker.fetch(req(null,{email:mail},origin,"/api/booking/package/recovery"),env,{waitUntil:p=>recoveryTasks.push(p)});
+ for(const mail of [email,"unknown@example.invalid",email])assert.deepEqual(await (await recover(mail)).json(),{ok:true});
+ await Promise.all(recoveryTasks);assert.equal(messages.length,1);assert.deepEqual(messages[0].to,[email]);
+ const proof=messages[0].text.match(/\/book\/package\/#([^\s]+)/)[1];
+ assert.equal(await readSelfPackageProof(env,proof,now),legacyRecoveryId(pkg));
+ const view=await (await worker.fetch(req(proof,{action:"view"}),env)).json();
+ assert.equal(view.remaining,2);assert.equal(view.expires,null);assert.ok(view.slots.includes(slot));
+ const attempt=()=>worker.fetch(req(proof,{action:"book",slot,operation:nonce}),env);
+ const a=await attempt();assert.equal(a.status,200,await a.clone().text());assert.equal((await a.json()).remaining,1);
+ const b=await attempt();assert.equal(b.status,200);assert.equal((await b.json()).remaining,1);
+ assert.equal(postPaths.length,1);assert.equal(stripeCalls,0);assert.equal(messages.length,2);
+ assert.equal(sql.prepare("SELECT count(*) n FROM session_ledger WHERE purchase_id=?").get(pkg).n,1);
+ assert.equal(sql.prepare("SELECT count(*) n FROM practice_payments").get().n,1,"No fabricated payment");
+ const no=await selfPackageProof(env,"l"+"0".repeat(32));
+ assert.equal((await worker.fetch(req(no,{action:"view"}),env)).status,404);
 });

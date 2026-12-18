@@ -38,7 +38,7 @@ import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.m
 import {OFFER_ID,DISCOUNT_CENTS,SHORT_OFFER_ID,SHORT_DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer,WELCOME_ID,WELCOME_CENTS,welcomeReady,welcomeEmail,welcomeMatch,knownOffer,requestWelcome} from "./src/first-visit-offer.mjs";
 import {reconcileGiftRefunds,reserveGiftRedemption,finishGiftRedemption} from "./src/gift-card-ledger.mjs";
 import {GIFT_FLOW,giftSku,giftLineItem,verifiedGift,issuePaidGift} from "./src/gift-card-cart.mjs";
-import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,selfOperationId,pacificDate,availableForPackage,goodPackagePayment,claimRecovery,packageRecoveryKey} from "./src/package-self-booking.mjs";
+import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,selfOperationId,pacificDate,availableForPackage,goodPackagePayment,claimRecovery,packageRecoveryKey,legacyRecoveryPackages} from "./src/package-self-booking.mjs";
 import { importB2BLeads } from "./src/b2b-lead-import.mjs";
 import { exportB2BLeads,markB2BContacted } from "./src/b2b-lead-export.mjs";
 import { coffeeDraft,coffeeStatuses } from "./src/coffee-invite.mjs";
@@ -952,7 +952,7 @@ async function packageRequest(req,env,u){
   const operationId=req.method==="POST"&&a.action==="book"?await selfOperationId(pkg.id,a.operation):null;
   const replay=operationId?await db.prepare(`SELECT v.* FROM practice_manual_visits v JOIN practice_self_package_ops o ON o.id=v.id
     WHERE v.id=? AND v.client_id=? AND v.package_id=? AND v.starts_at=?`).bind(operationId,pkg.client_id,pkg.id,a.slot).first():null;
-  if(!replay&&!await goodPackagePayment((path)=>stripe(env,path,null,"GET",undefined,STRIPE_SCHEDULE_API_VERSION),pkg,now,{
+  if(!replay&&!pkg.legacy&&!await goodPackagePayment((path)=>stripe(env,path,null,"GET",undefined,STRIPE_SCHEDULE_API_VERSION),pkg,now,{
     async mixedBookingAmount(p){
       const card=await db.prepare("SELECT value_cents,booking_cents FROM practice_gift_cards WHERE stripe_intent_id=?").bind(pkg.stripe_intent_id).first();
       if(!card||card.value_cents+card.booking_cents!==p.amount_received)return null;
@@ -972,7 +972,7 @@ async function packageRequest(req,env,u){
       const iso=new Date(t).toISOString();
       if(fits(t,busy,now)&&availableForPackage(pkg,iso))slots.push(iso);
     }
-    return reply({remaining:Math.max(0,pkg.remaining),expires:pkg.expires_on,slots,...(minutes===60?{durationMinutes:minutes}:{})});
+    return reply({remaining:Math.max(0,pkg.remaining),expires:pkg.legacy?null:pkg.expires_on,slots,...(minutes===60?{durationMinutes:minutes}:{})});
   }
   const time=Date.parse(a?.slot||"");
   if(!operationId||!Number.isFinite(time)||new Date(time).toISOString()!==a.slot)return reply({error:"Choose an available time first."},400);
@@ -1019,9 +1019,10 @@ async function sendPackageRecovery(db,env,email,now){
   const {results=[]}=await db.prepare(`SELECT q.booking_id,q.sessions,c.email FROM practice_self_book_packages q
     JOIN clients c ON c.id=q.client_id WHERE c.email=? AND q.remaining>0 AND q.expires_on>? ORDER BY q.expires_on LIMIT 8`)
     .bind(email,pacificDate(now)).all();
-  if(!results.length)return;
-  const links=await Promise.all(results.map(async r=>r.sessions+"-session package: "+await selfPackageLink(env,r.booking_id,now)));
-  await sendMail(env,"pkg-link/"+hash+"/"+Math.floor(now/(15*60000)),{to:results[0].email,
+  const options=[...results,...await legacyRecoveryPackages(db,email)].slice(0,8);
+  if(!options.length)return;
+  const links=await Promise.all(options.map(async r=>(r.remaining!=null?r.remaining+" remaining credits":r.sessions+"-session package")+": "+await selfPackageLink(env,r.booking_id,now)));
+  await sendMail(env,"pkg-link/"+hash+"/"+Math.floor(now/(15*60000)),{to:options[0].email,
     subject:"Book your next massage with Mason",text:"Choose the private link for your massage package. It expires in 14 days.\n\n"+links.join("\n\n")});
 }
 async function packageRecovery(req,env,u,ctx){

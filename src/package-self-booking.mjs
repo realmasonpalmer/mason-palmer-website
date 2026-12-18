@@ -1,7 +1,11 @@
 import { intakeReady } from "./booking-intake.mjs";
 import { monthAfter } from "./fixed-installments.mjs";
 const enc=new TextEncoder();
-const ID=/^[0-9a-f]{32}$/;
+const ID=/^(?:l)?[0-9a-f]{32}$/;
+const legacyPrefix="legacy-90:";
+const legacyId=/^legacy-90:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+export const legacyRecoveryId=id=>legacyId.test(id||"")?"l"+id.slice(legacyPrefix.length).replaceAll("-",""):null;
+const legacyPurchaseId=token=>legacyPrefix+[token.slice(1,9),token.slice(9,13),token.slice(13,17),token.slice(17,21),token.slice(21)].join("-");
 const NONCE=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const TTL=14*86400;
 const hex=v=>Array.from(new Uint8Array(v),x=>x.toString(16).padStart(2,"0")).join("");
@@ -16,14 +20,30 @@ export async function selfPackageProof(env,id,issued=Date.now()){
 }
 export async function readSelfPackageProof(env,token,now=Date.now()){
  if(!selfPackagesReady(env)||typeof token!=="string")return null;
- const m=/^([0-9a-f]{32})\.(\d{10})\.([0-9a-f]{64})$/.exec(token);
+ const m=/^((?:l)?[0-9a-f]{32})\.(\d{10})\.([0-9a-f]{64})$/.exec(token);
  const ts=Math.floor(now/1000);
  if(!m||+m[2]<=ts||+m[2]>ts+TTL+60)return null;
  const signature=Uint8Array.from(m[3].match(/../g),x=>parseInt(x,16));
  return await crypto.subtle.verify("HMAC",await key(env),signature,enc.encode(proofContext+m[1]+"."+m[2])) ? m[1]:null;
 }
-export function eligiblePackage(db,id){
+export async function eligiblePackage(db,id){
+ if(/^l[a-f0-9]{32}$/.test(id||"")){
+   // Imported credits are authority-recorded balances, never fictitious Stripe receipts.
+   return db.prepare(`SELECT p.id,p.client_id,p.plan,p.sessions,c.name,c.email,1 AS legacy,
+    '0001-01-01T00:00:00.000Z' AS first_visit,'9999-12-31' AS expires_on,
+    p.sessions+COALESCE((SELECT SUM(l.delta) FROM session_ledger l WHERE l.purchase_id=p.id),0) AS remaining
+    FROM purchases p JOIN clients c ON c.id=p.client_id
+    WHERE p.id=? AND p.plan='legacy-90' AND p.stripe_session_id='legacy-import:'||p.id`).bind(legacyPurchaseId(id)).first();
+ }
  return db.prepare(`SELECT q.*,c.name,c.email FROM practice_self_book_packages q JOIN clients c ON c.id=q.client_id WHERE booking_id=?`).bind(id).first();
+}
+export async function legacyRecoveryPackages(db,email){
+ const rows=await db.prepare(`SELECT p.id,p.sessions,c.email,
+ p.sessions+COALESCE((SELECT SUM(l.delta) FROM session_ledger l WHERE l.purchase_id=p.id),0) AS remaining
+ FROM purchases p JOIN clients c ON c.id=p.client_id
+ WHERE c.email=? AND p.plan='legacy-90' AND p.stripe_session_id='legacy-import:'||p.id
+ AND p.sessions+COALESCE((SELECT SUM(l.delta) FROM session_ledger l WHERE l.purchase_id=p.id),0)>0 ORDER BY p.id LIMIT 8`).bind(email).all();
+ return (rows.results||[]).map(r=>({...r,booking_id:legacyRecoveryId(r.id)})).filter(r=>r.booking_id);
 }
 export async function selfOperationId(pkg,attempt){
  if(!NONCE.test(attempt||""))return null;

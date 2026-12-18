@@ -118,7 +118,7 @@ h2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin:36px 0 14px}
 .time[aria-pressed=true]{background:#29251f;color:#f5efe6;border-color:#29251f}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
-.return-booking{display:flex;flex-wrap:wrap;column-gap:1rem}.return-booking a{display:inline-flex;align-items:center;min-height:44px;padding:.35rem .7rem;border:1px solid currentColor;border-radius:.35rem;text-decoration:none}.return-booking{row-gap:.45rem}
+.return-booking{display:flex;flex-wrap:wrap;column-gap:1rem}.return-booking a{display:inline-flex;align-items:center;min-height:44px;padding:.35rem .7rem;border:1px solid currentColor;border-radius:.35rem;text-decoration:none}.return-booking{row-gap:.45rem;margin:.65rem 0 1rem}.return-booking .package-credit-link{font-weight:650;background:#eee4d7;color:#493728;border-color:#bea58a}
 .entry-visit{margin:-8px 0 18px}
 .cancel-card{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:16px 0 12px;background:var(--card);font-size:.9rem}
 .cancel-card h3,.cancel-card p{margin:0}
@@ -216,6 +216,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
   <p class="sub" id="entry-intro" hidden></p>
   <p class="note entry-visit" hidden>Sellwood, Portland<span class="entry-hours"> · Mon–Wed, 10 am–6 pm Pacific</span></p>
   <p class="msg" id="entry-status" role="status" hidden></p>
+  <nav class="note package-entry return-booking" id="package-entry" aria-label="Other ways to book"><a class="package-credit-link" data-package-dialog href="/book/package/">Use my package credits</a><a href="/book/gift/redeem/">Redeem a gift card</a></nav>
   <form id="entry-form">
     <label class="field"><span>First name</span><input name="first" autocomplete="given-name" maxlength="39" required></label>
     <label class="field"><span>Last name</span><input name="last" autocomplete="family-name" maxlength="39" required></label>
@@ -226,7 +227,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
     <p class="note" id="entry-phone"><a href="/privacy-policy/">Privacy Policy</a></p>
     <button class="cta" id="entry-submit">Choose a time</button>
   </form>
-  <nav class="note package-entry return-booking" id="package-entry" aria-label="Other ways to book"><a data-package-dialog href="/book/package/">Book a package</a><a href="/book/gift/redeem/">Redeem a gift card</a></nav>
+  
   <p id="entry-gift-fallback" hidden><a id="entry-gift-email">Email Mason to request this gift card</a></p>
   <a class="back" id="entry-done-back" href="/massage-therapy-portland-oregon/" hidden>‹ Massage</a>
 </section>
@@ -347,10 +348,10 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
   <button class="link" type="button" data-close-dialog>Back to booking</button>
 </dialog>
 <dialog class="booking-dialog" id="package-dialog" aria-labelledby="package-dialog-title">
-  <h2 id="package-dialog-title">Already have a package?</h2>
-  <p class="note">We’ll email you a private link to book with your credits.</p>
+  <h2 id="package-dialog-title">Use my package credits</h2>
+  <p class="note">We’ll send your private booking link. Choose a time and book at $0.</p>
   <form id="inline-package-form">
-    <label class="field"><span>Email used to buy your package</span><input name="email" type="email" autocomplete="email" required maxlength="120"></label>
+    <label class="field"><span>Email associated with your package</span><input name="email" type="email" autocomplete="email" required maxlength="120"></label>
     <button class="cta">Send my booking link</button>
     <p id="inline-package-note" role="status"></p>
   </form>

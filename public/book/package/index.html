@@ -26,7 +26,7 @@ button:disabled{opacity:.5;cursor:not-allowed}button[aria-pressed=true]{backgrou
 </style>
 <header><a href="/">Mason Palmer</a></header>
 <main>
-<h1>Book your next session</h1>
+<h1>Use your package credits</h1>
 <p id="status" role="status">Checking your private link…</p>
 <p id="booking-intake-next" hidden><a href="/intake">Complete your intake form</a></p>
 <div id="booking" hidden>
@@ -41,12 +41,12 @@ button:disabled{opacity:.5;cursor:not-allowed}button[aria-pressed=true]{backgrou
   <p id="notice" role="status" hidden></p>
 </div>
 <form id="recovery" hidden>
-  <h2>Get a private booking link</h2>
-  <p>Enter the email you used to purchase your package.</p>
+  <h2>Get your booking link</h2>
+  <p>Enter the email associated with your package. We’ll send a private link so you can choose a time and book at $0.</p>
   <label for="email">Email address</label><input type="email" id="email" name="email" required autocomplete="email" maxlength="120">
-  <button id="send" class="primary">Send a link</button><p id="recovery-note" role="status"></p>
+  <button id="send" class="primary">Send my booking link</button><p id="recovery-note" role="status"></p>
 </form>
 <p><a href="/massage-therapy-portland-oregon/#pricing">Back to massage pricing</a></p>
 </main>
-<script src="/book/package/flow.js?v=intake-next" defer></script>
+<script src="/book/package/flow.js?v=package-credits" defer></script>
 </html>
