@@ -122,7 +122,7 @@ test('promo shows at most five appointment times at once and preserves later sel
 });
 
 test('the free promo shows one step at a time and paid upgrades skip the questions',async()=>{
- const names=['length','want','timing','rhythm','budget','when','contact'];
+ const names=['length','want','timing','rhythm','when','contact'];
  const start=()=>launch({fetchData:async(body,view)=>({...view,minutes:body.minutes??30})});
  const free=start(),answers={};
  await free.paint();
@@ -136,8 +136,10 @@ test('the free promo shows one step at a time and paid upgrades skip the questio
  await tap(free,'fit-want','move');assert.deepEqual(shown(free),['timing']);
  free.el('step-back').onclick();assert.deepEqual(shown(free),['want']);
  free.el('step-next').onclick();assert.deepEqual(shown(free),['timing']);
- await tap(free,'fit-timing','now');await tap(free,'fit-rhythm','often');await tap(free,'fit-budget','yes');
+ await tap(free,'fit-timing','now');await tap(free,'fit-rhythm','often');
  assert.deepEqual(shown(free),['when']);
+ assert.equal(free.el('promo-progress').attrs['aria-valuemax'],'6');
+ assert.equal(free.el('promo-progress').attrs['aria-valuenow'],'5');
  free.el('promo-days').children[0].onclick();free.el('promo-times').children[0].onclick();
  await free.paint();await free.paint();
  assert.deepEqual(shown(free),['contact']);assert.match(free.el('promo-summary').textContent,/^Free 30-minute intro · Monday, December 28/);

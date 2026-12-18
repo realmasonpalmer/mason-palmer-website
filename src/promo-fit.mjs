@@ -4,8 +4,8 @@ export const promoQuestions=Object.freeze({
  want:["What do you want most from your visit?",{recurring:"Ease something that keeps coming back",move:"Move or train better",unwind:"Unwind and de-stress",curious:"Just curious"}],
  timing:["If it helps, when would you want to keep going?",{now:"Right away",soon:"In the next month or two",unsure:"Not sure yet"}],
  rhythm:["If it helps, how often could you realistically come?",{often:"Every week or two",monthly:"About once a month",sometimes:"Now and then",free:"Just the free visit"}],
- budget:["After this, 90-minute sessions are $200–$250 each. Does that work for you?",{yes:"Yes",spread:"Yes, if I can spread out payments",no:"Not right now"}],
 });
+const retiredBudget=["After this, 90-minute sessions are $200–$250 each. Does that work for you?",{yes:"Yes",spread:"Yes, if I can spread out payments",no:"Not right now"}];
 export function parsePromoFit(input){
  if(!input||typeof input!=="object"||input.attend!==true)return null;
  const out={};
@@ -31,10 +31,10 @@ export async function readPromoFits(db,clientId=null){
    ${clientId?"WHERE v.client_id=?":""} ORDER BY f.created_at DESC LIMIT 1000`);
   const {results=[]}=await (clientId?query.bind(clientId):query.bind()).all();
   for(const r of results){
-   let a=null;try{a=parsePromoFit({...JSON.parse(r.answers),attend:true});}catch{}
+   let a=null;try{const saved=JSON.parse(r.answers);a=parsePromoFit({...saved,attend:true});if(a&&Object.hasOwn(retiredBudget[1],saved.budget))a.budget=saved.budget;}catch{}
    if(a&&!fits.has(r.client_id))fits.set(r.client_id,a);
   }
  }catch{}
  return fits;
 }
-export const promoFitHtml=a=>a?'<p><strong>'+promoFitLevel(a)+'</strong></p><dl class="intake-list">'+Object.entries(promoQuestions).map(([k,[q,options]])=>'<dt>'+esc(q)+'</dt><dd>'+esc(options[a[k]])+'</dd>').join("")+'</dl><p class="muted">Answered before booking the free 30-minute visit. Only you see the fit level.</p>':"";
+export const promoFitHtml=a=>a?'<p><strong>'+promoFitLevel(a)+'</strong></p><dl class="intake-list">'+Object.entries({...promoQuestions,...(Object.hasOwn(retiredBudget[1],a.budget)?{budget:retiredBudget}:{})}).map(([k,[q,options]])=>'<dt>'+esc(q)+'</dt><dd>'+esc(options[a[k]])+'</dd>').join("")+'</dl><p class="muted">Answered before booking the free 30-minute visit. Only you see the fit level.</p>':"";

@@ -75,7 +75,7 @@ async function run(action,details={}){
 }
 let selected=30, viewSequence=0;
 // The public promo shows one step at a time. Only the free visit asks the qualifying questions.
-const fitKeys=["want","timing","rhythm","budget"];
+const fitKeys=["want","timing","rhythm"];
 const fitNeeded=()=>promo&&selected===30;
 const fitValue=k=>form.querySelector('input[name="fit-'+k+'"]:checked')?.value;
 function fitAnswers(){
