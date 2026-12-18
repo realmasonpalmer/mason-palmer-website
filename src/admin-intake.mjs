@@ -1,4 +1,5 @@
 import {readFullIntakes,renderFullIntakes} from "./public-full-intake.mjs";
+import {renderPlanOfCare,planOfCareHeaders} from "./plan-of-care.mjs";
 import {fullIntakeBlank} from "./admin-full-intake.mjs";
 import {intakeReady,createIntakeToken} from "./booking-intake.mjs";
 
@@ -27,10 +28,17 @@ export async function adminIntake(req,env,{render,when,now=Date.now()}){
  const url=new URL(req.url);
  if(url.pathname===adminIntakePath&&url.searchParams.get("form")==="full")return fullIntakeBlank(req);
  const db=env.PRACTICE_DB;
+ const planId=url.pathname===adminIntakePath&&url.searchParams.get("plan");
+ if(planId&&db){
+  try{
+   const row=(await readFullIntakes(db)).find(r=>r.id===planId),page=row&&renderPlanOfCare(row,{back:adminIntakePath});
+   return page?new Response(req.method==="HEAD"?null:page,{headers:planOfCareHeaders}):render("<h1>Slide deck not found</h1><p><a href='/admin/intake-form'>Back to intake</a></p>",404);
+  }catch{return render("<h1>Slide deck</h1><p>Temporarily unavailable. Try again.</p>",503);}
+ }
  let review="";
  if(url.pathname===adminIntakePath&&db){
   try{
-   const copies=renderFullIntakes(await readFullIntakes(db),{esc,when:t=>when(t.includes(" ")?t.replace(" ","T")+"Z":t)});
+   const copies=renderFullIntakes(await readFullIntakes(db),{esc,when:t=>when(t.includes(" ")?t.replace(" ","T")+"Z":t),planHref:r=>adminIntakePath+"?plan="+encodeURIComponent(r.id)});
    if(copies)review='<section><h2>Intakes to review</h2><p>These did not match a client by name, email, and phone.</p><ul class="record-list">'+copies+'</ul></section>';
   }catch{}
  }

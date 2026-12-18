@@ -128,7 +128,7 @@ test('paid client reschedules from email without paying again; original visit in
  assert.match(blank.headers.get('Content-Security-Policy'),/form-action 'none'/);
  const blankHtml=await blank.text();
  assert.match(blankHtml,/<h1>Massage intake form<\/h1>/);
- assert.equal((blankHtml.match(/<textarea id="goal/g)||[]).length,6);
+ assert.equal((blankHtml.match(/<textarea id="goal/g)||[]).length,4);
  assert.match(blankHtml,/Consent to massage/);
  assert.match(blankHtml,/Cancellation, rescheduling &amp; refunds/);
  assert.match(blankHtml,/<canvas id="pad"/);

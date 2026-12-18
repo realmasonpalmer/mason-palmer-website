@@ -20,13 +20,21 @@ main section{margin:1.7rem 0}.field{margin:1rem 0}.phases{padding-left:1.25rem;l
 .policy-points{padding-left:1.25rem;margin:.7rem 0}.policy-points li{margin:.35rem 0} details{background:#faf7f2;border:1px solid #d8cdc0;border-radius:8px;padding:.15rem .8rem;margin:.7rem 0} details summary{cursor:pointer;font-weight:600;min-height:44px;box-sizing:border-box;padding:.65rem 0} details p{margin:.5rem 0 .85rem}.error{color:#903013;font-size:.9rem;margin:.3rem 0 0}.error-panel{border:1px solid #903013;border-radius:8px;padding:.65rem .8rem;margin-bottom:.55rem}.field [aria-invalid=true]{border:2px solid #903013}
 @media(max-width:560px){main{margin:0 auto;border-radius:0;padding:1.1rem 1rem;width:100%} .choose{display:flex}.choose button{flex:1;min-height:44px}.test-actions button{min-height:44px}}
 
-.back{display:inline-block;color:inherit;margin:0 0 1.25rem}.identity{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}.print-value,.print-signature{display:none}.action-row{display:flex;justify-content:flex-end;margin:1rem 0 2rem}
+.question{font-weight:600;margin:0}.hint{font-size:.92rem;margin:.15rem 0 .5rem}.issue{margin:.9rem 0 1.2rem}.issue input[type="text"]{background:#fff;border-color:#b1a498}
+.scale{border:0;margin:.15rem 0 0;padding:0;min-width:0}.scale legend{font-weight:500;font-size:.95rem;padding:0 0 .4rem}
+.chips{display:grid;grid-template-columns:repeat(10,1fr);gap:5px}.chips label{position:relative;font-weight:500}.chips input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.chips span{display:grid;place-items:center;min-height:44px;border:1px solid #b1a498;border-radius:8px;background:#fff;font-variant-numeric:tabular-nums}
+.chips input:checked+span{background:#4b3526;border-color:#4b3526;color:#fffaf3;font-weight:700}.chips input:focus-visible+span{outline:3px solid #905631;outline-offset:2px}
+.ends{display:flex;justify-content:space-between;gap:1rem;font-size:.82rem;color:#63594f;margin:.35rem 0 0}.more{margin-top:0}
+@media(max-width:480px){.chips{grid-template-columns:repeat(5,1fr)}}
+
+.back{display:inline-block;color:inherit;margin:0 0 1.25rem}.identity{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}.identity .wide{grid-column:1/-1}.print-value,.print-signature{display:none}.action-row{display:flex;justify-content:flex-end;margin:1rem 0 2rem}
 @media(max-width:480px){.identity{grid-template-columns:1fr;gap:0}.action-row button{width:100%}}
 @media print{
  :root,body{background:#fff;color:#000;font-size:10.5pt}main{max-width:none;margin:0;padding:0}
- .no-print,button,.field textarea,.identity input,#sample,.draw-help{display:none!important}
+ .no-print,button,.field textarea,.identity input,.issue>input,#sample,.draw-help{display:none!important}
  .print-value,.print-signature{display:block;white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.8rem;border-bottom:1px solid #777}
- .field,.identity label,.policy-points,#draw-panel{break-inside:avoid}
+ .issue,.identity label,.policy-points,#draw-panel{break-inside:avoid}.chips{grid-template-columns:repeat(10,1fr)}.chips span{min-height:1.6rem;-webkit-print-color-adjust:exact;print-color-adjust:exact}
  .booking,details,canvas{background:#fff;border-color:#777}details{margin:.25rem 0}details summary{min-height:0;padding:.25rem 0;list-style:none}
  h1,h2{break-after:avoid} .field{margin:.5rem 0} canvas{height:84px}
 }
@@ -38,13 +46,17 @@ main section{margin:1.7rem 0}.field{margin:1rem 0}.phases{padding-left:1.25rem;l
 <ol class="phases"><li><strong>Listen.</strong> Decrease pain and discomfort.</li><li><strong>Lengthen.</strong> Fix the root issue.</li><li class="threshold"><strong>The threshold.</strong> Pain often fades before the root issue is fixed. Stopping here is why pain comes back.</li><li><strong>Strengthen &amp; maintain.</strong> Build strength, then keep it with regular check-ins.</li></ol>
 </section>
 <section aria-labelledby="goals"><h2 id="goals">Goals &amp; outcomes</h2>
-<p class="muted">Your answers help us understand your needs and recommend care that fits your goals.</p>
-<div class="field"><label for="goal1">1. What’s your top priority? Name the one area or issue you most want fixed.</label><textarea id="goal1" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
-<div class="field"><label for="goal2">2. What brought you in, and why now?</label><textarea id="goal2" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
-<div class="field"><label for="goal3">3. How is it affecting your daily life or limiting what you can do?</label><textarea id="goal3" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
-<div class="field"><label for="goal4">4. What have you already tried, and what helped?</label><textarea id="goal4" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
-<div class="field"><label for="goal5">5. If it improved over the next 90 days, what would you be able to do again?</label><textarea id="goal5" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
-<div class="field"><label for="goal6">6. Why does that matter to you right now?</label><textarea id="goal6" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+<p class="muted">Short answers are fine. They shape your session and your Plan of Care.</p>
+<div class="field"><p class="question" id="issues-label">1. Where do you feel discomfort, and how strong has it been this past week?</p><p class="muted hint">Start with the one you most want help with. No discomfort? Skip to question 4.</p>
+<div class="issue"><label for="area1">Main area</label><input id="area1" type="text" maxlength="120" autocomplete="off" placeholder="For example: low back, right side"><span class="print-value" aria-hidden="true"></span>
+<fieldset class="scale"><legend>Average discomfort this past week</legend><div class="chips"><label><input type="radio" name="score1" value="1"><span>1</span></label><label><input type="radio" name="score1" value="2"><span>2</span></label><label><input type="radio" name="score1" value="3"><span>3</span></label><label><input type="radio" name="score1" value="4"><span>4</span></label><label><input type="radio" name="score1" value="5"><span>5</span></label><label><input type="radio" name="score1" value="6"><span>6</span></label><label><input type="radio" name="score1" value="7"><span>7</span></label><label><input type="radio" name="score1" value="8"><span>8</span></label><label><input type="radio" name="score1" value="9"><span>9</span></label><label><input type="radio" name="score1" value="10"><span>10</span></label></div><p class="ends"><span>1 · barely there</span><span>10 · worst you can imagine</span></p></fieldset></div>
+<details class="more"><summary>Add another area</summary><div class="issue"><label for="area2">Second area</label><input id="area2" type="text" maxlength="120" autocomplete="off"><span class="print-value" aria-hidden="true"></span>
+<fieldset class="scale"><legend>Average discomfort this past week</legend><div class="chips"><label><input type="radio" name="score2" value="1"><span>1</span></label><label><input type="radio" name="score2" value="2"><span>2</span></label><label><input type="radio" name="score2" value="3"><span>3</span></label><label><input type="radio" name="score2" value="4"><span>4</span></label><label><input type="radio" name="score2" value="5"><span>5</span></label><label><input type="radio" name="score2" value="6"><span>6</span></label><label><input type="radio" name="score2" value="7"><span>7</span></label><label><input type="radio" name="score2" value="8"><span>8</span></label><label><input type="radio" name="score2" value="9"><span>9</span></label><label><input type="radio" name="score2" value="10"><span>10</span></label></div><p class="ends"><span>1 · barely there</span><span>10 · worst you can imagine</span></p></fieldset></div><div class="issue"><label for="area3">Third area</label><input id="area3" type="text" maxlength="120" autocomplete="off"><span class="print-value" aria-hidden="true"></span>
+<fieldset class="scale"><legend>Average discomfort this past week</legend><div class="chips"><label><input type="radio" name="score3" value="1"><span>1</span></label><label><input type="radio" name="score3" value="2"><span>2</span></label><label><input type="radio" name="score3" value="3"><span>3</span></label><label><input type="radio" name="score3" value="4"><span>4</span></label><label><input type="radio" name="score3" value="5"><span>5</span></label><label><input type="radio" name="score3" value="6"><span>6</span></label><label><input type="radio" name="score3" value="7"><span>7</span></label><label><input type="radio" name="score3" value="8"><span>8</span></label><label><input type="radio" name="score3" value="9"><span>9</span></label><label><input type="radio" name="score3" value="10"><span>10</span></label></div><p class="ends"><span>1 · barely there</span><span>10 · worst you can imagine</span></p></fieldset></div></details></div>
+<div class="field"><label for="goal1">2. When did it start, and what makes it better or worse?</label><p class="muted hint" id="hint1">Include anything you’ve already tried.</p><textarea id="goal1" aria-describedby="hint1" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+<div class="field"><label for="goal2">3. What has it made harder, or stopped you from doing?</label><p class="muted hint" id="hint2">Work, sleep, exercise, family, anything you’ve been working around.</p><textarea id="goal2" aria-describedby="hint2" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+<div class="field"><label for="goal3">4. If it felt much better 90 days from now, what would you do first?</label><textarea id="goal3" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
+<div class="field"><label for="goal4">5. Why does that matter to you now?</label><textarea id="goal4" rows="2" maxlength="1500"></textarea><span class="print-value" aria-hidden="true"></span></div>
 </section>
 <section aria-labelledby="consent"><h2 id="consent">Consent to massage</h2>
 <details id="agreement"><summary>Read the full consent and limited release</summary><p><strong>Consent to massage:</strong> I understand massage is voluntary. Before we begin, Mason will explain the proposed treatment, its potential benefits and risks, and my options, and give me a chance to ask questions. I can ask to change pressure or techniques, skip any area, or stop at any time. I’ll tell Mason about health changes relevant to the session.</p>
@@ -118,10 +130,13 @@ function choose(next){mode=next;$("draw").setAttribute("aria-pressed",next==="dr
 $("draw").onclick=()=>choose("draw");$("type").onclick=()=>choose("type");
 
 
-const fields=[...document.querySelectorAll(".identity input,.field textarea")];
+const scores=[...document.querySelectorAll(".chips input")];
+// Tapping a chosen score again clears it.
+scores.forEach(el=>{let was=false;el.parentNode.addEventListener("pointerdown",()=>{was=el.checked;});el.addEventListener("click",()=>{if(was)el.checked=false;was=false;});});
+const fields=[...document.querySelectorAll(".identity input,.issue>input,.field textarea")];
 typed.addEventListener("input",()=>{intent.checked=false;});
 addEventListener("pagehide",()=>{
- [...fields,typed].forEach(el=>{el.value="";});
+ [...fields,typed].forEach(el=>{el.value="";});scores.forEach(el=>{el.checked=false;});
  document.querySelectorAll(".print-value,.print-signature").forEach(el=>{el.textContent="";});
  intent.checked=false;strokes.length=0;running=null;pointer=null;redraw();controls();
 });
@@ -151,7 +166,7 @@ form.addEventListener("submit",async e=>{
   say("Add a signature. If drawing isn’t working, choose Type instead.");return;
  }
  submissionId ||= crypto.randomUUID();
- const body={id:submissionId,version:2,agreed:true,signature,name:$("client-name").value,email:$("client-email").value,phone:$("client-phone").value,date:$("visit-date").value,company:$("check-company").value,goals:[1,2,3,4,5,6].map(x=>$("goal"+x).value)};
+ const body={id:submissionId,version:3,agreed:true,signature,name:$("client-name").value,email:$("client-email").value,phone:$("client-phone").value,date:"",company:$("check-company").value,issues:[1,2,3].map(n=>({area:$("area"+n).value,score:Number(document.querySelector("input[name=score"+n+"]:checked")?.value)||null})),goals:[1,2,3,4].map(x=>$("goal"+x).value)};
  pending=true;save.disabled=true;say("Submitting…",false);
  try{
   const r=await fetch("/api/intake",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -168,7 +183,8 @@ function publicHtml(){
   .replace("Fill it out here or print a blank copy. This form does not save to a client profile.","Fill this out before your visit. Your answers go to Mason’s practice. Use the same contact details you used to book.")
   .replace('<div class="booking identity">','<form id="public-intake" autocomplete="off"><div class="booking identity">')
   .replace('Client name<input type="text" maxlength="100" autocomplete="off">','Full name<input id="client-name" type="text" maxlength="100" autocomplete="name" required>')
-  .replace('Appointment date<input type="text" maxlength="80" autocomplete="off">','Appointment date (optional)<input id="visit-date" type="text" maxlength="80" autocomplete="off">')
+  .replace(/<label>Appointment date<input[^>]*><span[^>]*><\/span><\/label>/,"")
+  .replace('<label>Full name','<label class="wide">Full name')
   .replace('</div>\n<section aria-labelledby="plan">','<label>Email<input id="client-email" type="email" maxlength="254" autocomplete="email" required></label><label>Phone<input id="client-phone" type="tel" maxlength="30" autocomplete="tel" required></label><label hidden>Leave blank<input id="check-company" tabindex="-1" autocomplete="off"></label></div>\n<section aria-labelledby="plan">')
   .replace('<div class="action-row no-print"><button id="print" class="primary" type="button">Print form</button></div>','<p id="status" role="status" tabindex="-1"></p><div class="action-row no-print"><button id="save-intake" class="primary" type="submit">Submit intake form</button></div></form><section id="intake-done" tabindex="-1" hidden><h2>Intake received</h2><p>Thank you. Your form was sent to the practice.</p></section>')
   .replace("JavaScript is required to draw a signature or print a filled copy. You can use your browser to print a blank copy.","Turn on JavaScript or contact Mason for a paper form.")

@@ -1,17 +1,20 @@
+import {cleanIssues,issueQuestion,questionsV3,readV3} from "./intake-questions.mjs";
 import {fullIntakeBlank} from "./admin-full-intake.mjs";
-export const intakeVersion=2;
-const questionSets={1:["What brought you in, and why now?","How is your discomfort affecting your daily life or limiting what you can do?","What have you already tried, and what helped?","If your condition improved over the next 90 days, what would you be able to do again?","Why would achieving that outcome matter to you right now?"],2:["What’s your top priority? Name the one area or issue you most want fixed.","What brought you in, and why now?","How is it affecting your daily life or limiting what you can do?","What have you already tried, and what helped?","If it improved over the next 90 days, what would you be able to do again?","Why does that matter to you right now?"]};
+export const intakeVersion=3;
+const questionSets={1:["What brought you in, and why now?","How is your discomfort affecting your daily life or limiting what you can do?","What have you already tried, and what helped?","If your condition improved over the next 90 days, what would you be able to do again?","Why would achieving that outcome matter to you right now?"],2:["What’s your top priority? Name the one area or issue you most want fixed.","What brought you in, and why now?","How is it affecting your daily life or limiting what you can do?","What have you already tried, and what helped?","If it improved over the next 90 days, what would you be able to do again?","Why does that matter to you right now?"],3:questionsV3};
 const limit=65536;
 const idPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const clean=(x,n)=>typeof x==="string"&&x.trim().length<=n?x.trim():null;
 const nameKey=x=>String(x??"").normalize("NFC").trim().replace(/\s+/g," ").toLowerCase();
 export function parseFullIntake(input,phone){
- if(!input||!idPattern.test(input.id||"")||![1,2].includes(input.version)||input.agreed!==true)return null;
+ if(!input||!idPattern.test(input.id||"")||![1,2,3].includes(input.version)||input.agreed!==true)return null;
  const name=clean(input.name,100),email=clean(input.email,254)?.toLowerCase(),number=phone(input.phone),date=clean(input.date,80);
  if(!name||!email||!/^\S+@[^@\s]+\.[^@\s]+$/.test(email)||email.split("@").length!==2||!number||date===null)return null;
  if(!Array.isArray(input.goals)||input.goals.length!==questionSets[input.version].length)return null;
  const goals=input.goals.map(x=>clean(x,1500));
  if(goals.includes(null))return null;
+ const issues=input.version===3?cleanIssues(input.issues):undefined;
+ if(issues===null)return null;
  const s=input.signature;
  let signature;
  if(s?.mode==="type"&&clean(s.value,100))signature={mode:"type",value:clean(s.value,100)};
@@ -21,7 +24,7 @@ export function parseFullIntake(input,phone){
   if(!s.value.some(line=>line.some(([x,y])=>x!==line[0][0]||y!==line[0][1])))return null;
   signature={mode:"draw",value:s.value};
  }
- return signature?{id:input.id,version:input.version,name,email,phone:number,date,goals,signature}:null;
+ return signature?{id:input.id,version:input.version,name,email,phone:number,date,goals:issues?{issues,goals}:goals,signature}:null;
 }
 export async function matchFullIntake(db,data,loadContact){
  const {results=[]}=await db.prepare("SELECT id,name FROM clients WHERE lower(email)=? LIMIT 2").bind(data.email).all();
@@ -79,13 +82,15 @@ export async function fullIntakePublic(req,env,{origin,phone,loadContact}){
 }
 export function renderFullIntakes(rows,{esc,when,planHref}){
  return rows.map(r=>{
-  const questions=[1,2].includes(r.version)?questionSets[r.version]:null;
+  const questions=[1,2,3].includes(r.version)?questionSets[r.version]:null;
   if(!questions)return "";
-  let goals,s;try{goals=JSON.parse(r.answers);s=JSON.parse(r.signature);}catch{return "";}
+  const v3=r.version===3?readV3(r.answers):null;
+  if(r.version===3&&!v3)return "";
+  let goals,s;try{goals=v3?v3.goals:JSON.parse(r.answers);s=JSON.parse(r.signature);}catch{return "";}
   if(!Array.isArray(goals)||goals.length!==questions.length||!s)return "";
   const signature=s.mode==="type"?esc(s.value):Array.isArray(s.value)?'<svg role="img" aria-label="Drawn signature" viewBox="0 0 1000 1000" preserveAspectRatio="none" width="230" height="105"><g fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">'+s.value.filter(Array.isArray).map(line=>'<polyline points="'+line.filter(p=>Array.isArray(p)&&p.length===2&&p.every(x=>Number.isInteger(x)&&x>=0&&x<=1000)).map(p=>p.join(",")).join(" ")+'"/>').join("")+'</g></svg>':"";
   return '<li><details><summary>'+esc(r.name)+' · '+esc(when(r.submitted_at))+'</summary><p>'+esc(r.email)+' · '+esc(r.phone)+'</p>'+
-   (r.appointment_date?'<p>Appointment: '+esc(r.appointment_date)+'</p>':"")+'<dl class="intake-list">'+goals.map((g,i)=>'<dt>'+esc(questions[i])+'</dt><dd>'+esc(g||"Not answered")+'</dd>').join("")+
-   '</dl><p>Public intake · consent and limited release signed · form v'+r.version+'</p>'+(planHref?'<p><a target="_blank" rel="noopener" href="'+esc(planHref(r))+'">Open Plan of Care</a></p>':"")+'<div>'+signature+'</div></details></li>';
+   (r.appointment_date?'<p>Appointment: '+esc(r.appointment_date)+'</p>':"")+'<dl class="intake-list">'+(v3?'<dt>'+esc(issueQuestion)+'</dt><dd>'+(v3.issues.map(x=>esc(x.area||"Area not named")+(x.score?' · <strong>'+x.score+'/10</strong>':"")).join("<br>")||"Not answered")+'</dd>':"")+goals.map((g,i)=>'<dt>'+esc(questions[i])+'</dt><dd>'+esc(g||"Not answered")+'</dd>').join("")+
+   '</dl><p>Public intake · consent and limited release signed · form v'+r.version+'</p>'+'<div>'+signature+'</div></details>'+(planHref?'<p><a class="primary" target="_blank" rel="noopener" href="'+esc(planHref(r))+'">Open slide deck</a></p>':"")+'</li>';
  }).join("");
 }

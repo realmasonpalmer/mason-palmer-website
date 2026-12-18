@@ -32,6 +32,7 @@ test("public form shares existing copy, requires contact details and has no admi
  assert.match(r.headers.get("Cache-Control"),/no-store/);
  const h=await r.text();
  for(const id of ["client-name","client-email","client-phone"])assert.match(h,new RegExp('<input id="'+id+'"[^>]+required'));
+ assert.doesNotMatch(h,/Appointment date|visit-date/);
  assert.match(h,/Consent to massage/);assert.match(h,/Cancellation, rescheduling/);assert.match(h,/Submit intake form/);
  assert.doesNotMatch(h,/href="\/admin/);
  assert.doesNotThrow(()=>new Function(h.match(/<script>([\s\S]+)<\/script>/)[1]));
@@ -63,7 +64,8 @@ test("v2 form captures top priority and why, v1 copies still render",async()=>{
  assert.match(html,/form v1/);
  const page=await (await worker.fetch(new Request(origin+"/intake"),{})).text();
  assert.match(page,/How your care works/);assert.match(page,/The threshold/);
- assert.equal((page.match(/<textarea id="goal/g)||[]).length,6);
+ assert.equal((page.match(/<textarea id="goal/g)||[]).length,4);
+ assert.equal((page.match(/type="radio" name="score1"/g)||[]).length,10);
 });
 test("mismatch or ambiguous email is privately queued, not attached",async()=>{
  const {db,sqlite,input,submit}=fixture();
@@ -110,4 +112,36 @@ test("plan of care deck is prefilled from intake answers and escapes them",async
  assert.equal(planOfCareFields({version:1,name:"A",answers:JSON.stringify(["Neck","x","","Run","Family"])}).priority,"Neck");
  assert.equal(renderPlanOfCare({version:9,name:"A",answers:"[]"}),null);
  assert.equal((await worker.fetch(new Request(origin+"/admin/clients/abc/plan-of-care/def"),{})).status,403);
+});
+
+test("v3 scores discomfort only and carries every answer to the record and the deck",async()=>{
+ const {renderPlanOfCare}=await import("../src/plan-of-care.mjs");
+ const {questionsV3}=await import("../src/intake-questions.mjs");
+ const {db,env,input,submit}=fixture();
+ const v3={...input,id:crypto.randomUUID(),version:3,issues:[{area:"Low back <b>",score:8},{area:"Left hip",score:null},{area:"",score:null}],goals:["Since May, worse sitting","Can’t lift my son","Hike Dog Mountain","He turns five in June"]};
+ for(const bad of [{issues:undefined},{issues:[{area:"x",score:11}]},{issues:[{area:"x",score:"8"}]},{issues:[{area:"x",score:0}]},{goals:["a"]}])
+  assert.equal((await submit({...v3,...bad,id:crypto.randomUUID()})).status,400);
+ assert.deepEqual(await (await submit(v3)).json(),{ok:true});
+ const rows=await readFullIntakes(db,client),esc=s=>String(s).replaceAll("<","&lt;");
+ const record=renderFullIntakes(rows,{when:()=>"",esc,planHref:r=>"/deck/"+r.id});
+ assert.match(record,/Low back &lt;b> · <strong>8\/10<\/strong><br>Left hip<\/dd>/);
+ for(const q of questionsV3)assert.ok(record.includes(q));
+ assert.ok(record.indexOf("Open slide deck")>record.indexOf("</details>"));
+ const deck=renderPlanOfCare(rows[0]);
+ for(const text of ["Low back &lt;b&gt;","<b>8</b>/10","Left hip","Since May, worse sitting","Can’t lift my son","Hike Dog Mountain","He turns five in June","How we’ll know it’s working"])assert.ok(deck.includes(text),text);
+ // No score, no measurement slide; a damaged record has no deck.
+ assert.doesNotMatch(renderPlanOfCare({version:3,name:"A",answers:JSON.stringify({issues:[],goals:["","","",""]})}),/How we’ll know/);
+ assert.equal(renderPlanOfCare({version:3,name:"A",answers:"[]"}),null);
+ const page=await (await worker.fetch(new Request(origin+"/intake"),env)).text();
+ for(const q of questionsV3)assert.ok(page.includes(q),q);
+});
+test("an intake waiting for review opens its own deck",async()=>{
+ const {adminIntake}=await import("../src/admin-intake.mjs");
+ const {env,input,submit}=fixture(),id=crypto.randomUUID();
+ await submit({...input,id,email:"else@example.com"});
+ const render=(b,status=200)=>new Response(b,{status}),when=String;
+ const list=await (await adminIntake(new Request(origin+"/admin/intake-form"),env,{render,when})).text();
+ assert.ok(list.includes('/admin/intake-form?plan='+id));
+ assert.match(await (await adminIntake(new Request(origin+"/admin/intake-form?plan="+id),env,{render,when})).text(),/Plan of Care/);
+ assert.equal((await adminIntake(new Request(origin+"/admin/intake-form?plan=nope"),env,{render,when})).status,404);
 });

@@ -1,3 +1,4 @@
+import {readV3} from "./intake-questions.mjs";
 import {MASSAGE_CATALOG} from "./massage-catalog.mjs";
 
 // Map each intake form version's answers to the deck's fields.
@@ -14,12 +15,19 @@ export const planOfCareHeaders={
  "Content-Security-Policy":"default-src 'none'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
 };
 export function planOfCareFields(row){
+ const first=clip(String(row?.name||"").trim().split(/\s+/)[0],40)||"Your";
+ if(row?.version===3){
+  const a=readV3(row.answers);if(!a)return null;
+  const [pattern,impact,outcome,why]=a.goals.map(g=>clip(g,200));
+  const issues=a.issues.filter(x=>x.area).map(x=>({area:clip(x.area,90),score:x.score}));
+  return {first,priority:issues[0]?.area||"",issues,pattern,impact,outcome,why};
+ }
  const map=fieldsByVersion[row?.version];
  let answers=[];try{answers=JSON.parse(row?.answers||"[]");}catch{}
  if(!map||!Array.isArray(answers))return null;
  const pick=(k,n)=>clip(answers[map[k]],n);
  return {
-  first:clip(String(row.name||"").trim().split(/\s+/)[0],40)||"Your",
+  first,issues:[],pattern:"",
   priority:pick("priority",90),impact:pick("impact",220),outcome:pick("outcome",200),why:pick("why",200),
  };
 }
@@ -52,10 +60,11 @@ export function renderPlanOfCare(row,{back="/admin/clients"}={}){
 <div class="node open" style="left:87.5%"><b>3</b><h3>Strengthen &amp; maintain</h3><p>Stay out of pain</p></div>
 <div class="threshold"><span>Threshold</span><em>Most people stop here.</em></div>
 <p class="end l">Symptoms</p><p class="end r">Your best self</p></div></section>`,
-`<section class="slide split ivory rev"><div class="copy"><p class="num">01</p><h2>Listen</h2><p class="eyebrow rust" style="margin-top:2em;margin-bottom:.6em">Your top priority</p><p class="big">${f.priority?esc(f.priority):"We’ll find it together."}</p><p class="ask">Did I get that right?</p><p class="pill">1–2 sessions · weekly</p></div><div class="img" style="background-image:url(/images/plan-of-care/listen.webp)"></div></section>`,
-`<section class="slide photo" style="background-image:url(/images/plan-of-care/lengthen.webp)"><p class="num">02</p><h2>Lengthen</h2>${quote(f.impact,"Targeted bodywork and stretching on the root issue, not just the symptom.")}<p class="ask sand">Is this worth fixing in the next 90 days?</p><p class="pill sand">3–5 sessions · weekly or biweekly</p></section>`,
+`<section class="slide split ivory rev"><div class="copy"><p class="num">01</p><h2>Listen</h2><p class="eyebrow rust" style="margin-top:2em;margin-bottom:.6em">Your top priority</p><p class="big">${f.priority?esc(f.priority):"We’ll find it together."}</p>${f.issues[0]?.score?`<p class="score"><b>${f.issues[0].score}</b>/10 average discomfort this past week</p>`:""}${f.issues.length>1?`<p class="also">Also: ${f.issues.slice(1).map(x=>esc(x.area)+(x.score?" "+x.score+"/10":"")).join(" · ")}</p>`:""}${f.pattern?`<p class="also">“${esc(clip(f.pattern,140))}”</p>`:""}<p class="ask">Did I get that right?</p><p class="pill">1–2 sessions · weekly</p></div><div class="img" style="background-image:url(/images/plan-of-care/listen.webp)"></div></section>`,
+`<section class="slide photo" style="background-image:url(/images/plan-of-care/lengthen.webp)"><p class="num">02</p><h2>Lengthen</h2>${quote(f.impact,"Targeted bodywork and stretching on the root issue, not just the symptom.")}<p class="ask sand">Would it help to have this feel easier in 90 days?</p><p class="pill sand">3–5 sessions · weekly or biweekly</p></section>`,
 `<section class="slide split ivory"><div class="img" style="background-image:url(/images/plan-of-care/strengthen.webp)"></div><div class="copy"><p class="num">03</p><h2>Strengthen &amp; maintain</h2><p class="lead">Build strength and body awareness, then keep it with regular check-ins so the pain stays gone.</p><p class="pill">Monthly maintenance</p></div></section>`,
 `<section class="slide split dark rev"><div class="copy"><p class="eyebrow sand">${name} best self</p>${f.outcome?`<blockquote>“${esc(f.outcome)}”</blockquote>`:`<blockquote>“So you can be the best version of yourself, body and mind.”</blockquote>`}${f.why?`<p class="why"><span>Your why</span> ${esc(f.why)}</p>`:""}<p class="ask sand">Is that what you want?</p></div><div class="img" style="background-image:url(/images/plan-of-care/best.webp)"></div></section>`,
+...(f.issues.some(x=>x.score)?[`<section class="slide ivory center"><p class="eyebrow rust">How we’ll know it’s working</p><h2>We measure it, together.</h2><div class="measure"><div><p class="tiny">Today</p>${f.issues.filter(x=>x.score).map(x=>`<p class="now"><b>${x.score}</b>/10 <span>${esc(x.area)}</span></p>`).join("")}</div><div><p class="tiny">What you’re working toward</p><p class="goal">${f.outcome?esc(f.outcome):"Moving through your day with less in the way."}</p></div></div><p class="lead">We’ll rate it again as we go, so you can see what’s changing and decide what’s next.</p><p class="ask">Does that feel like a fair way to judge it?</p></section>`]:[]),
 priceSlide("massage_90","Choose your plan.","Private 90-minute sessions",""),
 priceSlide("massage_60","Prefer a shorter visit?","60-minute option","Which plan feels right for you?"),
  ];
@@ -80,6 +89,8 @@ h2{font-size:3.4em;line-height:1.05}.stack{font-size:3.8em}
 .num{font-size:4em;font-style:italic;color:var(--line);line-height:1}.photo .num{color:#7a6552}
 .big{font-size:2em;line-height:1.15;margin-top:.1em}
 blockquote{font-size:1.9em;font-style:italic;line-height:1.2;margin-top:.8em}
+.score{margin-top:.7em;font-size:1.05em;color:var(--mute)}.score b,.now b{font:400 2.2em/1 var(--serif);color:var(--rust)}.also{margin-top:.6em;font-size:.95em;line-height:1.4;color:var(--mute)}
+.measure{display:grid;grid-template-columns:1fr 1fr;gap:3em;width:100%;max-width:46em;margin-top:2em;text-align:left}.measure>div{border-top:2px solid var(--line);padding-top:1em}.now{margin-top:.5em}.now span{margin-left:.5em}.goal{font:italic 400 1.6em/1.25 var(--serif);margin-top:.5em}.measure+.lead{margin-top:1.6em;max-width:36em}
 .ask{font-family:var(--serif);font-style:italic;font-size:1.3em;color:var(--rust);margin-top:1.3em}
 .pill{display:inline-block;align-self:flex-start;border:1px solid var(--rust);color:var(--rust);border-radius:99px;padding:.55em 1.4em;font-size:.82em;margin-top:1.6em}
 .why{margin-top:1.6em;font-size:1.05em;color:var(--iv);line-height:1.45}.why span{font-size:.7em;font-weight:700;letter-spacing:.25em;text-transform:uppercase;color:var(--sand);margin-right:.6em}
