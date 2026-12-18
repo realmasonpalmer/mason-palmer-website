@@ -210,7 +210,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 #options .go{appearance:none;border:0;width:100%;min-height:48px;font:inherit;font-weight:650;color:var(--ink);cursor:pointer}
 #options .go:focus-visible{outline:3px solid #80593c;outline-offset:4px}
 #options .go:disabled{opacity:.6;cursor:wait}
-#details-heading{margin:0 0 14px}.with-options #options{margin-top:1rem}.pair .field{scroll-margin:24px}
+#details-heading{margin:0 0 14px}.with-options #options{margin-top:1rem}.with-details #entry-submit{width:100%;padding:19px 26px}.pair .field{scroll-margin:24px}
 @media(min-width:620px){.pair{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}}
 #package-entry{margin-top:28px}
 .offers{display:grid;gap:12px}
@@ -229,8 +229,6 @@ button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left
 .offer.lead .go{background:#f7efe3;color:#29251f}
 .offers-note{font-size:15px;color:var(--soft);margin:16px 0 22px}
 #entry-terms{font-size:.84rem;line-height:1.55}
-#entry-terms #smsConsent,#entry-terms #smsConsent p,#entry-terms-sms{display:inline;font:inherit;margin:0}
-#entry-terms-sms:has(#smsConsent:not([hidden]))~#entry-policy-privacy{display:none}
 #entry-sms-reference{font-size:.8em;color:inherit;font-weight:400}
 @media(min-width:620px){.offers{grid-template-columns:1fr 1fr}.offer.lead{grid-column:1/-1}}
 #package-nudge{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 16px;width:100%;margin:14px 0 4px;padding:14px 18px;min-height:52px;border:0;border-radius:var(--r);background:#29251f;color:#f7efe3;font:inherit;font-size:16px;text-align:left;cursor:pointer}
@@ -247,7 +245,9 @@ button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left
   <p class="sub" id="entry-intro" hidden></p>
   <p class="note entry-visit" hidden>Sellwood, Portland<span class="entry-hours"> · Mon–Wed, 10 am–6 pm Pacific</span></p>
   <p class="msg" id="entry-status" role="status" hidden></p>
+  <a class="back" id="entry-pricing-back" href="/book/" hidden>← Back to booking</a>
   <form id="entry-form">
+    <div id="entry-details">
     <h2 id="details-heading" hidden>Your details</h2>
     <div class="pair">
     <label class="field"><span>First name</span><input name="first" autocomplete="given-name" maxlength="39" required></label>
@@ -261,13 +261,14 @@ button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left
     <p class="note" id="entry-phone"><a href="/privacy-policy/">Privacy Policy</a></p>
     <p class="msg" id="option-status" role="alert" hidden></p>
     <button type="submit" class="cta" id="entry-submit">Choose a time</button>
+    </div>
     <div id="options" hidden>
     <fieldset class="offers"><legend class="visually-hidden">Choose your option</legend>
-      <div class="offer lead on-dark"><span class="badge">Recommended</span><b>6 sessions</b><strong class="price">$1,350</strong><small class="each">$225 per session</small><small class="save">Save $150</small><button type="submit" class="go" data-option="6" aria-label="Continue with 6 sessions">Continue</button></div>
-      <div class="offer"><b>12 sessions</b><strong class="price">$2,400</strong><small class="each">$200 per session</small><small class="save ringed"><svg class="save-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path pathLength="100" d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>Save $600</small><button type="submit" class="go" data-option="12" aria-label="Continue with 12 sessions">Continue</button></div>
-      <div class="offer"><b>1 session</b><strong class="price">$250</strong><small class="each">$250 per session</small><small></small><button type="submit" class="go" data-option="single" aria-label="Choose a time for 1 session">Choose a time</button></div>
+      <div class="offer lead on-dark"><span class="badge">Recommended</span><b>6 sessions</b><strong class="price">$1,350</strong><small class="each">$225 per session</small><small class="save">Save $150</small><button type="button" class="go" data-option="6" aria-label="Continue with 6 sessions">Continue</button></div>
+      <div class="offer"><b>12 sessions</b><strong class="price">$2,400</strong><small class="each">$200 per session</small><small class="save ringed"><svg class="save-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path pathLength="100" d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>Save $600</small><button type="button" class="go" data-option="12" aria-label="Continue with 12 sessions">Continue</button></div>
+      <div class="offer"><b>1 session</b><strong class="price">$250</strong><small class="each">$250 per session</small><small></small><button type="button" class="go" data-option="single" aria-label="Choose a time for 1 session">Choose a time</button></div>
     </fieldset>
-    <div class="offers-note" id="entry-terms">Packages are valid for six months from your first visit; please change or cancel appointments at least 24 hours ahead. <div id="entry-terms-sms"></div> <a href="/massage-therapy-portland-oregon/#cancellation" target="_blank" rel="noopener">Booking policy</a><span id="entry-policy-privacy"> · <a href="/privacy-policy/">Privacy Policy</a></span></div>
+    <div class="offers-note" id="entry-terms">Packages are valid for six months from your first visit; please change or cancel appointments at least 24 hours ahead. <a href="/massage-therapy-portland-oregon/#cancellation" target="_blank" rel="noopener">Booking policy</a></div>
     </div>
   </form>
   <nav class="note package-entry return-booking" id="package-entry" aria-label="Other ways to book"><a class="package-credit-link" data-package-entry href="/book/package/">Use my package credits</a></nav>
@@ -940,11 +941,11 @@ function beginBooking(defaultToSingle=false){
   load().catch(()=>{notice(requestedShort?"60-minute booking is unavailable right now.":"Availability is unavailable right now. Please try again shortly.");$("#days").innerHTML='<p class="note">Availability is unavailable right now. Please try again shortly.</p>';});
 }
 function showEntry(enabled,smsOptIn=false){
-  if(smsOptIn&&!gift&&(state.options||!requested||requested==="single")){
-    $(state.options?"#entry-terms-sms":"#entry-sms-slot").append($("#smsConsent"));setSmsAvailable(true);
-    if(state.options){$("#entry-sms-reference").hidden=false;$("#entry-form").elements.phone.setAttribute("aria-describedby","entry-terms");}
+  if(smsOptIn&&!gift&&!state.options&&(state.chosenRegular||!requested||requested==="single")){
+    $("#entry-sms-slot").append($("#smsConsent"));setSmsAvailable(true);
+    if(state.chosenRegular){$("#entry-sms-reference").hidden=false;$("#entry-form").elements.phone.setAttribute("aria-describedby","smsDisclosure");}
   }
-  $("#package-entry").hidden=Boolean(gift);
+  $("#package-entry").hidden=Boolean(gift||state.chosenRegular);
   $("#entry-intro").hidden=!(gift||requested);
   $(".entry-visit").hidden=!(gift||requested);
   $("#entry-use").hidden=!(gift||requested);
@@ -962,6 +963,8 @@ function showEntry(enabled,smsOptIn=false){
     }
   }else if(state.options){
     showOptions();
+  }else if(state.chosenRegular){
+    showEntryDetails();
   }else if(requested==="6"){
     $("#entry-intro").textContent="6 × 60-minute massages · $950";
     $("#entry-submit").textContent="Next: Choose payment option";
@@ -969,44 +972,59 @@ function showEntry(enabled,smsOptIn=false){
     $("#entry-intro").textContent=requestedShort?"60-minute massage · $175":"90-minute massage · $250";
   }
 }
-// Each Continue button selects and submits its own offer in one action.
-const optionClicks=[];let optionsShown=0,lastOption=null,entryBusy=false;
+// Pricing and contact information are separate navigable pages.
+const optionClicks=[];let optionsShown=0,entryBusy=false;
 function showOptions(){
   $("#options").hidden=false;$("#entry-contact").classList.add("with-options");
-  $("#details-heading").hidden=false;$("#entry-submit").hidden=true;$("#entry-use").hidden=true;
-  $("#entry-intro").hidden=true;$(".entry-visit").hidden=true;$("#entry-phone").hidden=true;
+  $("#entry-details").hidden=true;
+  $("#entry-intro").hidden=true;$(".entry-visit").hidden=true;
   optionsShown=performance.now();
+}
+function showEntryDetails(){
+  $("#entry-contact").classList.add("with-details");
+  $("#details-heading").hidden=false;$("#entry-details").hidden=false;
+  $("#options").hidden=true;$("#entry-use").hidden=true;$(".entry-visit").hidden=true;
+  const card=$('#options button[data-option="'+requested+'"]').closest(".offer");
+  $("#entry-intro").textContent=card.querySelector("b").textContent+" · "+card.querySelector(".price").textContent;
+  $("#entry-intro").hidden=false;
+  $("#entry-submit").textContent=requested==="single"?"Choose a time":"Continue";
+  const back=$("#entry-pricing-back"),dest=new URL(location.href);
+  dest.searchParams.delete("plan");dest.searchParams.delete("minutes");
+  back.href=dest.pathname+dest.search;back.hidden=false;
+  try{
+    const saved=JSON.parse(sessionStorage.getItem("booking-option-clicks")||"null");
+    if(saved&&saved.plan===requested&&Date.now()-saved.at<1800000&&Array.isArray(saved.clicks))optionClicks.push(...saved.clicks.filter(c=>Array.isArray(c)&&c[0]===requested&&Number.isInteger(c[1])&&c[1]>=0&&c[1]<=86400).slice(0,40));
+    sessionStorage.removeItem("booking-option-clicks");
+  }catch{}
 }
 $("#options").onclick=e=>{
   const button=e.target.closest("button[data-option]");
-  if(!button||entryBusy)return;
+  if(!button||entryBusy||!state.options)return;
   const option=button.dataset.option;
-  if(optionClicks.length<40)optionClicks.push([option,Math.min(86400,Math.round((performance.now()-optionsShown)/1000))]);
-  if(lastOption!==option){entryAttempt=null;lastOption=option;}
-  $("#option-status").hidden=true;
+  if(!["6","12","single"].includes(option))return;
+  try{sessionStorage.setItem("booking-option-clicks",JSON.stringify({plan:option,at:Date.now(),clicks:[[option,Math.min(86400,Math.round((performance.now()-optionsShown)/1000))]]}));}catch{}
+  const next=new URL(location.href);
+  next.searchParams.set("plan",option);
+  if(!next.searchParams.has("from"))next.searchParams.set("from",placement);
+  location.assign(next.pathname+next.search);
 };
 $("#entry-form").oninput=()=>{entryAttempt=null;entryMessage("");};
 $("#entry-form").onsubmit=async e=>{
   e.preventDefault();
   if(entryBusy)return;
   const form=e.currentTarget, fields=Object.fromEntries(new FormData(form)), button=e.submitter||$("#entry-submit");
-  if(state.options){
-    const option=button.dataset.option;
-    if(!["6","12","single"].includes(option)){$("#option-status").textContent="Choose a booking option below.";$("#option-status").hidden=false;$("#options button").focus();return;}
-    fields.option=option;
-    if(lastOption!==option){entryAttempt=null;lastOption=option;}
-  }
+  if(state.options)return;
+  if(state.chosenRegular)fields.option=requested;
   if(!validPhone(fields.phone)){entryMessage("Enter a valid phone number with its country code if outside the U.S.");form.elements.phone.focus();return;}
   const submittedId=entryAttempt ||= crypto.randomUUID();
   const inputs=[...form.querySelectorAll("input")], buttons=[...form.querySelectorAll('button[type="submit"]')];
   entryBusy=true;inputs.forEach(i=>i.readOnly=true);buttons.forEach(b=>b.disabled=true);
   const before=button.textContent;button.textContent="Saving…";
   try{
-    const response=await fetch("/api/booking/lead-entry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...fields,id:submittedId,source,...(state.options?{clicks:optionClicks}:{})})});
+    const response=await fetch("/api/booking/lead-entry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...fields,id:submittedId,source,...(state.chosenRegular?{clicks:optionClicks}:{})})});
     const data=await response.json();
     if(!response.ok||!data.saved){entryMessage(data.error||"Could not save your details. Try again.");return;}
     entryId=submittedId;
-    if(state.options)requested=fields.option;
     if(gift){
       $("#entry-title").textContent="Gift card request received.";
       $("#entry-intro").textContent="No payment was taken. Mason will follow up using the contact details you provided.";
@@ -1102,8 +1120,9 @@ async function startFlow(){
   }
   $("#entry-loading").hidden=true;
   clearUnavailableShort();
-  // Options and contact details share one page; packages continue to payment, one visit to the calendar.
-  state.options=!gift&&!requestedShort;
+  // Regular pricing first; the selected plan opens its own contact page.
+  state.options=!gift&&!requestedShort&&!requested;
+  state.chosenRegular=!gift&&!requestedShort&&Boolean(requested);
   if(gift||enabled)showEntry(enabled,smsOptIn);else beginBooking();
 }
 mobileBooking.addEventListener("change",update);
