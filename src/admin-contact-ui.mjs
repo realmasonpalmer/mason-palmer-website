@@ -189,7 +189,7 @@ if(scroller&&typeof window!=="undefined"&&typeof document.visibilityState==="str
     meta.className="conversation-meta";meta.textContent=(msg.channel==="sms"?"Text":"Email")+" · Incoming · Received · "+msg.when;
     body.textContent=msg.body||"";
     row.append(meta);
-    if(msg.channel==="email"||body.textContent.length>220){
+    if(msg.channel==="email"){
      const detail=document.createElement("details"),title=document.createElement("summary");
      title.textContent=msg.subject||"View full message";detail.append(title,body);row.append(detail);
     }else row.append(body);
@@ -216,7 +216,7 @@ const appendAccepted=payload=>{
  item.className="conversation-entry conversation-outbound";item.setAttribute?.("data-thread-entry","");item.setAttribute?.("data-message-at",String(Date.now()));
  meta.className="conversation-meta";meta.textContent=(payload.action==="sms"?"Text":"Email")+" · To contact · Accepted by provider · "+new Intl.DateTimeFormat("en-US",{dateStyle:"medium",timeStyle:"short",timeZone:"America/Los_Angeles"}).format(new Date())+" Pacific";
  const message=String(payload.body||"").trim();content.textContent=message;
- if(payload.action==="email"||message.length>220){summary.textContent=payload.subject||"View full message";details.append(summary,content);item.append(meta,details);}
+ if(payload.action==="email"){summary.textContent=payload.subject||"View full message";details.append(summary,content);item.append(meta,details);}
  else item.append(meta,content);
  list.append(item);activity.scrollTop=activity.scrollHeight;
 };
