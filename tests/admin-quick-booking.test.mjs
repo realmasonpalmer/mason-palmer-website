@@ -104,6 +104,7 @@ test("owner Worker route requires access and signed review before writing",async
  t.mock.method(globalThis,"fetch",async(u,i={})=>{
    if(u===issuer+"/cdn-cgi/access/certs")return Response.json({keys:[{...createPublicKey(publicKey).export({format:"jwk"}),kid:"t"}]});
    if(u.includes("oauth2.googleapis.com"))return Response.json({access_token:"fake"});
+   if(u.includes("/events?")&&u.includes("nextPageToken%2Citems"))return Response.json({items:[]});
    if(u.includes("/freeBusy")){const c=JSON.parse(i.body).items[0].id;return Response.json({calendars:{[c]:{busy:busyFixture}}});}
    if(u.endsWith("/events")&&i.method==="POST"){event={...JSON.parse(i.body),etag:'"calendar-v1"'};return Response.json(event);}
    if(u.includes("/events/")){

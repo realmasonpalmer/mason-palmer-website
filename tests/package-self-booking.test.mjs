@@ -40,6 +40,7 @@ function calendarMock(t,monthly=false,short=false){
  const events=new Map(),postPaths=[],messages=[];
  const func=async(url,opts={})=>{
   if(url.includes("oauth2.googleapis.com"))return Response.json({access_token:"mock"});
+  if(url.includes("/events?")&&url.includes("nextPageToken%2Citems"))return Response.json({items:[...events.values()]});
   if(url.includes("/freeBusy")){const cal=JSON.parse(opts.body).items[0].id;return Response.json({calendars:{[cal]:{busy:[...events.values()].map(e=>({start:e.start.dateTime,end:e.end.dateTime}))}}});}
   if(url.endsWith("/events")&&opts.method==="POST"){const e=JSON.parse(opts.body);postPaths.push("calendar");events.set(e.id,e);return Response.json(e);}
   if(url.includes("/events/")){const id=url.split("/events/")[1].split("?")[0];return events.has(id)?Response.json(events.get(id)):Response.json({}, {status:404});}
@@ -237,6 +238,7 @@ test("all three public 60-minute Stripe prices are verified and each checkout ho
    type:id==="short-6-3"?"recurring":"one_time",recurring:id==="short-6-3"?{interval:"month",interval_count:1}:null});
  t.mock.method(globalThis,"fetch",async (url,opts={})=>{
    if(url.includes("oauth2.googleapis.com"))return Response.json({access_token:"mock"});
+   if(url.includes("/events?")&&url.includes("nextPageToken%2Citems"))return Response.json({items:[...events.values()]});
    if(url.includes("/freeBusy")){const cal=JSON.parse(opts.body).items[0].id;return Response.json({calendars:{[cal]:{busy:[]}}});}
    if(url.endsWith("/events")&&opts.method==="POST"){const e=JSON.parse(opts.body);events.set(e.id,e);return Response.json(e);}
    if(url.includes("/events/")&&opts.method==="PATCH"){const eid=url.split("/events/")[1];return Response.json({...events.get(eid),...JSON.parse(opts.body)});}

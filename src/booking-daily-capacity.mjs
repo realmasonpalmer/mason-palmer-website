@@ -16,7 +16,7 @@ const sources=[
  ["practice_bookings",`SELECT id,starts_at FROM practice_bookings
  WHERE cancelled_at IS NULL AND julianday(starts_at)>=julianday(?) AND julianday(starts_at)<julianday(?)`],
  ["practice_manual_visits",`SELECT id,starts_at FROM practice_manual_visits
- WHERE state IN ('pending','confirmed') AND cancelled_at IS NULL AND julianday(starts_at)>=julianday(?) AND julianday(starts_at)<julianday(?)`],
+ WHERE state IN ('pending','confirmed') AND julianday(starts_at)>=julianday(?) AND julianday(starts_at)<julianday(?)`],
  ["practice_invite_checkout",`SELECT i.event_id AS id,i.starts_at FROM practice_invite_checkout i
  WHERE NOT EXISTS(SELECT 1 FROM practice_bookings b WHERE b.id=i.event_id)
  AND julianday(i.starts_at)>=julianday(?) AND julianday(i.starts_at)<julianday(?)`,"practice_bookings"],
@@ -41,12 +41,12 @@ async function calendarRows(env,gcal,first,last){
  throw Error("daily_capacity_calendar_incomplete");
 }
 async function ledgerRows(db,first,last){
- const names=(await db.prepare(`SELECT name FROM sqlite_schema WHERE type='table' AND name IN
- ('practice_bookings','practice_manual_visits','practice_invite_checkout','practice_schedule_actions','practice_manual_schedule_actions')`).all()).results;
- const available=new Set(names.map(x=>x.name));
+ const names=(await db.prepare(`SELECT name,sql FROM sqlite_schema WHERE type='table' AND name IN
+ ('practice_bookings','practice_manual_visits','practice_invite_checkout','practice_schedule_actions','practice_manual_schedule_actions')`).bind().all()).results;
+ const available=new Map(names.map(x=>[x.name,x.sql]));
  const queries=sources.filter(([table,,dependency])=>available.has(table)&&(!dependency||available.has(dependency)));
  if(!queries.length)return [];
- const result=await db.prepare(queries.map(([,sql])=>sql).join(" UNION ALL ")).bind(...queries.flatMap(()=>[first,last])).all();
+ const result=await db.prepare(queries.map(([name,sql])=>name==="practice_bookings"&&!/\bcancelled_at\b/i.test(available.get(name)||"")?sql.replace("cancelled_at IS NULL AND ",""):sql).join(" UNION ALL ")).bind(...queries.flatMap(()=>[first,last])).all();
  return result.results||[];
 }
 // Count appointment identity, not duration, headcount, or unrelated blocks. The booking lock

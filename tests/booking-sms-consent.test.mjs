@@ -11,12 +11,13 @@ const {default:worker,BookingLock,recordSingleBooking,heldSmsConsent}=await impo
 test("the checkout entry point holds only explicit opt-in with a normalized number", async t=>{
   t.mock.timers.enable({apis:["Date"],now:Date.parse("2026-12-24T20:00:00Z")});
   const {privateKey}=generateKeyPairSync("rsa",{modulusLength:2048,privateKeyEncoding:{type:"pkcs8",format:"pem"},publicKeyEncoding:{type:"spki",format:"pem"}});
-  const env={PRACTICE_SMS_OPT_IN:"enabled",PRACTICE_DB:{prepare(){return {bind(){return {first:async()=>{throw Error("no such table: practice_booking_conflict_calendar");}};}};}},STRIPE_BOOKING_MODE:"live",STRIPE_SECRET_KEY:"rk_live_fake",STRIPE_WEBHOOK_SECRET:"whsec_fake",RESEND_API_KEY:"re_fake",GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:"sample@example.invalid"})};
+  const env={PRACTICE_SMS_OPT_IN:"enabled",PRACTICE_DB:{prepare(){return {bind(){return {first:async()=>{throw Error("no such table: practice_booking_conflict_calendar");},all:async()=>({results:[]})};}};}},STRIPE_BOOKING_MODE:"live",STRIPE_SECRET_KEY:"rk_live_fake",STRIPE_WEBHOOK_SECRET:"whsec_fake",RESEND_API_KEY:"re_fake",GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:"sample@example.invalid"})};
   env.BOOKING_LOCK={idFromName:()=>1,get:()=>new BookingLock(null,env)};
   const holds=[];
   let sessions=0;
   t.mock.method(globalThis,"fetch",async(url,init={})=>{
     if(url.includes("oauth2.googleapis.com")) return Response.json({access_token:"fake"});
+    if(url.includes("/events?")&&url.includes("nextPageToken%2Citems"))return Response.json({items:[]});
     if(url.endsWith("/freeBusy")) {
       const calendar=JSON.parse(init.body).items[0].id;
       return Response.json({calendars:{[calendar]:{busy:[]}}});

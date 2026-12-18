@@ -16,7 +16,7 @@ const session={id:'cs_live_mock', livemode:true, mode:'payment', status:'complet
 function dbMock(){
  const sql=new DatabaseSync(':memory:');for(const mig of migrations)sql.exec(mig);
  const run=(st,a)=>st.columns().length?{results:st.all(...a)}:{meta:st.run(...a)};
- return {sql,prepare(q){const st=sql.prepare(q);return {first:async()=>st.get(),exec:()=>run(st,[]),bind(...a){return {run:async()=>run(st,a),first:async()=>st.get(...a),exec:()=>run(st,a)};}};},async batch(q){return q.map(x=>x.exec());}};
+ return {sql,prepare(q){const st=sql.prepare(q);return {first:async()=>st.get(),exec:()=>run(st,[]),bind(...a){return {run:async()=>run(st,a),first:async()=>st.get(...a),all:async()=>({results:st.all(...a)}),exec:()=>run(st,a)};}};},async batch(q){return q.map(x=>x.exec());}};
 }
 const answers={visit:'first',focus:'relaxation',pressure:'light'};
 test('complimentary confirmation has policy, referral and the public full intake at no charge',async()=>{
@@ -85,6 +85,7 @@ test('paid client reschedules from email without paying again; original visit in
  t.mock.method(globalThis,'fetch',async(u,opts={})=>{
    if(u===issuer+'/cdn-cgi/access/certs')return Response.json({keys:[{...createPublicKey(privateKey).export({format:'jwk'}),kid:'fixture'}]});
    if(u.includes('oauth2.googleapis.com'))return Response.json({access_token:'mock'});
+   if(u.includes("/events?")&&u.includes("nextPageToken%2Citems"))return Response.json({items:[]});
    if(u.includes('/freeBusy')){const cal=JSON.parse(opts.body).items[0].id;return Response.json({calendars:{[cal]:{busy:[]}}});}
    if(u.includes('/events/')){if(opts.method==='PATCH')event={...event,...JSON.parse(opts.body)};return Response.json(event);}
    if(u.includes('/checkout/sessions/'))return Response.json(session);
@@ -215,6 +216,7 @@ for(const legacy of [false,true])test(`prepaid checkout finalizes a signed ${leg
  };
  t.mock.method(globalThis,'fetch',async(u,opts={})=>{
    if(u.includes('oauth2.googleapis.com'))return Response.json({access_token:'mock'});
+   if(u.includes("/events?")&&u.includes("nextPageToken%2Citems"))return Response.json({items:[]});
    if(u.includes('/freeBusy')){const cal=JSON.parse(opts.body).items[0].id;return Response.json({calendars:{[cal]:{busy:[]}}});}
    if(u.includes('/prices/'))return Response.json({active:true,livemode:true,currency:'usd',type:'one_time',unit_amount:prices[u.split('/').at(-1)]});
    if(u.endsWith('/events')&&opts.method==='POST'){event=JSON.parse(opts.body);return Response.json(event);}

@@ -10,7 +10,7 @@ const conflict="owner@example.invalid";
 const today=Date.parse("2026-12-26T20:00:00Z"),slot="2026-12-28T18:00:00.000Z";
 const settings=(t)=>{
  const sql=new DatabaseSync(":memory:");
- const db={prepare:q=>({bind:(...args)=>({first:async()=>sql.prepare(q).get(...args),run:async()=>sql.prepare(q).run(...args)})})};
+ const db={prepare:q=>({bind:(...args)=>({first:async()=>sql.prepare(q).get(...args),all:async()=>({results:sql.prepare(q).all(...args)}),run:async()=>sql.prepare(q).run(...args)})})};
  const rsa=generateKeyPairSync("rsa",{modulusLength:2048}),issuer="https://calendar-fixture.cloudflareaccess.com",aud="calendar-fixture";
  const b=x=>Buffer.from(JSON.stringify(x)).toString("base64url");
  const raw=b({alg:"RS256",kid:"test"})+"."+b({iss:issuer,aud:[aud],email:"hello@masonpalmer.co",exp:Date.now()/1000+86400*7});
@@ -26,6 +26,7 @@ const settings=(t)=>{
    scopes.push(JSON.parse(Buffer.from(init.body.get("assertion").split(".")[1],"base64url").toString()).scope);
    return Response.json({access_token:"fixture"});
   }
+  if(url.includes("/events?")&&url.includes("nextPageToken%2Citems"))return Response.json({items:[]});
   if(url.endsWith("/freeBusy")){
    const ids=JSON.parse(init.body).items.map(x=>x.id);queries.push(ids);
    const results={[ids[0]]:{busy:[]}};

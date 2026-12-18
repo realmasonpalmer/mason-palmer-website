@@ -189,6 +189,7 @@ test("an exact calendar visit stays isolated; owner can review and safely apply 
  t.mock.method(globalThis,"fetch",async (url,init={})=>{
   if(url===issuer+"/cdn-cgi/access/certs")return Response.json({keys:[jwk]});
   if(url==="https://oauth2.googleapis.com/token")return Response.json({access_token:"fixture"});
+  if(url.includes("/events?")&&url.includes("nextPageToken%2Citems"))return Response.json({items:[]});
   if(url.endsWith("/freeBusy"))return Response.json({calendars:Object.fromEntries(JSON.parse(init.body).items.map(({id})=>[id,{busy}]))});
   if(url.endsWith("/events/"+own)){if(denyRead){denyRead=false;return new Response(null,{status:503});}return Response.json(event);}
   if(init.method==="PATCH"&&url.endsWith("/events/"+own+"?sendUpdates=all")){

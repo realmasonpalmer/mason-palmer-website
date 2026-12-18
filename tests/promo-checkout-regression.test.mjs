@@ -42,6 +42,7 @@ test("isolated 60-minute promo checkout creates the hold that the paid webhook c
  const email=[], sms=[]; let busy=[], rejectStripe=false, priceActive=true, deleted=0;
  t.mock.method(globalThis,"fetch",async(url,input={})=>{
   if(url==="https://oauth2.googleapis.com/token")return Response.json({access_token:"fake"});
+  if(url.includes("/events?")&&url.includes("nextPageToken%2Citems"))return Response.json({items:[]});
   if(url.endsWith("/freeBusy")){
    const calendar=JSON.parse(input.body).items[0].id;
    return Response.json({calendars:{[calendar]:{busy}}});
