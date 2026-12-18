@@ -46,6 +46,9 @@ export async function readClientBookingGroups(db){
  return results;
 }
 const exactEmail=v=>String(v||"").trim().toLowerCase();
+const exactName=v=>{const s=String(v||"").normalize("NFKC").toLowerCase().trim().replace(/\s+/g," ");return /^[\p{L}\p{M}][\p{L}\p{M} .’'-]+ [\p{L}\p{M}][\p{L}\p{M} .’'-]*$/u.test(s)?s:"";};
+const digits=v=>String(v||"").replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
+const contactCompatible=(r,c)=>!(r.email&&c.email&&exactEmail(r.email)!==exactEmail(c.email))&&!(digits(r.phone)&&digits(c.phone)&&digits(r.phone)!==digits(c.phone));
 const bookingLane=rank=>({1:"free_group",2:"paid_group",3:"packages_group"})[Number(rank)]||"";
 export function applyClientBookingGroups(rows,clients){
  const result=rows.map(r=>({...r}));
@@ -54,8 +57,21 @@ export function applyClientBookingGroups(rows,clients){
   if(!group||!email)continue;
   const matches=result.filter(r=>r.kind!=="client"&&exactEmail(r.email)===email);
   const consumer=matches.filter(r=>r.kind==="b2c");
-  const matched=consumer.length===1?consumer[0]:matches.length===1?matches[0]:null;
-  if(matched){matched.bookingGroup=group;matched.clientId=c.id;continue;}
+  let matched=consumer.length===1?consumer[0]:matches.length===1?matches[0]:null;
+  const name=exactName(c.name);
+  // A conservative display-only match for social leads with no saved contact
+  // details. Require one exact full name on both sides, no conflicting email
+  // or phone, and an existing contacted lead. Do not mutate identities or stages.
+  const nameRows=name?result.filter(r=>r.kind!=="client"&&exactName(r.name)===name):[];
+  const uniqueClient=name&&clients.filter(k=>exactName(k.name)===name).length===1;
+  const isContacted=r=>["b2c","instagram"].includes(r.kind)&&["contacted","followed_up"].includes(r.stage);
+  if(uniqueClient&&matched&&nameRows.length===2&&nameRows.includes(matched)){
+   const other=nameRows.find(r=>r!==matched);
+   if(isContacted(other)&&contactCompatible(other,c)&&contactCompatible(other,matched)){other.visualDuplicateOf=matched.kind+":"+matched.id;matched.matchedByName=true;}
+  }
+  if(!matched&&uniqueClient&&nameRows.length===1&&isContacted(nameRows[0])&&contactCompatible(nameRows[0],c)){matched=nameRows[0];matched.matchedByName=true;}
+  if(matched){matched.bookingGroup=group;matched.clientId=c.id;for(const r of nameRows)if(r!==matched&&isContacted(r)&&!r.visualDuplicateOf)r.bookingMatchReview=true;continue;}
+  if(nameRows.some(isContacted))for(const r of nameRows.filter(isContacted))r.bookingMatchReview=true;
   if(matches.some(r=>r.stage==="closed"))continue;
   // Promo/staff bookings need not originate from a checkout lead.
   result.push({kind:"client",type:"Client",id:c.id,clientId:c.id,name:c.name,email:c.email,phone:c.phone,detail:"Confirmed client",stage:"booked",bookingGroup:group,added:c.starts_at});
@@ -104,8 +120,8 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
  if(!["GET","HEAD"].includes(req.method))return fail("Method not allowed.",405);
  const rawRows=await loadAll(db,{consumers,pretty});
  const archived=await leadArchiveBoard(req,db,rawRows,r=>({...r,source:r.type,stage:label(r.stage),back:allUrl(view)}));
- const {archive}=archived;let rows=archived.rows,bookingUnavailable=false;
- if(view==="kanban")try{const enriched=applyClientBookingGroups(rawRows,await readClientBookingGroups(db));const byKey=new Map(enriched.map(r=>[r.kind+":"+r.id,r]));rows=rows.map(r=>({...r,bookingGroup:byKey.get(r.kind+":"+r.id)?.bookingGroup,clientId:byKey.get(r.kind+":"+r.id)?.clientId})).concat(enriched.filter(r=>r.kind==="client"));}catch{bookingUnavailable=true;}
+ const {archive}=archived;let rows=archived.rows,bookingUnavailable=false,visualDuplicates=0;
+ if(view==="kanban")try{const enriched=applyClientBookingGroups(rawRows,await readClientBookingGroups(db));const byKey=new Map(enriched.map(r=>[r.kind+":"+r.id,r]));const activeKeys=new Set(rows.map(r=>r.kind+":"+r.id));rows=rows.map(r=>({...r,...byKey.get(r.kind+":"+r.id)})).filter(r=>{if(r.visualDuplicateOf&&activeKeys.has(r.visualDuplicateOf)){visualDuplicates++;return false;}return true;}).concat(enriched.filter(r=>r.kind==="client"));}catch{bookingUnavailable=true;}
  const move=async r=>{
   if(r.stage==="paid")return '<span class="pipe-tag">Paid</span>';
   const proof=await signAdminForm(req,{action:"lead-all-move",kind:r.kind,id:r.id,revision:r.revision??0,from:r.stage});
@@ -163,7 +179,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
     const extra=facts.length?'<details><summary>Contact details</summary><p class="pipe-contact">'+facts.map(e).join("<br>")+'</p></details>':"";
     const history=r.history?.length?'<details data-kanban-booking><summary>Booking details</summary><ul class="kanban-timeline">'+r.history.map(x=>'<li>'+e(x)+'</li>').join("")+'</ul></details>':"";
     const stage=r.kind==="client"||r.bookingGroup?'<a href="/admin/clients/'+e(r.clientId)+'" data-client-name="'+e(r.name)+'">Open client profile</a>':r.stage==="paid"?await move(r):'<details><summary>Move to…</summary>'+await move(r)+'</details>';
-    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(r.stage==="paid"||r.bookingGroup?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail:[detail,r.bookingGroup?ALL_BOARD_GROUPS.find(([key])=>key===r.bookingGroup)?.[1]:["engaged","liked","commented"].includes(r.stage)?"Warm activity: "+label(r.stage):label(r.stage)].filter(Boolean).join(" · "),content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
+    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(r.stage==="paid"||r.bookingGroup?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail:[detail,r.bookingGroup?ALL_BOARD_GROUPS.find(([key])=>key===r.bookingGroup)?.[1]+(r.matchedByName?" · Name matched":""):r.bookingMatchReview?"Possible booking match · verify contact":["engaged","liked","commented"].includes(r.stage)?"Warm activity: "+label(r.stage):label(r.stage)].filter(Boolean).join(" · "),content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
    }));
    return '<section class="pipe-lane" data-board-group="'+e(key)+'" aria-label="'+e(title)+'"'+(key==="closed"?" hidden":"")+(dropStages.length?' data-drop-stages="'+e(dropStages.join(","))+'"':"")+'><h2>'+e(title)+' <span class="pipe-count">'+column.length+'</span></h2>'+(cards.join("")||'<p class="pipe-empty">No leads</p>')+'</section>';
   }));
@@ -171,5 +187,5 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
  }
  const activeCount=rows.filter(r=>allBoardGroup(r)!=="closed").length,closedCount=rows.length-activeCount;
  const views='<nav aria-label="Lead view" class="pipe-tabs">'+["list","kanban"].map(v=>'<a '+(v===view?'aria-current="page" ':"")+'href="'+allUrl(v)+'">'+(v==="list"?"List":"Kanban")+'</a>').join("")+'</nav>';
- return render('<style>'+pipelineStyles+(view==="kanban"?leadPriorityStyles:"")+'.all-board{grid-template-columns:repeat(6,minmax(202px,1fr))}.all-board[data-closed-view]{grid-template-columns:minmax(202px,1fr)}.all-board [data-board-group][hidden]{display:none!important}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+(view==="kanban"?activeCount+' active cards · '+closedCount+' not moving forward':rows.length+' leads · every type')+'</p></div>'+(view==="kanban"?leadPriorityMarkup:"")+'</header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+'</div>'+leadFinder(view==="kanban"?ALL_BOARD_GROUPS.map(([id,title])=>[id,title]):ALL_STAGES)+body,200);
+ return render('<style>'+pipelineStyles+(view==="kanban"?leadPriorityStyles:"")+'.all-board{grid-template-columns:repeat(6,minmax(202px,1fr))}.all-board[data-closed-view]{grid-template-columns:minmax(202px,1fr)}.all-board [data-board-group][hidden]{display:none!important}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+(view==="kanban"?activeCount+' active cards · '+closedCount+' not moving forward'+(visualDuplicates?' · '+visualDuplicates+' matching lead combined in view':''):rows.length+' leads · every type')+'</p></div>'+(view==="kanban"?leadPriorityMarkup:"")+'</header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+'</div>'+leadFinder(view==="kanban"?ALL_BOARD_GROUPS.map(([id,title])=>[id,title]):ALL_STAGES)+body,200);
 }
