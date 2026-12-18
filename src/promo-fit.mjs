@@ -3,7 +3,7 @@ const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 export const promoQuestions=Object.freeze({
  want:["What do you want most from your visit?",{recurring:"Ease something that keeps coming back",move:"Move or train better",unwind:"Unwind and de-stress",curious:"Just curious"}],
  timing:["If it helps, when would you want to keep going?",{now:"Right away",soon:"In the next month or two",unsure:"Not sure yet"}],
- rhythm:["What would be realistic for you?",{often:"Every week or two",monthly:"About once a month",sometimes:"Now and then",free:"Just the free visit"}],
+ rhythm:["If it helps, how often could you realistically come?",{often:"Every week or two",monthly:"About once a month",sometimes:"Now and then",free:"Just the free visit"}],
  budget:["After this, 90-minute sessions are $200–$250 each. Does that work for you?",{yes:"Yes",spread:"Yes, if I can spread out payments",no:"Not right now"}],
 });
 export function parsePromoFit(input){

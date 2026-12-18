@@ -15,6 +15,7 @@ function launch({stored=new Map(),fetchData,seed=1,mount=async()=>()=>{}}){
    document:{getElementById:el,createElement:()=>node(),createElementNS:()=>node(),querySelectorAll:()=>[]},
    window:{mountPracticeCheckout:mount}, location:{pathname:'/promo',search:'',hash:''},
    sessionStorage:{getItem:k=>stored.get(k)||null,setItem:(k,v)=>stored.set(k,v),removeItem:k=>stored.delete(k)},
+   setTimeout:fn=>setImmediate(fn),
    Option:function(label,value){return {label,value}}, Intl, URLSearchParams,
    crypto:{getRandomValues:b=>b.fill(seed)}, matchMedia:()=>({matches:false,addEventListener(){}}),
    fetch:async (_,options)=>{
@@ -118,4 +119,29 @@ test('promo shows at most five appointment times at once and preserves later sel
  assert.equal(el('promo-more-times').hidden,true);el('promo-times').children[1].onclick();
  assert.equal(el('time').value,slots[11]);el('promo-earlier-times').onclick();
  assert.equal(el('time').value,slots[11]);assert.equal(el('promo-selected-other-time').hidden,false);
+});
+
+test('the free promo shows one step at a time and paid upgrades skip the questions',async()=>{
+ const names=['length','want','timing','rhythm','budget','when','contact'];
+ const start=()=>launch({fetchData:async(body,view)=>({...view,minutes:body.minutes??30})});
+ const free=start(),answers={};
+ await free.paint();
+ const base=free.form.querySelector;
+ free.form.querySelector=q=>{const k=q.match(/fit-(\w+)/)?.[1];return k?(answers[k]?{value:answers[k]}:null):base(q);};
+ for(const n of names.slice(1))free.el('step-'+n).hidden=true;
+ const shown=x=>names.filter(n=>!x.el('step-'+n).hidden);
+ const tap=async(x,name,value)=>{x.form.onpointerdown();if(name!=='session-length')answers[name.slice(4)]=value;x.form.onclick({target:{type:'radio',name,value}});for(let i=0;i<4;i++)await x.paint();};
+ assert.deepEqual(shown(free),['length']);
+ await tap(free,'session-length','30');assert.deepEqual(shown(free),['want']);
+ await tap(free,'fit-want','move');assert.deepEqual(shown(free),['timing']);
+ free.el('step-back').onclick();assert.deepEqual(shown(free),['want']);
+ free.el('step-next').onclick();assert.deepEqual(shown(free),['timing']);
+ await tap(free,'fit-timing','now');await tap(free,'fit-rhythm','often');await tap(free,'fit-budget','yes');
+ assert.deepEqual(shown(free),['when']);
+ free.el('promo-days').children[0].onclick();free.el('promo-times').children[0].onclick();
+ await free.paint();await free.paint();
+ assert.deepEqual(shown(free),['contact']);assert.match(free.el('promo-summary').textContent,/^Free 30-minute intro · Monday, December 28/);
+ assert.equal(free.el('fit-attend').required,true);
+ const paid=start();await paid.paint();for(const n of names.slice(1))paid.el('step-'+n).hidden=true;
+ await tap(paid,'session-length','60');assert.deepEqual(shown(paid),['when']);assert.equal(paid.el('fit-attend').required,false);
 });

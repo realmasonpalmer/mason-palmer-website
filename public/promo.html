@@ -13,11 +13,11 @@
 <meta property="og:image" content="https://masonpalmer.co/images/embody-hero.webp">
 <meta name="theme-color" content="#f5f1e9">
 <link rel="stylesheet" href="/site.css">
-<link rel="stylesheet" href="/book/invite/style.css?v=promo-fit1">
+<link rel="stylesheet" href="/book/invite/style.css?v=promo-steps1">
 <link rel="stylesheet" href="/book/custom-payment.css?v=2">
 <link rel="stylesheet" href="/book/invite/hero-match.css?v=29">
 <script src="/book/embedded-payment.js" defer></script>
-<script src="/book/invite/flow.js?v=promo-fit1" defer></script>
+<script src="/book/invite/flow.js?v=promo-steps1" defer></script>
 </head>
 <body class="public-promo">
 <header class="bar"><div class="wrap"><span class="wordmark brand-lockup">Mason Palmer</span><div class="header-right"><button class="btn primary header-book" type="button" data-jump="reserve">Choose a time</button></div></div></header>
@@ -39,16 +39,15 @@
 <p id="notice" role="status" aria-live="polite">Checking available times…</p><p id="promo-intake-next" hidden><a class="btn primary" href="/intake">Complete your intake form</a></p>
 <div id="resume" hidden><p><a class="btn primary" id="resume-pay">Return to payment</a></p><button type="button" id="cancel-pay">Cancel checkout and choose again</button></div>
 <form id="booking" hidden>
-<fieldset id="invite-length"><legend>Choose your session</legend><div class="invite-choices" id="invite-choices"></div></fieldset>
-<section id="promo-fit" hidden aria-labelledby="promo-fit-title">
-<h3 id="promo-fit-title">First, four quick questions</h3><p class="promo-fit-note">Free visits are limited. Your answers help Mason plan yours and what could come next.</p>
-<fieldset><legend>What do you want most from your visit?</legend><div class="fit-options"><label><input type="radio" name="fit-want" value="recurring"><span>Ease something that keeps coming back</span></label><label><input type="radio" name="fit-want" value="move"><span>Move or train better</span></label><label><input type="radio" name="fit-want" value="unwind"><span>Unwind and de-stress</span></label><label><input type="radio" name="fit-want" value="curious"><span>Just curious</span></label></div></fieldset>
-<fieldset><legend>If it helps, when would you want to keep going?</legend><div class="fit-options"><label><input type="radio" name="fit-timing" value="now"><span>Right away</span></label><label><input type="radio" name="fit-timing" value="soon"><span>In the next month or two</span></label><label><input type="radio" name="fit-timing" value="unsure"><span>Not sure yet</span></label></div></fieldset>
-<fieldset><legend>What would be realistic for you?</legend><div class="fit-options"><label><input type="radio" name="fit-rhythm" value="often"><span>Every week or two</span></label><label><input type="radio" name="fit-rhythm" value="monthly"><span>About once a month</span></label><label><input type="radio" name="fit-rhythm" value="sometimes"><span>Now and then</span></label><label><input type="radio" name="fit-rhythm" value="free"><span>Just the free visit</span></label></div></fieldset>
-<fieldset><legend>After this, 90-minute sessions are $200–$250 each. Does that work for you?</legend><div class="fit-options"><label><input type="radio" name="fit-budget" value="yes"><span>Yes</span></label><label><input type="radio" name="fit-budget" value="spread"><span>Yes, if I can spread out payments</span></label><label><input type="radio" name="fit-budget" value="no"><span>Not right now</span></label></div></fieldset>
-<label class="fit-attend"><input type="checkbox" id="fit-attend"><span>I’ll be there, or give 24 hours’ notice so someone else can have the time.</span></label>
-</section>
+<div id="promo-step-bar" hidden><button type="button" id="step-back">‹ Back</button><div id="promo-progress" role="progressbar" aria-label="Booking progress" aria-valuemin="1"><span id="promo-progress-fill"></span></div></div>
+<div id="step-length" class="promo-step"><fieldset id="invite-length"><legend tabindex="-1">Choose your session</legend><div class="invite-choices" id="invite-choices"></div></fieldset></div>
+<div id="step-want" class="promo-step" hidden><p class="promo-fit-note">A few quick taps so Mason can plan your visit.</p>
+<fieldset><legend>What do you want most from your visit?</legend><div class="fit-options"><label><input type="radio" name="fit-want" value="recurring"><span>Ease something that keeps coming back</span></label><label><input type="radio" name="fit-want" value="move"><span>Move or train better</span></label><label><input type="radio" name="fit-want" value="unwind"><span>Unwind and de-stress</span></label><label><input type="radio" name="fit-want" value="curious"><span>Just curious</span></label></div></fieldset></div>
+<div id="step-timing" class="promo-step" hidden><fieldset><legend>If it helps, when would you want to keep going?</legend><div class="fit-options"><label><input type="radio" name="fit-timing" value="now"><span>Right away</span></label><label><input type="radio" name="fit-timing" value="soon"><span>In the next month or two</span></label><label><input type="radio" name="fit-timing" value="unsure"><span>Not sure yet</span></label></div></fieldset></div>
+<div id="step-rhythm" class="promo-step" hidden><fieldset><legend>If it helps, how often could you realistically come?</legend><div class="fit-options"><label><input type="radio" name="fit-rhythm" value="often"><span>Every week or two</span></label><label><input type="radio" name="fit-rhythm" value="monthly"><span>About once a month</span></label><label><input type="radio" name="fit-rhythm" value="sometimes"><span>Now and then</span></label><label><input type="radio" name="fit-rhythm" value="free"><span>Just the free visit</span></label></div></fieldset></div>
+<div id="step-budget" class="promo-step" hidden><fieldset><legend>After this, 90-minute sessions are $200–$250 each. Does that work for you?</legend><div class="fit-options"><label><input type="radio" name="fit-budget" value="yes"><span>Yes</span></label><label><input type="radio" name="fit-budget" value="spread"><span>Yes, if I can spread out payments</span></label><label><input type="radio" name="fit-budget" value="no"><span>Not right now</span></label></div></fieldset></div>
 <div id="invite-details" hidden>
+<div id="step-when" class="promo-step" hidden>
 <label>Choose a day <select id="date" required></select></label>
 <label>Choose a time (Pacific) <select id="time" required></select></label>
 <div id="promo-picker" hidden>
@@ -60,6 +59,9 @@
     <nav id="promo-time-pages" class="promo-time-pages" aria-label="More appointment times" hidden><button type="button" id="promo-earlier-times" hidden>Earlier times</button><button type="button" id="promo-more-times" hidden>More times</button><small id="promo-selected-other-time" hidden></small></nav>
   </section>
 </div>
+</div>
+<div id="step-contact" class="promo-step" hidden>
+<h3 id="promo-contact-title">Where should we send your confirmation?</h3><p id="promo-summary"></p>
 <label>First name <input id="first-name" name="first" autocomplete="given-name" maxlength="39" required></label>
 <label>Last name <input id="last-name" name="last" autocomplete="family-name" maxlength="39" required></label>
 <label>Email <input id="email" type="email" autocomplete="email" maxlength="120" required></label>
@@ -67,9 +69,12 @@
 <div id="promo-sms" hidden>
 <p id="promo-sms-disclosure" data-consent-version="promo-reminders-v1">By entering your phone number you agree to receive SMS from Mason Palmer regarding bookings and massage. Msg &amp; data rates may apply. Reply STOP to opt out or HELP for help. <a href="/sms-terms/">SMS Terms</a> · <a href="/privacy-policy/">Privacy Policy</a></p>
 </div>
+<label class="fit-attend" id="fit-attend-row"><input type="checkbox" id="fit-attend"><span>I’ll be there, or give 24 hours’ notice so someone else can have the time.</span></label>
 <p id="invite-due" class="invite-due" hidden></p>
 <button type="submit">Confirm appointment</button>
 </div>
+</div>
+<button type="button" id="step-next" hidden>Continue</button>
 </form>
 <section id="promo-payment" hidden aria-labelledby="promo-payment-title">
 <h2 id="promo-payment-title" class="pc-sr" tabindex="-1">Pay for your appointment</h2>

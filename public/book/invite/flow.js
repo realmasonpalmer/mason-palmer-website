@@ -74,22 +74,97 @@ async function run(action,details={}){
   return data;
 }
 let selected=30, viewSequence=0;
-// Free promo visits open the calendar once the qualifying questions are answered.
-const fitSection=promo?$("promo-fit"):null, fitKeys=["want","timing","rhythm","budget"];
-const fitNeeded=()=>Boolean(fitSection)&&selected===30;
+// The public promo shows one step at a time. Only the free visit asks the qualifying questions.
+const fitKeys=["want","timing","rhythm","budget"];
+const fitNeeded=()=>promo&&selected===30;
+const fitValue=k=>form.querySelector('input[name="fit-'+k+'"]:checked')?.value;
 function fitAnswers(){
   const out={attend:$("fit-attend").checked===true};
-  for(const k of fitKeys)out[k]=form.querySelector('input[name="fit-'+k+'"]:checked')?.value;
+  for(const k of fitKeys)out[k]=fitValue(k);
   return out.attend&&fitKeys.every(k=>out[k])?out:null;
 }
-function showDetails(){
-  if(fitSection)fitSection.hidden=!fitNeeded()||!dates.size;
-  $("invite-details").hidden=!dates.size||(fitNeeded()&&!fitAnswers());
+let step="length", lengthPicked=false, picking=null, byPointer=false, slide=0;
+const stepList=()=>["length",...(fitNeeded()?fitKeys:[]),"when","contact"];
+const stepDone=name=>name==="length"?lengthPicked&&dates.size>0&&!submit.disabled:name==="when"?Boolean($("time").value):name!=="contact"&&Boolean(fitValue(name));
+function updateSteps(){
+  const list=stepList(),at=list.indexOf(step);
+  $("promo-step-bar").hidden=at===0;
+  $("promo-progress").setAttribute("aria-valuemax",String(list.length));
+  $("promo-progress").setAttribute("aria-valuenow",String(at+1));
+  if($("promo-progress-fill").style)$("promo-progress-fill").style.transform="scaleX("+(at+1)/list.length+")";
+  form.parentElement?.classList.toggle("stepping",at>0);
+  $("step-next").hidden=!stepDone(step);
+  $("fit-attend-row").hidden=!fitNeeded();
+  $("fit-attend").required=fitNeeded();
+  if(step==="contact"){
+    const when=new Date($("time").value);
+    $("promo-summary").textContent=(selected===30?"Free 30-minute intro":selected+"-minute intro")+" · "+dayFmt.format(when)+" at "+timeFmt.format(when)+" Pacific";
+  }
 }
-if(fitSection)fitSection.onchange=()=>{
-  const was=$("invite-details").hidden;showDetails();
-  if(was&&!$("invite-details").hidden){updateDayArrows();$("promo-picker").scrollIntoView({block:"nearest",behavior:motion.matches?"instant":"smooth"});}
-};
+async function goStep(name){
+  if(!promo||name===step)return;
+  const list=stepList(),direction=list.indexOf(name)<list.indexOf(step)?-1:1,from=$("step-"+step),to=$("step-"+name),id=++slide;
+  step=name;
+  const distance=()=>(form.parentElement?.clientWidth||400)*direction;
+  if(!motion.matches&&!form.hidden&&!from.hidden&&from.animate){
+    $("step-next").hidden=true;
+    const out=from.animate([{transform:"none",opacity:1},{transform:"translateX("+-distance()+"px)",opacity:0}],{duration:200,easing:"ease-in",fill:"forwards"});
+    await out.finished.catch(()=>{});
+    out.cancel();
+    if(id!==slide)return;
+  }
+  for(const key of ["length",...fitKeys,"when","contact"])$("step-"+key).hidden=key!==step;
+  updateSteps();
+  if(form.hidden)return;
+  if(step==="when")updateDayArrows();
+  const area=$("reserve"),top=area.getBoundingClientRect?.().top;
+  if(top<0)area.scrollIntoView({block:"start",behavior:"instant"});
+  if(!motion.matches&&to.animate)to.animate([{transform:"translateX("+distance()+"px)",opacity:0},{transform:"none",opacity:1}],{duration:280,easing:"cubic-bezier(.2,.7,.2,1)"});
+  const heading=to.querySelector?.("legend,h3");
+  if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}
+}
+function nextStep(from=step){
+  if(from!==step)return;
+  const list=stepList();
+  notice.textContent="";
+  goStep(list[list.indexOf(step)+1]);
+}
+// A short beat lets the guest see their choice before it slides away.
+const advance=()=>{const from=step;setTimeout(()=>{if(stepDone(from))nextStep(from);},motion.matches?0:170);};
+async function pickLength(minutes,auto){
+  if(picking===minutes)return;
+  picking=minutes;lengthPicked=true;
+  if(minutes!==selected||!dates.size||submit.disabled)await loadView(minutes);
+  if(picking!==minutes)return;
+  picking=null;
+  if(selected!==minutes||submit.disabled)return;
+  updateSteps();
+  if(auto&&step==="length")advance();
+}
+if(promo){
+  form.onpointerdown=()=>{byPointer=true;};
+  form.onkeydown=e=>{
+    byPointer=false;
+    if(e.key!=="Enter"||e.target.type!=="radio")return;
+    e.preventDefault();
+    if(e.target.name==="session-length")pickLength(Number(e.target.value),true);
+    else if(stepDone(step))nextStep();
+  };
+  // Arrow keys also move between radios, so only a tap or Enter advances.
+  form.onclick=e=>{
+    if(e.target.type!=="radio")return;
+    if(e.target.name==="session-length")pickLength(Number(e.target.value),byPointer);
+    else if(byPointer)advance();
+    else updateSteps();
+  };
+  $("step-next").onclick=()=>nextStep();
+  $("step-back").onclick=()=>{
+    if(submit.disabled)return;
+    const list=stepList();notice.textContent="";
+    goStep(list[Math.max(0,list.indexOf(step)-1)]);
+  };
+}
+function showDetails(){$("invite-details").hidden=!dates.size;}
 const submit=form.querySelector("button[type=submit]");
 const dollars=cents=>"$"+(cents/100);
 function openPayment(url){
@@ -147,6 +222,7 @@ function renderPromoTimePage(){
       $("time").value=slot;
       $("promo-selected-other-time").hidden=true;
       markPick(group,b);
+      advance();
     };
     return b;
   }));
@@ -157,7 +233,7 @@ function choices(offers){
     const label=document.createElement("label"), radio=document.createElement("input");
     const title=document.createElement("strong"), price=document.createElement("small");
     label.className="invite-choice";
-    radio.type="radio";radio.name="session-length";radio.value=String(minutes);radio.checked=minutes===selected;
+    radio.type="radio";radio.name="session-length";radio.value=String(minutes);radio.checked=minutes===selected&&(!promo||lengthPicked);
     title.textContent=promo?(cents?minutes+"-min intro":"Free 30-minute intro"):minutes+" minutes";
     const normal=promo?normalPromoRate.get(minutes):null;
     const hasSavings=normal>cents;
@@ -203,11 +279,14 @@ function renderView(data){
   showDetails();
   notice.textContent=dates.size?"":"There aren’t any openings for this session length right now.";
   form.hidden=false;
-  if(picker&&dates.size)updateDayArrows();
+  if(promo){
+    if(step!=="length"){form.hidden=true;goStep("length");form.hidden=false;}
+    updateSteps();
+  }
 }
 async function loadView(minutes){
   const sequence=++viewSequence;
-  $("invite-details").hidden=true;if(fitSection)fitSection.hidden=true;
+  $("invite-details").hidden=true;
   submit.disabled=true;notice.textContent="Checking available times…";
   try {
     const result=await run("view",minutes===undefined?{}:{minutes});
@@ -228,17 +307,24 @@ $("cancel-pay").onclick=async e=>{
   finally{button.disabled=false;}
 };
 $("date").onchange=showTimes;
-$("invite-choices").onchange=e=>{if(e.target.name==="session-length")loadView(Number(e.target.value));};
+$("invite-choices").onchange=e=>{
+  if(e.target.name!=="session-length")return;
+  if(promo)pickLength(Number(e.target.value),byPointer);else loadView(Number(e.target.value));
+};
 form.onsubmit=async e=>{
   e.preventDefault();
   if(submit.disabled)return;
   if(picker&&!(dates.get($("date").value)||[]).includes($("time").value)){
     notice.textContent="Choose a day and time to book.";
-    const group=$($("date").value?"promo-times":"promo-days");
-    group.children[0]?.focus();
+    goStep("when");
     return;
   }
-  if(fitNeeded()&&!fitAnswers()){notice.textContent="Answer the quick questions first.";showDetails();return;}
+  if(fitNeeded()&&!fitAnswers()){
+    const missing=fitKeys.find(k=>!fitValue(k));
+    notice.textContent=missing?"Answer the quick questions first.":"Check the box to hold your free time.";
+    if(missing)goStep(missing);else $("fit-attend").focus();
+    return;
+  }
   const phone=$("phone");
   if(promo){
     const missing=[$("first-name"),$("last-name")].find(input=>!input.value.trim());
@@ -259,7 +345,13 @@ form.onsubmit=async e=>{
     const when=new Date(d.start);
     notice.textContent="Your "+d.minutes+"-minute massage is booked for "+dayFmt.format(when)+" at "+timeFmt.format(when)+" Pacific. "+d.address+". "+
       (d.emailAccepted?"Check your inbox for your confirmation.":"Your appointment is confirmed, but the confirmation email may be delayed.");
-  }catch(e){notice.textContent=e.message;submit.disabled=false;$("invite-length").disabled=false;notice.scrollIntoView({block:"center",behavior:motion.matches?"instant":"smooth"});}
+  }catch(e){
+    // Someone else took the time: keep the guest's answers and show fresh times.
+    if(promo&&/no longer free/.test(e.message)){
+      $("invite-length").disabled=false;await loadView(selected);
+      if(!submit.disabled&&dates.size){await goStep("when");notice.textContent="That time was just taken. Choose another.";return;}
+    }
+    notice.textContent=e.message;submit.disabled=false;$("invite-length").disabled=false;notice.scrollIntoView({block:"center",behavior:motion.matches?"instant":"smooth"});}
 };
 if(promo||/^[0-9a-f]{64}$/.test(key))loadView();
 else notice.textContent="Open the private link Mason shared with you.";
