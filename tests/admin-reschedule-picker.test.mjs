@@ -1,0 +1,41 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import {readFileSync} from "node:fs";
+import {groupRescheduleSlots,reschedulePicker,reschedulePickerScript} from "../src/admin-reschedule-picker.mjs";
+test("groups exact open slot IDs by Pacific date, not UTC, and preserves fall DST instances",()=>{
+ const dates=groupRescheduleSlots(["2026-11-01T07:30:00.000Z","2026-11-01T08:30:00.000Z","2026-11-01T09:30:00.000Z","2026-11-02T07:30:00.000Z","bad","2026-11-01T08:30:00.000Z"]);
+ assert.deepEqual(dates.map(d=>d.day),["2026-11-01"]);
+ assert.deepEqual(dates[0].slots.map(s=>s.iso),["2026-11-01T07:30:00.000Z","2026-11-01T08:30:00.000Z","2026-11-01T09:30:00.000Z","2026-11-02T07:30:00.000Z"]);
+ const html=reschedulePicker(["2027-01-04T20:00:00.000Z","2027-01-05T20:00:00.000Z"],"target","2027-01-05T20:00:00.000Z");
+ assert.match(html,/data-initial-day="2027-01-05"/);assert.match(html,/name="target" disabled/);assert.match(html,/data-slot-time="2027-01-04T20:00:00.000Z"/);
+ assert.match(reschedulePicker([],"nextStart",""),/custom date and time/);assert.throws(()=>reschedulePicker([],"unexpected",""));
+});
+test("mobile picker pages dates and times, clears prior selection when changing day, and submits only exact ISO",()=>{
+ const el=(dataset={},textContent="")=>({dataset,textContent,hidden:false,disabled:false,value:"",events:{},attrs:{},nodes:{},lists:{},addEventListener(k,f){this.events[k]=f},click(){this.events.click?.()},setAttribute(k,v){this.attrs[k]=v},querySelector(k){return this.nodes[k]},querySelectorAll(k){return this.lists[k]||[]}});
+ const root=el({initialDay:"2027-01-01"}),form=el(),names=["picker-fallback","picker-interactive","picker-value","picker-review","date-prev","date-next","date-range","picked-date","picker-selection"];
+ for(const n of names)root.nodes["[data-"+n+"]"]=el();
+ const get=n=>root.nodes["[data-"+n+"]"];
+ const select=el();get("picker-fallback").nodes.select=select;root.closest=()=>form;
+ const dates=Array.from({length:9},(_,i)=>el({slotDate:"2027-01-0"+(i+1)}));
+ const groups=dates.map(d=>{const g=el({timeDay:d.dataset.slotDate,fullDate:d.dataset.slotDate});
+   g.nodes["[data-time-prev]"]=el();g.nodes["[data-time-next]"]=el();
+   g.lists["[data-slot-time]"]=Array.from({length:12},(_,i)=>el({slotTime:d.dataset.slotDate+"T"+String(i+8).padStart(2,"0")+":00:00.000Z"},"Time "+i));return g;
+ });
+ root.lists["[data-slot-date]"]=dates;root.lists["[data-time-day]"]=groups;
+ vm.runInNewContext(reschedulePickerScript,{document:{querySelectorAll:()=>[root]}});
+ assert.equal(select.disabled,true);assert.equal(get("picker-fallback").hidden,true);assert.equal(get("picker-interactive").hidden,false);assert.equal(get("picker-review").disabled,true);
+ assert.equal(dates.filter(d=>!d.hidden).length,4);assert.equal(groups.filter(g=>!g.hidden).length,1);assert.equal(groups[0].lists["[data-slot-time]"].filter(t=>!t.hidden).length,5);
+ groups[0].nodes["[data-time-next]"].click();assert.equal(groups[0].lists["[data-slot-time]"].filter(t=>!t.hidden).length,5);assert.equal(groups[0].lists["[data-slot-time]"][0].hidden,true);
+ groups[0].lists["[data-slot-time]"][7].click();assert.equal(get("picker-value").value,groups[0].lists["[data-slot-time]"][7].dataset.slotTime);assert.equal(get("picker-review").disabled,false);
+ get("date-next").click();assert.equal(dates[4].hidden,false);dates[4].click();assert.equal(get("picker-value").value,"");assert.equal(get("picker-review").disabled,true);assert.equal(groups[0].hidden,true);assert.equal(groups[4].hidden,false);
+ let prevented=false;form.events.submit({preventDefault:()=>prevented=true});assert.equal(prevented,true);
+ groups[4].lists["[data-slot-time]"][2].click();assert.equal(get("picker-value").value,groups[4].lists["[data-slot-time]"][2].dataset.slotTime);
+});
+test("both staff and paid owner rescheduling routes use shared picker while retaining signed review/apply checks",()=>{
+ const worker=readFileSync(new URL("../worker.js",import.meta.url),"utf8");
+ assert.match(worker,/ownerForm\("quick-change-review",signed,reschedulePicker\(open,"target",visit.starts_at\)\)/);
+ assert.match(worker,/reschedulePicker\(options,"nextStart",book.starts_at\)/);
+ assert.match(worker,/canMoveManualVisit\(context,visit.id,target\)/);
+ assert.match(worker,/staffSlotOk\(time,await adminOccupied/);
+});
