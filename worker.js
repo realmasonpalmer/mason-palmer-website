@@ -47,6 +47,7 @@ import { contentPage } from "./src/job-records.mjs";
 import { leadLogApi } from "./src/lead-log.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
 import {allLeadsPage} from "./src/admin-all-leads.mjs";
+import {reschedulePicker,reschedulePickerCSS,reschedulePickerScript} from "./src/admin-reschedule-picker.mjs";
 import {leadPriorityPath,leadPriorityApi,leadPriorityScript} from "./src/admin-lead-priority.mjs";
 import {archiveLeadLink,leadArchiveBoard,leadArchivePage,leadArchivePath,leadArchiveScript} from "./src/admin-lead-archive.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
@@ -1975,9 +1976,8 @@ async function quickChangeAction(req,env,scope,f,a){
       }
       const signed=await signAdminForm(req,{action:"quick-change-review",visitId:visit.id,expectedStart:visit.starts_at,kind});
       return practiceHtml('<h1>Move a staff booking</h1><p>'+esc(visit.name)+' · currently '+format(visit.starts_at)+'</p>'+
-        (open.length?ownerForm("quick-change-review",signed,'<label for="quick-next">New time (Pacific)</label> <select name="target" id="quick-next" required><option value="">Choose a time</option>'+
-         open.map(iso=>'<option value="'+esc(iso)+'">'+format(iso)+'</option>').join("")+'</select> <button>Review new time</button>'):"")+
-        '<details open><summary>Enter a custom time</summary>'+ownerForm("quick-change-review",signed,customTimeFields()+'<button>Review custom time</button>')+'</details><p>'+quickReturn()+'</p>',200,"today");
+        (open.length?ownerForm("quick-change-review",signed,reschedulePicker(open,"target",visit.starts_at)):reschedulePicker(open,"target",visit.starts_at))+
+        '<details class="reschedule-custom"'+(open.length?'':' open')+'><summary>Enter a custom date and time</summary>'+ownerForm("quick-change-review",signed,customTimeFields()+'<button>Review custom time</button>')+'</details><p>'+quickReturn()+'</p>',200,"today","",{css:reschedulePickerCSS,script:reschedulePickerScript});
     }
     const target=kind==="move"?(customTimeSelected(f)?customStart(f):f.get("target")):null;
     if(kind==="move"&&!target)return ownerFailure("Enter a valid Pacific date and time.",400);
@@ -2321,7 +2321,7 @@ async function adminAction(req,env,u){
       if(!f.get("nextStart")&&!customTimeSelected(f)){
         const now=Date.now(), end=now+DAYS*86400000, busy=await busyTimes(env,now,end), options=[];
         for(let t=Math.ceil(now/SLOT)*SLOT;t+LENGTH<=end;t+=SLOT)if(slotOk(t,busy,now,DAYS,serviceMinutes(book.plan)*60000))options.push(new Date(t).toISOString());
-        return practiceHtml(`<h2>Choose a new time</h2><p>Currently ${esc(adminWhen(book.starts_at))}.</p>${options.length?ownerForm("prepare",f.get("proof"),`<input name="kind" type="hidden" value="reschedule"><label for="nextStart">Available times (Pacific)</label> <select id="nextStart" name="nextStart" required><option value="">Choose a time</option>${options.map(x=>`<option value="${esc(x)}">${esc(adminWhen(x))}</option>`).join("")}</select> <button>Review new time</button>`):""}<details open><summary>Enter a custom time</summary>${ownerForm("prepare",f.get("proof"),'<input name="kind" type="hidden" value="reschedule">'+customTimeFields()+' <button>Review custom time</button>')}</details>`);
+        return practiceHtml(`<h2>Choose a new time</h2><p>Currently ${esc(adminWhen(book.starts_at))}.</p>${options.length?ownerForm("prepare",f.get("proof"),'<input name="kind" type="hidden" value="reschedule">'+reschedulePicker(options,"nextStart",book.starts_at)):reschedulePicker(options,"nextStart",book.starts_at)}<details class="reschedule-custom"${options.length?"":" open"}><summary>Enter a custom date and time</summary>${ownerForm("prepare",f.get("proof"),'<input name="kind" type="hidden" value="reschedule">'+customTimeFields()+' <button>Review custom time</button>')}</details>`,200,"today","",{css:reschedulePickerCSS,script:reschedulePickerScript});
       }
       const time=Date.parse(customTimeSelected(f)?customStart(f):f.get("nextStart")), now=Date.now(),duration=serviceMinutes(book.plan)*60000;
       if(!staffSlotOk(time,[],now,duration))return ownerFailure("Choose a valid future Pacific date and time.",400);
