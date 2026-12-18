@@ -228,6 +228,10 @@ button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left
 .offer:not(.lead){grid-template-rows:40px 38px auto}
 .offer.lead .go{background:#f7efe3;color:#29251f}
 .offers-note{font-size:15px;color:var(--soft);margin:16px 0 22px}
+#entry-terms{font-size:.84rem;line-height:1.55}
+#entry-terms #smsConsent,#entry-terms #smsConsent p,#entry-terms-sms{display:inline;font:inherit;margin:0}
+#entry-terms-sms:has(#smsConsent:not([hidden]))~#entry-policy-privacy{display:none}
+#entry-sms-reference{font-size:.8em;color:inherit;font-weight:400}
 @media(min-width:620px){.offers{grid-template-columns:1fr 1fr}.offer.lead{grid-column:1/-1}}
 #package-nudge{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 16px;width:100%;margin:14px 0 4px;padding:14px 18px;min-height:52px;border:0;border-radius:var(--r);background:#29251f;color:#f7efe3;font:inherit;font-size:16px;text-align:left;cursor:pointer}
 #package-nudge span:last-child{font-weight:600;color:#f1d4ab}#package-nudge:hover{background:#353028}
@@ -250,7 +254,7 @@ button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left
     <label class="field"><span>Last name</span><input name="last" autocomplete="family-name" maxlength="39" required></label>
     </div><div class="pair">
     <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" maxlength="120" required></label>
-    <label class="field"><span>Phone number</span><input name="phone" type="tel" autocomplete="tel" maxlength="30" required></label>
+    <label class="field"><span>Phone number<small id="entry-sms-reference" hidden> · Booking texts (SMS terms below)</small></span><input name="phone" type="tel" autocomplete="tel" maxlength="30" required></label>
     </div>
     <div id="entry-sms-slot"></div>
     <p class="note" id="entry-use" hidden>We’ll use these details to confirm your booking.</p>
@@ -261,12 +265,12 @@ button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left
     <fieldset class="offers"><legend class="visually-hidden">Choose your option</legend>
       <div class="offer lead on-dark"><span class="badge">Recommended</span><b>6 sessions</b><strong class="price">$1,350</strong><small class="each">$225 per session</small><small class="save">Save $150</small><button type="submit" class="go" data-option="6" aria-label="Continue with 6 sessions">Continue</button></div>
       <div class="offer"><b>12 sessions</b><strong class="price">$2,400</strong><small class="each">$200 per session</small><small class="save ringed"><svg class="save-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path pathLength="100" d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>Save $600</small><button type="submit" class="go" data-option="12" aria-label="Continue with 12 sessions">Continue</button></div>
-      <div class="offer"><b>1 session</b><strong class="price">$250</strong><small class="each">$250 per session</small><small></small><button type="submit" class="go" data-option="single" aria-label="Continue with 1 session">Continue</button></div>
+      <div class="offer"><b>1 session</b><strong class="price">$250</strong><small class="each">$250 per session</small><small></small><button type="submit" class="go" data-option="single" aria-label="Choose a time for 1 session">Choose a time</button></div>
     </fieldset>
-    <p class="offers-note">Use a package within six months of your first visit. Change or cancel a visit at least 24 hours ahead. <a href="/massage-therapy-portland-oregon/#cancellation" target="_blank" rel="noopener">Policy</a></p>
+    <div class="offers-note" id="entry-terms">Packages are valid for six months from your first visit; please change or cancel appointments at least 24 hours ahead. <div id="entry-terms-sms"></div> <a href="/massage-therapy-portland-oregon/#cancellation" target="_blank" rel="noopener">Booking policy</a><span id="entry-policy-privacy"> · <a href="/privacy-policy/">Privacy Policy</a></span></div>
     </div>
   </form>
-  <nav class="note package-entry return-booking" id="package-entry" aria-label="Other ways to book"><a class="package-credit-link" data-package-entry href="/book/package/">Use my package credits</a><a href="/book/gift/redeem/">Redeem a gift card</a></nav>
+  <nav class="note package-entry return-booking" id="package-entry" aria-label="Other ways to book"><a class="package-credit-link" data-package-entry href="/book/package/">Use my package credits</a></nav>
   
   <p id="entry-gift-fallback" hidden><a id="entry-gift-email">Email Mason to request this gift card</a></p>
   <a class="back" id="entry-done-back" href="/massage-therapy-portland-oregon/" hidden>‹ Massage</a>
@@ -937,7 +941,8 @@ function beginBooking(defaultToSingle=false){
 }
 function showEntry(enabled,smsOptIn=false){
   if(smsOptIn&&!gift&&(state.options||!requested||requested==="single")){
-    $("#entry-sms-slot").append($("#smsConsent"));setSmsAvailable(true);
+    $(state.options?"#entry-terms-sms":"#entry-sms-slot").append($("#smsConsent"));setSmsAvailable(true);
+    if(state.options){$("#entry-sms-reference").hidden=false;$("#entry-form").elements.phone.setAttribute("aria-describedby","entry-terms");}
   }
   $("#package-entry").hidden=Boolean(gift);
   $("#entry-intro").hidden=!(gift||requested);
@@ -969,7 +974,7 @@ const optionClicks=[];let optionsShown=0,lastOption=null,entryBusy=false;
 function showOptions(){
   $("#options").hidden=false;$("#entry-contact").classList.add("with-options");
   $("#details-heading").hidden=false;$("#entry-submit").hidden=true;$("#entry-use").hidden=true;
-  $("#entry-intro").textContent="Private, 90-minute sessions in Sellwood, Portland.";$("#entry-intro").hidden=false;$(".entry-visit").hidden=true;
+  $("#entry-intro").hidden=true;$(".entry-visit").hidden=true;$("#entry-phone").hidden=true;
   optionsShown=performance.now();
 }
 $("#options").onclick=e=>{
