@@ -1,13 +1,16 @@
 import { intakeReady } from "./booking-intake.mjs";
 import { monthAfter } from "./fixed-installments.mjs";
+import { eligibleTopup } from "./credit-topup.mjs";
 const enc=new TextEncoder();
-const ID=/^(?:l)?[0-9a-f]{32}$/;
+// "l" marks an imported balance, "t" a credit top-up; neither has a paid first booking.
+const ID=/^[lt]?[0-9a-f]{32}$/;
 const legacyPrefix="legacy-90:";
 const legacyId=/^legacy-90:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export const legacyRecoveryId=id=>legacyId.test(id||"")?"l"+id.slice(legacyPrefix.length).replaceAll("-",""):null;
 const legacyPurchaseId=token=>legacyPrefix+[token.slice(1,9),token.slice(9,13),token.slice(13,17),token.slice(17,21),token.slice(21)].join("-");
 const NONCE=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const TTL=14*86400;
+export const SELF_PROOF_SECONDS=TTL;
 const hex=v=>Array.from(new Uint8Array(v),x=>x.toString(16).padStart(2,"0")).join("");
 const key=env=>crypto.subtle.importKey("raw",enc.encode(env.PRACTICE_INTAKE_SECRET),{name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);
 const proofContext="massage-package-self-book:1:";
@@ -20,13 +23,14 @@ export async function selfPackageProof(env,id,issued=Date.now()){
 }
 export async function readSelfPackageProof(env,token,now=Date.now()){
  if(!selfPackagesReady(env)||typeof token!=="string")return null;
- const m=/^((?:l)?[0-9a-f]{32})\.(\d{10})\.([0-9a-f]{64})$/.exec(token);
+ const m=/^([lt]?[0-9a-f]{32})\.(\d{10})\.([0-9a-f]{64})$/.exec(token);
  const ts=Math.floor(now/1000);
  if(!m||+m[2]<=ts||+m[2]>ts+TTL+60)return null;
  const signature=Uint8Array.from(m[3].match(/../g),x=>parseInt(x,16));
  return await crypto.subtle.verify("HMAC",await key(env),signature,enc.encode(proofContext+m[1]+"."+m[2])) ? m[1]:null;
 }
 export async function eligiblePackage(db,id){
+ if(/^t[a-f0-9]{32}$/.test(id||""))return eligibleTopup(db,id);
  if(/^l[a-f0-9]{32}$/.test(id||"")){
    // Imported credits are authority-recorded balances, never fictitious Stripe receipts.
    return db.prepare(`SELECT p.id,p.client_id,p.plan,p.sessions,c.name,c.email,1 AS legacy,

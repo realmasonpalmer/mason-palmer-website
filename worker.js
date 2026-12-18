@@ -38,6 +38,8 @@ import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.m
 import {OFFER_ID,DISCOUNT_CENTS,SHORT_OFFER_ID,SHORT_DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer,WELCOME_ID,WELCOME_CENTS,welcomeReady,welcomeEmail,welcomeMatch,knownOffer,requestWelcome} from "./src/first-visit-offer.mjs";
 import {reconcileGiftRefunds,reserveGiftRedemption,finishGiftRedemption} from "./src/gift-card-ledger.mjs";
 import {GIFT_FLOW,giftSku,giftLineItem,verifiedGift,issuePaidGift} from "./src/gift-card-cart.mjs";
+import {clientPortal,portalPath} from "./src/client-portal.mjs";
+import {TOPUP_FLOW,NO_EXPIRY,fulfillTopup,mailTopup,refreshTopup,topupName,topupsForClient} from "./src/credit-topup.mjs";
 import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,selfOperationId,pacificDate,availableForPackage,goodPackagePayment,claimRecovery,packageRecoveryKey,legacyRecoveryPackages} from "./src/package-self-booking.mjs";
 import { importB2BLeads } from "./src/b2b-lead-import.mjs";
 import { exportB2BLeads,markB2BContacted } from "./src/b2b-lead-export.mjs";
@@ -972,7 +974,7 @@ async function packageRequest(req,env,u){
       const iso=new Date(t).toISOString();
       if(fits(t,busy,now)&&availableForPackage(pkg,iso))slots.push(iso);
     }
-    return reply({remaining:Math.max(0,pkg.remaining),expires:pkg.legacy?null:pkg.expires_on,slots,...(minutes===60?{durationMinutes:minutes}:{})});
+    return reply({remaining:Math.max(0,pkg.remaining),expires:pkg.expires_on===NO_EXPIRY?null:pkg.expires_on,slots,...(minutes===60?{durationMinutes:minutes}:{})});
   }
   const time=Date.parse(a?.slot||"");
   if(!operationId||!Number.isFinite(time)||new Date(time).toISOString()!==a.slot)return reply({error:"Choose an available time first."},400);
@@ -1615,6 +1617,13 @@ const routes = {
         await fulfillGift(env,s);
       return reply({received:true});
     }
+    if(evt.livemode===true&&s?.livemode===true&&s.metadata?.flow===TOPUP_FLOW){
+      if(["checkout.session.completed","checkout.session.async_payment_succeeded"].includes(evt.type)&&s.payment_status==="paid"){
+        const added=await fulfillTopup(env.PRACTICE_DB,s,path=>stripe(env,path));
+        if(added?.row)await mailTopup(env.PRACTICE_DB,added.row,{origin:LIVE_ORIGIN,send:(key,message)=>sendMail(env,key,message)});
+      }
+      return reply({received:true});
+    }
     if(evt.livemode===true&&evt.type==="charge.refunded")await recordAppointmentRefund(env.PRACTICE_DB,s);
     if(["refund.created","refund.updated","charge.refunded","charge.dispute.created"].includes(evt.type)&&evt.livemode===true
       &&providerId(typeof s?.payment_intent==="string"?s.payment_intent:s?.payment_intent?.id,"pi_")&&env.PRACTICE_DB){
@@ -1623,6 +1632,7 @@ const routes = {
       try{tracked=await env.PRACTICE_DB.prepare("SELECT 1 FROM practice_gift_cards WHERE stripe_intent_id=?").bind(intent).first();}
       catch(e){if(!/no such table.*practice_gift_cards/i.test(e?.message||""))throw e;}
       if(tracked)await freshGiftRefundState(env,intent);
+      await refreshTopup(env.PRACTICE_DB,intent,path=>stripe(env,path));
     }
     if (["refund.created","refund.updated"].includes(evt.type) && evt.livemode === true && s?.livemode === true && actionEmailSettings(env)?.mode==="live") {
       const id=await reconcileRefundEmail(env.PRACTICE_DB,path=>stripe(env,path),s);
@@ -2105,7 +2115,7 @@ async function quickAction(req,env,scope,f,a){
     const proof=await signAdminForm(req,{action:"quick-confirm",operationId:op,slot,clientId:client.id||null,name:client.name,email:client.email,
       reviewedName:client.name,reviewedEmail:client.email,durationMinutes,custom,phone:phone||null,packages:packages.slice(0,20).map(p=>({id:p.id,remaining:p.remaining}))});
     const choice=packages.slice(0,20).map((p,i)=>'<p><label><input type="radio" name="package" value="'+esc(p.id)+'"'+(i?"":" checked")+
-      '> Use a '+esc(p.sessions)+'-session package credit · '+esc(p.remaining)+' → '+esc(p.remaining-1)+' available <small>'+(p.plan==='legacy-90'?'(imported credit)':'(expires '+esc(p.expires_on)+')')+'</small></label></p>').join("");
+      '> Use a '+esc(p.sessions)+'-session package credit · '+esc(p.remaining)+' → '+esc(p.remaining-1)+' available <small>'+(p.plan==='legacy-90'?'(imported credit)':p.expires_on===NO_EXPIRY?'(expires 6 months after first use)':'(expires '+esc(p.expires_on)+')')+'</small></label></p>').join("");
     return practiceHtml('<h1>Review appointment</h1>'+(lead&&!client.id?'<p>This lead is not a client yet. Confirming will start a booking without taking a payment or using a package credit.</p>':'')+'<p><strong>'+esc(client.name)+'</strong> · '+esc(client.email)+(phone?' · '+esc(phone):'')+'<br>'+esc(adminWhen(slot))+(comped?' · Complimentary 30 minutes':' · 90 minutes')+'</p>'+
       ownerForm("quick-confirm",proof,(comped?'<input type="hidden" name="package" value="none">':'<fieldset><legend>How to reserve it</legend>'+choice+'<p><label><input type="radio" name="package" value="none"'+
       (packages.length?"":" checked")+'> Book without a package credit</label></p></fieldset>')+'<p>No card will be charged. A confirmation email will be sent to '+esc(client.email)+
@@ -2825,6 +2835,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
       WHERE p.client_id=? AND p.plan IN ('3-full','6-full','12-full','short-6-full') GROUP BY p.id ORDER BY b.starts_at DESC LIMIT 30`,id);
   }catch{}
   try{prepaid.push(...await legacyCreditsForClient(db,id));}catch{}
+  try{prepaid.push(...await topupsForClient(db,id));}catch{}
   let comm=null,commRows=[],textConsent="";
   if(!communicationsOn(env))client.phone=(await clientPhoneOverride(db,id))?.phone||null;
   if(communicationsOn(env)){
@@ -2901,7 +2912,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
       <td data-label="Intake">${submitted?`<a href="${intakeHref(base,x.id,from)}" aria-label="View intake for ${esc(profileTime(x.starts_at))}">View intake</a>`:esc(intakeStatus)}</td>
       ${demo?"":`<td data-label="Actions">${rowActions.get(x.id)||"—"}${checkoutForms.get(x.id)||""}</td>`}</tr>`;
   };
-  const paidPackages=prepaid.length?profileSection("Prepaid packages",`<ul>${prepaid.map(p=>`<li>${p.plan==="legacy-90"?"Imported 90-minute package":esc(PLANS[p.plan]?.name||p.plan)} · ${esc(p.remaining)} credits after recorded reservations${p.plan==="legacy-90"?" · Legacy credits; expiration not recorded":" · First appointment: "+esc(profileTime(p.starts_at))+(p.cancelled_at?" (canceled; review credits)":"")}</li>`).join("")}</ul><p class="muted">Confirm usage and any refunds before redeeming subsequent sessions.</p>`):"";
+  const paidPackages=prepaid.length?profileSection("Prepaid packages",`<ul>${prepaid.map(p=>`<li>${p.plan==="legacy-90"?"Imported 90-minute package":esc(PLANS[p.plan]?.name||topupName(p.plan)||p.plan)} · ${esc(p.remaining)} credits after recorded reservations${p.plan==="legacy-90"?" · Legacy credits; expiration not recorded":p.paid_at?" · Bought in the client portal "+esc(profileTime(p.paid_at))+(p.state==="active"?"":" · Paused: refunded or disputed in Stripe"):" · First appointment: "+esc(profileTime(p.starts_at))+(p.cancelled_at?" (canceled; review credits)":"")}</li>`).join("")}</ul><p class="muted">Confirm usage and any refunds before redeeming subsequent sessions.</p>`):"";
   const summary=nextIntake?.schema_version===1
     ? `<dl class="intake-list">${intakeV1.map(([key,,labels],i)=>`<dt>${["Visit type","Stated goal","Pressure preference"][i]}</dt><dd>${esc(Object.hasOwn(labels,nextIntake[key])?labels[nextIntake[key]]:"No answer provided")}</dd>`).join("")}</dl>`:"";
   const records=tab==="intake"?[...intakeByBooking.values()].sort((a,b)=>recordedMs(b.submitted_at)-recordedMs(a.submitted_at)).slice(0,100):[];
@@ -3272,7 +3283,7 @@ async function adminPageVerified(req,env) {
     if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"payments");
     if(!env.PRACTICE_DB)return practiceHtml(paymentsUnavailable(),503,"payments");
     try{return practiceHtml(await renderAdminPayments(env.PRACTICE_DB,{
-      formatDate:adminWhen,planName:key=>Object.hasOwn(PLANS,key)?PLANS[key].name:null,
+      formatDate:adminWhen,planName:key=>Object.hasOwn(PLANS,key)?PLANS[key].name:topupName(key),
     }),200,"payments","",{clientCommunications:communicationsOn(env)});}
     catch{console.error("Practice payments unavailable");return practiceHtml(paymentsUnavailable(),503,"payments");}
   }
@@ -3380,6 +3391,8 @@ export default {
       return Response.redirect(LIVE_ORIGIN+promoRoot+u.search,302);
     if([promoRoot,promoRoot+"/",promoRoot+".html"].includes(u.pathname)&&!promoEnabled(env))
       return new Response("This promotion isn’t available.",{status:404});
+    if(u.pathname===portalPath)return clientPortal(req,env,u,{origin:LIVE_ORIGIN,parse:selfPayload,ready:selfLive(env),
+      checkout:()=>checkoutConfig(env),stripe:(...args)=>stripe(env,...args),validPrice:validStripePrice});
     if(u.pathname==="/api/booking/package/recovery"&&req.method==="POST")return packageRecovery(req,env,u,ctx);
     if(u.pathname==="/api/booking/package"&&req.method==="POST"){
       if(!selfLive(env)||!env.BOOKING_LOCK||u.origin!==LIVE_ORIGIN)return reply({error:"Package booking is unavailable."},404);

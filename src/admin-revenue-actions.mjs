@@ -61,7 +61,7 @@ export async function readRevenueHistory(db,period="30",now=Date.now(),loadCash)
  const start=days[period]===null?0:dashboardDay(date-(days[period]-1)*86400000).start;
  const end=today.end;
  const tables=new Set((await db.prepare(`SELECT name FROM sqlite_schema WHERE type='table' AND name IN
- ('practice_revenue_actions','practice_communications','practice_lead_touches','practice_lead_social_receipts','practice_confirmation_resends','practice_appointment_reminder_receipts','practice_manual_visits','practice_manual_visit_type_origin','practice_bookings','practice_payments','purchases','practice_appointment_checkouts')`).all()).results.map(r=>r.name));
+ ('practice_revenue_actions','practice_communications','practice_lead_touches','practice_lead_social_receipts','practice_confirmation_resends','practice_appointment_reminder_receipts','practice_manual_visits','practice_manual_visit_type_origin','practice_bookings','practice_payments','purchases','practice_credit_topups','practice_appointment_checkouts')`).all()).results.map(r=>r.name));
  const {total,breakdown,knownContacts,unattributed}=await readActionRange(db,tables,start,end,true);
  let freeBookings=null,freeCanceled=null,manualBookings=null,manualCanceled=null,paidBookings=null,paidCanceled=null,packagesSold=null,packageVisitBookings=null,verifiedPaidBookings=null,manualPaidBookings=0,paidManualNonIntroBookings=0;
  if(tables.has("practice_manual_visits")){
@@ -108,6 +108,11 @@ export async function readRevenueHistory(db,period="30",now=Date.now(),loadCash)
     JOIN practice_payments q ON q.booking_id=b.id WHERE p.sessions>1 AND q.amount_cents>0 AND unixepoch(q.paid_at)>=? AND unixepoch(q.paid_at)<?`).bind(start/1000,end/1000).first();
   packagesSold=Number(row.n);
  }else{packagesSold=0;}
+ if(tables.has("practice_credit_topups")){
+  const row=await db.prepare(`SELECT COUNT(*) n FROM practice_credit_topups t JOIN purchases p ON p.id=t.purchase_id
+    WHERE p.sessions>1 AND t.state='active' AND unixepoch(t.paid_at)>=? AND unixepoch(t.paid_at)<?`).bind(start/1000,end/1000).first();
+  packagesSold+=Number(row.n);
+ }
  let cashCents=null;
  if(loadCash)try{const cash=await loadCash({start,end});if(cash?.status==="ready"&&Number.isSafeInteger(cash.cashCents))cashCents=cash.cashCents;}catch{}
  const appointmentsBooked=manualBookings===null||paidBookings===null?null:manualBookings+paidBookings;
