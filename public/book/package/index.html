@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#29251f">
 <title>Your massage credits | Mason Palmer</title>
 <link rel="stylesheet" href="/practice-type.css">
-<link rel="stylesheet" href="/book/package/portal.css?v=1">
+<link rel="stylesheet" href="/book/package/portal.css?v=2">
 </head>
 <body>
 <header class="top"><div class="top-in"><a href="/massage-therapy-portland-oregon/">Mason Palmer</a><button type="button" id="switch" hidden>Switch account</button></div></header>
@@ -26,7 +26,7 @@
     </div>
     <p id="access-error" class="error" role="alert"></p>
   </form>
-  <p id="access-help" class="quiet" hidden>Try another email you may have used, <a href="/book/">book as a new client</a>, or <a href="mailto:hello@masonpalmer.co">email Mason</a>.</p>
+  <p id="access-help" class="quiet" hidden>Try another email you may have used, <a href="/book/package/buy/">buy a package</a>, <a href="/book/">book a single visit</a>, or <a href="mailto:hello@masonpalmer.co">email Mason</a>.</p>
 </section>
 
 <div id="portal" hidden>
@@ -50,6 +50,7 @@
           <div class="days" id="days" role="group" aria-label="Available days"></div>
           <h3 id="times-title"></h3>
           <div class="times" id="times" role="group" aria-labelledby="times-title"></div>
+          <button type="button" id="more" class="more" aria-haspopup="dialog">Show more times</button>
         </div>
         <div id="review" class="review" hidden>
           <div><strong id="selection"></strong><span id="cost"></span></div>
@@ -80,6 +81,29 @@
   <p class="quiet foot">Need a hand? <a href="mailto:hello@masonpalmer.co">hello@masonpalmer.co</a></p>
 </div>
 </main>
-<script src="/book/package/flow.js?v=portal-1" defer></script>
+<dialog id="full" class="full" aria-labelledby="full-title">
+  <div class="full-head">
+    <h2 id="full-title">Find a time</h2>
+    <button type="button" id="full-close" class="round" aria-label="Close calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+  </div>
+  <div class="full-body">
+    <section class="month" aria-labelledby="month-title">
+      <div class="month-nav">
+        <h3 id="month-title" aria-live="polite"></h3>
+        <button type="button" id="month-back" class="round" aria-label="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"/></svg></button>
+        <button type="button" id="month-next" class="round" aria-label="Next month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg></button>
+      </div>
+      <div class="weekdays" aria-hidden="true"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div>
+      <div id="month-grid" class="month-grid" role="group" aria-labelledby="month-title"></div>
+      <p id="month-note" class="quiet" role="status"></p>
+    </section>
+    <section class="agenda" aria-labelledby="agenda-title">
+      <h3 id="agenda-title" aria-live="polite"></h3>
+      <p id="agenda-count" class="quiet"></p>
+      <div id="agenda-times" class="agenda-times"></div>
+    </section>
+  </div>
+</dialog>
+<script src="/book/package/flow.js?v=portal-2" defer></script>
 </body>
 </html>

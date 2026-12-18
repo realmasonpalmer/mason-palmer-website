@@ -46,6 +46,15 @@ export async function chooseBookingLead(db,id,m){
  .bind(m.plan,m.start,id.toLowerCase(),m.email.toLowerCase(),m.phone,m.name).run();
  return result?.meta?.changes===1;
 }
+// Package buyers pay before choosing a time, so only the contact step is matched.
+export async function choosePackageLead(db,id,email,plan){
+ if(!ID.test(id||""))return false;
+ const result=await db.prepare(`UPDATE practice_checkout_leads SET plan=?,starts_at='' WHERE id=? AND entry_cta IS NOT NULL
+ AND entry_cta NOT LIKE 'gift-%' AND email=? AND created_at>=datetime('now','-1 day')
+ AND NOT EXISTS(SELECT 1 FROM purchases WHERE stripe_session_id=practice_checkout_leads.stripe_session_id)`)
+ .bind(plan,id.toLowerCase(),email).run();
+ return result?.meta?.changes===1;
+}
 export async function linkBookingLead(db,id,session){
  await db.prepare(`UPDATE practice_checkout_leads SET stripe_session_id=? WHERE id=?
  AND NOT EXISTS(SELECT 1 FROM purchases WHERE stripe_session_id=practice_checkout_leads.stripe_session_id)`).bind(session,id.toLowerCase()).run();

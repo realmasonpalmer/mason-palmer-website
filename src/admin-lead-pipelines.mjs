@@ -70,7 +70,7 @@ export async function pipelineRows(db,segment,rows){
 export async function movePipelineLead(db,{segment,id,stage,revision,creditFrom}){
  if(!leadId(id)||!allowed(segment,stage)||!Number.isSafeInteger(revision)||revision<0)return false;
  const table=segment==="b2b"?"practice_business_leads":"practice_checkout_leads";
- const paid=segment==="b2c"?` AND NOT EXISTS(SELECT 1 FROM purchases pu JOIN practice_bookings pb ON pb.purchase_id=pu.id JOIN practice_payments pay ON pay.booking_id=pb.id WHERE pu.stripe_session_id=l.stripe_session_id)`:"";
+ const paid=segment==="b2c"?` AND NOT EXISTS(SELECT 1 FROM purchases pu LEFT JOIN practice_bookings pb ON pb.purchase_id=pu.id LEFT JOIN practice_payments pay ON pay.booking_id=pb.id WHERE pu.stripe_session_id=l.stripe_session_id AND (pay.booking_id IS NOT NULL OR pu.id LIKE 'topup:%'))`:"";
  // The revision check and lead-existence check are in the same write.
  if(creditFrom===stage)return true;
  const write=db.prepare(`INSERT INTO practice_lead_pipeline_stages(segment,lead_id,stage,revision)

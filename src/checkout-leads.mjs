@@ -8,7 +8,7 @@ export async function attachCheckoutLead(db,id,session){
 }
 export async function checkoutLeads(db,gate=false,allActivity=false,limit=150){
  const {results=[]}=await db.prepare(`WITH latest AS (
- SELECT l.*,CASE WHEN p.stripe_session_id IS NOT NULL AND payment.booking_id IS NOT NULL THEN 'Paid'
+ SELECT l.*,CASE WHEN p.stripe_session_id IS NOT NULL AND (payment.booking_id IS NOT NULL OR p.id LIKE 'topup:%') THEN 'Paid'
  WHEN l.stripe_session_id IS NOT NULL THEN 'Checkout created'
  ${gate?"WHEN l.entry_cta LIKE 'gift-%' THEN 'Gift card requested'":""}
  ELSE 'Details submitted' END status

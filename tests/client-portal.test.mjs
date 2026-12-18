@@ -6,6 +6,7 @@ import {createHmac,generateKeyPairSync} from "node:crypto";
 import {readSelfPackageProof} from "../src/package-self-booking.mjs";
 import {saveLegacyClient,enableLegacyCredits} from "../src/admin-legacy-credits.mjs";
 import {enableTopups,topupsForClient} from "../src/credit-topup.mjs";
+import {checkoutLeads} from "../src/checkout-leads.mjs";
 import {renderAdminPayments} from "../src/admin-payments.mjs";
 import {readClientBookingGroups} from "../src/admin-all-leads.mjs";
 const source=readFileSync(new URL("../worker.js",import.meta.url),"utf8").replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL("../src/"+f,import.meta.url).href+'"');
@@ -51,7 +52,7 @@ function fixture(t,{packaged=true}={}){
    if(!keys.has(key)){
     const raw=Object.fromEntries(opts.body),id="cs_live_Top"+(sessions.size+1),metadata={};
     for(const [k,v] of Object.entries(raw))if(k.startsWith("metadata["))metadata[k.slice(9,-1)]=v;
-    sessions.set(id,{id,raw,metadata,mode:"payment",livemode:true,currency:"usd",amount_total:Number(metadata.cents),status:"open",payment_status:"unpaid",created:now/1000,payment_intent:"pi_top"+(sessions.size+1),url:"https://checkout.stripe.com/c/pay/"+id});
+    sessions.set(id,{id,raw,metadata,mode:"payment",livemode:true,currency:"usd",amount_total:Number(metadata.cents),status:"open",payment_status:"unpaid",created:now/1000,...(raw.ui_mode?{ui_mode:raw.ui_mode,client_secret:id+"_secret_abc"}:{}),payment_intent:"pi_top"+(sessions.size+1),url:"https://checkout.stripe.com/c/pay/"+id});
     keys.set(key,id);
    }
    return Response.json(sessions.get(keys.get(key)));
@@ -167,4 +168,59 @@ test("public entry points lead straight to the email portal with no emailed link
   assert.doesNotMatch(file(p),/package\/recovery|private link/i);
  }
  assert.match(file("book/index.html"),/data-package-entry href="\/book\/package\/"/);
+});
+
+const paid=(s,customer)=>Object.assign(s,{status:"complete",payment_status:"paid",customer_details:customer});
+test("a new client buys a package with no appointment or account, then schedules from the receipt",async t=>{
+ const w=fixture(t,{packaged:false});Object.assign(w.env,{STRIPE_PUBLISHABLE_KEY:"pk_live_"+"a".repeat(40),PRACTICE_EMBEDDED_BOOKING:"enabled"});
+ const buy=await w.portal("buy",{pack:"p6",cents:135000,attempt,embedded:true});
+ assert.equal(buy.status,200,buy.raw);assert.match(buy.data.checkout.clientSecret,/^cs_live_Top1_secret_/);
+ const s=w.sessions.get("cs_live_Top1");
+ assert.equal(s.raw.customer_email,undefined);assert.equal(s.raw["phone_number_collection[enabled]"],"true");assert.equal(s.raw.cancel_url,undefined);
+ assert.equal(w.events.size,0); // Nothing is held on the calendar.
+ paid(s,{email:"New@Example.invalid",name:"New Person",phone:"+15035550123"});
+ const [back,hook]=await Promise.all([w.portal("receipt",{session:s.id}),w.webhook("checkout.session.completed",s)]);
+ assert.equal(hook.status,200);assert.equal(back.data.sessions,6);assert.ok(back.data.proof);
+ assert.deepEqual({...w.sql.prepare("SELECT c.name,c.email,p.phone FROM clients c JOIN practice_client_phones p ON p.client_id=c.id").get()},{name:"New Person",email:"new@example.invalid",phone:"+15035550123"});
+ assert.equal(w.sql.prepare("SELECT COUNT(*) n FROM purchases").get().n,1);
+ assert.equal(w.mail.length,1);assert.deepEqual(w.mail[0].to,["new@example.invalid"]);assert.match(w.mail[0].text,/\/book\/package\/#t[0-9a-f]{32}\./);
+ const opened=await w.portal("open",{proof:back.data.proof});assert.equal(opened.data.packages[0].remaining,6);
+ const booked=await w.visit({proof:opened.data.packages[0].proof,action:"book",slot,operation:attempt});
+ assert.equal(booked.data.remaining,5);
+ // An old receipt address no longer opens the account by itself.
+ s.created-=27*3600;assert.equal((await w.portal("receipt",{session:s.id})).data.proof,undefined);
+});
+test("a package bought with an existing client’s email joins that account unchanged; altered sessions are refused",async t=>{
+ const w=fixture(t);
+ const r=await w.portal("buy",{pack:"p12",cents:240000,attempt,embedded:true});
+ assert.match(r.data.url,/^https:\/\/checkout\.stripe\.com/); // No publishable key: hosted checkout.
+ const s=w.sessions.get("cs_live_Top1");
+ paid(s,{email:"FIXTURE@example.invalid",name:"Someone Else",phone:"+15035550999"});
+ const {buyer,...noBuyer}=s.metadata;
+ assert.equal((await w.webhook("checkout.session.completed",{...s,metadata:noBuyer})).status,503);
+ assert.equal((await w.webhook("checkout.session.completed",s)).status,200);
+ assert.equal(w.sql.prepare("SELECT COUNT(*) n FROM clients").get().n,1);
+ assert.equal(w.sql.prepare("SELECT name FROM clients").get().name,"Fixture Person");
+ assert.deepEqual((await w.portal("open",{email})).data.packages.map(p=>p.remaining).sort((a,b)=>a-b),[5,12]);
+ assert.equal((await w.portal("buy",{pack:"p6",cents:1,attempt})).status,409);
+});
+test("contact details already given on the booking page carry into the purchase and mark the lead paid",async t=>{
+ const w=fixture(t,{packaged:false});Object.assign(w.env,{PRACTICE_BOOKING_LEAD_GATE:"enabled",PRACTICE_CHECKOUT_LEADS:"enabled"});
+ w.sql.exec("CREATE TABLE practice_checkout_leads(id TEXT PRIMARY KEY,plan TEXT,starts_at TEXT,name TEXT,email TEXT,phone TEXT,stripe_session_id TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,entry_cta TEXT)");
+ w.sql.prepare("INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone,entry_cta,created_at) VALUES('cc123456-1234-4234-8234-123456789012','browse','','Lead Person','lead@example.invalid','+15035550144','booking-direct',datetime('now'))").run();
+ const r=await w.portal("buy",{pack:"p6",cents:135000,attempt,email:"lead@example.invalid",lead:"cc123456-1234-4234-8234-123456789012"});
+ assert.equal(r.status,200,r.raw);
+ const s=w.sessions.get("cs_live_Top1");assert.equal(s.raw.customer_email,"lead@example.invalid");assert.equal(s.raw["phone_number_collection[enabled]"],undefined);
+ paid(s,{email:"lead@example.invalid",name:"Card Name",phone:null});
+ assert.equal((await w.webhook("checkout.session.completed",s)).status,200);
+ assert.equal(w.sql.prepare("SELECT name FROM clients WHERE email='lead@example.invalid'").get().name,"Lead Person");
+ assert.equal(w.sql.prepare("SELECT phone FROM practice_client_phones").get().phone,"+15035550144");
+ assert.equal((await checkoutLeads(w.db))[0].status,"Paid");
+});
+test("the full calendar lists and books times up to 90 days out",async t=>{
+ const w=fixture(t),[p]=(await w.portal("open",{email})).data.packages,far="2027-02-16T18:00:00.000Z";
+ assert.ok(!(await w.visit({proof:p.proof,action:"view"})).data.slots.includes(far));
+ assert.ok((await w.visit({proof:p.proof,action:"view",days:90})).data.slots.includes(far));
+ assert.equal((await w.visit({proof:p.proof,action:"book",slot:far,operation:attempt})).data.remaining,4);
+ assert.equal((await w.visit({proof:p.proof,action:"book",slot:"2027-04-06T17:00:00.000Z",operation:second})).status,409);
 });

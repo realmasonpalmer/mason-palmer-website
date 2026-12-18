@@ -39,7 +39,7 @@ import {OFFER_ID,DISCOUNT_CENTS,SHORT_OFFER_ID,SHORT_DISCOUNT_CENTS,offerEnabled
 import {reconcileGiftRefunds,reserveGiftRedemption,finishGiftRedemption} from "./src/gift-card-ledger.mjs";
 import {GIFT_FLOW,giftSku,giftLineItem,verifiedGift,issuePaidGift} from "./src/gift-card-cart.mjs";
 import {clientPortal,portalPath} from "./src/client-portal.mjs";
-import {TOPUP_FLOW,NO_EXPIRY,fulfillTopup,mailTopup,refreshTopup,topupName,topupsForClient} from "./src/credit-topup.mjs";
+import {TOPUP_FLOW,NO_EXPIRY,fulfillTopup,mailTopup,refreshTopup,topupBookingId,topupName,topupsForClient} from "./src/credit-topup.mjs";
 import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,selfOperationId,pacificDate,availableForPackage,goodPackagePayment,claimRecovery,packageRecoveryKey,legacyRecoveryPackages} from "./src/package-self-booking.mjs";
 import { importB2BLeads } from "./src/b2b-lead-import.mjs";
 import { exportB2BLeads,markB2BContacted } from "./src/b2b-lead-export.mjs";
@@ -950,7 +950,7 @@ async function packageRequest(req,env,u){
   const pkg=await eligiblePackage(db,bookingId);
   if(!pkg)return reply({error:"No eligible package was found for this link."},404);
   const minutes=serviceMinutes(pkg.plan), length=minutes*60000;
-  const fits=(t,busy,when)=>onlineSlotOk(t,busy,when,DAYS,length);
+  const fits=(t,busy,when)=>onlineSlotOk(t,busy,when,BOOKING_HORIZON,length);
   const operationId=req.method==="POST"&&a.action==="book"?await selfOperationId(pkg.id,a.operation):null;
   const replay=operationId?await db.prepare(`SELECT v.* FROM practice_manual_visits v JOIN practice_self_package_ops o ON o.id=v.id
     WHERE v.id=? AND v.client_id=? AND v.package_id=? AND v.starts_at=?`).bind(operationId,pkg.client_id,pkg.id,a.slot).first():null;
@@ -968,7 +968,8 @@ async function packageRequest(req,env,u){
     return [...calendar,...[...manual,...await invitePaidWindows(db,from,to)].map(([s,end])=>[s,end+BUFFER])];
   };
   if(a.action==="view"){
-    const end=now+DAYS*86400000;
+    // The first screen shows 30 days; the full calendar asks for the whole booking window.
+    const end=now+(a.days===BOOKING_HORIZON?BOOKING_HORIZON:DAYS)*86400000;
     const busy=await busyGuard(env,now,end),slots=[];
     for(let t=Math.ceil(now/SLOT)*SLOT;t+length<=end;t+=SLOT){
       const iso=new Date(t).toISOString();
@@ -1620,7 +1621,14 @@ const routes = {
     if(evt.livemode===true&&s?.livemode===true&&s.metadata?.flow===TOPUP_FLOW){
       if(["checkout.session.completed","checkout.session.async_payment_succeeded"].includes(evt.type)&&s.payment_status==="paid"){
         const added=await fulfillTopup(env.PRACTICE_DB,s,path=>stripe(env,path));
-        if(added?.row)await mailTopup(env.PRACTICE_DB,added.row,{origin:LIVE_ORIGIN,send:(key,message)=>sendMail(env,key,message)});
+        if(added?.row){
+          await mailTopup(env.PRACTICE_DB,added.row,{origin:LIVE_ORIGIN,link:await selfPackageLink(env,topupBookingId(added.row.purchase_id)),send:(key,message)=>sendMail(env,key,message)});
+          // Referral credit is tied to a paid first visit, so Mason confirms package-first referrals by hand.
+          const code=referralsOn(env)&&await validReferralFor(env.PRACTICE_DB,s.metadata.referral,added.row.email).catch(()=>null);
+          const friend=code&&await env.PRACTICE_DB.prepare("SELECT name,email FROM practice_referrers WHERE code=?").bind(code).first();
+          if(friend)await sendMail(env,"topup-referral/"+added.row.purchase_id,{to:SENDER,subject:"Referral to review: "+added.row.name,
+            text:added.row.name+" ("+added.row.email+") bought a "+added.sessions+"-session package through "+friend.name+"’s referral link ("+friend.email+").\n\nPackages bought before scheduling are not credited automatically. If this is their first purchase, add the referral reward yourself."});
+        }
       }
       return reply({received:true});
     }

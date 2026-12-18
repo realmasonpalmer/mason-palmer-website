@@ -14,7 +14,7 @@ const store={
 };
 const linkProof=location.hash.slice(1);
 const params=new URLSearchParams(location.search);
-let who=null,packages=[],packs=[],minutes=90,open=new Map(),day="",selected="",attempt=null,locked=false,generation=0;
+let who=null,packages=[],packs=[],minutes=90,open=new Map(),day="",selected="",attempt=null,locked=false,generation=0,far=null;
 
 async function post(path,body){
  const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -69,51 +69,60 @@ async function buy(pack,button){
 }
 
 /* Calendar */
+// Times in the next 30 or 90 days, each with the credit it would spend.
+async function readTimes(days){
+ const usable=packages.filter(p=>p.minutes===minutes),next=new Map();let reason="",failed=false;
+ if(usable.length){
+  const views=await Promise.all(usable.map(p=>visit(p.proof,"view",days===90?{days}:{}).catch(()=>({status:0,data:{}}))));
+  // Packages arrive soonest-to-expire first, so each time spends the credit that would lapse first.
+  views.forEach(({status,data},i)=>{
+   usable[i].paused=status===409;
+   if(status!==200){failed||=status!==409;reason=data.error||"Open times couldn’t be loaded. Please try again.";return;}
+   for(const s of data.slots)if(!next.has(s))next.set(s,usable[i]);
+  });
+ }else{
+  const r=await fetch("/api/booking/availability"+(days===90?"?days=90":""),{cache:"no-store"});
+  if(!r.ok)throw Error();
+  for(const s of (await r.json()).slots)next.set(s,null);
+ }
+ return {next:new Map([...next].sort(([a],[b])=>a<b?-1:1)),reason,failed};
+}
 async function loadTimes(){
  const turn=++generation;
  selected="";$("#review").hidden=true;$("#refresh").hidden=true;say($("#notice"),"");
  $("#calendar").hidden=true;$("#skeleton").hidden=false;say($("#calendar-status"),"Checking open times…");
  let reason="";
- const usable=packages.filter(p=>p.minutes===minutes),next=new Map();
+ let next=new Map();far=null;
  try{
-  if(usable.length){
-   const views=await Promise.all(usable.map(p=>visit(p.proof,"view").catch(()=>({status:0,data:{}}))));
-   if(turn!==generation)return;
-   // Packages arrive soonest-to-expire first, so each time spends the credit that would lapse first.
-   views.forEach(({status,data},i)=>{
-    usable[i].paused=status===409;
-    if(status!==200){reason=data.error||"Open times couldn’t be loaded. Please try again.";return;}
-    for(const s of data.slots)if(!next.has(s))next.set(s,usable[i]);
-   });
-   showCredits();
-  }else{
-   const r=await fetch("/api/booking/availability",{cache:"no-store"});
-   if(turn!==generation)return;
-   if(!r.ok)throw Error();
-   for(const s of (await r.json()).slots)next.set(s,null);
-  }
+  const found=await readTimes(30);
+  if(turn!==generation)return;
+  next=found.next;reason=found.reason;
+  if(credits())showCredits();
  }catch{reason="Open times couldn’t be loaded. Please try again.";}
  if(turn!==generation)return;
- open=new Map([...next].sort(([a],[b])=>a<b?-1:1));
+ open=next;
  $("#skeleton").hidden=true;
  if(!open.size){
-  say($("#calendar-status"),reason||"Every time in the next 30 days is taken. Check back soon, or email hello@masonpalmer.co.");
+  say($("#calendar-status"),reason||"Every time in the next 30 days is taken.");
+  if(!reason){$("#calendar").hidden=false;$("#days").replaceChildren();$("#times").replaceChildren();$("#times-title").textContent="";}
   return;
  }
  say($("#calendar-status"),"");$("#calendar").hidden=false;
- const days=new Map();
- for(const s of open.keys()){const k=dayKey.format(new Date(s));if(!days.has(k))days.set(k,s);}
- $("#days").replaceChildren(...[...days].map(([k,s])=>{
+ drawDays();
+ const wanted=store.get("slot");store.set("slot",null);
+ if(wanted&&open.has(wanted)){showDay(dayKey.format(new Date(wanted)));choose(wanted);}
+ else{
+  showDay(dayKey.format(new Date(open.keys().next().value)));
+  if(wanted)say($("#calendar-status"),"The time you picked was just taken. Here’s what’s open now.");
+ }
+}
+const byDay=times=>{const days=new Map();for(const s of times.keys()){const k=dayKey.format(new Date(s));days.has(k)?days.get(k).push(s):days.set(k,[s]);}return days;};
+function drawDays(){
+ $("#days").replaceChildren(...[...byDay(open)].map(([k,[s]])=>{
   const d=new Date(s),b=make("button");b.type="button";b.dataset.value=k;b.setAttribute("aria-label",longDay.format(d));
   b.append(make("small",weekday.format(d)),make("b",dayNumber.format(d)),make("small",month.format(d)));
   b.onclick=()=>{if(!locked)showDay(k);};return b;
  }));
- const wanted=store.get("slot");store.set("slot",null);
- if(wanted&&open.has(wanted)){showDay(dayKey.format(new Date(wanted)));choose(wanted);}
- else{
-  showDay(days.keys().next().value);
-  if(wanted)say($("#calendar-status"),"The time you picked was just taken. Here’s what’s open now.");
- }
 }
 function showDay(k){
  day=k;selected="";$("#review").hidden=true;press($("#days"),k);
@@ -133,7 +142,91 @@ function choose(slot){
  $("#review").hidden=false;
  $("#review").scrollIntoView({block:"nearest"});
 }
-function setLocked(on){locked=on;document.querySelectorAll("#days button,#times button,#lengths button,#packs button,#switch").forEach(b=>b.disabled=on);}
+/* Full calendar: every open day in the next 90, one month at a time */
+const full=$("#full"),monthTitle=new Intl.DateTimeFormat("en-US",{month:"long",year:"numeric",timeZone:"UTC"}),fullDate=new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric",timeZone:"UTC"});
+// Days are handled as Pacific calendar keys (MM/DD/YYYY); months as a running count.
+const monthOf=k=>+k.slice(6)*12+ +k.slice(0,2)-1,keyOf=(m,d)=>String(m%12+1).padStart(2,"0")+"/"+String(d).padStart(2,"0")+"/"+Math.floor(m/12),dateOf=(m,d)=>new Date(Date.UTC(Math.floor(m/12),m%12,d));
+let farDays=new Map(),shown=0,focusDay="";
+async function openFull(){
+ if(locked)return;
+ full.showModal();document.documentElement.classList.add("modal");
+ const turn=generation;
+ farDays=far?byDay(far):new Map();focusDay=selected||day&&open.size?day:"";
+ shown=monthOf(focusDay||dayKey.format(new Date()));
+ if(far){drawFull();return;}
+ drawMonth(true);agenda(true);
+ try{
+  const {next,reason,failed}=await readTimes(90);
+  if(turn!==generation)return;
+  if(failed||!next.size&&reason)throw Error(reason);
+  far=next;farDays=byDay(far);
+  if(!farDays.has(focusDay)){focusDay=farDays.keys().next().value||"";if(focusDay)shown=monthOf(focusDay);}
+  if(full.open)drawFull();
+ }catch{
+  if(turn!==generation||!full.open)return;
+  $("#month-grid").classList.remove("loading");
+  $("#agenda-title").textContent="We couldn’t load the calendar.";$("#agenda-count").textContent="";
+  const again=make("button","Try again");again.type="button";again.onclick=()=>{full.close();openFull();};$("#agenda-times").replaceChildren(again);
+ }
+}
+function drawFull(){drawMonth();agenda();}
+function drawMonth(loading=false,direction=0){
+ const today=dayKey.format(new Date()),first=monthOf(today),last=monthOf(dayKey.format(new Date(Date.now()+90*86400000)));
+ $("#month-title").textContent=monthTitle.format(dateOf(shown,1));
+ $("#month-back").disabled=loading||shown<=first;$("#month-next").disabled=loading||shown>=last;
+ const grid=$("#month-grid"),length=dateOf(shown+1,0).getUTCDate(),cells=[];
+ grid.classList.toggle("loading",loading);
+ for(let d=1;d<=length;d++){
+  const k=keyOf(shown,d),slots=farDays.get(k),b=make("button",String(d));b.type="button";b.dataset.value=k;
+  if(d===1)b.style.gridColumnStart=dateOf(shown,1).getUTCDay()+1;
+  if(k===today)b.classList.add("today");
+  b.disabled=!slots;
+  b.setAttribute("aria-label",fullDate.format(dateOf(shown,d))+(slots?", "+plural(slots.length,"open time"):", no open times"));
+  if(slots){b.setAttribute("aria-pressed",String(k===focusDay));b.onclick=()=>{focusDay=k;press(grid,k);agenda();};}
+  cells.push(b);
+ }
+ grid.replaceChildren(...cells);
+ const free=cells.some(b=>!b.disabled);
+ $("#month-note").textContent=loading?"Finding open times…":free?"":"Nothing open this month.";
+ if(direction)grid.animate?.(matchMedia("(prefers-reduced-motion:reduce)").matches?[]:[{opacity:0,transform:"translateX("+direction*28+"px)"},{opacity:1,transform:"none"}],{duration:280,easing:"cubic-bezier(.2,.8,.2,1)"});
+}
+function agenda(loading=false){
+ const slots=farDays.get(focusDay)||[],box=$("#agenda-times");
+ $("#agenda-title").textContent=slots.length?longDay.format(new Date(slots[0])):loading?"":"No open times";
+ $("#agenda-count").textContent=slots.length?plural(slots.length,"open time")+" · "+minutes+" minutes":loading?"":"Email hello@masonpalmer.co and Mason will help.";
+ box.classList.toggle("loading",loading);
+ if(loading){box.replaceChildren(make("i"),make("i"),make("i"));return;}
+ box.replaceChildren(...slots.map(s=>{
+  const b=make("button",time.format(new Date(s)));b.type="button";b.setAttribute("aria-pressed",String(s===selected));
+  b.onclick=()=>takeTime(s);return b;
+ }));
+}
+function takeTime(slot){
+ const k=dayKey.format(new Date(slot)),near=new Set(byDay(open).keys());
+ // Bring the whole chosen day into the booking card, then pick the time there.
+ for(const s of farDays.get(k))open.set(s,far.get(s));
+ open=new Map([...open].sort(([a],[b])=>a<b?-1:1));
+ say($("#calendar-status"),"");
+ if(!near.has(k))drawDays();
+ showDay(k);full.close();choose(slot);
+ $("#days [aria-pressed=true]")?.scrollIntoView({block:"nearest",inline:"center"});
+ $("#review").scrollIntoView({block:"nearest"});$("#confirm").focus({preventScroll:true});
+}
+function turnMonth(step){shown+=step;drawMonth(false,step);
+ const days=[...$("#month-grid").children].filter(b=>!b.disabled);
+ if(days.length&&!days.some(b=>b.dataset.value===focusDay)){focusDay=days[0].dataset.value;press($("#month-grid"),focusDay);agenda();}
+}
+$("#more").onclick=openFull;
+$("#full-close").onclick=()=>full.close();
+$("#month-back").onclick=()=>turnMonth(-1);$("#month-next").onclick=()=>turnMonth(1);
+full.onclick=e=>{if(e.target===full)full.close();};
+full.addEventListener("close",()=>document.documentElement.classList.remove("modal"));
+$("#month-grid").onkeydown=e=>{
+ const step={ArrowLeft:-1,ArrowUp:-1,ArrowRight:1,ArrowDown:1}[e.key];if(!step)return;
+ const days=[...$("#month-grid").children].filter(b=>!b.disabled),next=days[days.indexOf(document.activeElement)+step];
+ if(next){e.preventDefault();next.focus();}
+};
+function setLocked(on){locked=on;document.querySelectorAll("#days button,#times button,#lengths button,#packs button,#switch,#more").forEach(b=>b.disabled=on);}
 
 /* Book */
 $("#confirm").onclick=()=>{
@@ -151,7 +244,8 @@ async function confirmVisit(){
   const {status,data}=await visit(a.proof,"book",{slot:a.slot,operation:a.operation});
   if(status===200&&data.ok){
    $("#booking-intake-next").hidden=false;
-   store.set("pending",null);setLocked(false);attempt=null;
+   store.set("pending",null);setLocked(false);attempt=null;say($("#banner"),"");
+   if($(".layout").classList.contains("new"))$("#booking-intake-next a").textContent="Complete your intake form";
    const start=new Date(data.start),left=packages.find(p=>p.proof===a.proof);
    if(left)left.remaining=data.remaining;
    packages=packages.filter(p=>p.remaining>0);
@@ -180,6 +274,7 @@ function calendarFile(start,length){
 }
 $("#refresh").onclick=()=>enter(who);
 $("#again").onclick=()=>{
+ $(".layout").classList.remove("new");$("#book-title").textContent="Book your next massage";
  $("#booked").hidden=true;$("#picker").hidden=false;showLengths();loadTimes();
  if(!credits())$("#top-up").scrollIntoView({block:"start"});
 };
@@ -235,7 +330,7 @@ $("#access-form").onsubmit=e=>{
 };
 $("#switch").onclick=()=>{
  if(locked)return;
- generation++;who=null;packages=[];for(const k of ["email","link","slot","pending"])store.set(k,null);
+ generation++;who=null;$(".layout").classList.remove("new");$("#book-title").textContent="Book your next massage";say($("#banner"),"");packages=[];for(const k of ["email","link","slot","pending"])store.set(k,null);
  history.replaceState(null,"",location.pathname);say($("#access-banner"),"");
  $("#email").value="";showAccess();$("#email").focus();
 };
@@ -243,21 +338,24 @@ async function receipt(session){
  for(let i=0;i<6;i++){
   try{
    const {status,data}=await portal("receipt",{session});
-   if(status===200&&data.status==="added")return plural(data.sessions,"credit")+" added. Thank you.";
+   if(status===200&&data.status==="added")return data.proof?{proof:data.proof,text:"Payment received. Your "+plural(data.sessions,"session")+(data.sessions===1?" is":" are")+" ready. Choose a time below, or come back whenever suits you. We’re emailing you a link."}
+    :{text:plural(data.sessions,"credit")+" added. Thank you."};
    if(status===404||data.status==="expired"||data.status==="review")break;
   }catch{}
   await new Promise(done=>setTimeout(done,1500));
  }
- return "Your payment is still processing. Your credits will appear here soon, and we’ll email you when they’re ready.";
+ return {text:"Your payment is still processing. Your credits will appear here soon, and we’ll email you when they’re ready."};
 }
 async function start(){
  const bought=params.get("credits")||"",email=store.get("email");
  if(bought)history.replaceState(null,"",location.pathname+location.hash);
- let message="";
+ let message="",newProof="";
  if(bought==="cancelled")message="Checkout closed. You haven’t been charged.";
- else if(bought){$("#access-form").hidden=true;say($("#access-banner"),"Adding your credits…");message=await receipt(bought);$("#access-form").hidden=false;}
+ else if(bought){$("#access-form").hidden=true;say($("#access-banner"),"Adding your credits…");const paid=await receipt(bought);message=paid.text;newProof=paid.proof||"";$("#access-form").hidden=false;}
  say($("#banner"),message);say($("#access-banner"),message);
- const link=linkProof||store.get("link"),identity=linkProof?{proof:linkProof}:email?{email}:link?{proof:link}:null;
+ // A new package opens its own account, whatever this tab was showing before.
+ if(newProof){store.set("email",null);store.set("slot",null);store.set("buyer",null);$("#book-title").textContent="Choose your first appointment";$(".layout").classList.add("new");}
+ const link=linkProof||store.get("link"),identity=newProof?{proof:newProof}:linkProof?{proof:linkProof}:email?{email}:link?{proof:link}:null;
  if(identity){if(identity.email)$("#email").value=identity.email;await enter(identity);}
  else if(matchMedia("(hover:hover)").matches)$("#email").focus();
 }

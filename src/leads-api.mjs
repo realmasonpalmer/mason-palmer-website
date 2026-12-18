@@ -29,7 +29,7 @@ async function sameSecret(a,b){
 const SQL={
  b2b:`SELECT l.id,l.name,l.company,l.email,l.phone,l.created_at FROM practice_business_leads l`,
  b2c:`SELECT l.id,l.name,l.email,l.phone,l.entry_cta,l.facebook_url,l.instagram_url,l.dm_draft,l.notes,l.created_at,
-  CASE WHEN EXISTS(SELECT 1 FROM purchases p JOIN practice_bookings b ON b.purchase_id=p.id JOIN practice_payments y ON y.booking_id=b.id WHERE p.stripe_session_id=l.stripe_session_id) THEN 'Paid'
+  CASE WHEN EXISTS(SELECT 1 FROM purchases p LEFT JOIN practice_bookings b ON b.purchase_id=p.id LEFT JOIN practice_payments y ON y.booking_id=b.id WHERE p.stripe_session_id=l.stripe_session_id AND (y.booking_id IS NOT NULL OR p.id LIKE 'topup:%')) THEN 'Paid'
   WHEN l.stripe_session_id IS NOT NULL THEN 'Checkout created' ELSE 'Details submitted' END status
   FROM practice_checkout_leads l`,
 };

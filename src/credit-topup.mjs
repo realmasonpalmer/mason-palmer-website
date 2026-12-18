@@ -2,6 +2,7 @@
 // Unlike a package checkout there is no first appointment, so these live in their own
 // table and join the same session ledger that every other package credit uses.
 import {MASSAGE_CATALOG} from "./massage-catalog.mjs";
+import {clientPhoneTable} from "./admin-client-phone.mjs";
 
 export const TOPUP_FLOW="masonpalmer-co-credit-topup-v1";
 export const NO_EXPIRY="9999-12-31";
@@ -82,38 +83,64 @@ async function paymentState(transport,intent){
   if(p?.livemode!==true||p.status!=="succeeded"||typeof c!=="object"||c?.paid!==true)throw Error("topup_payment_unsettled");
   return c.refunded||c.amount_refunded>0||c.disputed?"revoked":"active";
 }
+// A public package purchase has no account yet: the paid Stripe session (or the booking form
+// that led to it) says who it belongs to. An existing client with that email is never edited.
+async function buyerOf(db,session){
+  const d=session.customer_details||{},email=String(d.email||session.customer_email||"").trim().toLowerCase();
+  if(!/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(email)||email.length>254)throw Error("topup_buyer_missing");
+  let lead=null;
+  try{lead=await db.prepare("SELECT name,phone FROM practice_checkout_leads WHERE stripe_session_id=? AND lower(email)=?").bind(session.id,email).first();}
+  catch(e){if(!/no such table/i.test(String(e?.message||e)))throw e;}
+  const name=String(lead?.name||d.name||"").replace(/\s+/g," ").trim().slice(0,80)||email;
+  const phone=String(lead?.phone||d.phone||"").trim();
+  return {email,name,phone:/^\+[1-9]\d{7,14}$/.test(phone)?phone:null};
+}
+const byEmail="SELECT id FROM clients WHERE lower(email)=? ORDER BY email=? DESC LIMIT 1";
+async function buyerAccount(db,buyer){
+  const find=()=>db.prepare(byEmail).bind(buyer.email,buyer.email).first();
+  const known=await find();if(known)return known.id;
+  await db.prepare(clientPhoneTable).run();
+  const id=crypto.randomUUID();
+  await db.batch([
+    db.prepare("INSERT INTO clients(id,email,name) VALUES(?,?,?) ON CONFLICT(email) DO NOTHING").bind(id,buyer.email,buyer.name),
+    // Matches only when this request created the client.
+    ...(buyer.phone?[db.prepare("INSERT INTO practice_client_phones(client_id,phone,revision) SELECT id,?,1 FROM clients WHERE id=? ON CONFLICT DO NOTHING").bind(buyer.phone,id)]:[]),
+  ]);
+  return (await find()).id;
+}
 export async function fulfillTopup(db,session,transport){
   if(session?.metadata?.flow!==TOPUP_FLOW||session.livemode!==true||!/^cs_live_[A-Za-z0-9]+$/.test(session.id||""))return null;
   if(session.status!=="complete"||session.payment_status!=="paid")return {status:session.status==="expired"?"expired":"pending"};
   const m=session.metadata,sessions=Number(m.sessions),intent=linked(session.payment_intent);
-  if(session.mode!=="payment"||session.currency!=="usd"||!ID.test(m.topup||"")||!m.client_id||!topupPack("p"+sessions)||
+  if(session.mode!=="payment"||session.currency!=="usd"||!ID.test(m.topup||"")||Boolean(m.client_id)===(m.buyer==="checkout")||!topupPack("p"+sessions)||
     !Number.isSafeInteger(session.amount_total)||session.amount_total<=0||session.amount_total!==Number(m.cents)||!/^pi_[A-Za-z0-9]+$/.test(intent||""))
     throw Error("topup_session_mismatch");
   await enableTopups(db);
   const id=purchaseId(m.topup),load=()=>db.prepare(`SELECT t.*,p.sessions,p.plan,c.name,c.email ${source} JOIN clients c ON c.id=p.client_id WHERE p.id=?`).bind(id).first();
   let row=await load();
   if(!row){
+    const owner=m.client_id||await buyerAccount(db,await buyerOf(db,session));
     const state=await paymentState(transport,intent);
     await db.batch([
       db.prepare("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) SELECT ?,id,?,?,? FROM clients WHERE id=? ON CONFLICT DO NOTHING")
-        .bind(id,session.id,topupPlan(sessions),sessions,m.client_id),
+        .bind(id,session.id,topupPlan(sessions),sessions,owner),
       db.prepare(`INSERT INTO practice_credit_topups(purchase_id,client_id,stripe_session_id,stripe_intent_id,amount_cents,paid_at,state)
         SELECT id,client_id,stripe_session_id,?,?,?,? FROM purchases WHERE id=? ON CONFLICT DO NOTHING`)
         .bind(intent,session.amount_total,new Date(Number(session.created)*1000).toISOString(),state,id),
     ]);
     row=await load();
   }
-  if(!row||row.stripe_session_id!==session.id||row.stripe_intent_id!==intent||row.client_id!==m.client_id||row.sessions!==sessions||row.amount_cents!==session.amount_total)
+  if(!row||row.stripe_session_id!==session.id||row.stripe_intent_id!==intent||(m.client_id&&row.client_id!==m.client_id)||row.sessions!==sessions||row.amount_cents!==session.amount_total)
     throw Error("topup_record_mismatch");
-  return {status:row.state==="active"?"added":"review",sessions,row};
+  return {status:row.state==="active"?"added":"review",sessions,row,guest:!m.client_id,created:Number(session.created)*1000};
 }
-export async function mailTopup(db,row,{send,origin}){
+export async function mailTopup(db,row,{send,origin,link}){
   if(row.mailed_at||row.state!=="active")return;
   const n=row.sessions,label=n+" massage "+(n===1?"credit":"credits");
   const receipt=await send("credit-topup/"+row.purchase_id,{to:row.email,ccOwner:true,subject:"Your "+label+(n===1?" is":" are")+" ready",
-    text:"Hi "+(String(row.name||"").trim().split(/\s+/)[0]||"there")+",\n\nThank you. "+label+" ($"+(row.amount_cents/100).toLocaleString("en-US")+") "+(n===1?"has":"have")+
+    text:"Hi "+(/@/.test(row.name||"")?"there":String(row.name||"").trim().split(/\s+/)[0]||"there")+",\n\nThank you. "+label+" ($"+(row.amount_cents/100).toLocaleString("en-US")+") "+(n===1?"has":"have")+
       " been added to your account. Each credit is one private 90-minute session, to use within six months of your first visit with "+(n===1?"it":"them")+
-      ".\n\nPick your next time: "+origin+"/book/package/\n\nQuestions? Just reply to this email.\n\nMason"});
+      ".\n\nSchedule whenever you’re ready: "+(link||origin+"/book/package/")+"\n\nAfter that, book any time with just your email at "+origin+"/book/package/\n\nQuestions? Just reply to this email.\n\nMason"});
   if(!receipt)throw Error("topup_email_unconfirmed");
   await db.prepare("UPDATE practice_credit_topups SET mailed_at=CURRENT_TIMESTAMP WHERE purchase_id=?").bind(row.purchase_id).run();
 }
