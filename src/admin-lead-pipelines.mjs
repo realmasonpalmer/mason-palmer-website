@@ -1,3 +1,4 @@
+import {clickTrail,leadClicksPath} from "./lead-clicks.mjs";
 import {ensureRevenueActions,stageRevenueReceipt} from "./admin-revenue-actions.mjs";
 import {leadMoveRef} from "./admin-lead-archive.mjs";
 import {approvedProfile,kanbanCard} from "./kanban-inline.mjs";
@@ -141,7 +142,7 @@ export function leadFinder(stages){
 export function typeTabs(current,view){
  const list=view==="list";
  const tabs=[["all","All",list?"/admin/leads?view=list":"/admin/leads"],["b2b","B2B",leadUrl("b2b",view)],["b2c","B2C",leadUrl("b2c",view)],
-  ["facebook","Facebook",facebookUrl(view)],["instagram","Instagram","/admin/leads/instagram"+("?view="+view)]];
+  ["facebook","Facebook",facebookUrl(view)],["instagram","Instagram","/admin/leads/instagram"+("?view="+view)],["clicks","Booking clicks",leadClicksPath]];
  return '<nav aria-label="Lead type" class="pipe-tabs">'+tabs.map(([key,label,url])=>'<a '+(key===current?'aria-current="page" ':"")+'href="'+url+'">'+label+'</a>').join("")+'</nav>';
 }
 const hidden=(name,value)=>'<input type="hidden" name="'+e(name)+'" value="'+e(value)+'">';
@@ -166,7 +167,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const comm=row=>communication?'<a href="/admin/contact?kind='+segment+'&amp;id='+encodeURIComponent(row.id)+'">Communication activity</a>':"";
  const coffee=row=>b2b&&communication?coffeeLink(row,e):"";
  const countLabel=row=>row.activity.length+" "+(row.activity.length===1?"activity":"activities");
- const history=row=>'<ol class="pipe-activity">'+row.activity.map(item=>'<li><strong>'+e(pretty.product(item)||"Undecided")+'</strong><span class="pipe-tag">'+e(item.status)+'</span><p>'+e(pretty.source(item))+' · '+e(pretty.activity?.(item)||item.created_at||"")+'</p><p>Appointment: '+e(pretty.time(item))+'</p></li>').join("")+'</ol>'+comm(row);
+ const history=row=>'<ol class="pipe-activity">'+row.activity.map(item=>'<li><strong>'+e(pretty.product(item)||"Undecided")+'</strong><span class="pipe-tag">'+e(item.status)+'</span><p>'+e(pretty.source(item))+' · '+e(pretty.activity?.(item)||item.created_at||"")+'</p><p>Appointment: '+e(pretty.time(item))+'</p>'+(clickTrail(item)?'<p>'+e(clickTrail(item))+'</p>':"")+'</li>').join("")+'</ol>'+comm(row);
  const task=row=>taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,facebook,socialId:facebook?(row.activity?.find(isFacebookLead)?.id||row.id):"",facebook_url:leadFacebookProfile(row),instagram_url:row.instagram_url,dm_draft:leadDmDraft(row),company:row.company,communication,coffeeSent:Boolean(row.coffee),history:row.activity?.slice(0,12).map(item=>[pretty.source(item),item.status,pretty.activity?.(item)||item.created_at].filter(Boolean).join(" · "))});
  const card=row=>{
   const name=b2b&&row.company&&/^general business contact$/i.test(row.name||"")?row.company:row.name;

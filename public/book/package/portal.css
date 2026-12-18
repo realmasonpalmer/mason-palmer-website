@@ -75,7 +75,7 @@ button[aria-pressed=true] small{color:#dccfbd}
 .pack{display:grid;grid-template-columns:1fr auto;align-items:center;gap:.1rem 1rem;width:100%;text-align:left;padding:.95rem 1.1rem;border-radius:14px}
 .pack:hover:not(:disabled){border-color:var(--clay)}
 .pack b{font-size:1.08rem}.pack .price{font:500 1.5rem/1.1 var(--practice-display,Georgia);font-variant-numeric:lining-nums;text-align:right}
-.pack small{font-weight:500;font-size:.92rem;color:var(--soft)}.pack .each,.choice .each{font-weight:600;color:inherit}.choice .save.ringed{justify-self:start;margin:.15rem 0 0 -.35rem}.pack small:last-child{text-align:right}
+.pack small{font-weight:500;font-size:.92rem;color:var(--soft)}.pack .each{font-weight:600;color:inherit}.pack small:last-child{text-align:right}
 .pack.best{background:var(--dark);border-color:var(--dark);color:var(--cream)}.pack.best small{color:var(--cream)}
 .pack.busy{opacity:1}.pack:disabled:not(.busy){opacity:.45}
 .more{display:flex;width:100%;justify-content:center;align-items:center;margin-top:.9rem;background:#f3ebdf;border-color:transparent}
@@ -117,15 +117,7 @@ button[aria-pressed=true] small{color:#dccfbd}
 .agenda-times i{height:54px;border-radius:14px;background:#ece4d8;animation:fade 1s ease-in-out infinite alternate}
 
 /* Buy a package */
-.buy{max-width:60rem;margin:auto}
-.buy-grid{display:grid;gap:1.5rem}
-.buy h1{font-size:clamp(2.2rem,6vw,3.2rem)}
-.buy .lead{margin:.6rem 0 1.4rem}
-.choice{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}
-.choice button{display:grid;gap:.15rem;text-align:left;padding:1rem 1.1rem;border-radius:16px}
-.choice b{font-size:1.05rem}.choice span{font:500 1.75rem/1.15 var(--practice-display,Georgia);font-variant-numeric:lining-nums}
-.choice small{font-size:.88rem;font-weight:500;color:var(--soft)}
-.choice button:hover:not([aria-pressed=true]){border-color:var(--clay)}
+.buy{max-width:38rem;margin:auto}
 .steps{margin:1.4rem 0;padding:0;list-style:none;display:grid;gap:.6rem}
 .steps li{display:flex;gap:.7rem}.steps svg{flex:none;width:22px;height:22px;margin-top:1px;fill:none;stroke:#3f5a2b;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .pay{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:1rem;min-height:26rem;min-width:0}
@@ -145,8 +137,6 @@ button[aria-pressed=true] small{color:#dccfbd}
  .new .book{order:-1}
  .empty .top-up{order:1}.empty .book{order:2}
 }
-@media(min-width:900px){.buy-grid{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);grid-template-rows:auto 1fr;gap:0 3rem;align-items:start}.pay{grid-column:2;grid-row:1/3}}
-@media(max-width:899px){.buy-facts{order:1}.steps{margin-top:0}}
 @media(max-width:760px){
  /* The calendar becomes a sheet that rises from the bottom edge. */
  .full{width:100%;max-height:94dvh;margin:auto 0 0;border-radius:26px 26px 0 0}
@@ -165,3 +155,4 @@ button[aria-pressed=true] small{color:#dccfbd}
  .days{margin-inline:-1.25rem;padding-inline:1.25rem;scroll-padding-inline:1.25rem}
 }
 @media(prefers-reduced-motion:reduce){*,html{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

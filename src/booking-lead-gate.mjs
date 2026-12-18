@@ -1,3 +1,4 @@
+import {chosenPlan} from "./lead-clicks.mjs";
 const ID=/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i;
 const labels=Object.freeze({
  'booking-direct':['Book Now · direct','browse'],
@@ -25,7 +26,7 @@ export function parseBookingLead(input,phoneParser){
  const names=parseBookingNames(input),email=trim(input.email,120).toLowerCase(),phone=phoneParser(input.phone);
  if(!names||!phone||!/^([^\s@<>,;]+)@([^\s@<>,;]+)\.([^\s@<>,;]+)$/.test(email))return null;
  const {first,last}=names;
- return {id:input.id.toLowerCase(),source:input.source,first,last,email,phone,plan:entryOption(input.source)[1]};
+ return {id:input.id.toLowerCase(),source:input.source,first,last,email,phone,plan:(!input.source.startsWith("gift-")&&chosenPlan(input.option))||entryOption(input.source)[1]};
 }
 export function bookingLeadInsertStatement(db,l){
  return db.prepare(`INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone,entry_cta,entry_plan,first_name,last_name,facebook_url,instagram_url)

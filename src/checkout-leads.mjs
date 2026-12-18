@@ -1,3 +1,4 @@
+import {withLeadClicks} from "./lead-clicks.mjs";
 export const leadCaptureReady=env=>env.PRACTICE_CHECKOUT_LEADS==="enabled"&&Boolean(env.PRACTICE_DB);
 export async function saveCheckoutLead(db,m){
  await db.prepare(`INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone)
@@ -21,5 +22,5 @@ export async function checkoutLeads(db,gate=false,allActivity=false,limit=150){
  (status='Checkout created') DESC, created_at DESC,id DESC) AS rk FROM latest
  )
  SELECT id,plan,starts_at,name,email,phone,created_at,status${gate?",entry_cta,entry_plan,facebook_url,instagram_url,dm_draft":""} FROM dedup ${allActivity?"":"WHERE rk=1"} ORDER BY created_at DESC,id DESC LIMIT ${Number(limit)||150}`).all();
- return results;
+ return gate?withLeadClicks(db,results):results;
 }

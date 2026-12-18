@@ -225,14 +225,14 @@ test("the full calendar lists and books times up to 90 days out",async t=>{
  assert.equal((await w.visit({proof:p.proof,action:"book",slot:"2027-04-06T17:00:00.000Z",operation:second})).status,409);
 });
 
-test("the booking page opens on the package choice, and packages collect a lead before payment",()=>{
- const html=readFileSync(new URL("../public/book/index.html",import.meta.url),"utf8"),choose=html.match(/<section id="choose"[\s\S]*?<\/section>/)[0];
- const links=[...choose.matchAll(/class="offer[^"]*"[^>]*href="([^"]+)"/g)].map(m=>m[1]);
- assert.deepEqual(links,["/book/?plan=6","/book/?plan=12","/book/?plan=single"]);
- for(const p of ["promo.html","book/invite/index.html","massage-therapy-portland-oregon/index.html"])
-  assert.doesNotMatch(readFileSync(new URL("../public/"+p,import.meta.url),"utf8"),/href="\/book\/package\/buy\//);
+test("options and contact details share one page, and checkout needs a saved lead",()=>{
+ const file=p=>readFileSync(new URL("../public/"+p,import.meta.url),"utf8"),html=file("book/index.html");
+ const form=html.match(/<form id="entry-form">[\s\S]*?<\/form>/)[0];
+ assert.deepEqual([...form.matchAll(/type="radio" name="option" value="([^"]+)"/g)].map(m=>m[1]),["6","12","single"]);
+ assert.match(form,/name="email"[\s\S]+id="entry-submit"/);assert.doesNotMatch(html,/id="choose"/);
+ for(const p of ["promo.html","book/invite/index.html","massage-therapy-portland-oregon/index.html","book/package/index.html"])
+  assert.doesNotMatch(file(p),/href="\/book\/package\/buy\//);
  // Saving the contact form comes before the package checkout.
  assert.match(html,/entryId=submittedId;[\s\S]+?if\(buyingPackage\(\)\)return beginBooking\(\);/);
- assert.doesNotMatch(html,/return buyPackage\(requested\);/);
- assert.match(html,/if\(!requested&&!gift&&!q\.get\("session_id"\)&&!q\.get\("release"\)\)\{[\s\S]{0,260}#choose"\)\.hidden=false;return;/);
+ assert.match(file("book/package/buy/buy.js"),/if\(!buyer\.lead&&!params\.has\("direct"\)\)location\.replace\("\/book\//);
 });

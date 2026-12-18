@@ -4,7 +4,8 @@ const cents={6:135000,12:240000};
 const read=k=>{try{return sessionStorage.getItem(k)}catch{return null}};
 let buyer={};try{buyer=JSON.parse(read("portal-buyer")||"{}")||{}}catch{}
 const ref=params.get("ref")||read("practice-referral")||"";
-let pack=params.get("pack")==="12"?"12":"6",teardown=null,turn=0;
+const pack=params.get("pack")==="12"?"12":"6";
+let teardown=null,turn=0;
 const attempts={};
 
 const show=id=>{for(const x of ["pay-wait","pay-6","pay-12","pay-error"])$("#"+x).hidden=x!==id;};
@@ -19,8 +20,7 @@ async function checkout(size,embedded){
  return d;
 }
 async function open(size,embedded=true){
- const mine=++turn;pack=size;
- document.querySelectorAll("#choice button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.value===size)));
+ const mine=++turn;
  // Stripe allows one embedded form at a time.
  teardown?.();teardown=null;show("pay-wait");
  try{
@@ -44,19 +44,12 @@ async function open(size,embedded=true){
   $("#pay-error-text").textContent=e.shown||"Checkout couldn’t open. You haven’t been charged. Please try again.";show("pay-error");
  }
 }
-$("#choice").onclick=e=>{
- const b=e.target.closest("button");if(!b||b.dataset.value===pack&&teardown)return;
- history.replaceState(null,"","?pack="+b.dataset.value);open(b.dataset.value);
-};
-if(buyer.email){$("#buyer-email").textContent=buyer.email;$("#buyer").hidden=false;}
-$("#buyer-change").onclick=()=>{
- buyer={};try{sessionStorage.removeItem("portal-buyer")}catch{}
- $("#buyer").hidden=true;for(const k in attempts)delete attempts[k];open(pack);
-};
 $("#pay-retry").onclick=()=>{for(const k in attempts)delete attempts[k];open(pack);};
-if(params.get("checkout")==="cancelled"){
+$("#change-package").href="/book/?plan="+pack+"&from=checkout";
+// Contact details come first, so a visit without a saved lead starts on the booking page.
+if(!buyer.lead&&!params.has("direct"))location.replace("/book/?plan="+pack+"&from=checkout"+(/^[0-9a-f]{32}$/.test(ref)?"&ref="+ref:""));
+else if(params.get("checkout")==="cancelled"){
  history.replaceState(null,"","?pack="+pack);
  $("#banner").textContent="Checkout closed. You haven’t been charged.";$("#banner").hidden=false;
- document.querySelectorAll("#choice button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.value===pack)));
  $("#pay-error-text").textContent="Ready when you are.";$("#pay-retry").textContent="Continue to checkout";show("pay-error");
 }else open(pack);

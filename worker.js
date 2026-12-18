@@ -62,6 +62,7 @@ import {renderAdminClientDirectory} from "./src/admin-client-directory.mjs";
 import {legacyClientPath,legacyClientAdmin,legacyCreditsForClient} from "./src/admin-legacy-credits.mjs";
 import {clientPhonePath,clientPhoneAdmin,clientPhoneCss,clientPhoneScript,clientPhoneOverride} from "./src/admin-client-phone.mjs";
 import {ADMIN_LEAD_SOURCES,adminSourceLabel,parseAdminLead} from "./src/admin-social-leads.mjs";
+import {saveLeadClicks,leadClicksPath,leadClicksHtml} from "./src/lead-clicks.mjs";
 import {leadGateEnabled,entryOption,parseBookingNames,parseBookingLead,insertBookingLead,chooseBookingLead,linkBookingLead} from "./src/booking-lead-gate.mjs";
 import {leadCaptureReady,saveCheckoutLead,attachCheckoutLead,checkoutLeads} from "./src/checkout-leads.mjs";
 import { quickDialogMarkup, quickDialogScript } from "./src/admin-quick-dialog.mjs";
@@ -1334,7 +1335,12 @@ const routes = {
     let input;try{input=JSON.parse(raw);}catch{return reply({error:"Please check your contact details."},400);}
     const lead=parseBookingLead(input,bookingPhone);
     if(!lead)return reply({error:"Please enter your first and last name, email, and a valid phone number."},400);
-    try{return await insertBookingLead(env.PRACTICE_DB,lead)?reply({saved:true}):reply({error:"Could not save details. Please reload and try again."},409);}
+    try{
+      if(!await insertBookingLead(env.PRACTICE_DB,lead))return reply({error:"Could not save details. Please reload and try again."},409);
+      // The lead matters more than its clicks.
+      if(!lead.source.startsWith("gift-"))try{await saveLeadClicks(env.PRACTICE_DB,lead,input);}catch{console.error("Lead clicks unavailable");}
+      return reply({saved:true});
+    }
     catch{console.error("Booking contact capture unavailable");return reply({error:"Could not save details. Please try again."},503);}
   },
   "POST /api/booking/reschedule": rescheduleRequest,
@@ -3265,6 +3271,12 @@ async function adminPageVerified(req,env) {
     if(!pipelinesOn(env))return practiceHtml("<h1>Archived leads</h1><p>Lead pipelines are unavailable.</p>",503,"leads-all");
     try{return await leadArchivePage(req,{db:env.PRACTICE_DB,origin:LIVE_ORIGIN,render:(body,status)=>practiceHtml(body,status,"leads-all")});}
     catch{console.error("Archived leads unavailable");return practiceHtml("<h1>Archived leads</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-all");}
+  }
+  if(path===leadClicksPath){
+    if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"leads-all");
+    if(!leadCaptureReady(env)||!leadGateEnabled(env))return practiceHtml("<h1>Booking clicks</h1><p>Lead capture is off.</p>",503,"leads-all");
+    try{return practiceHtml(leadClicksHtml(await checkoutLeads(env.PRACTICE_DB,true,true,1000),pipelinePretty),200,"leads-all");}
+    catch{console.error("Booking clicks unavailable");return practiceHtml("<h1>Booking clicks</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-all");}
   }
   if(path==="/admin/leads/facebook/messages"){
     if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"leads-facebook");

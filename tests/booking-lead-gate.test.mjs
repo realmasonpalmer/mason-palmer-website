@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {checkoutLeads} from "../src/checkout-leads.mjs";
+import {clickTrail,leadClicksHtml} from "../src/lead-clicks.mjs";
 import {chooseBookingLead,linkBookingLead} from "../src/booking-lead-gate.mjs";
 const source=readFileSync(new URL("../worker.js",import.meta.url),"utf8").replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL("../src/"+f,import.meta.url).href+'"');
 const {default:worker}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
@@ -54,4 +55,23 @@ test("one booking record becomes exact option/payment progress and a gift never 
  sql.exec("INSERT INTO purchases VALUES('p','cs_test_fake_lead'); INSERT INTO practice_bookings VALUES('b','p'); INSERT INTO practice_payments VALUES('b')");
  assert.equal((await checkoutLeads(db,true)).find(l=>l.id===booking.id).status,"Paid");
  assert.equal(await chooseBookingLead(db,booking.id,m),false);
+});
+
+test("a lead keeps the options it clicked, and bad click data never costs the lead",async()=>{
+ const {sql,db,post}=setup();
+ assert.equal((await post({...booking,option:"12",clicks:[["6",3],["12",9],["12",12],["<b>",1],["6",-1],"x"]})).status,200);
+ let lead=(await checkoutLeads(db,true))[0];
+ assert.equal(lead.plan,"12-choice");assert.equal(lead.entry_cta,"booking-hero");
+ assert.equal(clickTrail(lead),"Clicked: 6 sessions → 12 sessions → 12 sessions");
+ const html=leadClicksHtml([{...lead,name:"<i>Zoë"}],{source:()=>"Hero",activity:()=>"Today"});
+ assert.match(html,/&lt;i&gt;Zoë/);assert.match(html,/class="cell h1">1</);assert.match(html,/class="cell h2 chosen">2</);
+ const priced={...booking,id:"905decdf-8da6-4881-9e3d-4e1030235789",email:"b@example.invalid",source:"pricing-6",option:"6",clicks:"junk"};
+ assert.equal((await post(priced)).status,200);
+ lead=(await checkoutLeads(db,true)).find(l=>l.email==="b@example.invalid");
+ assert.equal(clickTrail(lead),"Clicked: 6 sessions");
+ sql.exec("DROP TABLE practice_lead_clicks; CREATE VIEW practice_lead_clicks AS SELECT 1 x");
+ assert.equal((await post({...booking,id:"a05decdf-8da6-4881-9e3d-4e1030235789",option:"single",clicks:[]})).status,200);
+ assert.equal((await checkoutLeads(db,true)).some(l=>l.plan==="single"),true);
+ assert.equal((await post({...gift,option:"6",clicks:[["6",1]]})).status,200);
+ assert.equal(sql.prepare("SELECT plan FROM practice_checkout_leads WHERE id=?").get(gift.id).plan,"gift-250");
 });
