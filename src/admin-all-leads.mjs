@@ -36,13 +36,14 @@ export async function readClientBookingGroups(db){
  const parts=[];
  if(tables.has("practice_manual_visits")){
   const paid=tables.has("practice_appointment_checkouts")?"EXISTS(SELECT 1 FROM practice_appointment_checkouts a WHERE a.visit_id=v.id AND a.status='paid' AND a.amount_cents>COALESCE(a.refunded_cents,0))":"0";
-  parts.push(`SELECT v.client_id,CASE WHEN ${paid} THEN 2 WHEN v.duration_minutes=30 AND v.package_id IS NULL THEN 1 ELSE 0 END AS rank,v.starts_at,v.phone_e164 AS phone FROM practice_manual_visits v WHERE v.state='confirmed' AND v.cancelled_at IS NULL AND v.package_id IS NULL`);
+  parts.push(`SELECT v.client_id,CASE WHEN v.package_id IS NOT NULL THEN 3 WHEN ${paid} THEN 2 WHEN v.duration_minutes=30 THEN 1 ELSE 2 END AS rank,CASE WHEN ${paid} THEN 1 ELSE 0 END AS paid,v.starts_at,v.phone_e164 AS phone FROM practice_manual_visits v WHERE v.state='confirmed' AND v.cancelled_at IS NULL`);
  }
  if(["practice_bookings","practice_payments","purchases"].every(t=>tables.has(t))){
-  parts.push(`SELECT b.client_id,CASE WHEN p.sessions>1 THEN 3 ELSE 2 END AS rank,b.starts_at,'' AS phone FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id WHERE (p.sessions>1 OR (b.calendar_status='confirmed' AND b.cancelled_at IS NULL)) AND EXISTS(SELECT 1 FROM practice_payments q WHERE q.booking_id=b.id AND q.amount_cents>0)`);
+  const paid="EXISTS(SELECT 1 FROM practice_payments q WHERE q.booking_id=b.id AND q.amount_cents>0)";
+  parts.push(`SELECT b.client_id,CASE WHEN p.sessions>1 AND ${paid} THEN 3 ELSE 2 END AS rank,CASE WHEN ${paid} THEN 1 ELSE 0 END AS paid,b.starts_at,'' AS phone FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id WHERE (p.sessions>1 AND ${paid}) OR (b.calendar_status='confirmed' AND b.cancelled_at IS NULL)`);
  }
  if(!parts.length)return [];
- const {results=[]}=await db.prepare(`WITH outcomes AS (${parts.join(" UNION ALL ")}) SELECT c.id,c.name,c.email,MAX(o.rank) AS rank,MAX(o.starts_at) AS starts_at,MAX(COALESCE(o.phone,'')) AS phone FROM outcomes o JOIN clients c ON c.id=o.client_id WHERE o.rank>0 GROUP BY c.id,c.name,c.email`).all();
+ const {results=[]}=await db.prepare(`WITH outcomes AS (${parts.join(" UNION ALL ")}) SELECT c.id,c.name,c.email,MAX(o.rank) AS rank,MAX(o.paid) AS paid,MAX(o.starts_at) AS starts_at,MAX(COALESCE(o.phone,'')) AS phone,(SELECT COUNT(*) FROM clients other WHERE LOWER(TRIM(other.name))=LOWER(TRIM(c.name))) AS nameCount FROM outcomes o JOIN clients c ON c.id=o.client_id WHERE o.rank>0 GROUP BY c.id,c.name,c.email`).all();
  return results;
 }
 const exactEmail=v=>String(v||"").trim().toLowerCase();
@@ -63,18 +64,22 @@ export function applyClientBookingGroups(rows,clients){
   // details. Require one exact full name on both sides, no conflicting email
   // or phone, and an existing contacted lead. Do not mutate identities or stages.
   const nameRows=name?result.filter(r=>r.kind!=="client"&&exactName(r.name)===name):[];
-  const uniqueClient=name&&clients.filter(k=>exactName(k.name)===name).length===1;
+  const uniqueClient=name&&Number(c.nameCount||1)===1&&clients.filter(k=>exactName(k.name)===name).length===1;
   const isContacted=r=>["b2c","instagram"].includes(r.kind)&&["contacted","followed_up"].includes(r.stage);
   if(uniqueClient&&matched&&nameRows.length===2&&nameRows.includes(matched)){
    const other=nameRows.find(r=>r!==matched);
    if(isContacted(other)&&contactCompatible(other,c)&&contactCompatible(other,matched)){other.visualDuplicateOf=matched.kind+":"+matched.id;matched.matchedByName=true;}
   }
-  if(!matched&&uniqueClient&&nameRows.length===1&&isContacted(nameRows[0])&&contactCompatible(nameRows[0],c)){matched=nameRows[0];matched.matchedByName=true;}
-  if(matched){matched.bookingGroup=group;matched.clientId=c.id;for(const r of nameRows)if(r!==matched&&isContacted(r)&&!r.visualDuplicateOf)r.bookingMatchReview=true;continue;}
+  if(!matched&&uniqueClient&&nameRows.length>=1&&nameRows.length<=3&&nameRows.every(r=>isContacted(r)&&contactCompatible(r,c))&&new Set(nameRows.map(r=>r.type||r.kind)).size===nameRows.length&&nameRows.every(r=>nameRows.every(other=>contactCompatible(r,other)))){
+   // One exact client, at most one lead per channel. Preserve the original lead records.
+   matched=nameRows.find(r=>r.kind==="b2c")||nameRows[0];matched.matchedByName=true;
+   for(const other of nameRows)if(other!==matched)other.visualDuplicateOf=matched.kind+":"+matched.id;
+  }
+  if(matched){matched.bookingGroup=group;matched.clientId=c.id;matched.paymentRecorded=c.paid;for(const r of nameRows)if(r!==matched&&isContacted(r)&&!r.visualDuplicateOf)r.bookingMatchReview=true;continue;}
   if(nameRows.some(isContacted))for(const r of nameRows.filter(isContacted))r.bookingMatchReview=true;
   if(matches.some(r=>r.stage==="closed"))continue;
   // Promo/staff bookings need not originate from a checkout lead.
-  result.push({kind:"client",type:"Client",id:c.id,clientId:c.id,name:c.name,email:c.email,phone:c.phone,detail:"Confirmed client",stage:"booked",bookingGroup:group,added:c.starts_at});
+  result.push({kind:"client",type:"Client",id:c.id,clientId:c.id,name:c.name,email:c.email,phone:c.phone,detail:"Confirmed client",stage:"booked",bookingGroup:group,paymentRecorded:c.paid,added:c.starts_at});
  }
  return result;
 }
@@ -121,7 +126,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
  const rawRows=await loadAll(db,{consumers,pretty});
  const archived=await leadArchiveBoard(req,db,rawRows,r=>({...r,source:r.type,stage:label(r.stage),back:allUrl(view)}));
  const {archive}=archived;let rows=archived.rows,bookingUnavailable=false,visualDuplicates=0;
- if(view==="kanban")try{const enriched=applyClientBookingGroups(rawRows,await readClientBookingGroups(db));const byKey=new Map(enriched.map(r=>[r.kind+":"+r.id,r]));const activeKeys=new Set(rows.map(r=>r.kind+":"+r.id));rows=rows.map(r=>({...r,...byKey.get(r.kind+":"+r.id)})).filter(r=>{if(r.visualDuplicateOf&&activeKeys.has(r.visualDuplicateOf)){visualDuplicates++;return false;}return true;}).concat(enriched.filter(r=>r.kind==="client"));}catch{bookingUnavailable=true;}
+ if(view==="kanban")try{const enriched=applyClientBookingGroups(rows,await readClientBookingGroups(db));const byKey=new Map(enriched.map(r=>[r.kind+":"+r.id,r]));const activeKeys=new Set(rows.map(r=>r.kind+":"+r.id));rows=rows.map(r=>({...r,...byKey.get(r.kind+":"+r.id)})).filter(r=>{if(r.visualDuplicateOf&&activeKeys.has(r.visualDuplicateOf)){visualDuplicates++;return false;}return true;}).concat(enriched.filter(r=>r.kind==="client"));}catch{bookingUnavailable=true;}
  const move=async r=>{
   if(r.stage==="paid")return '<span class="pipe-tag">Paid</span>';
   const proof=await signAdminForm(req,{action:"lead-all-move",kind:r.kind,id:r.id,revision:r.revision??0,from:r.stage});
@@ -179,7 +184,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
     const extra=facts.length?'<details><summary>Contact details</summary><p class="pipe-contact">'+facts.map(e).join("<br>")+'</p></details>':"";
     const history=r.history?.length?'<details data-kanban-booking><summary>Booking details</summary><ul class="kanban-timeline">'+r.history.map(x=>'<li>'+e(x)+'</li>').join("")+'</ul></details>':"";
     const stage=r.kind==="client"||r.bookingGroup?'<a href="/admin/clients/'+e(r.clientId)+'" data-client-name="'+e(r.name)+'">Open client profile</a>':r.stage==="paid"?await move(r):'<details><summary>Move to…</summary>'+await move(r)+'</details>';
-    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(r.stage==="paid"||r.bookingGroup?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail:[detail,r.bookingGroup?ALL_BOARD_GROUPS.find(([key])=>key===r.bookingGroup)?.[1]+(r.matchedByName?" · Name matched":""):r.bookingMatchReview?"Possible booking match · verify contact":["engaged","liked","commented"].includes(r.stage)?"Warm activity: "+label(r.stage):label(r.stage)].filter(Boolean).join(" · "),content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
+    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(r.stage==="paid"||r.bookingGroup?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail:[detail,r.bookingGroup?ALL_BOARD_GROUPS.find(([key])=>key===r.bookingGroup)?.[1]+(r.bookingGroup==="paid_group"&&Number(r.paymentRecorded)===0?" · Confirmed, no payment recorded":"")+(r.matchedByName?" · Name matched":""):r.bookingMatchReview?"Possible booking match · verify contact":["engaged","liked","commented"].includes(r.stage)?"Warm activity: "+label(r.stage):label(r.stage)].filter(Boolean).join(" · "),content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
    }));
    return '<section class="pipe-lane" data-board-group="'+e(key)+'" aria-label="'+e(title)+'"'+(key==="closed"?" hidden":"")+(dropStages.length?' data-drop-stages="'+e(dropStages.join(","))+'"':"")+'><h2>'+e(title)+' <span class="pipe-count">'+column.length+'</span></h2>'+(cards.join("")||'<p class="pipe-empty">No leads</p>')+'</section>';
   }));
