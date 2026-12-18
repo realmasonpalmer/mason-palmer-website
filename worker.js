@@ -1986,7 +1986,7 @@ async function quickChangeAction(req,env,scope,f,a){
     const signed=await signAdminForm(req,{action:"quick-change-apply",operationId,visitId:visit.id,expectedStart:visit.starts_at,kind,targetStart:target,reviewedEmail:visit.email,reviewedName:visit.name});
     const credit=kind==="cancel"&&visit.package_id?" One package credit will be restored.":kind==="move"&&visit.package_id?" The same package credit stays attached.":"";
     return practiceHtml('<h1>Review '+(kind==="cancel"?"cancellation":"new time")+'</h1><p>'+esc(visit.name)+' · '+format(visit.starts_at)+(target?' → '+format(target):'')+
-      '</p><p>No payment is taken or refunded.'+credit+' Confirmation will be sent to '+esc(visit.email)+' after Calendar updates.</p>'+
+      '</p><p>No payment is taken or refunded.'+credit+' Confirmation will be sent to '+esc(visit.email)+' with a copy to '+esc(SENDER)+' after Calendar updates.</p>'+
       ownerForm("quick-change-apply",signed,'<button>'+ (kind==="cancel"?"Cancel visit and send notice":"Move visit and send notice")+'</button> <a href="/admin#quick-booking">Go back</a>'),200,"today");
   }
   const notice=(v,action)=>{
@@ -2005,7 +2005,7 @@ async function quickChangeAction(req,env,scope,f,a){
   try{
     if(scope==="quick-change-apply"&&!await closeUnpaidAppointmentCheckout(env,visit.id,stripe))
       return ownerFailure("This appointment has an unfinished Stripe checkout. Verify it in Stripe before changing the appointment.",409);
-    const outcome=await changeManualVisit({...context,sendMail,emailFactory:notice},a);
+    const outcome=await changeManualVisit({...context,sendMail,emailFactory:notice,ownerCopies:true},a);
     const mail=outcome.stale?"A newer change exists. No old notice was sent.":outcome.action.mail_state==="accepted"?"The confirmation was accepted by Resend.":"The notice needs review; the Calendar change is saved.";
     const credit=a.kind==="cancel"&&outcome.visit.package_id?" One package credit was restored.":"";
     return practiceHtml('<h1>Appointment '+(a.kind==="cancel"?"canceled":"rescheduled")+'</h1><p>No card was charged or refunded.'+
@@ -2315,7 +2315,7 @@ async function adminAction(req,env,u){
     if(Date.parse(book.starts_at)<=Date.now())return ownerFailure("Only upcoming appointments can be changed here.",409);
     if(kind==="cancel"){
       const proof=await signAdminForm(req,{action:"confirm",kind,bookingId:book.id,actionId:crypto.randomUUID(),expectedStart:book.starts_at});
-      return practiceHtml(`<h2>Review cancellation</h2><p>Cancel ${esc(book.name)}’s appointment on ${esc(adminWhen(book.starts_at))}.</p><p>This releases the time without issuing a refund. ${discloseEmail}</p>${confirmForm(proof,"Cancel appointment")}`);
+      return practiceHtml(`<h2>Review cancellation</h2><p>Cancel ${esc(book.name)}’s appointment on ${esc(adminWhen(book.starts_at))}.</p><p>This releases the time without issuing a refund. ${discloseEmail}${noticeMode==="live"?" A copy will be sent to "+esc(SENDER)+".":""}</p>${confirmForm(proof,"Cancel appointment")}`);
     }
     if(kind==="reschedule"){
       if(!f.get("nextStart")&&!customTimeSelected(f)){
@@ -2327,7 +2327,7 @@ async function adminAction(req,env,u){
       if(!staffSlotOk(time,[],now,duration))return ownerFailure("Choose a valid future Pacific date and time.",400);
       if(!staffSlotOk(time,await adminOccupied(env,time-duration-BUFFER,time+duration+BUFFER),now,duration))return ownerFailure("That time overlaps an appointment or calendar block.",409);
       const nextStart=new Date(time).toISOString(), proof=await signAdminForm(req,{action:"confirm",kind,bookingId:book.id,actionId:crypto.randomUUID(),expectedStart:book.starts_at,nextStart});
-      return practiceHtml(`<h2>Review reschedule</h2><p>Move ${esc(book.name)} from ${esc(adminWhen(book.starts_at))} to <b>${esc(adminWhen(nextStart))}</b>.</p><p>The original payment stays with this appointment. ${discloseEmail}</p>${confirmForm(proof,"Reschedule appointment")}`);
+      return practiceHtml(`<h2>Review reschedule</h2><p>Move ${esc(book.name)} from ${esc(adminWhen(book.starts_at))} to <b>${esc(adminWhen(nextStart))}</b>.</p><p>The original payment stays with this appointment. ${discloseEmail}${noticeMode==="live"?" A copy will be sent to "+esc(SENDER)+".":""}</p>${confirmForm(proof,"Reschedule appointment")}`);
     }
     return ownerFailure("Action not found.",404);
   } catch(e){
