@@ -43,13 +43,16 @@ function showCredits(){
 }
 
 /* Top up */
+// The same handwritten stroke used on the pricing page.
+const ring='<svg class="save-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path pathLength="100" d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>';
 let buying=false;
 function showPacks(){
  $("#top-up").hidden=!packs.length;
  $("#packs").replaceChildren(...packs.map(p=>{
-  const b=make("button","","pack"+(p.sessions===6?" best":""));b.type="button";
+  const b=make("button","","pack"+(p.sessions===6?" best on-dark":""));b.type="button";
   b.append(make("b","Add "+plural(p.sessions,"session")),make("span",dollars(p.cents),"price"),
-   make("small",p.sessions>1?dollars(p.eachCents)+" each":"One visit"),make("small",p.saveCents?"Save "+dollars(p.saveCents):""));
+   make("small",dollars(p.eachCents)+" per session","each"),make("small",p.saveCents?"Save "+dollars(p.saveCents):"",p.saveCents?"save":""));
+  if(p.sessions===12){b.lastChild.classList.add("ringed");b.lastChild.insertAdjacentHTML("afterbegin",ring);}
   b.onclick=()=>buy(p,b);return b;
  }));
 }

@@ -1,0 +1,9 @@
+/* Savings, shown the same way wherever a package is sold. */
+.save{color:#1f6b45!important;font-weight:700!important}
+.on-dark .save,[aria-pressed=true] .save{color:#9fe0b8!important}
+.save.ringed{position:relative;display:inline-block;justify-self:end;padding:.22em .7em;margin-right:-.15em;font-size:1.12em}
+.save-ring{position:absolute;inset:-.1em -.1em;width:calc(100% + .2em);height:calc(100% + .2em);overflow:visible;pointer-events:none;fill:none!important;stroke:#31845b!important;stroke-width:1.9!important;stroke-linecap:round;stroke-linejoin:round;margin:0!important}
+.on-dark .save-ring,[aria-pressed=true] .save-ring{stroke:#7fcf9f!important}
+.save-ring path{stroke-dasharray:100;animation:save-draw .9s .25s cubic-bezier(.5,0,.2,1) backwards}
+@keyframes save-draw{from{stroke-dashoffset:100}}
+@media(prefers-reduced-motion:reduce){.save-ring path{animation:none}}

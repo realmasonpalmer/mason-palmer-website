@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/practice-type.css">
 <link rel="stylesheet" href="/book/gift/design.css">
 <link rel="stylesheet" href="/book/custom-payment.css">
+<link rel="stylesheet" href="/book/value.css?v=1">
 <style>
 :root{--ink:#1d1d1f;--soft:#6e6e73;--line:#d9d4cc;--bg:#f6f2eb;--card:#fff;--accent:#1d1d1f;--r:16px}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -207,15 +208,17 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 #choose .sub{margin-bottom:22px}
 .offers{display:grid;gap:12px}
 .offer{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 16px;padding:22px 24px;border-radius:20px;background:var(--card);box-shadow:0 0 0 1px var(--line);text-decoration:none;transition:box-shadow .15s,background .15s,transform .1s}
+button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left;width:100%;cursor:pointer}
 .offer:hover{box-shadow:0 0 0 1.5px var(--accent)}.offer:active{transform:scale(.99)}
 .offer:focus-visible{outline:3px solid #80593c;outline-offset:3px}
 .offer b{font-size:21px;font-weight:600;letter-spacing:-.01em}
 .offer strong{font:500 30px/1.1 var(--practice-display,Georgia);font-variant-numeric:lining-nums;text-align:right}
-.offer small{font-size:15px;color:var(--soft)}.offer small+small{text-align:right}
+.offer small{font-size:15px;color:var(--soft)}.offer small+small{text-align:right}.offer .each{font-weight:600;color:var(--ink)}
 .offer .go{grid-column:1/-1;margin-top:14px;padding:15px 20px;border-radius:980px;text-align:center;font-weight:600;background:#f1e9dd}
 .offer .badge{grid-column:1/-1;justify-self:start;font-size:13px;font-weight:600;color:#f1d4ab;margin-bottom:2px}
 .offer.lead{background:#29251f;color:#f7efe3;box-shadow:none;padding:26px 24px 24px}.offer.lead:hover{background:#353028}
-.offer.lead small{color:#dccfbd}.offer.lead strong{font-size:38px}.offer.lead b{font-size:24px}
+.offer.lead small{color:#f7efe3}.offer.lead strong{font-size:38px}.offer.lead b{font-size:24px}
+.offer:not(.lead){grid-template-rows:40px 38px auto}
 .offer.lead .go{background:#f7efe3;color:#29251f}
 .offers-note{font-size:15px;color:var(--soft);margin:16px 0 22px}
 @media(min-width:620px){.offers{grid-template-columns:1fr 1fr}.offer.lead{grid-column:1/-1}}
@@ -231,9 +234,9 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
   <h1>Book a massage.</h1>
   <p class="sub">Private, 90-minute sessions in Sellwood, Portland.</p>
   <div class="offers">
-    <a class="offer lead" href="/book/package/buy/?pack=6"><span class="badge">Recommended</span><b>6 sessions</b><strong>$1,350</strong><small>$225 each</small><small>Save $150</small><span class="go">Buy 6 sessions</span></a>
-    <a class="offer" href="/book/package/buy/?pack=12"><b>12 sessions</b><strong>$2,400</strong><small>$200 each</small><small>Save $600</small><span class="go">Buy 12 sessions</span></a>
-    <a class="offer" id="choose-single" href="/book/?plan=single"><b>1 session</b><strong>$250</strong><small>One visit</small><small></small><span class="go">Choose a time</span></a>
+    <a class="offer lead on-dark" href="/book/package/buy/?pack=6"><span class="badge">Recommended</span><b>6 sessions</b><strong class="price">$1,350</strong><small class="each">$225 per session</small><small class="save">Save $150</small><span class="go">Buy 6 sessions</span></a>
+    <a class="offer" href="/book/package/buy/?pack=12"><b>12 sessions</b><strong class="price">$2,400</strong><small class="each">$200 per session</small><small class="save ringed"><svg class="save-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path pathLength="100" d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>Save $600</small><span class="go">Buy 12 sessions</span></a>
+    <a class="offer" id="choose-single" href="/book/?plan=single"><b>1 session</b><strong class="price">$250</strong><small class="each">$250 per session</small><small></small><span class="go">Choose a time</span></a>
   </div>
   <p class="offers-note">Buy a package now and schedule whenever you’re ready. Use it within six months of your first visit.</p>
   <nav class="note package-entry return-booking" aria-label="Other ways to book"><a class="package-credit-link" data-package-entry href="/book/package/">Use my package credits</a><a href="/book/gift/redeem/">Redeem a gift card</a></nav>
@@ -275,10 +278,10 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
     </div>
     <h2 id="option-heading">Choose your option</h2>
     <button type="button" class="link back-link" id="return-lengths" hidden>‹ Change session length</button>
-    <div class="seg" id="kinds">
-      <button class="opt" data-kind="single" aria-pressed="false"><b>1 session</b><span>One visit</span><span class="price">$250</span></button>
-      <button class="opt" data-kind="6" aria-pressed="false"><b>6 sessions</b><span>Recommended</span><span class="price">$1,350</span></button>
-      <button class="opt" data-kind="12" aria-pressed="false"><b>12 sessions</b><span>Best value</span><span class="price">$2,400</span></button>
+    <div class="offers" id="kinds">
+      <button class="offer lead on-dark" type="button" data-kind="6"><span class="badge">Recommended</span><b>6 sessions</b><strong class="price">$1,350</strong><small class="each">$225 per session</small><small class="save">Save $150</small><span class="go">Buy 6 sessions</span></button>
+      <button class="offer" type="button" data-kind="12"><b>12 sessions</b><strong class="price">$2,400</strong><small class="each">$200 per session</small><small class="save ringed"><svg class="save-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path pathLength="100" d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>Save $600</small><span class="go">Buy 12 sessions</span></button>
+      <button class="offer" type="button" data-kind="single"><b>1 session</b><strong class="price">$250</strong><small class="each">$250 per session</small><small></small><span class="go">Choose a time</span></button>
     </div>
     <div class="plans step" id="plans" hidden>
       <button type="button" class="link back-link" id="plansBack">‹ Back</button>
@@ -286,7 +289,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
       <div class="cols" id="cols"></div>
     </div>
     <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span><p class="note" id="package-first-visit" hidden>Choose your first appointment below. Book your remaining sessions any time with just your email. Use all sessions within six months of your first visit.</p></div><div class="chosen-actions"><button type="button" class="link" id="change">Change</button><a class="link" data-package-entry href="/book/package/">Already have a package?</a></div></div>
-    <button type="button" id="package-nudge" hidden><span>Coming more than once? 6 sessions for $1,350</span><span>Save $150 →</span></button>
+    <button type="button" id="package-nudge" class="on-dark" hidden><span>Coming more than once? 6 sessions, $225 per session</span><span class="save">Save $150 →</span></button>
   </section>
 
   <div id="rest" hidden>
@@ -445,7 +448,10 @@ state.minutes=90;
 function showCounts(){
   const short=state.minutes===60;
   $("#kinds [data-kind=single] .price").textContent=short?"$175":"$250";
-  $("#kinds [data-kind='6'] .price").textContent=short?"From $950":"$1,350";
+  $("#kinds [data-kind='6'] .price").textContent=short?"$950":"$1,350";
+  $("#kinds [data-kind=single] .each").textContent=short?"$175 per session":"$250 per session";
+  $("#kinds [data-kind='6'] .each").textContent=short?"About $158 per session":"$225 per session";
+  $("#kinds [data-kind='6'] .save").textContent=short?"Save $100":"Save $150";
   $("#kinds [data-kind='12']").hidden=short;
   view("kinds");
 }
@@ -777,7 +783,7 @@ $("#service-lengths").onclick=async e=>{
 };
 $("#return-lengths").onclick=()=>view("lengths");
 $("#kinds").onclick = e => {
-  const b = e.target.closest(".opt"); if (!b) return;
+  const b = e.target.closest("[data-kind]"); if (!b) return;
   if (!state.plans.length) { notice("Availability is loading. Please try again shortly."); return; }
   notice(""); state.kind = b.dataset.kind;
   if(state.kind!=="single"&&state.minutes===90)return buyPackage(state.kind,knownBuyer());
