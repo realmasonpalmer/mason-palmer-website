@@ -5,7 +5,7 @@ export const issueQuestion="Where do you feel discomfort, and how strong has it 
 export const questionsV3=Object.freeze([
  "When did it start, and what makes it better or worse?",
  "What has it made harder, or stopped you from doing?",
- "If it felt much better 90 days from now, what would you do first?",
+ "If your body felt its best 90 days from now, what would you do first?",
  "Why does that matter to you now?",
 ]);
 const isScore=x=>Number.isInteger(x)&&x>=1&&x<=10;

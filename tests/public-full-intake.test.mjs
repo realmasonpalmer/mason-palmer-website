@@ -145,3 +145,11 @@ test("an intake waiting for review opens its own deck",async()=>{
  assert.match(await (await adminIntake(new Request(origin+"/admin/intake-form?plan="+id),env,{render,when})).text(),/Plan of Care/);
  assert.equal((await adminIntake(new Request(origin+"/admin/intake-form?plan=nope"),env,{render,when})).status,404);
 });
+
+test("an invited guest with no discomfort still gets a sensible form and deck",async()=>{
+ const {renderPlanOfCare}=await import("../src/plan-of-care.mjs");
+ const page=await (await worker.fetch(new Request(origin+"/intake"),{})).text();
+ assert.doesNotMatch(page,/brought you in/);
+ const deck=renderPlanOfCare({version:3,name:"Ana",answers:JSON.stringify({issues:[],goals:["","","Run a 10K",""]})});
+ assert.match(deck,/find it together/);assert.match(deck,/Run a 10K/);assert.match(deck,/Does that sound useful to you\?/);assert.doesNotMatch(deck,/feel easier in 90 days/);
+});
