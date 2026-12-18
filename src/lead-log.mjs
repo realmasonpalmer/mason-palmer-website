@@ -24,9 +24,11 @@ export async function leadLog(db,kind,id){
  await ensure(db);
  const {results:touches=[]}=await db.prepare("SELECT channel,note,at FROM practice_lead_touches WHERE kind=? AND lead_id=? ORDER BY at DESC LIMIT 200").bind(kind,id).all();
  let site=[];
- if(kind!=="instagram"){
-  try{site=((await db.prepare("SELECT channel,subject,status,created_at FROM practice_communications WHERE kind=? AND contact_id=? ORDER BY created_at DESC LIMIT 200").bind(kind,id).all()).results||[])
-   .map(r=>({channel:r.channel==="sms"?"text":r.channel,note:[r.subject,r.status].filter(Boolean).join(" · ")+" (sent from site)",at:iso(r.created_at)}));}catch{}
+ if(kind==="instagram"){
+  try{site=((await db.prepare("SELECT body,received_at FROM practice_instagram_inbound_sms WHERE handle=? ORDER BY received_at DESC,sid DESC LIMIT 200").bind(id).all()).results||[]).map(r=>({channel:"text",note:"Incoming · "+r.body,at:iso(r.received_at)}));}catch{}
+ }else{
+  try{site=((await db.prepare("SELECT channel,subject,body,status,created_at FROM practice_communications WHERE kind=? AND contact_id=? ORDER BY created_at DESC LIMIT 200").bind(kind,id).all()).results||[])
+   .map(r=>({channel:r.channel==="sms"?"text":r.channel,note:r.status==="received"?["Incoming",r.subject,r.body].filter(Boolean).join(" · "):[r.subject,r.status].filter(Boolean).join(" · ")+" (sent from site)",at:iso(r.created_at)}));}catch{}
  }
  const {results:receipts=[]}=await db.prepare("SELECT task,at FROM practice_lead_social_receipts WHERE kind=? AND lead_id=? ORDER BY at,task").bind(kind,id).all();
  const manual=receipts.map(({task,at})=>({channel:task.startsWith("comment-")?"comment":"dm",note:SOCIAL_TASKS[task]||(SLOT_TASK.test(task)?"Opening invite completed":""),at,task}));

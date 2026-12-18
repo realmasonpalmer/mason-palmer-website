@@ -11,7 +11,7 @@ const canonicalPhone=field=>"(CASE WHEN length("+digits(field)+")=10 THEN '+1'||
 const json=(obj,status=200)=>Response.json(obj,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
 
 export async function readLeadPrioritySignals(db,now=Date.now()){
- const wanted=["practice_communications","practice_lead_touches","practice_lead_social_receipts","practice_inbound_calls","practice_contact_sms_consent","practice_business_leads","practice_checkout_leads","practice_instagram_leads","clients",ARCHIVE_TABLE];
+ const wanted=["practice_communications","practice_lead_touches","practice_lead_social_receipts","practice_inbound_calls","practice_contact_sms_consent","practice_business_leads","practice_checkout_leads","practice_instagram_leads","practice_instagram_inbound_sms","clients",ARCHIVE_TABLE];
  const available=await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ("+wanted.map(()=>"?").join(",")+")").bind(...wanted).all();
  const tables=new Set((available.results||[]).map(row=>row.name));
  const since=now-30*DAY,sinceIso=new Date(since).toISOString(), queries=[];
@@ -32,6 +32,9 @@ export async function readLeadPrioritySignals(db,now=Date.now()){
   query("WITH recent AS (SELECT kind,contact_id,channel,created_at,substr(COALESCE(subject,''),1,150) AS subject,substr(COALESCE(body,''),1,360) AS preview,ROW_NUMBER() OVER(PARTITION BY kind,contact_id,channel ORDER BY created_at DESC,id DESC) AS rn FROM practice_communications WHERE kind IN "+commKinds+" AND created_at BETWEEN ? AND ? AND "+allowedReceived+") SELECT kind,contact_id AS id,channel,created_at AS previewAt,subject,preview FROM recent WHERE rn=1",since,now);
   if(tables.has("clients"))query("SELECT DISTINCT 'client' AS kind,c.id,c.name FROM clients c JOIN practice_communications m ON m.kind='client' AND m.contact_id=c.id WHERE m.status='received' AND m.created_at BETWEEN ? AND ?",since,now);
 
+ }
+ if(tables.has("practice_instagram_inbound_sms")){
+  query("WITH latest AS (SELECT handle,received_at,substr(body,1,360) AS preview,ROW_NUMBER() OVER(PARTITION BY handle ORDER BY received_at DESC,sid DESC) AS rn FROM practice_instagram_inbound_sms WHERE received_at BETWEEN ? AND ?) SELECT 'instagram' AS kind,handle AS id,'sms' AS channel,received_at AS smsAt,received_at AS previewAt,preview FROM latest WHERE rn=1",since,now);
  }
  if(tables.has("practice_lead_touches")){
   query("SELECT kind,lead_id AS id,MAX(unixepoch(at)*1000) AS outboundAt FROM practice_lead_touches WHERE channel IN ('dm','call','text','email') AND at>=? GROUP BY kind,lead_id",sinceIso);
@@ -188,7 +191,7 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
  }
  function openCard(item){
   const node=cardNodes.get(item.key), toggle=node?.querySelector("[data-kanban-toggle]");
-  const exactUrl=item.contactKind&&item.contactId&&["call","text","email"].includes(item.tab)?"/admin/contact?kind="+encodeURIComponent(item.contactKind)+"&id="+encodeURIComponent(item.contactId)+"&tab="+encodeURIComponent(item.tab):"";
+  const exactUrl=["client","b2b","b2c"].includes(item.contactKind)&&item.contactId&&["call","text","email"].includes(item.tab)?"/admin/contact?kind="+encodeURIComponent(item.contactKind)+"&id="+encodeURIComponent(item.contactId)+"&tab="+encodeURIComponent(item.tab):"";
   if(!toggle){if(exactUrl&&typeof location!=="undefined"){modal.close();location.href=exactUrl;}return;}
   modal.close();
   // Open the matching channel if the card has verified CRM tools; otherwise

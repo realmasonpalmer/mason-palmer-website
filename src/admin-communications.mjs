@@ -271,7 +271,7 @@ export async function communicationAction(req,e,c,sendMail,origin){
 // The shared selector keeps genuinely ambiguous numbers unassigned.
 async function inboundTextContact(db,phone){
  const digits=phone.slice(1), local=phone.startsWith('+1')&&phone.length===12?phone.slice(2):digits;
- const normalized=field=>`REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${field},'+',''),'(',''),')',''),' ',''),'-','')`;
+ const normalized=field=>`REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${field},'+',''),'(',''),')',''),' ',''),'-',''),'.','')`;
  const override=await hasClientPhones(db);
  const query=`SELECT 'b2b' kind,id,email,phone,NULL linked_client,0 placeholder FROM practice_business_leads WHERE ${normalized('phone')} IN (?,?)
  UNION ALL SELECT 'b2c',l.id,l.email,l.phone,p.client_id,
@@ -284,11 +284,20 @@ async function inboundTextContact(db,phone){
  ${override?"OR EXISTS(SELECT 1 FROM practice_client_phones cp WHERE cp.client_id=c.id AND cp.phone=?)":""}
  LIMIT 101`;
  const candidates=await all(db,query,digits,local,digits,local,phone,phone,digits,local,...(override?[phone]:[]));
+ // Instagram phone numbers are real lead identities, not unknown senders.
+ // Older installations may not yet have the optional phone/email columns.
+ if(await first(db,"SELECT 1 FROM sqlite_schema WHERE type='table' AND name='practice_instagram_leads'")){
+  const cols=await all(db,"PRAGMA table_info(practice_instagram_leads)");
+  if(cols.some(c=>c.name==="phone")){
+   const email=cols.some(c=>c.name==="email")?"email":"'' AS email";
+   candidates.push(...await all(db,`SELECT 'instagram' AS kind,handle AS id,${email},phone,NULL linked_client,0 placeholder FROM practice_instagram_leads WHERE ${normalized('phone')} IN (?,?) LIMIT 101`,digits,local));
+  }
+ }
  if(candidates.length>100)return {reason:"shared"};
  const matches=[];
  for(const c of candidates)if((c.kind==="client"? (await loadContact(db,c.kind,c.id))?.phone : dialPhone(c.phone))===phone)matches.push(c);
  const contact=exactPhoneGroupContact(matches);
- return contact?{contact}:{reason:matches.length?"shared":"unmatched"};
+ return contact?{contact}:{reason:candidates.length?"shared":"unmatched"};
 }
 export async function unassignedInboundSmsView(db,when){
  const records=await all(db,`SELECT sid,sender_suffix,received_at,state FROM practice_inbound_sms_receipts
@@ -319,9 +328,17 @@ export async function twilioCallback(req,e,origin){
   if(!sid(rawSid,"SM")||!body?.trim()||body.length>1600)return twiml("");
   const msg="SM"+rawSid.slice(2).toLowerCase();
   if(await first(db,"SELECT sid FROM practice_inbound_sms_receipts WHERE sid=?",msg))return twiml("");
+  if(await first(db,"SELECT 1 FROM sqlite_schema WHERE type='table' AND name='practice_instagram_inbound_sms'")&&await first(db,"SELECT sid FROM practice_instagram_inbound_sms WHERE sid=?",msg))return twiml("");
   let {contact,reason}=await inboundTextContact(db,phone);
   const now=Date.now();
   const batch=[];
+  if(contact?.kind==="instagram"){
+   // Store incoming texts separately from manual outreach/touches, so they
+   // never count as revenue actions or create another lead.
+   await run(db,"CREATE TABLE IF NOT EXISTS practice_instagram_inbound_sms (sid TEXT PRIMARY KEY,handle TEXT NOT NULL,body TEXT NOT NULL,received_at INTEGER NOT NULL)");
+   await run(db,"INSERT INTO practice_instagram_inbound_sms(sid,handle,body,received_at) VALUES(?,?,?,?) ON CONFLICT(sid) DO NOTHING",msg,contact.id,body,now);
+   return twiml("");
+  }
   if(!contact&&reason==="unmatched"){
    // The same previously unseen sender may text twice at once. A keyed,
    // non-phone ID and atomic batch keep those messages on one lead.
