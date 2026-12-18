@@ -28,3 +28,17 @@ test("Back to Clients restores search through same-origin POST and Clear drops i
  click({...e,metaKey:true});assert.equal(forms.length,1);
  enter("",1);enter(null);click(e);assert.equal(forms.length,1);
 });
+
+test("automatic calendar does not pin the rendered week when navigating away",()=>{
+ const sessionStorage=store(),a={};
+ const screen=calendar=>vm.runInNewContext(adminResumeScript,{sessionStorage,document:{querySelector:()=>calendar,querySelectorAll:()=>[a]},window:{addEventListener(){}},URLSearchParams});
+ screen({dataset:{calendarDate:"2090-12-23",calendarView:"week",calendarAuto:"true"}});
+ screen(null);
+ assert.equal(a.href,"/admin");
+ screen({dataset:{calendarDate:"2090-12-30",calendarView:"week"}});
+ screen(null);
+ assert.equal(a.href,"/admin?quickDate=2090-12-30&quickView=week#quick-booking");
+ screen({dataset:{calendarDate:"2026-01-01",calendarView:"week"}});
+ screen(null);
+ assert.equal(a.href,"/admin");
+});

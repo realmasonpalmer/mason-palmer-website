@@ -2,7 +2,7 @@ import {ensureScheduleOwnerCopies,scheduleOwnerCopyReceipt,scheduleOwnerCopy} fr
 import { approvedBookingGuest, inviteBookingGuest } from "./booking-calendar-invite.mjs";
 import {shortPackageId} from "./short-booking.mjs";
 import {encodeInviteCash,manualVisitMinutes} from "./invite-cash.mjs";
-import {PRACTICE_OPEN,PRACTICE_CLOSE} from "./practice-hours.mjs";
+import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./practice-hours.mjs";
 const ID = /^[A-Za-z0-9-]{1,128}$/;
 const OP = /^[a-f0-9]{32}$/;
 const DAY = 86400000;
@@ -38,6 +38,44 @@ export function quickRange(now,start,mode){
 const pacificClock=new Intl.DateTimeFormat("en-GB",{timeZone:"America/Los_Angeles",hourCycle:"h23",hour:"2-digit",minute:"2-digit"});
 const localMinute=t=>{const [h,m]=pacificClock.format(new Date(t)).split(":").map(Number);return h*60+m;};
 const utcDate=d=>new Date(d+"T12:00:00Z");
+// The automatic week follows appointments, not a fixed Wednesday cutoff.
+// Empty weeks remain visible during the usual working days. Explicit dates
+// (including Today and previous/next navigation) never auto-advance.
+export function nextDefaultQuickWeek(now,range,appointments){
+  if(range.mode!=="week"||range.first!==range.today||!Array.isArray(appointments)||range.next===range.first)return range;
+  const active=appointments.filter(a=>{
+    if(!["confirmed","pending"].includes(a?.status))return false;
+    const start=Date.parse(a.start),end=Date.parse(a.end);
+    if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return false;
+    return range.days.includes(pacificDay(new Date(start)))||
+      range.days.includes(pacificDay(new Date(end-1)));
+  });
+  if(active.some(a=>Date.parse(a.end)>now))return range;
+  const weekday=d=>new Intl.DateTimeFormat("en-US",{weekday:"short",timeZone:"UTC"}).format(utcDate(d));
+  const lastWorkingDay=range.days.filter(d=>PRACTICE_DAYS.includes(weekday(d))).at(-1);
+  if(!active.length&&(!lastWorkingDay||range.today<lastWorkingDay||range.today===lastWorkingDay&&localMinute(now)<PRACTICE_CLOSE))return range;
+  return quickRange(now,range.next,"week");
+}
+
+// Read the actual displayed appointment records before choosing a week.
+// If the read fails, do not mistake missing records for an empty/completed week.
+export async function loadQuickCalendarRange(now,start,mode,readAppointments){
+  let range=quickRange(now,start,mode);
+  const automatic=!start&&range.mode==="week";
+  const read=async r=>{
+    try{const rows=await readAppointments(r);return Array.isArray(rows)?rows:null;}catch{return null;}
+  };
+  let appointments=await read(range);
+  if(automatic){
+    const next=nextDefaultQuickWeek(now,range,appointments);
+    if(next!==range){
+      const nextAppointments=await read(next);
+      if(nextAppointments){range=next;appointments=nextAppointments;}
+    }
+  }
+  return {range:{...range,automatic},appointments:appointments||[]};
+}
+
 const privateCalendarLink=input=>{
   if(typeof input!=="string"||!/^\/admin(?:[/?#]|$)/.test(input)||/[\\\s]/.test(input))return "";
   try{const u=new URL(input,"https://admin.invalid");return u.origin==="https://admin.invalid"&&/^\/admin(?:\/|$)/.test(u.pathname)?input:"";}catch{return "";}
@@ -199,7 +237,7 @@ export function quickBookingCalendar(range,open,proof,inSidebar=false,{appointme
   const nextLabel=nextAppointment?`${esc(clean(nextAppointment.name,100)||"Appointment")} · ${esc(labelDay.format(utcDate(pacificDay(new Date(nextAppointment.start)))))} at ${esc(timeFmt.format(new Date(nextAppointment.start)))}`:"";
   const nextLink=nextHref?`<a href="${esc(nextHref)}"${nextAppointment.appointmentId?` data-client-appointment="${esc(nextAppointment.appointmentId)}" data-client-name="${esc(nextAppointment.clientName||nextAppointment.name)}"`:""}>${nextLabel}</a>`:nextLabel;
   const mobileNext=nextAppointment?`<div class="quick-mobile-next"><strong>Next appointment in this view</strong>${nextLink}</div>`:"";
-  const calendar=`<section id="quick-booking" aria-label="Quick booking" data-calendar-date="${esc(range.first)}" data-calendar-view="${esc(range.mode)}"><div class="quick-page-header"><h2>Book a client</h2>${searchForm}</div><p class="quick-booking-intro">Click an open start, then choose the session length and find or add a client. Pacific time. No card charge to reserve a package visit.</p>
+  const calendar=`<section id="quick-booking" aria-label="Quick booking" data-calendar-date="${esc(range.first)}" data-calendar-view="${esc(range.mode)}"${range.automatic?' data-calendar-auto="true"':""}><div class="quick-page-header"><h2>Book a client</h2>${searchForm}</div><p class="quick-booking-intro">Click an open start, then choose the session length and find or add a client. Pacific time. No card charge to reserve a package visit.</p>
    <h2 class="quick-mobile-heading">${range.first===range.today?"Today’s agenda":"Calendar agenda"}</h2>
    <div class="quick-agenda-controls"><details class="quick-mobile-date"><summary>Choose date</summary>${datePicker("day")}</details>${blockControl}${customForm}</div>${mobileNext}
    <div class="quick-layout${inSidebar?" quick-layout-sidebar":""}">${inSidebar?"":datePicker(range.mode)}
@@ -207,7 +245,7 @@ export function quickBookingCalendar(range,open,proof,inSidebar=false,{appointme
    <nav aria-label="Booking calendar controls" class="quick-nav">
     <a href="${url(range.today,range.mode)}">Today</a>
     <a href="${url(range.first,"day")}"${range.mode==="day"?' aria-current="true"':""}>Day</a>
-    <a href="${url(range.first,"week")}"${range.mode==="week"?' aria-current="true"':""}>Week</a>
+    <a href="${range.automatic?"/admin#quick-booking":url(range.first,"week")}"${range.mode==="week"?' aria-current="true"':""}>Week</a>
     <a href="${url(range.first,"month")}"${range.mode==="month"?' aria-current="true"':""}>Month</a>
     ${range.prev===range.first?'<span aria-disabled="true" aria-label="Previous dates">‹</span>':`<a href="${url(range.prev,range.mode)}" aria-label="Previous dates">‹</a>`}
     ${range.next===range.first?'<span aria-disabled="true" aria-label="Next dates">›</span>':`<a href="${url(range.next,range.mode)}" aria-label="Next dates">›</a>`}

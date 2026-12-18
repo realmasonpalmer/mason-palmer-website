@@ -62,7 +62,7 @@ import {leadGateEnabled,entryOption,parseBookingNames,parseBookingLead,insertBoo
 import {leadCaptureReady,saveCheckoutLead,attachCheckoutLead,checkoutLeads} from "./src/checkout-leads.mjs";
 import { quickDialogMarkup, quickDialogScript } from "./src/admin-quick-dialog.mjs";
 import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION,NEW_TERMS,TWELVE_TERMS,STRIPE_SCHEDULE_API_VERSION} from "./src/fixed-installments.mjs";
-import {quickBookingEnabled,quickRange,quickBookingCalendar,quickBookingCalendarCss,findQuickClients,prepareQuickClient,quickPackages,manualBlockedWindows,confirmQuickBooking,quickChangesEnabled,loadManualVisit,manualChangesForAdmin,canMoveManualVisit,changeManualVisit} from "./src/admin-quick-booking.mjs";
+import {quickBookingEnabled,quickRange,loadQuickCalendarRange,quickBookingCalendar,quickBookingCalendarCss,findQuickClients,prepareQuickClient,quickPackages,manualBlockedWindows,confirmQuickBooking,quickChangesEnabled,loadManualVisit,manualChangesForAdmin,canMoveManualVisit,changeManualVisit} from "./src/admin-quick-booking.mjs";
 import { intakeReady, createIntakeToken, verifyIntakeToken, saveIntake } from "./src/booking-intake.mjs";
 import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
@@ -1868,12 +1868,12 @@ async function visibleCalendarAppointments(db,range){
 }
 async function formatQuickCalendar(req,env){
   if(!quickBookingEnabled(env))return "";
-  const query=new URL(req.url).searchParams,now=Date.now(),range=quickRange(now,query.get("quickDate"),query.get("quickView"));
+  const query=new URL(req.url).searchParams,now=Date.now();
   try{
-    const [busy,manual,appointments]=await Promise.all([
+    const {range,appointments}=await loadQuickCalendarRange(now,query.get("quickDate"),query.get("quickView"),r=>visibleCalendarAppointments(env.PRACTICE_DB,r));
+    const [busy,manual]=await Promise.all([
       busyTimes(env,range.from-LENGTH-BUFFER,range.to+BUFFER),
       manualBlockedWindows(env.PRACTICE_DB,range.from,range.to,{includeMoves:quickChangesEnabled(env)}),
-      visibleCalendarAppointments(env.PRACTICE_DB,range).catch(()=>[]),
     ]);
     const unavailable=[...busy,...manual],open=[];
     for(let t=Math.ceil(range.from/SLOT)*SLOT;t<range.to;t+=SLOT)

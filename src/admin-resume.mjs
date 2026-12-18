@@ -13,15 +13,19 @@ export const adminResumeScript=`(()=>{
  const restore=()=>{
   const calendar=get("calendar");
   const selected=position(calendar?.date,calendar?.view);
+  // Old default week links were saved as an explicit date. Do not pin an
+  // expired/current week when returning via Calendar; Today remains explicit.
+  const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Los_Angeles",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const resume=selected&&!(selected.view==="week"&&selected.date<=today)?selected:null;
   for(const link of document.querySelectorAll("aside a[data-resume-calendar]")){
-   link.href=selected?"/admin?"+new URLSearchParams({quickDate:selected.date,quickView:selected.view})+"#quick-booking":"/admin";
+   link.href=resume?"/admin?"+new URLSearchParams({quickDate:resume.date,quickView:resume.view})+"#quick-booking":"/admin";
   }
  };
  const calendar=document.querySelector("#quick-booking[data-calendar-date]");
  const current=position(calendar?.dataset.calendarDate,calendar?.dataset.calendarView);
- if(current)set("calendar",current);
+ if(current)set("calendar",calendar?.dataset.calendarAuto==="true"?null:current);
  restore();
- window.addEventListener("pageshow",e=>{if(e.persisted){if(current)set("calendar",current);restore();}});
+ window.addEventListener("pageshow",e=>{if(e.persisted){if(current)set("calendar",calendar?.dataset.calendarAuto==="true"?null:current);restore();}});
 })();`;
 
 export const clientResumeScript=`(()=>{
