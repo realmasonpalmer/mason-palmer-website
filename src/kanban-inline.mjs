@@ -46,7 +46,13 @@ ${socialDrawerCss}
 .kanban-lead-details section h2{margin:.4rem 0;font-size:1.05rem}
 .kanban-lead-details .task-links{margin:.5rem 0}
 .lead-drawer.kanban-details-dialog:has(.lead-conversation-first){overflow:hidden}
-.lead-conversation-first>.lead-contact-pane iframe{display:block;height:auto;min-height:15rem;border:0;border-radius:0}
+.lead-conversation-first>.lead-contact-pane iframe{display:block;height:calc(100dvh - 9.5rem);min-height:18rem;border:0;border-radius:0;scroll-margin-top:7rem}
+.lead-drawer-chrome{position:sticky;top:0;z-index:3;background:#fffdf8;padding-bottom:.5rem}
+.kanban-lead-details .lead-drawer-chrome .task-bar{position:static;min-height:3.6rem}
+.lead-channel-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;border:1px solid #e1d7ca;border-radius:12px;background:#eee9e0}
+.lead-channel-tabs button{min-width:0;min-height:44px;border:1px solid transparent;border-radius:8px;background:transparent;color:#574d43;font:inherit;cursor:pointer}
+.lead-channel-tabs button[aria-pressed=true]{background:#fffdf8;color:#292723;border-color:#e0d8cc;font-weight:700}
+.lead-channel-tabs button:disabled{opacity:.4;cursor:not-allowed}
 .lead-conversation-first>.lead-contact-pane iframe[hidden]{display:none}
 .kanban-lead-details details.kanban-booking summary,.lead-drawer-secondary>summary{cursor:pointer;font-weight:650;min-height:34px}
 .lead-drawer-secondary>summary{padding:.6rem 0;margin-top:.45rem;color:#625951}
@@ -175,7 +181,17 @@ function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFr
  const conversationFirst=opensConversation(t)||quickCall;
  const details=card.querySelector("[data-kanban-content]")?.content.cloneNode(true);
  const slotDraft=typeof window!=="undefined"?window.crmSlotOutreach?.draft(t):"";
- if(conversationFirst){right.classList.add("lead-conversation-first");pane.append(note,frame);right.append(bar);window.crmSlotOutreach?.selected(t,right);right.append(pane);}
+ if(conversationFirst){right.classList.add("lead-conversation-first");pane.append(note,frame);
+  // The lead drawer owns its channel navigation. Do not place interactive tabs
+  // inside a tall auto-fit iframe that can scroll behind the sticky header.
+  const chrome=el("div","","lead-drawer-chrome"),tabs=el("nav","","lead-channel-tabs");
+  tabs.setAttribute("aria-label","Contact methods");
+  for(const [mode,label,valid] of [["call","Call",t.phone],["text","Text",t.phone],["email","Email",t.email]]){
+   const b=el("button",label);b.type="button";b.dataset.leadChannel=mode;b.setAttribute("aria-pressed","false");b.disabled=!valid;
+   b.onclick=()=>openContact(channelUrl(mode),"",false,true);tabs.append(b);
+  }
+  chrome.append(bar,tabs);right.append(chrome);window.crmSlotOutreach?.selected(t,right);right.append(pane);
+ }
  right.append(...(conversationFirst?[]:[bar]),el("p",[t.type,t.detail].filter(Boolean).join(" · "),"task-why"));
  if(secondary){secondary.append(el("summary","Contact and stage"));right.append(secondary);}
  const next=conversationFirst?null:section("Next action");

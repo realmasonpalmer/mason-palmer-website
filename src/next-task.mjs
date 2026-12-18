@@ -151,6 +151,7 @@ document.addEventListener("click",ev=>{
   const msg=frameOpen&&active();if(msg){note.textContent=msg;return;}
   if(frameOpen){if(new URL(frame.src).searchParams.get("tab")===u.searchParams.get("tab")&&new URL(frame.src).searchParams.get("draft")===u.searchParams.get("draft"))return;saveDraft();}
   const mode=u.searchParams.get("tab")||"call";
+  for(const b of d.querySelectorAll("[data-lead-channel]"))b.setAttribute("aria-pressed",String(b.dataset.leadChannel===mode));
   const slotWork=Boolean(window.crmSlotOutreach?.draft(t));
   const queued=!slotWork&&outreachEligible(t,mode)&&!outreachIdentity(t).some(key=>visits[mode].has(key))&&(mode==="email"||continued?.mode===mode||nextVisibleContact(card,t,mode));
   if(queued)u.searchParams.set("queue","1");else u.searchParams.delete("queue");
@@ -180,24 +181,18 @@ document.addEventListener("click",ev=>{
      if(queueHandoff?.card===next){queueHandoff=null;toggle.focus({preventScroll:true});}
     });
    }
-   if(fitContact){
-    const content=doc.getElementById("admin-content");
-    if(content){
-     const measure=()=>{const h=Math.ceil(content.getBoundingClientRect().height)+2;if(h>0)frame.style.height=h+"px";};
-     if(typeof ResizeObserver!=="undefined"){fitObserver=new ResizeObserver(measure);fitObserver.observe(content);}
-     measure();
-    }
-   }
+   if(fitContact){frame.style.removeProperty("height");}
    const f=doc.querySelector("#contact-email,#contact-sms");
    if(f){const saved=drafts.get(f.id);if(saved){if(f.elements.subject)f.elements.subject.value=saved.subject;f.elements.body.value=saved.body;drafts.delete(f.id);}else{const slot=typeof window!=="undefined"?window.crmSlotOutreach?.draft(t):"";
     if(slot&&f.elements.subject)f.elements.subject.value="A massage opening";
     if((slot||body)&&(slot||!f.elements.body.value||f.dataset.sendDirect==="true"))f.elements.body.value=(slot||body).slice(0,f.elements.body.maxLength>0?f.elements.body.maxLength:5000);}}
-   if(focusComposer&&f?.elements.body)f.elements.body.focus({preventScroll:fitContact?false:true});
+   if(focusComposer&&f?.elements.body)f.elements.body.focus({preventScroll:true});
    doc.addEventListener("keydown",e=>{if(e.key==="Escape"&&!doc.querySelector("dialog[open]")){e.preventDefault();exitDrawer();}});
    doc.querySelector(".contact-tabs")?.addEventListener("click",e=>{const a=e.target.closest("a[href]");if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;e.preventDefault();if(a.getAttribute("aria-current")!=="page")openContact(a.href);});
   };
   frame.src=u.href;
-  if(!fitContact)pane.scrollIntoView({block:"nearest"});
+  if(fitContact){const container=frame.closest(".kanban-lead-details");if(container)container.scrollTop=0;}
+  else pane.scrollIntoView({block:"nearest"});
  };
  const channelUrl=mode=>{const u=new URL(t.tools,location.origin);u.searchParams.set("tab",mode);return u.href;};
  const bar=el("div","","task-bar");bar.append(el("strong",t.name||"Lead"));
