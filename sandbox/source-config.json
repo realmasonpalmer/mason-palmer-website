@@ -1,0 +1,61 @@
+{
+  "name": "mason-palmer-website",
+  "compatibility_date": "2026-12-04",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "main": "worker.js",
+  "observability": {
+    "enabled": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "BOOKING_LOCK",
+        "class_name": "BookingLock"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "booking-lock-v1",
+      "new_sqlite_classes": [
+        "BookingLock"
+      ]
+    }
+  ],
+  "ratelimits": [{"name":"FULL_INTAKE_RATE","namespace_id":"17601321","simple":{"limit":10,"period":60}}],
+  "keep_vars": true,
+  "triggers": {"crons": ["*/5 * * * *"]},
+  "d1_databases": [
+    {
+      "binding": "PRACTICE_DB",
+      "database_name": "mason-palmer-practice",
+      "database_id": "eb6e9f17-2f93-4ad2-9cc9-ccdca215a560"
+    }
+  ],
+  "vars": {
+    "PRACTICE_CHECKOUT_LEADS": "enabled",
+    "PRACTICE_EMBEDDED_BOOKING": "enabled",
+    "PRACTICE_EMBEDDED_INSTALLMENTS": "enabled",
+    "PRACTICE_BOOKING_LEAD_GATE": "enabled",
+    "PRACTICE_REFERRALS": "enabled",
+    "PRACTICE_LEAD_PIPELINES": "enabled",
+    "PRACTICE_SELF_PACKAGE_BOOKING": "enabled",
+    "PRACTICE_SHORT_BOOKING": "disabled",
+    "PRACTICE_INVITE_STRIPE": "enabled",
+    "PRACTICE_BOOKING_SMS_ROLLOUT": "2026-12-13",
+    "PRACTICE_APPOINTMENT_REMINDERS": "enabled",
+    "PRACTICE_VISIT_FEEDBACK": "enabled",
+    "PRACTICE_VISIT_FEEDBACK_SINCE": "2026-12-15T18:48:35Z",
+    "PRACTICE_MASSAGE_PROMO": "enabled",
+    "PRACTICE_OWNER_CC_SINCE": "2026-12-09T22:19:00Z",
+    "PRACTICE_COMMUNICATIONS": "enabled",
+    "PRACTICE_TWILIO_INBOUND_SMS": "enabled",
+    "PRACTICE_TWILIO_INBOUND_VOICE": "enabled",
+    "TWILIO_INBOUND_VOICE_MODE": "crm",
+    "PRACTICE_GMAIL_READONLY": "enabled",
+    "GMAIL_OAUTH_CLIENT_ID": "956797295750-dnfmstrjbhpvvn204354tikrpgk33s02.apps.googleusercontent.com"
+  }
+}

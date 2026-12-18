@@ -1,14 +1,22 @@
 {
-  "name": "mason-palmer-website",
+  "name": "mason-palmer-sandbox",
+  "main": ".sandbox/worker.mjs",
   "compatibility_date": "2026-12-04",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "assets": {
-    "directory": "./public",
-    "binding": "ASSETS"
+    "directory": ".sandbox/public",
+    "binding": "ASSETS",
+    "run_worker_first": true
   },
-  "main": "worker.js",
-  "observability": {
-    "enabled": true
-  },
+  "workers_dev": false,
+  "routes": [
+    {
+      "pattern": "sandbox.masonpalmer.co",
+      "custom_domain": true
+    }
+  ],
   "durable_objects": {
     "bindings": [
       {
@@ -25,14 +33,30 @@
       ]
     }
   ],
-  "ratelimits": [{"name":"FULL_INTAKE_RATE","namespace_id":"17601321","simple":{"limit":10,"period":60}}],
+  "ratelimits": [
+    {
+      "name": "FULL_INTAKE_RATE",
+      "namespace_id": "17601321",
+      "simple": {
+        "limit": 10,
+        "period": 60
+      }
+    }
+  ],
   "keep_vars": true,
-  "triggers": {"crons": ["*/5 * * * *"]},
+  "observability": {
+    "enabled": true
+  },
+  "triggers": {
+    "crons": [
+      "*/5 * * * *"
+    ]
+  },
   "d1_databases": [
     {
       "binding": "PRACTICE_DB",
-      "database_name": "mason-palmer-practice",
-      "database_id": "eb6e9f17-2f93-4ad2-9cc9-ccdca215a560"
+      "database_name": "mason-palmer-sandbox",
+      "database_id": "c1ddd52d-4e3f-4146-a2e4-8efc1a0799b9"
     }
   ],
   "vars": {
@@ -43,7 +67,7 @@
     "PRACTICE_REFERRALS": "enabled",
     "PRACTICE_LEAD_PIPELINES": "enabled",
     "PRACTICE_SELF_PACKAGE_BOOKING": "enabled",
-    "PRACTICE_SHORT_BOOKING": "disabled",
+    "PRACTICE_SHORT_BOOKING": "enabled",
     "PRACTICE_INVITE_STRIPE": "enabled",
     "PRACTICE_BOOKING_SMS_ROLLOUT": "2026-12-13",
     "PRACTICE_APPOINTMENT_REMINDERS": "enabled",
@@ -52,10 +76,31 @@
     "PRACTICE_MASSAGE_PROMO": "enabled",
     "PRACTICE_OWNER_CC_SINCE": "2026-12-09T22:19:00Z",
     "PRACTICE_COMMUNICATIONS": "enabled",
-    "PRACTICE_TWILIO_INBOUND_SMS": "enabled",
-    "PRACTICE_TWILIO_INBOUND_VOICE": "enabled",
+    "PRACTICE_TWILIO_INBOUND_SMS": "disabled",
+    "PRACTICE_TWILIO_INBOUND_VOICE": "disabled",
     "TWILIO_INBOUND_VOICE_MODE": "crm",
-    "PRACTICE_GMAIL_READONLY": "enabled",
-    "GMAIL_OAUTH_CLIENT_ID": "956797295750-dnfmstrjbhpvvn204354tikrpgk33s02.apps.googleusercontent.com"
+    "PRACTICE_GMAIL_READONLY": "disabled",
+    "STRIPE_BOOKING_MODE": "test",
+    "SANDBOX_MODE": "enabled",
+    "RESEND_API_KEY": "re_sandbox_fixture",
+    "GOOGLE_SERVICE_ACCOUNT_JSON": "{\"client_email\":\"sandbox@example.invalid\"}",
+    "SANDBOX_AUTO_BOOTSTRAP": "enabled",
+    "PRACTICE_GIFT_PURCHASE": "enabled",
+    "PRACTICE_ADMIN_ACTIONS": "enabled",
+    "PRACTICE_ADMIN_REFUNDS": "enabled",
+    "PRACTICE_QUICK_BOOKING": "enabled",
+    "PRACTICE_QUICK_CHANGES": "enabled",
+    "PRACTICE_ADMIN_HOSTED_CHECKOUT": "enabled",
+    "PRACTICE_ACTION_EMAILS": "sandbox",
+    "PRACTICE_ACTION_EMAIL_TEST_RECIPIENT": "owner@example.invalid",
+    "PRACTICE_SMS_OPT_IN": "enabled",
+    "PRACTICE_TWILIO_SMS": "enabled",
+    "PRACTICE_TWILIO_VOICE": "disabled",
+    "TWILIO_ACCOUNT_SID": "AC00000000000000000000000000000000",
+    "TWILIO_AUTH_TOKEN": "sandbox_fixture",
+    "TWILIO_MESSAGING_SERVICE_SID": "MG00000000000000000000000000000000"
+  },
+  "build": {
+    "command": "SANDBOX_D1_DATABASE_ID=c1ddd52d-4e3f-4146-a2e4-8efc1a0799b9 node sandbox/build.mjs"
   }
 }
