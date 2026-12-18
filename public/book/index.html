@@ -205,11 +205,12 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 @media(max-width:379px){#booking.mobile-scheduled .times{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #entry-sms-slot:has(#smsConsent:not([hidden]))~#entry-phone,#details:has(#smsConsent:not([hidden]))>#review-policy-links{display:none}
 .sms-consent>.note{margin:.12rem 0 .25rem;font-size:.77rem}
-#options fieldset{border:0;margin:0;padding:0;min-width:0}#options .offer{position:relative;cursor:pointer}
-#options .picked,#options :checked~.go .pick{display:none}#options :checked~.go .picked{display:inline}
-#options .offer:has(:checked){box-shadow:0 0 0 3px #31845b}#options .offer :checked~.go{background:#31845b;color:#fff}
-#options .offer:has(:focus-visible){outline:3px solid #80593c;outline-offset:4px}
-#details-heading{margin:0 0 14px}.with-options #entry-submit{width:100%;padding:19px 26px}.pair .field{scroll-margin:24px}
+#options fieldset{border:0;margin:0;padding:0;min-width:0}#options .offer{position:relative;cursor:default}
+#options .offer:hover{box-shadow:0 0 0 1px var(--line)}#options .offer.lead:hover{background:#29251f;box-shadow:none}
+#options .go{appearance:none;border:0;width:100%;min-height:48px;font:inherit;font-weight:650;color:var(--ink);cursor:pointer}
+#options .go:focus-visible{outline:3px solid #80593c;outline-offset:4px}
+#options .go:disabled{opacity:.6;cursor:wait}
+#details-heading{margin:0 0 14px}.with-options #options{margin-top:1rem}.pair .field{scroll-margin:24px}
 @media(min-width:620px){.pair{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}}
 #package-entry{margin-top:28px}
 .offers{display:grid;gap:12px}
@@ -243,15 +244,7 @@ button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left
   <p class="note entry-visit" hidden>Sellwood, Portland<span class="entry-hours"> · Mon–Wed, 10 am–6 pm Pacific</span></p>
   <p class="msg" id="entry-status" role="status" hidden></p>
   <form id="entry-form">
-    <div id="options" hidden>
-    <fieldset class="offers"><legend class="visually-hidden">Choose your option</legend>
-      <label class="offer lead on-dark"><input class="visually-hidden" type="radio" name="option" value="6"><span class="badge">Recommended</span><b>6 sessions</b><strong class="price">$1,350</strong><small class="each">$225 per session</small><small class="save">Save $150</small><span class="go"><span class="pick">Choose 6 sessions</span><span class="picked">✓ Selected</span></span></label>
-      <label class="offer"><input class="visually-hidden" type="radio" name="option" value="12"><b>12 sessions</b><strong class="price">$2,400</strong><small class="each">$200 per session</small><small class="save ringed"><svg class="save-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path pathLength="100" d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>Save $600</small><span class="go"><span class="pick">Choose 12 sessions</span><span class="picked">✓ Selected</span></span></label>
-      <label class="offer"><input class="visually-hidden" type="radio" name="option" value="single"><b>1 session</b><strong class="price">$250</strong><small class="each">$250 per session</small><small></small><span class="go"><span class="pick">Choose 1 session</span><span class="picked">✓ Selected</span></span></label>
-    </fieldset>
-    <p class="offers-note">Use a package within six months of your first visit. Change or cancel a visit at least 24 hours ahead. <a href="/massage-therapy-portland-oregon/#cancellation" target="_blank" rel="noopener">Policy</a></p>
-    <h2 id="details-heading">Your details</h2>
-    </div>
+    <h2 id="details-heading" hidden>Your details</h2>
     <div class="pair">
     <label class="field"><span>First name</span><input name="first" autocomplete="given-name" maxlength="39" required></label>
     <label class="field"><span>Last name</span><input name="last" autocomplete="family-name" maxlength="39" required></label>
@@ -263,7 +256,15 @@ button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left
     <p class="note" id="entry-use" hidden>We’ll use these details to confirm your booking.</p>
     <p class="note" id="entry-phone"><a href="/privacy-policy/">Privacy Policy</a></p>
     <p class="msg" id="option-status" role="alert" hidden></p>
-    <button class="cta" id="entry-submit">Choose a time</button>
+    <button type="submit" class="cta" id="entry-submit">Choose a time</button>
+    <div id="options" hidden>
+    <fieldset class="offers"><legend class="visually-hidden">Choose your option</legend>
+      <div class="offer lead on-dark"><span class="badge">Recommended</span><b>6 sessions</b><strong class="price">$1,350</strong><small class="each">$225 per session</small><small class="save">Save $150</small><button type="submit" class="go" data-option="6" aria-label="Continue with 6 sessions">Continue</button></div>
+      <div class="offer"><b>12 sessions</b><strong class="price">$2,400</strong><small class="each">$200 per session</small><small class="save ringed"><svg class="save-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path pathLength="100" d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>Save $600</small><button type="submit" class="go" data-option="12" aria-label="Continue with 12 sessions">Continue</button></div>
+      <div class="offer"><b>1 session</b><strong class="price">$250</strong><small class="each">$250 per session</small><small></small><button type="submit" class="go" data-option="single" aria-label="Continue with 1 session">Continue</button></div>
+    </fieldset>
+    <p class="offers-note">Use a package within six months of your first visit. Change or cancel a visit at least 24 hours ahead. <a href="/massage-therapy-portland-oregon/#cancellation" target="_blank" rel="noopener">Policy</a></p>
+    </div>
   </form>
   <nav class="note package-entry return-booking" id="package-entry" aria-label="Other ways to book"><a class="package-credit-link" data-package-entry href="/book/package/">Use my package credits</a><a href="/book/gift/redeem/">Redeem a gift card</a></nav>
   
@@ -963,37 +964,38 @@ function showEntry(enabled,smsOptIn=false){
     $("#entry-intro").textContent=requestedShort?"60-minute massage · $175":"90-minute massage · $250";
   }
 }
-// Every option someone taps is saved with their lead, in order, with the seconds since the page opened.
-const optionClicks=[];let optionsShown=0;
-const chosenOption=()=>$("#options input:checked")?.value||null;
-function describeOption(){
-  const option=chosenOption();
-  $("#entry-submit").textContent=option==="6"?"Continue to payment · $1,350":option==="12"?"Continue to payment · $2,400":option?"Choose a time":"Continue";
-  $("#entry-use").textContent=option==="single"?"Next you’ll choose a time, then pay.":"Next you’ll pay, then choose your first appointment.";
-  $("#entry-use").hidden=!option;$("#option-status").hidden=true;
-}
+// Each Continue button selects and submits its own offer in one action.
+const optionClicks=[];let optionsShown=0,lastOption=null,entryBusy=false;
 function showOptions(){
   $("#options").hidden=false;$("#entry-contact").classList.add("with-options");
+  $("#details-heading").hidden=false;$("#entry-submit").hidden=true;$("#entry-use").hidden=true;
   $("#entry-intro").textContent="Private, 90-minute sessions in Sellwood, Portland.";$("#entry-intro").hidden=false;$(".entry-visit").hidden=true;
-  const input=requested&&$('#options input[value="'+requested+'"]');if(input)input.checked=true;
-  optionsShown=performance.now();describeOption();
+  optionsShown=performance.now();
 }
 $("#options").onclick=e=>{
-  if(!e.target.matches("input"))return;
-  if(optionClicks.length<40)optionClicks.push([e.target.value,Math.min(86400,Math.round((performance.now()-optionsShown)/1000))]);
-  entryAttempt=null;describeOption();
-  $(".pair .field").scrollIntoView({block:"nearest",behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"});
+  const button=e.target.closest("button[data-option]");
+  if(!button||entryBusy)return;
+  const option=button.dataset.option;
+  if(optionClicks.length<40)optionClicks.push([option,Math.min(86400,Math.round((performance.now()-optionsShown)/1000))]);
+  if(lastOption!==option){entryAttempt=null;lastOption=option;}
+  $("#option-status").hidden=true;
 };
 $("#entry-form").oninput=()=>{entryAttempt=null;entryMessage("");};
 $("#entry-form").onsubmit=async e=>{
   e.preventDefault();
-  const form=e.currentTarget, fields=Object.fromEntries(new FormData(form)), button=$("#entry-submit");
-  if(state.options&&!fields.option){$("#option-status").textContent="Choose 6 sessions, 12 sessions, or 1 session above.";$("#option-status").hidden=false;$("#options input").focus();return;}
+  if(entryBusy)return;
+  const form=e.currentTarget, fields=Object.fromEntries(new FormData(form)), button=e.submitter||$("#entry-submit");
+  if(state.options){
+    const option=button.dataset.option;
+    if(!["6","12","single"].includes(option)){$("#option-status").textContent="Choose a booking option below.";$("#option-status").hidden=false;$("#options button").focus();return;}
+    fields.option=option;
+    if(lastOption!==option){entryAttempt=null;lastOption=option;}
+  }
   if(!validPhone(fields.phone)){entryMessage("Enter a valid phone number with its country code if outside the U.S.");form.elements.phone.focus();return;}
   const submittedId=entryAttempt ||= crypto.randomUUID();
-  const inputs=[...form.querySelectorAll("input")];
-  inputs.forEach(i=>i.readOnly=true);
-  button.disabled=true;const before=button.textContent;button.textContent="Saving…";
+  const inputs=[...form.querySelectorAll("input")], buttons=[...form.querySelectorAll('button[type="submit"]')];
+  entryBusy=true;inputs.forEach(i=>i.readOnly=true);buttons.forEach(b=>b.disabled=true);
+  const before=button.textContent;button.textContent="Saving…";
   try{
     const response=await fetch("/api/booking/lead-entry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...fields,id:submittedId,source,...(state.options?{clicks:optionClicks}:{})})});
     const data=await response.json();
@@ -1014,7 +1016,7 @@ $("#entry-form").onsubmit=async e=>{
     $("#entry-contact").hidden=true;beginBooking(true);
     const heading=$("#booking h1");heading.tabIndex=-1;heading.focus();
   }catch{entryMessage("Could not save your details. Try again.");}
-  finally{inputs.forEach(i=>i.readOnly=false);button.disabled=false;button.textContent=before;}
+  finally{entryBusy=false;inputs.forEach(i=>i.readOnly=false);buttons.forEach(b=>b.disabled=false);button.textContent=before;}
 };
 function canOpenDialog(e) {
   return e.button===0&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey&&typeof HTMLDialogElement!=="undefined"&&typeof HTMLDialogElement.prototype.showModal==="function";
