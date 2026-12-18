@@ -45,13 +45,18 @@ test("verified booking outcomes place clients in exactly one lane and preserve o
 test("booking classification query uses actual confirmed visits, successful payments and package size",async()=>{
  const {DatabaseSync}=await import("node:sqlite"),sql=new DatabaseSync(":memory:");
  sql.exec(`CREATE TABLE clients(id TEXT,name TEXT,email TEXT);CREATE TABLE practice_manual_visits(id TEXT,client_id TEXT,duration_minutes INT,package_id TEXT,starts_at TEXT,phone_e164 TEXT,state TEXT,cancelled_at TEXT);CREATE TABLE purchases(id TEXT,sessions INT);CREATE TABLE practice_bookings(id TEXT,client_id TEXT,purchase_id TEXT,starts_at TEXT,calendar_status TEXT,cancelled_at TEXT);CREATE TABLE practice_payments(booking_id TEXT,amount_cents INT);CREATE TABLE practice_appointment_checkouts(visit_id TEXT,status TEXT,amount_cents INT,refunded_cents INT);
- INSERT INTO clients VALUES ('free','Free','free@x.test'),('paid','Paid','paid@x.test'),('pkg','Package','pkg@x.test'),('cancel','Canceled','cancel@x.test'),('hold','Hold','hold@x.test'),('manualpaid','Manual','manual@x.test'),('unpaid','Unpaid','unpaid@x.test');
+ INSERT INTO clients VALUES ('free','Free','free@x.test'),('paid','Paid','paid@x.test'),('pkg','Package','pkg@x.test'),('cancel','Canceled','cancel@x.test'),('hold','Hold','hold@x.test'),('manualpaid','Manual','manual@x.test'),('unpaid','Unpaid','unpaid@x.test'),('intro','Original Promo','intro@x.test'),('edited','Edited Intro','edited@x.test');
  INSERT INTO practice_manual_visits VALUES ('a','free',30,NULL,'2026-12-21','', 'confirmed',NULL),('b','paid',30,NULL,'2026-12-21','','confirmed',NULL),('c','pkg',30,NULL,'2026-12-21','','confirmed',NULL),('d','cancel',30,NULL,'2026-12-21','','released','2026-12-17'),('e','hold',30,NULL,'2026-12-21','','pending',NULL),('f','manualpaid',90,NULL,'2026-12-21','','confirmed',NULL),('g','unpaid',60,NULL,'2026-12-30','','confirmed',NULL);
  INSERT INTO purchases VALUES ('p',1),('q',6);INSERT INTO practice_bookings VALUES ('bp','paid','p','2026-12-21','confirmed',NULL),('bq','pkg','q','2026-12-21','confirmed',NULL);INSERT INTO practice_payments VALUES ('bp',7500),('bq',50000);INSERT INTO practice_appointment_checkouts VALUES ('f','paid',25000,0);`);
+ const {createHash}=await import("node:crypto");const promoId=createHash("sha256").update("promo-visit-v1:intro@x.test").digest("hex").slice(0,32);
+ sql.prepare("INSERT INTO practice_manual_visits VALUES (?,?,60,NULL,'2026-12-30','','confirmed',NULL)").run(promoId,"intro");
+ sql.exec("CREATE TABLE practice_manual_visit_type_origin(visit_id TEXT,original_minutes INTEGER);INSERT INTO practice_manual_visits VALUES ('editedid','edited',90,NULL,'2026-12-30','','confirmed',NULL);INSERT INTO practice_manual_visit_type_origin VALUES ('editedid',30)");
  const db={prepare(query){return {all:async()=>({results:sql.prepare(query).all()})}}};
  const actual=await readClientBookingGroups(db);
- assert.deepEqual(Object.fromEntries(actual.map(c=>[c.id,c.rank])),{free:1,manualpaid:2,paid:2,pkg:3,unpaid:2});
- assert.equal(actual.find(c=>c.id==='unpaid').paid,0);assert.equal(actual.find(c=>c.id==='manualpaid').paid,1);
+ assert.deepEqual(Object.fromEntries(actual.map(c=>[c.id,c.rank])),{edited:1,free:1,intro:1,manualpaid:2,paid:2,pkg:3,unpaid:2});
+ assert.equal(actual.find(c=>c.id==='unpaid').paid,0);
+ sql.prepare("INSERT INTO practice_appointment_checkouts VALUES (?,'paid',7500,0)").run(promoId);
+ assert.equal((await readClientBookingGroups(db)).find(c=>c.id==='intro').rank,2);assert.equal(actual.find(c=>c.id==='manualpaid').paid,1);
  sql.close();
 });
 
@@ -73,4 +78,18 @@ test("confirmed unpaid 60-minute visit matches Instagram and Facebook records by
  assert.equal(results.length,2);assert.equal(results[1].bookingGroup,"paid_group");assert.equal(results[1].paymentRecorded,0);assert.equal(results[0].visualDuplicateOf,"b2c:fb");assert.equal(results[1].stage,"contacted");
  const ambiguous=applyClientBookingGroups(leads,[{id:"client",name:"Christopher Example",email:"client@example.test",rank:2,paid:0,nameCount:2}]);
  assert.equal(ambiguous[0].bookingGroup,undefined);assert.equal(ambiguous[1].bookingGroup,undefined);assert.equal(ambiguous[2].kind,"client");
+});
+
+test("editing a confirmed appointment preserves its first recorded type through later edits",async()=>{
+ const {DatabaseSync}=await import("node:sqlite"), {finishAppointmentType,reserveAppointmentType}=await import("../src/admin-appointment-type.mjs");
+ const sql=new DatabaseSync(":memory:");
+ sql.exec("CREATE TABLE practice_manual_visits(id TEXT PRIMARY KEY,client_id TEXT,starts_at TEXT,state TEXT,package_id TEXT,duration_minutes INTEGER,appointment_duration_override INTEGER,last_change_id TEXT); INSERT INTO practice_manual_visits VALUES ('v','c','at','confirmed',NULL,30,NULL,NULL)");
+ const stmt=(s,args=[])=>({bind:(...a)=>stmt(s,a),first:async()=>sql.prepare(s).get(...args),run:async()=>({meta:{changes:Number(sql.prepare(s).run(...args).changes)}})});
+ const db={prepare:s=>stmt(s),batch:async items=>{sql.exec("BEGIN");try{const results=[];for(const i of items)results.push(await i.run());sql.exec("COMMIT");return results;}catch(e){sql.exec("ROLLBACK");throw e;}}};
+ for(const [before,after,operation] of [[30,60,"one"],[60,90,"two"]]){
+   const a={visitId:"v",clientId:"c",startsAt:"at",minutes:before,newMinutes:after,operation,etag:"etag"};
+   await reserveAppointmentType(db,a);assert.equal(await finishAppointmentType(db,a),true);
+ }
+ assert.equal(sql.prepare("SELECT original_minutes FROM practice_manual_visit_type_origin WHERE visit_id='v'").get().original_minutes,30);
+ assert.equal(sql.prepare("SELECT duration_minutes FROM practice_manual_visits WHERE id='v'").get().duration_minutes,90);sql.close();
 });
