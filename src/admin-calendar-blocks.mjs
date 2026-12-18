@@ -1,6 +1,8 @@
 import {ownerForm,signAdminForm} from "./admin-action-forms.mjs";
 import {pacificDay,quickRange} from "./admin-quick-booking.mjs";
 
+const escape=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const details=form=>({name:String(form.get("name")||"").trim().slice(0,100),description:String(form.get("description")||"").trim().slice(0,1000)});
 const TZ="America/Los_Angeles";
 const clock=new Intl.DateTimeFormat("en-GB",{timeZone:TZ,hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 const label=new Intl.DateTimeFormat("en-US",{timeZone:TZ,hour:"numeric",minute:"2-digit"});
@@ -32,17 +34,20 @@ export async function timeBlockControl(req,range){
   '<label>Date <input type="date" name="day" value="'+range.first+'" min="'+range.today+'" max="'+range.max+'" required></label>'+
   '<label>Block <select name="mode"><option value="hours">Time range</option><option value="day">All day</option></select></label>'+
   '<div class="quick-block-hours"><label>Starts <input type="time" name="start"></label><label>Ends <input type="time" name="end"></label></div>'+
+  '<label>Name (optional) <input name="name" maxlength="100" placeholder="Blocked time"></label>'+
+  '<label>Description (optional) <textarea name="description" rows="2" maxlength="1000"></textarea></label>'+
   '<button type="submit">Save block</button><p>Pacific time. Existing appointments won’t change.</p>')+'</details>';
 }
 
 const privateFields={private:{practiceTimeBlock:"1"}};
 const isTimeBlock=e=>Boolean(e&&eventId.test(e.id||"")&&e.status!=="cancelled"&&e.extendedProperties?.private?.practiceTimeBlock==="1");
-const holder=(block,id)=>({id,summary:"Blocked time",start:block.start,end:block.end,transparency:"opaque",visibility:"private",extendedProperties:privateFields});
+const holder=(block,id)=>({id,summary:block.name||"Blocked time",...(block.description?{description:block.description}:{}),start:block.start,end:block.end,transparency:"opaque",visibility:"private",extendedProperties:privateFields});
 const same=(event,block)=>event.start?.date===block.start.date&&event.end?.date===block.end.date&&
  (block.start.date||Date.parse(event.start?.dateTime)===Date.parse(block.start.dateTime)&&Date.parse(event.end?.dateTime)===Date.parse(block.end.dateTime));
 
 export async function saveTimeBlock(env,gcal,form,id,now=Date.now()){
- const block=buildTimeBlock(form,now);
+ const times=buildTimeBlock(form,now);
+ const block=times&&{...times,...details(form)};
  if(!block||!eventId.test(id||""))return null;
  const find=()=>gcal(env,"/"+id);
  let event=await find();
@@ -50,7 +55,8 @@ export async function saveTimeBlock(env,gcal,form,id,now=Date.now()){
   try{event=await gcal(env,"","POST",holder(block,id));}
   catch{event=await find();if(!event)throw Error("block_not_saved");}
  }
- if(!isTimeBlock(event)||!same(event,block)||event.transparency!=="opaque")throw Error("block_not_confirmed");
+ if(!isTimeBlock(event)||!same(event,block)||(event.transparency??"opaque")!=="opaque"||
+  (event.summary||"Blocked time")!==(block.name||"Blocked time")||(event.description||"")!==block.description)throw Error("block_not_confirmed");
  return block.day;
 }
 
@@ -74,7 +80,7 @@ export async function timeBlockList(req,env,gcal,day){
   const bounds=[Date.parse(e.start?.dateTime),Date.parse(e.end?.dateTime)];
   const text=e.start?.date?"All day":bounds.every(Number.isFinite)?bounds.map(t=>label.format(t)).join(" to "):"Blocked time";
   const proof=await signAdminForm(req,{action:"time-unblock",id:e.id,day});
-  return '<li><span>'+text+'</span>'+ownerForm("time-unblock",proof,'<button>Remove block</button>')+'</li>';
+  return '<li><div><strong>'+escape(e.summary||"Blocked time")+'</strong> · '+text+(e.description?'<div class="block-description">'+escape(e.description)+'</div>':"")+'</div>'+ownerForm("time-unblock",proof,'<button>Remove block</button>')+'</li>';
  }));
  return '<details class="quick-time-block-list"><summary>Manage blocks for this day</summary><ul>'+blocks.join("")+'</ul></details>';
 }
@@ -82,7 +88,8 @@ export async function timeBlockList(req,env,gcal,day){
 export const timeBlockStyles=`
 .quick-time-block{margin:.65rem 0 1rem}.quick-time-block>summary{width:max-content;list-style:none;cursor:pointer;background:#efe8dd;color:#493524;border:1px solid #c8b8a3;border-radius:7px;padding:8px 13px;font-weight:650;min-height:44px}.quick-time-block>summary::-webkit-details-marker{display:none}
 .quick-time-block form{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:.65rem;align-items:end;padding:.85rem;margin-top:.5rem;background:#f6f1e8;border-radius:10px}
-.quick-time-block label{display:grid;gap:.16rem;font-size:.83rem}.quick-time-block input,.quick-time-block select,.quick-time-block button,.quick-time-block-list button{font:inherit;padding:8px;border:1px solid #d3c8b9;border-radius:7px;max-width:100%;background:#fffefa}.quick-time-block button{background:#69452e;color:#fffdf8;cursor:pointer;min-height:42px}.quick-time-block p{margin:0;grid-column:1/-1;font-size:.82rem;color:#655d51}
+.quick-time-block label{display:grid;gap:.16rem;font-size:.83rem}.quick-time-block input,.quick-time-block select,.quick-time-block textarea,.quick-time-block button,.quick-time-block-list button{font:inherit;padding:8px;border:1px solid #d3c8b9;border-radius:7px;max-width:100%;background:#fffefa}.quick-time-block button{background:#69452e;color:#fffdf8;cursor:pointer;min-height:42px}.quick-time-block p{margin:0;grid-column:1/-1;font-size:.82rem;color:#655d51}
+.quick-time-block textarea{width:100%;resize:vertical}.block-description{white-space:pre-wrap;overflow-wrap:anywhere}
 .quick-block-hours{display:contents}.quick-time-block form:has(option[value=day]:checked) .quick-block-hours{display:none}
 .quick-time-block-list{margin:.7rem 0}.quick-time-block-list li{display:flex;gap:.75rem;align-items:center;margin:.4rem 0}
 `;

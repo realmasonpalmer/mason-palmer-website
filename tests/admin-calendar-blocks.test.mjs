@@ -53,3 +53,22 @@ test("a saved block is private, busy, retried once, and removable without touchi
  assert.equal(deletes,1);
  await assert.rejects(saveTimeBlock({},gcal,fields(),id,now),/not_confirmed/);
 });
+
+test("Google may omit default opaque; named blocks preserve descriptions and replay safely",async()=>{
+ let event,posts=0;
+ const fake=async(_env,path,method,data)=>{
+  if(path.startsWith("?"))return {items:[event]};
+  if(method==="POST"){posts++;const {transparency,...rest}=data;assert.equal(transparency,"opaque");event={...rest,etag:"v1"};}
+  return event;
+ };
+ const input=fields({start:"13:30",end:"14:30",name:"Lunch & admin",description:"Private <notes>\nSecond line"});
+ assert.equal(await saveTimeBlock({},fake,input,id,now),"2026-12-15");
+ assert.equal(await saveTimeBlock({},fake,input,id,now),"2026-12-15");assert.equal(posts,1);
+ assert.equal(event.start.dateTime,"2026-12-15T21:30:00.000Z");
+ assert.equal(event.description,"Private <notes>\nSecond line");assert.equal(event.visibility,"private");
+ const html=await timeBlockList(req,{},fake,"2026-12-15");
+ assert.match(html,/Lunch &amp; admin/);assert.match(html,/Private &lt;notes&gt;/);
+ assert.match(await timeBlockControl(req,quickRange(now,"2026-12-15","day")),/textarea name="description"/);
+ event.transparency="transparent";
+ await assert.rejects(saveTimeBlock({},fake,input,id,now),/not_confirmed/);
+});
