@@ -118,12 +118,14 @@ export function rankLeadPriorities(cards,signals,now){
 export const leadPriorityMarkup='<div class="lead-priority"><button type="button" class="lead-priority-bell" data-lead-priority-open aria-label="Priority follow-ups" aria-haspopup="dialog" aria-controls="lead-priority-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span class="lead-priority-count" data-lead-priority-count hidden></span></button></div>'+
  '<dialog id="lead-priority-dialog" class="lead-priority-dialog" aria-labelledby="lead-priority-title"><div class="lead-priority-head"><h2 id="lead-priority-title">Priority follow-ups</h2><button type="button" data-lead-priority-close aria-label="Close priority follow-ups">×</button></div><p data-lead-priority-status role="status">Loading priorities…</p><ol data-lead-priority-items></ol><button type="button" data-lead-priority-more hidden>Show more</button></dialog>';
 
-export const leadPriorityStyles=".pipe-head:has(.lead-priority){display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}.lead-priority{margin-left:auto}.lead-priority-bell{position:relative;display:grid;place-items:center;width:44px;height:44px;background:#fffdf8;color:#292723;border:1px solid #d9d0c2;border-radius:50%;cursor:pointer}.lead-priority-bell svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.lead-priority-count{position:absolute;right:-6px;top:-5px;min-width:20px;padding:2px 5px;border-radius:999px;background:#a94830;color:#fff;font-size:.72rem;line-height:1.3;text-align:center}.lead-priority-dialog{box-sizing:border-box;position:fixed;inset:0 0 0 auto;margin:0;width:min(100vw,440px);height:100dvh;max-height:100dvh;max-width:100vw;padding:1.2rem;background:#fffdf8;color:#292723;border:0;border-left:1px solid #ded5c9}.lead-priority-dialog::backdrop{background:#25242355}.lead-priority-head{display:flex;align-items:center;justify-content:space-between;gap:1rem}.lead-priority-head h2{margin:0}.lead-priority-head button{min-width:44px;min-height:44px}.lead-priority-dialog ol{margin:1rem 0;padding:0;list-style:none}.lead-priority-dialog li{border-top:1px solid #ded5c9;padding:.8rem 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.3rem .8rem;align-items:center}.lead-priority-dialog li small,.lead-priority-dialog li strong{display:block;overflow-wrap:anywhere}.lead-priority-dialog li small{color:#745842}.lead-priority-dialog li button,[data-lead-priority-more]{min-height:44px}";
+export const leadPriorityMobileMarkup='<nav class="lead-mobile-controls" data-lead-mobile-controls aria-label="Kanban columns and follow-ups"><div class="lead-stage-nav"><button type="button" data-lead-stage-prev aria-label="Previous Kanban column">‹</button><span data-lead-stage-label aria-live="polite">To Contact</span><button type="button" data-lead-stage-next aria-label="Next Kanban column">›</button></div><button type="button" class="lead-priority-mobile-button" data-lead-priority-open aria-label="Priority follow-ups" aria-haspopup="dialog" aria-controls="lead-priority-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span>Follow-ups</span><span class="lead-priority-mobile-count" data-lead-priority-count>…</span></button></nav>';
+
+export const leadPriorityStyles=".pipe-head:has(.lead-priority){display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}.lead-priority{margin-left:auto}.lead-priority-bell{position:relative;display:grid;place-items:center;width:44px;height:44px;background:#fffdf8;color:#292723;border:1px solid #d9d0c2;border-radius:50%;cursor:pointer}.lead-priority-bell svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.lead-priority-count{position:absolute;right:-6px;top:-5px;min-width:20px;padding:2px 5px;border-radius:999px;background:#a94830;color:#fff;font-size:.72rem;line-height:1.3;text-align:center}.lead-priority-dialog{box-sizing:border-box;position:fixed;inset:0 0 0 auto;margin:0;width:min(100vw,440px);height:100dvh;max-height:100dvh;max-width:100vw;padding:1.2rem;background:#fffdf8;color:#292723;border:0;border-left:1px solid #ded5c9}.lead-priority-dialog::backdrop{background:#25242355}.lead-priority-head{display:flex;align-items:center;justify-content:space-between;gap:1rem}.lead-priority-head h2{margin:0}.lead-priority-head button{min-width:44px;min-height:44px}.lead-priority-dialog ol{margin:1rem 0;padding:0;list-style:none}.lead-priority-dialog li{border-top:1px solid #ded5c9;padding:.8rem 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.3rem .8rem;align-items:center}.lead-priority-dialog li small,.lead-priority-dialog li strong{display:block;overflow-wrap:anywhere}.lead-priority-dialog li small{color:#745842}.lead-priority-dialog li button,[data-lead-priority-more]{min-height:44px}.lead-mobile-controls{display:none}.lead-priority-mobile-button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.lead-priority-mobile-count{border-radius:999px;background:#a94830;color:white;min-width:20px;padding:1px 5px;text-align:center;font-size:.75rem;font-weight:700}.lead-stage-nav{display:flex;align-items:center;min-width:0;flex:1;gap:2px}.lead-stage-nav button{min-width:44px;min-height:44px;padding:0;color:#503827;background:transparent;border:0;font-size:1.65rem;cursor:pointer}.lead-stage-nav button:disabled{opacity:.3;cursor:default}.lead-stage-nav [data-lead-stage-label]{flex:1;min-width:0;font-size:.82rem;font-weight:650;text-align:center;line-height:1.2;overflow-wrap:anywhere}.lead-priority-mobile-button{display:flex;align-items:center;justify-content:center;gap:5px;background:#292723;color:#fffdf8;border:0;border-radius:8px;min-height:44px;padding:5px 8px;font-size:.78rem;font-weight:650;white-space:nowrap;cursor:pointer}.lead-priority-dialog{overflow-y:auto;overscroll-behavior:contain}@media(max-width:680px){.pipe-head .lead-priority{display:none}.lead-mobile-controls{position:sticky;top:0;z-index:12;display:flex;align-items:center;gap:5px;padding:6px 0;background:#f8f5ef;box-shadow:0 2px 0 #ded7ca;margin:0 0 .65rem;min-width:0;max-width:100%}.lead-priority-mobile-button{flex:none}.lead-priority-dialog{width:100vw;padding:1rem;padding-top:max(1rem,env(safe-area-inset-top));padding-bottom:max(1rem,env(safe-area-inset-bottom))}}";
 
 export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLeadPriorities.toString()+";const endpoint="+JSON.stringify(leadPriorityPath)+";"+String.raw`
- const bell=document.querySelector("[data-lead-priority-open]"), modal=document.getElementById("lead-priority-dialog"), board=document.querySelector(".all-board[data-crm-lead-board]");
- if(!bell||!modal||!board)return;
- const badge=bell.querySelector("[data-lead-priority-count]"), status=modal.querySelector("[data-lead-priority-status]"), list=modal.querySelector("[data-lead-priority-items]"), more=modal.querySelector("[data-lead-priority-more]");
+ const bells=Array.from(document.querySelectorAll?.("[data-lead-priority-open]")||[document.querySelector("[data-lead-priority-open]")]).filter(Boolean), modal=document.getElementById("lead-priority-dialog"), board=document.querySelector(".all-board[data-crm-lead-board]");
+ if(!bells.length||!modal||!board)return;
+ const status=modal.querySelector("[data-lead-priority-status]"), list=modal.querySelector("[data-lead-priority-items]"), more=modal.querySelector("[data-lead-priority-more]");
  const cardNodes=new Map(), cards=[];
  for(const node of board.querySelectorAll("[data-kanban-inline][data-task]")){
   try{const info=JSON.parse(node.dataset.task), key=info.kind+":"+info.id;if(!cardNodes.has(key)){cards.push(info);cardNodes.set(key,node);}}catch{}
@@ -148,9 +150,7 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
  }
  function render(){
   const n=queue.length;
-  badge.textContent=n>99?"99+":String(n);
-  badge.hidden=!n;
-  bell.setAttribute("aria-label",n?"Priority follow-ups: "+n:"Priority follow-ups");
+  for(const bell of bells){const badge=bell.querySelector("[data-lead-priority-count]");if(!badge)continue;badge.textContent=n>99?"99+":String(n);badge.hidden=!n&&!bell.classList?.contains("lead-priority-mobile-button");bell.setAttribute("aria-label","Priority follow-ups: "+n);}
   status.textContent=n===0?"No follow-ups due.":n+(n===1?" lead needs attention.":" leads need attention.");
   if(!modal.open)return;
   list.replaceChildren();
@@ -172,12 +172,12 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
    if(!Array.isArray(data.signals)||!Number.isFinite(data.asOf))throw Error("bad response");
    queue=rank(cards,data.signals,data.asOf);render();
   }).catch(()=>{
-   badge.hidden=true;bell.setAttribute("aria-label","Priority follow-ups");
+   for(const bell of bells){const badge=bell.querySelector("[data-lead-priority-count]");if(badge){badge.hidden=false;badge.textContent="!";}bell.setAttribute("aria-label","Priority follow-ups unavailable; tap to retry");}
    list.replaceChildren();more.hidden=true;status.textContent="Couldn’t load priorities. Reopen the bell to retry.";
   }).finally(()=>{pending=null;});
   return pending;
  }
- bell.addEventListener("click",()=>{
+ for(const bell of bells)bell.addEventListener("click",()=>{
   shown=12;list.replaceChildren();more.hidden=true;
   status.textContent="Loading priorities…";modal.showModal();refresh();
  });
@@ -189,6 +189,22 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
   window.addEventListener("crm-revenue-action",refresh);
   window.addEventListener("focus",refresh);
   window.setInterval(()=>{if(!document.hidden)refresh();},30000);
+ }
+ const nav=document.querySelector("[data-lead-mobile-controls]");
+ if(nav?.querySelector){
+  const prev=nav.querySelector("[data-lead-stage-prev]"),next=nav.querySelector("[data-lead-stage-next]"),label=nav.querySelector("[data-lead-stage-label]");
+  if(prev&&next&&label){
+   const lanes=()=>Array.from(board.querySelectorAll(".pipe-lane:not([hidden])"));
+   const current=()=>{const visible=lanes();if(!visible.length)return {visible,index:-1};const left=board.getBoundingClientRect().left;let index=0;for(let i=1;i<visible.length;i++)if(Math.abs(visible[i].getBoundingClientRect().left-left)<Math.abs(visible[index].getBoundingClientRect().left-left))index=i;return {visible,index};};
+   const sync=()=>{const {visible,index}=current();if(index<0)return;label.textContent=visible[index].getAttribute("aria-label")+" · "+(index+1)+"/"+visible.length;prev.disabled=index===0;next.disabled=index>=visible.length-1;};
+   const go=(lane,scrollPage=true)=>{if(!lane)return;const left=board.scrollLeft+lane.getBoundingClientRect().left-board.getBoundingClientRect().left;board.scrollTo({left,behavior:"smooth"});if(scrollPage&&(board.getBoundingClientRect().top>window.innerHeight-100))board.scrollIntoView({block:"start",inline:"nearest"});};
+   prev.addEventListener("click",()=>{const {visible,index}=current();go(visible[index-1]);});
+   next.addEventListener("click",()=>{const {visible,index}=current();go(visible[index+1]);});
+   board.addEventListener("scroll",sync,{passive:true});window.addEventListener("resize",sync);
+   document.querySelector("[data-lead-stage]")?.addEventListener("change",event=>{if(!window.matchMedia("(max-width:680px)").matches)return;const value=event.target.value;const target=lanes().find(x=>x.dataset.boardGroup===value);if(target)go(target,false);sync();});
+   if(typeof MutationObserver!=="undefined")new MutationObserver(sync).observe(board,{attributes:true,subtree:true,attributeFilter:["hidden"]});
+   sync();
+  }
  }
  refresh();
 })();`;
