@@ -1,3 +1,4 @@
+import {ensureScheduleOwnerCopies,scheduleOwnerCopyReceipt,scheduleOwnerCopy} from "./admin-schedule-owner-cc.mjs";
 import {renderEmailTemplate} from "./admin-templates.mjs";
 const RETRY_WINDOW = 22 * 60 * 60 * 1000; // Remain inside Resend's idempotency retention.
 const RETRY_DELAY = 15_000;
@@ -64,9 +65,13 @@ export async function dispatchActionEmail({db,env,sendMail,now=Date.now()}, kind
   if (!item) {
     const to = settings.recipient || message.recipient;
     if (!emailPattern.test(to||"")) return "no_recipient";
-    await query(db,`INSERT INTO practice_action_emails(kind,operation_id,recipient,subject,body,delivery_mode,created_ms)
+    const create=query(db,`INSERT INTO practice_action_emails(kind,operation_id,recipient,subject,body,delivery_mode,created_ms)
       VALUES(?,?,?,?,?,?,?) ON CONFLICT(kind,operation_id) DO NOTHING`,kind,id,to,
-      settings.mode==="sandbox"?"[Test] "+message.subject:message.subject,message.body,settings.mode,now).run();
+      settings.mode==="sandbox"?"[Test] "+message.subject:message.subject,message.body,settings.mode,now);
+    if(settings.mode==="live"&&kind!=="refund"){
+      await ensureScheduleOwnerCopies(db);
+      await db.batch([create,scheduleOwnerCopyReceipt(db,"paid",id)]);
+    }else await create.run();
     item = await get();
   }
   if (!item || item.delivery_mode!==settings.mode || (settings.recipient && settings.recipient!==item.recipient)) return "disabled";
@@ -78,7 +83,8 @@ export async function dispatchActionEmail({db,env,sendMail,now=Date.now()}, kind
   if (claim.meta?.changes!==1) return item.status;
   let receipt;
   try {
-    receipt=await sendMail(`practice-action/${settings.mode}/${kind}/${id}`,{to:item.recipient,subject:item.subject,text:item.body});
+    const cc=settings.mode==="live"&&kind!=="refund"&&await scheduleOwnerCopy(db,"paid",id);
+    receipt=await sendMail(`practice-action/${settings.mode}/${kind}/${id}`,{to:item.recipient,subject:item.subject,text:item.body,...(cc?{ccOwner:true}:{})});
     if(!receipt) throw Error("missing receipt");
   } catch {
     await query(db,`UPDATE practice_action_emails SET status='failed' WHERE kind=? AND operation_id=?
