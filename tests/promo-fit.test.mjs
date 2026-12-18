@@ -1,0 +1,31 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {promoQuestions,parsePromoFit,promoFitLevel,promoFitHtml,readPromoFits} from "../src/promo-fit.mjs";
+import {renderPlanOfCare} from "../src/plan-of-care.mjs";
+const strong={want:"recurring",timing:"now",rhythm:"often",budget:"spread"};
+test("the promo page asks exactly the questions the server accepts",()=>{
+ const page=readFileSync(new URL("../public/promo.html",import.meta.url),"utf8");
+ for(const [key,[question,options]] of Object.entries(promoQuestions)){
+  assert.ok(page.includes("<legend>"+question+"</legend>"));
+  assert.deepEqual([...page.matchAll(new RegExp('name="fit-'+key+'" value="([a-z]+)"><span>([^<]+)','g'))].map(m=>[m[1],m[2]]),Object.entries(options));
+ }
+});
+test("fit levels follow goal, timing, rhythm and budget",()=>{
+ assert.equal(parsePromoFit(strong),null);
+ assert.deepEqual(parsePromoFit({...strong,attend:true,extra:"<b>"}),strong);
+ assert.equal(promoFitLevel(strong),"Strong fit");
+ for(const change of [{want:"curious"},{timing:"unsure"},{rhythm:"sometimes"}])assert.equal(promoFitLevel({...strong,...change}),"Possible fit");
+ for(const change of [{rhythm:"free"},{budget:"no"}])assert.equal(promoFitLevel({...strong,...change}),"Low fit");
+ assert.equal(promoFitHtml(undefined),"");assert.match(promoFitHtml(strong),/Strong fit/);
+});
+test("missing storage never breaks a page",async()=>{
+ assert.equal((await readPromoFits({prepare(){throw Error("no such table");}})).size,0);
+});
+test("the deck repeats the guest's goal and rhythm, never budget or fit",()=>{
+ const row={version:3,name:"Ana",answers:JSON.stringify({issues:[],goals:["","","",""]})};
+ const deck=renderPlanOfCare(row,{promo:strong});
+ assert.match(deck,/You said you want to ease something that keeps coming back/);assert.match(deck,/You said a visit every week or two would be realistic/);
+ assert.doesNotMatch(deck,/Strong fit|spread out/);
+ assert.doesNotMatch(renderPlanOfCare(row,{promo:{...strong,want:"curious",rhythm:"free"}}),/You said/);
+});

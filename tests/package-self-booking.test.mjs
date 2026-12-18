@@ -1,3 +1,4 @@
+import {readPromoFits,promoFitLevel} from "../src/promo-fit.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
@@ -80,6 +81,7 @@ for(const monthly of [false,true])test("private "+(monthly?"current installment"
  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM session_ledger").get().n,2);
  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM practice_payments").get().n,1);
 });
+const promoFit={want:"recurring",timing:"now",rhythm:"often",budget:"yes",attend:true};
 test("package tokens are purpose-scoped, signed and expire",async()=>{
  const {env}=fixture();const x=await selfPackageProof(env,first,now);
  assert.equal(await readSelfPackageProof(env,x,now),first);
@@ -336,7 +338,7 @@ test("shareable promo serves multiple guests, deduplicates emails, and isolates 
    return original(url,opts);
  });
  const guest=(i)=>String(i).repeat(64);
- const send=(action,access,body={},site=origin)=>worker.fetch(req(null,{action,access,...body},site,"/api/booking/promo"),env);
+ const send=(action,access,body={},site=origin)=>worker.fetch(req(null,{action,access,fit:promoFit,...body},site,"/api/booking/promo"),env);
  const payload=(email,minutes,start)=>({email,minutes,start,first:"Promo",last:"Guest",phone:"5035550123"});
  const parsed=async r=>{const d=await r.json();assert.equal(r.status,200,JSON.stringify(d));return d;};
  assert.equal((await send("view",guest(1),{},"https://other.invalid")).status,404);
@@ -402,10 +404,14 @@ for(const removed of [false,true])test(removed?"a deleted promo never retries it
     }
     return original(url,opts);
  });
- const request=()=>req(null,{action:"book",access:"1".repeat(64),minutes:30,start:slot,first:"Fixture",last:"Client",
-    email:"promo@example.invalid",phone:"5035550123"},origin,"/api/booking/promo");
+ const request=(extra={})=>req(null,{action:"book",access:"1".repeat(64),minutes:30,start:slot,first:"Fixture",last:"Client",
+    email:"promo@example.invalid",phone:"5035550123",fit:promoFit,...extra},origin,"/api/booking/promo");
+ // The free visit can't be booked around the questions.
+ for(const fit of [undefined,{...promoFit,attend:false},{...promoFit,budget:"constructor"}])assert.equal((await worker.fetch(request({fit}),env)).status,400);
+ assert.equal(events.size,0);
  const first=await worker.fetch(request(),env);
  assert.equal(first.status,200,await first.clone().text());
+ assert.deepEqual([...(await readPromoFits(env.PRACTICE_DB)).values()].map(promoFitLevel),["Strong fit"]);
  assert.equal((await first.json()).emailAccepted,false);
  assert.equal(sql.prepare("SELECT mail_state FROM practice_manual_visits").get().mail_state,"pending");
  assert.equal((await worker.fetch(request(),env)).status,409);

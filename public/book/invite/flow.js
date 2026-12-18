@@ -74,6 +74,22 @@ async function run(action,details={}){
   return data;
 }
 let selected=30, viewSequence=0;
+// Free promo visits open the calendar once the qualifying questions are answered.
+const fitSection=promo?$("promo-fit"):null, fitKeys=["want","timing","rhythm","budget"];
+const fitNeeded=()=>Boolean(fitSection)&&selected===30;
+function fitAnswers(){
+  const out={attend:$("fit-attend").checked===true};
+  for(const k of fitKeys)out[k]=form.querySelector('input[name="fit-'+k+'"]:checked')?.value;
+  return out.attend&&fitKeys.every(k=>out[k])?out:null;
+}
+function showDetails(){
+  if(fitSection)fitSection.hidden=!fitNeeded()||!dates.size;
+  $("invite-details").hidden=!dates.size||(fitNeeded()&&!fitAnswers());
+}
+if(fitSection)fitSection.onchange=()=>{
+  const was=$("invite-details").hidden;showDetails();
+  if(was&&!$("invite-details").hidden){updateDayArrows();$("promo-picker").scrollIntoView({block:"nearest",behavior:motion.matches?"instant":"smooth"});}
+};
 const submit=form.querySelector("button[type=submit]");
 const dollars=cents=>"$"+(cents/100);
 function openPayment(url){
@@ -184,14 +200,14 @@ function renderView(data){
   const cents=offers.find(x=>x.minutes===selected)?.cents||0;
   $("invite-due").textContent=cents?dollars(cents)+" due online.":"Free · No payment due.";
   submit.textContent=cents?"Continue to payment":"Confirm free appointment";
-  $("invite-details").hidden=!dates.size;
+  showDetails();
   notice.textContent=dates.size?"":"There aren’t any openings for this session length right now.";
   form.hidden=false;
   if(picker&&dates.size)updateDayArrows();
 }
 async function loadView(minutes){
   const sequence=++viewSequence;
-  $("invite-details").hidden=true;
+  $("invite-details").hidden=true;if(fitSection)fitSection.hidden=true;
   submit.disabled=true;notice.textContent="Checking available times…";
   try {
     const result=await run("view",minutes===undefined?{}:{minutes});
@@ -222,6 +238,7 @@ form.onsubmit=async e=>{
     group.children[0]?.focus();
     return;
   }
+  if(fitNeeded()&&!fitAnswers()){notice.textContent="Answer the quick questions first.";showDetails();return;}
   const phone=$("phone");
   if(promo){
     const missing=[$("first-name"),$("last-name")].find(input=>!input.value.trim());
@@ -233,7 +250,7 @@ form.onsubmit=async e=>{
   if(promo){try{sessionStorage.setItem(promoStore,access);}catch{}}
   submit.disabled=true;$("invite-length").disabled=true;notice.textContent="Confirming your appointment…";
   try {
-    const d=await run("book",{...(promo?{embedded:true}:{}),minutes:selected,start:$("time").value,...(promo?{first:$("first-name").value.trim(),last:$("last-name").value.trim()}:{name:$("name").value}),email:$("email").value,phone:phone.value,...(promo?{smsOptIn:Boolean($("promo-sms")&&!$("promo-sms").hidden),smsConsentVersion:$("promo-sms-disclosure")?.dataset?.consentVersion}:{})});
+    const d=await run("book",{...(promo?{embedded:true}:{}),...(fitNeeded()?{fit:fitAnswers()}:{}),minutes:selected,start:$("time").value,...(promo?{first:$("first-name").value.trim(),last:$("last-name").value.trim()}:{name:$("name").value}),email:$("email").value,phone:phone.value,...(promo?{smsOptIn:Boolean($("promo-sms")&&!$("promo-sms").hidden),smsConsentVersion:$("promo-sms-disclosure")?.dataset?.consentVersion}:{})});
     if(d.checkout&&promo){await showInline(d.checkout);return;}
     if(d.url){openPayment(d.url);return;}
     if(!d.ok||!d.start)throw Error("We couldn’t confirm your appointment yet.");

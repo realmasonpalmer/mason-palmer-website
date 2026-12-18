@@ -10,6 +10,7 @@ import {promoReminderConsentVersion,reminderScope,remindersInternalUrl,reminders
 import {appointmentPaymentFlow,appointmentCheckoutEnabled,readAppointmentCheckout,readAppointmentCheckouts,giftCoveredVisits,appointmentCheckoutForm,beginAppointmentCheckout,acceptAppointmentCheckout,recordAppointmentRefund,appointmentCheckoutStatus,closeUnpaidAppointmentCheckout} from "./src/admin-appointment-checkout.mjs";
 import {resendConfirmationScope,confirmationResendForm,resendAppointmentConfirmation,confirmationResendStatus,confirmationResendCss,confirmationResendScript} from "./src/admin-resend-confirmation.mjs";
 import {fullIntakePublic,readFullIntakes,renderFullIntakes} from "./src/public-full-intake.mjs";
+import {parsePromoFit,savePromoFit,readPromoFits,promoFitHtml} from "./src/promo-fit.mjs";
 import {renderPlanOfCare,planOfCareHeaders} from "./src/plan-of-care.mjs";
 import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList,wallTime} from "./src/admin-calendar-blocks.mjs";
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows} from "./src/booking-conflict-calendar.mjs";
@@ -918,12 +919,16 @@ async function compedInviteRequest(req,env,u) {
       if(onlineFlexibleSlot(t,busy,now,length))slots.push(new Date(t).toISOString());
     return reply({slots,timeZone:zone,offers,minutes,...(promo?{smsOptInEnabled:optInEnabled}:{}),...(resetAccess?{resetAccess:true}:{})});
   }
+  // Paid upgrades skip the questions; the free visit needs them.
+  const fit=promo&&!chosen.cents?parsePromoFit(a.fit):null;
+  if(promo&&!chosen.cents&&!visit&&!fit)return reply({error:"Reload this page and answer the quick questions to book your free visit."},400);
   if(!visit&&!onlineNoticeOk(time,now,length))return reply({error:onlineNoticeError(time,now,length)},409);
   const client=await prepareQuickClient(db,{name,email});
   if(!client)return reply({error:"Check your contact details and try again."},400);
   if(chosen.cents)return newInviteCheckout(env,operationId,"invite-"+minutes,{
     plan:"invite-"+minutes,start:a.start,name,email:client.email,phone,event:crypto.randomUUID().replaceAll("-","")
   },now,accessDigest,promoConsent,promo&&a.embedded===true?bookingPublishableKey(env,u.origin,LIVE_ORIGIN):null);
+  if(fit)try{await savePromoFit(db,operationId,fit);}catch{console.error("Promo answers could not be saved");}
   try {
     const booked=await confirmInviteVisit(env,{operationId,start:a.start,client,phone,minutes:30,cashTerms:null,now,customer:true,promo});
     if(promoConsent&&booked.phone_e164===promoConsent.smsPhone){
@@ -2858,8 +2863,9 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   const fullIntakeRows=["intake","plan"].includes(profileTab(req))?await readFullIntakes(db,id):[];
   const planHref=r=>base+"/plan-of-care/"+encodeURIComponent(r.id);
   const fullIntakeCopies=profileTab(req)==="intake"?renderFullIntakes(fullIntakeRows,{esc,when:profileTime,planHref}):"";
+  const promoFit=["overview","intake"].includes(profileTab(req))?promoFitHtml((await readPromoFits(db,id)).get(id)):"";
   const planOfCareLinks=profileTab(req)==="plan"?fullIntakeRows.map(r=>'<li><strong>Plan of Care</strong> · from intake '+esc(profileTime(r.submitted_at))+' · <a class="primary" target="_blank" rel="noopener" href="'+esc(planHref(r))+'">Open deck</a></li>').join(""):"";
-  return renderClientProfile(req,client,{checkoutForms,visitPaymentsById,fullIntakeCopies,planOfCareLinks,comm,commRows,textConsent,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
+  return renderClientProfile(req,client,{promoFit,checkoutForms,visitPaymentsById,fullIntakeCopies,planOfCareLinks,comm,commRows,textConsent,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
     payments,refunds,scheduleHistory,rowActions,refundActions,manualIntakeEnabled:has.has("practice_manual_visit_intake"),emails:[...confirmationEmails,...refundEmails,...scheduleEmails]});
 }
 const refundLabel=x=>({succeeded:"Succeeded",pending:"Pending",requires_action:"Needs Stripe review",failed:"Failed",canceled:"Canceled"})[x.stripe_status]||(x.attempted_ms?"Needs Stripe review":"Not submitted");
@@ -2906,7 +2912,7 @@ function renderIntake(req,client,visit,{base,storage,demo=false}){
     ${demo?'<p class="muted">Demo record · Fictional data.</p>':""}
     <h1>Client intake</h1><p>${esc(client.name)} · ${esc(profileTime(visit.starts_at))}</p><section aria-label="Answers for ${esc(heading)}"><h2>Visit answers</h2>${answers}</section>`,200,"clients","",embedded?{embedded:true,css:clientProfileEmbedCss}:{});
 }
-function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),refundActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[],textConsent="",fullIntakeCopies="",planOfCareLinks="",checkoutForms=new Map(),visitPaymentsById=new Map()}){
+function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),refundActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[],textConsent="",promoFit="",fullIntakeCopies="",planOfCareLinks="",checkoutForms=new Map(),visitPaymentsById=new Map()}){
   const tab=profileTab(req);
   const embeddedClient=!demo&&new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
   const tabs=Object.entries(profileTabs).map(([key,label])=>`<a href="${profileUrl(base,key)}"${tab===key?' aria-current="page"':''}>${label}</a>`).join("");
@@ -2937,12 +2943,12 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
   }).join("");
   const content={
     plan:profileSection("Plan of Care",planOfCareLinks?'<p class="muted">Built automatically from each submitted intake form.</p><ul class="record-list">'+planOfCareLinks+'</ul>':"<p>No Plan of Care yet. One appears here when the client submits the intake form.</p>"),
-    intake:profileSection("Submitted intake forms",(fullIntakeCopies||intakeCopies)?'<ul class="record-list">'+fullIntakeCopies+intakeCopies+'</ul>':"<p>No intake forms submitted yet.</p>"),
+    intake:(promoFit?profileSection("Promo questions",promoFit):"")+profileSection("Submitted intake forms",(fullIntakeCopies||intakeCopies)?'<ul class="record-list">'+fullIntakeCopies+intakeCopies+'</ul>':"<p>No intake forms submitted yet.</p>"),
     overview:(next?profileSection("Next appointment",`<p><strong>${esc(profileTime(next.starts_at))}</strong> · ${esc(PLANS[next.plan]?.name||next.plan||"Appointment")} · <span class="tag">Confirmed</span></p>
        <p><b>Payment:</b> ${next.has_payment?"Paid checkout recorded":next.package_id?"Package credit":"No paid checkout recorded here"}.</p>
        <p><b>Intake:</b> ${!storage?"Intake storage is not connected yet":nextIntake?"Submitted":"Intake pending"}.</p>${summary}
        ${nextIntake?`<a class="primary" href="${intakeHref(base,next.id,"overview")}">View intake</a>`:""}${demo?"":next.manual?'<a href="/admin#quick-booking">Open scheduling</a>':`<a href="/admin/appointments#booking-${encodeURIComponent(next.id)}">Manage appointment</a>`}`)
-       :profileSection("Next appointment","<p>No upcoming appointment.</p>"))+(textConsent?profileSection("Text messages",textConsent):""),
+       :profileSection("Next appointment","<p>No upcoming appointment.</p>"))+(promoFit?profileSection("Promo questions",promoFit):"")+(textConsent?profileSection("Text messages",textConsent):""),
     appointments:profileSection("Appointments",bookings.length?`<table class="booking-records" role="table"><thead><tr><th scope="col">Appointment</th><th scope="col">Status</th><th scope="col">Payment</th><th scope="col">Intake</th>${demo?"":'<th scope="col">Actions</th>'}</tr></thead><tbody>${bookings.map(x=>appointment(x,"appointments")).join("")}</tbody></table>`:"<p>No appointments recorded.</p>"),
     billing:renderBilling(payments,refunds,refundActions)+paidPackages+
       ([...visitPaymentsById.values()].some(p=>p.status==="paid")?profileSection("Stripe appointment payments",'<ul class="record-list">'+[...visitPaymentsById.values()].filter(p=>p.status==="paid").map(p=>'<li><strong>'+esc(profileMoney(p.amount_cents,"usd"))+'</strong> · '+esc(profileTime(p.starts_at))+
@@ -3353,7 +3359,7 @@ async function adminPageVerified(req,env) {
       if (req.method!=="GET"&&req.method!=="HEAD") return practiceHtml("<p>Method not allowed.</p>",405);
       try {
         const row=(await readFullIntakes(env.PRACTICE_DB,id)).find(r=>r.id===bookingId);
-        const page=row&&renderPlanOfCare(row,{back:"/admin/clients/"+encodeURIComponent(id)+"?tab=plan"});
+        const page=row&&renderPlanOfCare(row,{back:"/admin/clients/"+encodeURIComponent(id)+"?tab=plan",promo:(await readPromoFits(env.PRACTICE_DB,id)).get(id)});
         if(!page) return clientNotFound();
         return new Response(req.method==="HEAD"?null:page,{headers:planOfCareHeaders});
       } catch { return practiceHtml("<h1>This Plan of Care is temporarily unavailable</h1>",503,"clients"); }

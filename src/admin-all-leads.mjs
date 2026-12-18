@@ -1,3 +1,4 @@
+import {readPromoFits,promoFitLevel} from "./promo-fit.mjs";
 import {clickTrail} from "./lead-clicks.mjs";
 import {archiveLeadLink,leadArchiveBoard,leadMoveRef} from "./admin-lead-archive.mjs";
 import {kanbanCard} from "./kanban-inline.mjs";
@@ -174,6 +175,8 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
   const activeKeys=new Set(enriched.map(r=>r.kind+":"+r.id));
   rows=enriched.filter(r=>{if(r.visualDuplicateOf&&activeKeys.has(r.visualDuplicateOf)){visualDuplicates++;return false;}return true;}).map(r=>applyBookedPosition(r,positions));
  }catch{bookingUnavailable=true;}
+ const fits=await readPromoFits(db);
+ rows=rows.map(r=>fits.has(r.clientId)?{...r,detail:[r.detail,"Promo: "+promoFitLevel(fits.get(r.clientId))].filter(Boolean).join(" · ")}:r);
  const archived=await leadArchiveBoard(req,db,rows,r=>r.bookingGroup&&r.clientId?{...r,kind:"client",id:r.clientId,source:"Client",stage:ALL_BOARD_GROUPS.find(([key])=>key===allBoardGroup(r))?.[1]||label(r.stage),back:allUrl(view)}:{...r,source:r.type,stage:label(r.stage),back:allUrl(view)});
  const {archive}=archived;rows=archived.rows;
  const move=async r=>{
