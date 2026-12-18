@@ -56,6 +56,7 @@ import {sequenceId,parseSequenceDraft,listSequenceDrafts,loadSequenceDraft,saveS
 import {findQuickLeads,loadQuickLead} from "./src/admin-lead-picker.mjs";
 import {renderAdminPayments,paymentsUnavailable} from "./src/admin-payments.mjs";
 import {renderAdminClientDirectory} from "./src/admin-client-directory.mjs";
+import {legacyClientPath,legacyClientAdmin,legacyCreditsForClient} from "./src/admin-legacy-credits.mjs";
 import {clientPhonePath,clientPhoneAdmin,clientPhoneCss,clientPhoneScript,clientPhoneOverride} from "./src/admin-client-phone.mjs";
 import {ADMIN_LEAD_SOURCES,adminSourceLabel,parseAdminLead} from "./src/admin-social-leads.mjs";
 import {leadGateEnabled,entryOption,parseBookingNames,parseBookingLead,insertBookingLead,chooseBookingLead,linkBookingLead} from "./src/booking-lead-gate.mjs";
@@ -2098,7 +2099,7 @@ async function quickAction(req,env,scope,f,a){
     const proof=await signAdminForm(req,{action:"quick-confirm",operationId:op,slot,clientId:client.id||null,name:client.name,email:client.email,
       reviewedName:client.name,reviewedEmail:client.email,durationMinutes,custom,phone:phone||null,packages:packages.slice(0,20).map(p=>({id:p.id,remaining:p.remaining}))});
     const choice=packages.slice(0,20).map((p,i)=>'<p><label><input type="radio" name="package" value="'+esc(p.id)+'"'+(i?"":" checked")+
-      '> Use a '+esc(p.sessions)+'-session package credit · '+esc(p.remaining)+' → '+esc(p.remaining-1)+' available <small>(expires '+esc(p.expires_on)+')</small></label></p>').join("");
+      '> Use a '+esc(p.sessions)+'-session package credit · '+esc(p.remaining)+' → '+esc(p.remaining-1)+' available <small>'+(p.plan==='legacy-90'?'(imported credit)':'(expires '+esc(p.expires_on)+')')+'</small></label></p>').join("");
     return practiceHtml('<h1>Review appointment</h1>'+(lead&&!client.id?'<p>This lead is not a client yet. Confirming will start a booking without taking a payment or using a package credit.</p>':'')+'<p><strong>'+esc(client.name)+'</strong> · '+esc(client.email)+(phone?' · '+esc(phone):'')+'<br>'+esc(adminWhen(slot))+(comped?' · Complimentary 30 minutes':' · 90 minutes')+'</p>'+
       ownerForm("quick-confirm",proof,(comped?'<input type="hidden" name="package" value="none">':'<fieldset><legend>How to reserve it</legend>'+choice+'<p><label><input type="radio" name="package" value="none"'+
       (packages.length?"":" checked")+'> Book without a package credit</label></p></fieldset>')+'<p>No card will be charged. A confirmation email will be sent to '+esc(client.email)+
@@ -2818,6 +2819,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
       LEFT JOIN session_ledger l ON l.purchase_id=p.id
       WHERE p.client_id=? AND p.plan IN ('3-full','6-full','12-full','short-6-full') GROUP BY p.id ORDER BY b.starts_at DESC LIMIT 30`,id);
   }catch{}
+  try{prepaid.push(...await legacyCreditsForClient(db,id));}catch{}
   let comm=null,commRows=[],textConsent="";
   if(!communicationsOn(env))client.phone=(await clientPhoneOverride(db,id))?.phone||null;
   if(communicationsOn(env)){
@@ -2894,7 +2896,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
       <td data-label="Intake">${submitted?`<a href="${intakeHref(base,x.id,from)}" aria-label="View intake for ${esc(profileTime(x.starts_at))}">View intake</a>`:esc(intakeStatus)}</td>
       ${demo?"":`<td data-label="Actions">${rowActions.get(x.id)||"—"}${checkoutForms.get(x.id)||""}</td>`}</tr>`;
   };
-  const paidPackages=prepaid.length?profileSection("Prepaid packages",`<ul>${prepaid.map(p=>`<li>${esc(PLANS[p.plan]?.name||p.plan)} · ${esc(p.remaining)} credits after recorded reservations · First appointment: ${esc(profileTime(p.starts_at))}${p.cancelled_at?" (canceled; review credits)":""}</li>`).join("")}</ul><p class="muted">Confirm usage and any refunds before redeeming subsequent sessions.</p>`):"";
+  const paidPackages=prepaid.length?profileSection("Prepaid packages",`<ul>${prepaid.map(p=>`<li>${p.plan==="legacy-90"?"Imported 90-minute package":esc(PLANS[p.plan]?.name||p.plan)} · ${esc(p.remaining)} credits after recorded reservations${p.plan==="legacy-90"?" · Legacy credits; expiration not recorded":" · First appointment: "+esc(profileTime(p.starts_at))+(p.cancelled_at?" (canceled; review credits)":"")}</li>`).join("")}</ul><p class="muted">Confirm usage and any refunds before redeeming subsequent sessions.</p>`):"";
   const summary=nextIntake?.schema_version===1
     ? `<dl class="intake-list">${intakeV1.map(([key,,labels],i)=>`<dt>${["Visit type","Stated goal","Pressure preference"][i]}</dt><dd>${esc(Object.hasOwn(labels,nextIntake[key])?labels[nextIntake[key]]:"No answer provided")}</dd>`).join("")}</dl>`:"";
   const records=tab==="intake"?[...intakeByBooking.values()].sort((a,b)=>recordedMs(b.submitted_at)-recordedMs(a.submitted_at)).slice(0,100):[];
@@ -3198,6 +3200,7 @@ async function adminPageVerified(req,env) {
   if(path===adminIntakePath||path===adminIntakePath+"/open")
     return adminIntake(req,env,{when:adminWhen,render:(body,status)=>practiceHtml(body,status,"intake-form","",{css:adminIntakeCss})});
   if(path===gmailAdminPath||path.startsWith(gmailAdminPath+"/"))return gmailOwnerPage(req,env,body=>practiceHtml(body,200,"",""));
+  if(path===legacyClientPath)return legacyClientAdmin(req,env.PRACTICE_DB,{origin:LIVE_ORIGIN,normalizePhone:dialPhone,render:(body,status)=>practiceHtml(body,status,"clients")});
   if(path===clientPhonePath){
     try{return await clientPhoneAdmin(req,env.PRACTICE_DB,{origin:LIVE_ORIGIN,normalizePhone:dialPhone});}
     catch{return reply({error:"Couldn’t save the phone. Try again."},503);}
@@ -3286,7 +3289,7 @@ async function adminPageVerified(req,env) {
     if(!env.PRACTICE_DB)return practiceHtml("<h1>Clients</h1><p>Practice records are unavailable.</p>",503,"clients");
     try{
       const communication=communicationsOn(env),directory=await renderAdminClientDirectory(req,env.PRACTICE_DB,{escape:esc,formatDate:adminWhen,communication});
-      return practiceHtml(directory,200,"clients","",{clientCommunications:communication,css:clientPhoneCss,script:clientPhoneScript});
+      return practiceHtml(directory.replace("<h1>Clients</h1>",'<h1>Clients</h1><p><a class="primary" href="/admin/clients/import">Import existing client</a></p>'),200,"clients","",{clientCommunications:communication,css:clientPhoneCss,script:clientPhoneScript});
     }
     catch{return practiceHtml("<h1>Clients</h1><p>The directory is temporarily unavailable.</p>",503,"clients");}
   }
