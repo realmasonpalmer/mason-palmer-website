@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {beginAppointmentCheckout,acceptAppointmentCheckout,appointmentPaymentFlow} from '../src/admin-appointment-checkout.mjs';
+import {reserveAppointmentType,finishAppointmentType} from '../src/admin-appointment-type.mjs';
 import {readAnnualDashboardCash} from '../src/admin-dashboard-data.mjs';
 import {readRevenueHistory,revenueActionsApi,readRevenueActions} from '../src/admin-revenue-actions.mjs';
 const sql=new DatabaseSync(':memory:');
@@ -43,6 +45,101 @@ assert.equal(daily.total,7);assert.equal(sameDay.total,daily.total);assert.deepE
 assert.equal((await (await revenueActionsApi(new Request('https://masonpalmer.co/admin/api/revenue-actions?history=today'),db,'https://masonpalmer.co',now)).json()).total,7);
 
 // Manual checkout receipts also count as paid bookings, not complimentary/unpaid visits.
-sql.exec("ALTER TABLE practice_manual_visits ADD COLUMN id; UPDATE practice_manual_visits SET id='manual-'||rowid; CREATE TABLE practice_appointment_checkouts(visit_id,status,amount_cents); INSERT INTO practice_appointment_checkouts VALUES ('manual-4','paid',25000),('manual-1','paid',2500)");
+sql.exec("ALTER TABLE practice_manual_visits ADD COLUMN id; UPDATE practice_manual_visits SET id='manual-'||rowid; CREATE TABLE practice_appointment_checkouts(visit_id TEXT PRIMARY KEY,status,amount_cents,paid_at); INSERT INTO practice_appointment_checkouts VALUES ('manual-4','paid',25000,'2026-12-15T12:05:00Z'),('manual-1','paid',2500,'2026-12-15T12:05:00Z')");
 const withManual=await readRevenueHistory(db,'7',now);
 assert.equal(withManual.verifiedPaidBookings,4);assert.equal(withManual.freeBookings,1);assert.equal(withManual.otherBookings,0);assert.equal(withManual.appointmentsBooked,6);
+
+ // Two completed intro upgrades, one open and one expired. The original appointment
+ // takes place in the previous reporting period; only confirmed paid receipts count today.
+sql.exec(`CREATE TABLE practice_manual_visit_type_origin(visit_id TEXT PRIMARY KEY,original_minutes INTEGER);
+ INSERT INTO practice_manual_visits VALUES
+ (60,NULL,'2026-12-02T17:00:00Z','confirmed',NULL,'upgrade-60'),
+ (90,NULL,'2026-12-02T17:00:00Z','confirmed',NULL,'upgrade-90'),
+ (60,NULL,'2026-12-02T17:00:00Z','confirmed',NULL,'upgrade-open'),
+ (90,NULL,'2026-12-02T17:00:00Z','confirmed',NULL,'upgrade-expired');
+ INSERT INTO practice_manual_visit_type_origin VALUES ('upgrade-60',30),('upgrade-90',30),('upgrade-open',30),('upgrade-expired',30);
+ INSERT INTO practice_appointment_checkouts VALUES
+ ('upgrade-60','paid',7500,'2026-12-17T08:00:00Z'),('upgrade-90','paid',15000,'2026-12-17T12:00:00Z'),
+ ('upgrade-open','open',7500,NULL),('upgrade-expired','expired',15000,NULL)`);
+const todayUpgrades=await (await revenueActionsApi(new Request('https://masonpalmer.co/admin/api/revenue-actions?history=today'),db,'https://masonpalmer.co',now)).json();
+assert.equal(todayUpgrades.freeBookings,0);
+assert.equal(todayUpgrades.verifiedPaidBookings,2);
+assert.equal(todayUpgrades.appointmentsBooked,0);
+assert.equal(todayUpgrades.otherBookings,0);
+const allUpgrades=await readRevenueHistory(db,'all',now);
+assert.equal(allUpgrades.freeBookings,5);
+assert.equal(allUpgrades.verifiedPaidBookings,6);
+assert.equal(allUpgrades.appointmentsBooked,10);
+assert.equal(allUpgrades.otherBookings,0);
+
+ // Exercise actual type change, appointment checkout, and provider-completion hooks
+ // against mock Stripe (no external request), with the production 60-minute override.
+sql.exec(`DROP TABLE practice_appointment_checkouts;
+ CREATE UNIQUE INDEX visit_id_fixture ON practice_manual_visits(id);
+ ALTER TABLE practice_manual_visits ADD COLUMN client_id;
+ ALTER TABLE practice_manual_visits ADD COLUMN starts_at;
+ ALTER TABLE practice_manual_visits ADD COLUMN appointment_duration_override;
+ ALTER TABLE practice_manual_visits ADD COLUMN last_change_id;
+ ALTER TABLE purchases ADD COLUMN stripe_session_id;
+ ALTER TABLE purchases ADD COLUMN created_at;
+ ALTER TABLE purchases ADD COLUMN client_id;
+ ALTER TABLE practice_bookings ADD COLUMN client_id;
+ CREATE TABLE clients(id PRIMARY KEY,email);
+ INSERT INTO clients VALUES ('fixture','fixture@example.invalid');`);
+db.prepare=q=>{const stmt=args=>({all:async()=>({results:sql.prepare(q).all(...args)}),first:async()=>sql.prepare(q).get(...args),run:async()=>({meta:sql.prepare(q).run(...args)})});return {...stmt([]),bind:(...a)=>stmt(a)}};
+db.batch=async ops=>Promise.all(ops.map(o=>o.run()));
+const env={PRACTICE_DB:db,BOOKING_LOCK:{},STRIPE_BOOKING_MODE:'live',STRIPE_SECRET_KEY:'sk_live_fixture',STRIPE_WEBHOOK_SECRET:'whsec_fixture'};
+const started='2026-12-02T17:00:00Z';
+const start='2026-12-17T17:00:00Z';
+for (const [newMinutes,amount,index] of [[60,75,1],[90,150,2]]){
+ const visitId='actual-'+index;
+ sql.prepare(`INSERT INTO practice_manual_visits(id,client_id,starts_at,booked_at,duration_minutes,state) VALUES(?,'fixture',?,?,30,'confirmed')`).run(visitId,start,started);
+ const edit={visitId,operation:'edit-'+index,startsAt:start,minutes:30,newMinutes,etag:'fixture',clientId:'fixture'};
+ assert.ok(await reserveAppointmentType(db,edit));
+ assert.equal(await finishAppointmentType(db,edit),true);
+ let session;
+ const stripe=async(_env,path,params,method)=>{
+  assert.equal(path,'checkout/sessions');assert.equal(method,'POST');
+  assert.equal(params['line_items[0][price_data][unit_amount]'],amount*100);
+  return session={id:'cs_live_fixture'+index,mode:'payment',currency:'usd',livemode:true,amount_total:amount*100,status:'open',payment_status:'unpaid',
+   url:'https://checkout.stripe.com/c/pay/fixture'+index,metadata:{flow:appointmentPaymentFlow,visit:visitId,operation:params['metadata[operation]']}};
+ };
+ const prior=await readRevenueHistory(db,'today',now);
+ const checkout=await beginAppointmentCheckout(env,{clientId:'fixture',visitId,startsAt:start,durationMinutes:newMinutes},String(amount),{stripe,origin:'https://masonpalmer.co',now});
+ assert.equal(checkout.status,303);
+ assert.equal((await readRevenueHistory(db,'today',now)).verifiedPaidBookings,prior.verifiedPaidBookings);
+ const paid={...session,status:'complete',payment_status:'paid',payment_intent:'pi_fixture'+index};
+ assert.equal(await acceptAppointmentCheckout(db,paid,now),true);
+ assert.equal(await acceptAppointmentCheckout(db,paid,now),true);
+ const after=await readRevenueHistory(db,'today',now);
+ assert.equal(after.verifiedPaidBookings,index);
+ assert.equal(after.appointmentsBooked,0);
+}
+assert.equal((await readRevenueHistory(db,'all',now)).freeBookings,8);
+
+ // An explicit post-visit promo checkout can also leave the original 30-minute
+ // duration intact. Its payment is a separate milestone, not a new appointment.
+if(!sql.prepare('PRAGMA table_info(practice_appointment_checkouts)').all().some(c=>c.name==='upgrade_minutes'))sql.exec('ALTER TABLE practice_appointment_checkouts ADD COLUMN upgrade_minutes INTEGER');
+sql.exec(`INSERT INTO practice_manual_visits(id,client_id,starts_at,booked_at,duration_minutes,state) VALUES
+ ('direct-60','fixture','2026-12-17T14:00:00Z','2026-12-17T09:00:00Z',30,'confirmed'),
+ ('direct-90','fixture','2026-12-17T15:00:00Z','2026-12-17T09:00:00Z',30,'confirmed');
+ INSERT INTO practice_appointment_checkouts(visit_id,client_id,operation,starts_at,email,amount_cents,created_ms,status,paid_at,upgrade_minutes)
+ VALUES ('direct-60','fixture','direct-60','2026-12-17T14:00:00Z','fixture@example.invalid',7500,1797500000000,'paid','2026-12-17T15:00:00Z',60),
+ ('direct-90','fixture','direct-90','2026-12-17T15:00:00Z','fixture@example.invalid',15000,1797500000000,'paid','2026-12-17T16:00:00Z',90)`);
+const direct=await readRevenueHistory(db,'today',now);
+assert.equal(direct.freeBookings,2);
+assert.equal(direct.verifiedPaidBookings,4);
+assert.equal(direct.appointmentsBooked,2);
+assert.equal(direct.otherBookings,0);
+
+sql.exec(`INSERT INTO practice_manual_visits(id,client_id,starts_at,booked_at,duration_minutes,state) VALUES
+ ('direct-regular-60','fixture','2026-12-17T14:00:00Z','2026-12-17T09:00:00Z',30,'confirmed'),
+ ('direct-regular-90','fixture','2026-12-17T15:00:00Z','2026-12-17T09:00:00Z',30,'confirmed');
+ INSERT INTO practice_appointment_checkouts(visit_id,client_id,operation,starts_at,email,amount_cents,created_ms,status,paid_at,upgrade_minutes)
+ VALUES ('direct-regular-60','fixture','direct-regular-60','2026-12-17T14:00:00Z','fixture@example.invalid',17500,1797500000000,'paid','2026-12-17T15:00:00Z',60),
+ ('direct-regular-90','fixture','direct-regular-90','2026-12-17T15:00:00Z','fixture@example.invalid',25000,1797500000000,'paid','2026-12-17T16:00:00Z',90)`);
+const regular=await readRevenueHistory(db,'today',now);
+assert.equal(regular.freeBookings,4);
+assert.equal(regular.verifiedPaidBookings,6);
+assert.equal(regular.appointmentsBooked,4);
+assert.equal(regular.otherBookings,0);

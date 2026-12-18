@@ -2202,9 +2202,8 @@ async function adminAction(req,env,u){
   }
   if(scope==="appointment-checkout"){
     try{
-      const result=await beginAppointmentCheckout(env,a,f.get("amount"),{stripe,origin:LIVE_ORIGIN});
-      if(result.url)return practiceHtml('<h1>Open Stripe checkout</h1><p><a class="primary" href="'+esc(result.url)+'">Continue in Stripe</a></p><p>Card details are entered only on Stripe.</p>',200,"clients","",
-        {script:"location.replace("+JSON.stringify(result.url).replaceAll("<","\\u003c")+");"});
+      const result=await beginAppointmentCheckout(env,a,f.get("amount"),{stripe,origin:LIVE_ORIGIN,offer:f.get("offer")});
+      if(result.url)return practiceHtml('<h1>Ready for payment</h1><p><strong>'+esc(profileMoney(result.amountCents,"usd"))+'</strong>'+(result.upgradeMinutes?' · '+esc(result.upgradeMinutes)+'-minute session. The free appointment stays unchanged.':'')+'</p><p>No payment has been taken. The client can use an eligible saved card or enter a new one in Stripe.</p><p><a class="primary" href="'+esc(result.url)+'">Continue in Stripe</a></p><p><a href="'+esc(visitAdminUrl(a.clientId,a.visitId))+'">Back to appointment</a></p>',200,"today");
       return ownerFailure(result.error,result.status);
     }catch{
       console.error("Appointment checkout could not be verified");
@@ -2692,7 +2691,7 @@ async function renderSelectedAppointment(req,env,client,id,has,hasCancellation,r
     }
     if(upcoming&&!typeChange)typeChange='<p class="muted">'+typeBlockedMessage+'</p>';
   }
-  const paymentLabel=payment&&(!v.manual||payment.status==="paid")?"Paid "+profileMoney(payment.amount_cents,payment.currency||"usd"):
+  const paymentLabel=payment&&(!v.manual||payment.status==="paid")?(payment.upgrade_minutes?payment.upgrade_minutes+"-minute session paid ":"Paid ")+profileMoney(payment.amount_cents,payment.currency||"usd"):
     payment?.status==="open"?"Checkout in progress":v.package_id?"Package credit":readInviteCash(v)?"Cash due at visit":"No payment recorded";
   const wasSaved=new URL(req.url).searchParams.get("typeSaved")==="1";
   const content=`<article class="client-section" data-selected-appointment="${esc(id)}">
@@ -3276,10 +3275,10 @@ async function adminPageVerified(req,env) {
     try{
       const payment=await appointmentCheckoutStatus(env,new URL(req.url).searchParams.get("session_id"),stripe);
       if(!payment)return ownerFailure("This appointment payment couldn’t be verified. Check Stripe before trying again.",404);
-      const back="/admin/clients/"+encodeURIComponent(payment.client_id)+"?tab=appointments";
+      const back=visitAdminUrl(payment.client_id,payment.visit_id);
       return practiceHtml('<h1>'+(payment.status==="paid"?"Payment recorded":"Check payment status")+'</h1><p>'+
         (payment.status==="paid"?esc(profileMoney(payment.amount_cents,"usd"))+" paid through Stripe. No appointment was changed.":"Stripe has not confirmed a payment. Don’t start a second charge while the checkout is being checked.")+
-        '</p><p><a href="'+esc(back)+'">Back to appointments</a></p>',200,"clients");
+        '</p><p><a href="'+esc(back)+'">Back to appointment</a></p>',200,"clients");
     }catch{return ownerFailure("This payment needs verification. Check Stripe before trying again.",503);}
   }
   if(path==="/admin/clients"||path==="/admin/clients/"){
@@ -3289,7 +3288,7 @@ async function adminPageVerified(req,env) {
     if(!env.PRACTICE_DB)return practiceHtml("<h1>Clients</h1><p>Practice records are unavailable.</p>",503,"clients");
     try{
       const communication=communicationsOn(env),directory=await renderAdminClientDirectory(req,env.PRACTICE_DB,{escape:esc,formatDate:adminWhen,communication});
-      return practiceHtml(directory.replace("<h1>Clients</h1>",'<h1>Clients</h1><p><a class="primary" href="/admin/clients/import">Import existing client</a></p>'),200,"clients","",{clientCommunications:communication,css:clientPhoneCss,script:clientPhoneScript});
+      return practiceHtml(directory.replace("<h1>Clients</h1>",'<h1>Clients</h1><p><a class="primary" target="_top" href="/admin/clients/import">Import existing client</a></p>'),200,"clients","",{clientCommunications:communication,css:clientPhoneCss,script:clientPhoneScript});
     }
     catch{return practiceHtml("<h1>Clients</h1><p>The directory is temporarily unavailable.</p>",503,"clients");}
   }

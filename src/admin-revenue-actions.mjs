@@ -61,21 +61,34 @@ export async function readRevenueHistory(db,period="30",now=Date.now(),loadCash)
  const start=days[period]===null?0:dashboardDay(date-(days[period]-1)*86400000).start;
  const end=today.end;
  const tables=new Set((await db.prepare(`SELECT name FROM sqlite_schema WHERE type='table' AND name IN
- ('practice_revenue_actions','practice_communications','practice_lead_touches','practice_lead_social_receipts','practice_confirmation_resends','practice_appointment_reminder_receipts','practice_manual_visits','practice_bookings','practice_payments','purchases','practice_appointment_checkouts')`).all()).results.map(r=>r.name));
+ ('practice_revenue_actions','practice_communications','practice_lead_touches','practice_lead_social_receipts','practice_confirmation_resends','practice_appointment_reminder_receipts','practice_manual_visits','practice_manual_visit_type_origin','practice_bookings','practice_payments','purchases','practice_appointment_checkouts')`).all()).results.map(r=>r.name));
  const {total,breakdown,knownContacts,unattributed}=await readActionRange(db,tables,start,end,true);
- let freeBookings=null,freeCanceled=null,manualBookings=null,manualCanceled=null,paidBookings=null,paidCanceled=null,packagesSold=null,packageVisitBookings=null,verifiedPaidBookings=null,manualPaidBookings=0;
+ let freeBookings=null,freeCanceled=null,manualBookings=null,manualCanceled=null,paidBookings=null,paidCanceled=null,packagesSold=null,packageVisitBookings=null,verifiedPaidBookings=null,manualPaidBookings=0,paidManualNonIntroBookings=0;
  if(tables.has("practice_manual_visits")){
   const columns=new Set((await db.prepare("PRAGMA table_info(practice_manual_visits)").all()).results.map(r=>r.name));
   if(["duration_minutes","package_id","booked_at","state","cancelled_at"].every(c=>columns.has(c))){
    const paidManual=tables.has("practice_appointment_checkouts")?"EXISTS(SELECT 1 FROM practice_appointment_checkouts a WHERE a.visit_id=practice_manual_visits.id AND a.status='paid' AND a.amount_cents>0)":"0";
+   const introOrigin=tables.has("practice_manual_visit_type_origin")?`EXISTS(SELECT 1 FROM practice_manual_visit_type_origin o WHERE o.visit_id=practice_manual_visits.id AND o.original_minutes=30)`:"0";
+   const upgradeColumn=tables.has("practice_appointment_checkouts")&&(await db.prepare("PRAGMA table_info(practice_appointment_checkouts)").all()).results.some(c=>c.name==="upgrade_minutes");
+   const exactIntroUpgrade=upgradeColumn?`EXISTS(SELECT 1 FROM practice_appointment_checkouts a WHERE a.visit_id=practice_manual_visits.id AND ((a.upgrade_minutes=60 AND a.amount_cents IN (7500,17500)) OR (a.upgrade_minutes=90 AND a.amount_cents IN (15000,25000))))`:"0";
+   const freeManual=`package_id IS NULL AND (${introOrigin} OR (duration_minutes=30 AND (NOT (${paidManual}) OR ${exactIntroUpgrade})))`;
    const row=await db.prepare(`SELECT COUNT(*) n,
     COALESCE(SUM(CASE WHEN cancelled_at IS NOT NULL OR state<>'confirmed' THEN 1 ELSE 0 END),0) canceled,
-    COALESCE(SUM(CASE WHEN duration_minutes=30 AND package_id IS NULL AND NOT (${paidManual}) THEN 1 ELSE 0 END),0) free,
+    COALESCE(SUM(CASE WHEN (${freeManual}) THEN 1 ELSE 0 END),0) free,
     COALESCE(SUM(CASE WHEN package_id IS NOT NULL THEN 1 ELSE 0 END),0) package_visits,
-    COALESCE(SUM(CASE WHEN duration_minutes=30 AND package_id IS NULL AND NOT (${paidManual}) AND (cancelled_at IS NOT NULL OR state<>'confirmed') THEN 1 ELSE 0 END),0) free_canceled,
-    COALESCE(SUM(CASE WHEN ${paidManual} THEN 1 ELSE 0 END),0) manual_paid
+    COALESCE(SUM(CASE WHEN (${freeManual}) AND (cancelled_at IS NOT NULL OR state<>'confirmed') THEN 1 ELSE 0 END),0) free_canceled,
+    COALESCE(SUM(CASE WHEN package_id IS NULL AND NOT (${freeManual}) AND (${paidManual}) THEN 1 ELSE 0 END),0) paid_non_intro
     FROM practice_manual_visits WHERE state IN ('confirmed','released') AND unixepoch(booked_at)>=? AND unixepoch(booked_at)<?`).bind(start/1000,end/1000).first();
-   manualBookings=Number(row.n);manualCanceled=Number(row.canceled);freeBookings=Number(row.free);freeCanceled=Number(row.free_canceled);packageVisitBookings=Number(row.package_visits);manualPaidBookings=Number(row.manual_paid);
+   manualBookings=Number(row.n);manualCanceled=Number(row.canceled);freeBookings=Number(row.free);freeCanceled=Number(row.free_canceled);packageVisitBookings=Number(row.package_visits);paidManualNonIntroBookings=Number(row.paid_non_intro);
+   // A checkout paid after a free appointment can post on a different day.
+   // Report its paid milestone on the receipt date, without rewriting the intro or adding an appointment.
+   if(tables.has("practice_appointment_checkouts")){
+    const paid=await db.prepare(`SELECT COUNT(*) n FROM practice_appointment_checkouts a
+     JOIN practice_manual_visits v ON v.id=a.visit_id
+     WHERE a.status='paid' AND a.amount_cents>0 AND v.state IN ('confirmed','released')
+     AND v.booked_at IS NOT NULL AND v.package_id IS NULL AND unixepoch(a.paid_at)>=? AND unixepoch(a.paid_at)<?`).bind(start/1000,end/1000).first();
+    manualPaidBookings=Number(paid.n);
+   }
   }
  }else{manualBookings=manualCanceled=freeBookings=freeCanceled=packageVisitBookings=0;}
  if(tables.has("practice_bookings")){
@@ -99,8 +112,8 @@ export async function readRevenueHistory(db,period="30",now=Date.now(),loadCash)
  if(loadCash)try{const cash=await loadCash({start,end});if(cash?.status==="ready"&&Number.isSafeInteger(cash.cashCents))cashCents=cash.cashCents;}catch{}
  const appointmentsBooked=manualBookings===null||paidBookings===null?null:manualBookings+paidBookings;
  const appointmentsCanceled=manualCanceled===null||paidCanceled===null?null:manualCanceled+paidCanceled;
+ const otherBookings=[appointmentsBooked,freeBookings,verifiedPaidBookings,packageVisitBookings].every(Number.isSafeInteger)?Math.max(0,appointmentsBooked-freeBookings-verifiedPaidBookings-paidManualNonIntroBookings-packageVisitBookings):null;
  if(verifiedPaidBookings!==null)verifiedPaidBookings+=manualPaidBookings;
- const otherBookings=[appointmentsBooked,freeBookings,verifiedPaidBookings,packageVisitBookings].every(Number.isSafeInteger)?Math.max(0,appointmentsBooked-freeBookings-verifiedPaidBookings-packageVisitBookings):null;
  return {period,from:days[period]===null?null:dashboardDay(start+12*3600000).day,through:today.day,total,breakdown,knownContacts,unattributed,freeBookings,freeCanceled,appointmentsBooked,appointmentsCanceled,verifiedPaidBookings,packageVisitBookings,otherBookings,packagesSold,cashCents};
 }
 
