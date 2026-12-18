@@ -7,7 +7,7 @@ import {contactLink} from "./admin-communications.mjs";
 import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFacebookLead,isInstagramLead,typeTabs,pipelineStyles,leadDmDraft,leadFacebookProfile,leadFinder} from "./admin-lead-pipelines.mjs";
 import {ensureInstagramTables,setInstagramStage,IG_STAGES,commentPairs} from "./instagram-leads.mjs";
 import {taskAttr,taskName} from "./next-task.mjs";
-import {leadPriorityMarkup,leadPriorityStyles} from "./admin-lead-priority.mjs";
+import {leadPriorityMarkup,leadPriorityMobileMarkup,leadPriorityStyles} from "./admin-lead-priority.mjs";
 
 // The combined board maps Instagram DMed to Contacted and Not now to Closed.
 export const ALL_STAGES=Object.freeze([
@@ -196,7 +196,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
    }));
    return '<section class="pipe-lane" data-board-group="'+e(key)+'" aria-label="'+e(title)+'"'+(key==="closed"?" hidden":"")+(dropStages.length?' data-drop-stages="'+e(dropStages.join(","))+'"':"")+'><h2>'+e(title)+' <span class="pipe-count">'+column.length+'</span></h2>'+(cards.join("")||'<p class="pipe-empty">No leads</p>')+'</section>';
   }));
-  body=(bookingUnavailable?'<p role="status">Booking classifications temporarily unavailable. Existing lead stages are unchanged.</p>':"")+'<p class="pipe-help">Drag to a supported lane, or use Move in the card drawer for exact stages. Booking lanes are updated automatically from confirmed visits and recorded payments.</p><div class="pipe-board all-board" data-crm-lead-board data-consolidated-board tabindex="0" aria-label="All leads Kanban board">'+lanes.join("")+'</div>';
+  body=(bookingUnavailable?'<p role="status">Booking classifications temporarily unavailable. Existing lead stages are unchanged.</p>':"")+'<p class="pipe-help">Drag to a supported lane, or use Move in the card drawer for exact stages. Booking lanes are updated automatically from confirmed visits and recorded payments.</p>'+leadPriorityMobileMarkup+'<div class="pipe-board all-board" data-crm-lead-board data-consolidated-board tabindex="0" aria-label="All leads Kanban board">'+lanes.join("")+'</div>';
  }
  const activeCount=rows.filter(r=>allBoardGroup(r)!=="closed").length,closedCount=rows.length-activeCount;
  const views='<nav aria-label="Lead view" class="pipe-tabs">'+["list","kanban"].map(v=>'<a '+(v===view?'aria-current="page" ':"")+'href="'+allUrl(v)+'">'+(v==="list"?"List":"Kanban")+'</a>').join("")+'</nav>';
