@@ -45,7 +45,17 @@ async function open(size,embedded=true){
  }
 }
 $("#pay-retry").onclick=()=>{for(const k in attempts)delete attempts[k];open(pack);};
-$("#change-package").href="/book/?plan="+pack+"&from=checkout";
+const back=$("#change-package");
+back.href="/book/?plan="+pack+"&from=checkout"+(/^[0-9a-f]{32}$/.test(ref)?"&ref="+ref:"");
+back.onclick=e=>{
+ if(e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+ ++turn;teardown?.();teardown=null;
+ // Reuse the prior booking form where possible, but never navigate to an unrelated referrer.
+ let previous;try{previous=new URL(document.referrer)}catch{return;}
+ if(previous.origin===location.origin&&(previous.pathname==="/book/"||previous.pathname==="/book")&&history.length>1){
+  e.preventDefault();history.back();
+ }
+};
 // Contact details come first, so a visit without a saved lead starts on the booking page.
 if(!buyer.lead&&!params.has("direct"))location.replace("/book/?plan="+pack+"&from=checkout"+(/^[0-9a-f]{32}$/.test(ref)?"&ref="+ref:""));
 else if(params.get("checkout")==="cancelled"){
