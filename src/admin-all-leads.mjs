@@ -32,19 +32,27 @@ export const allBoardGroup=lead=>{
 };
 // Derive booking lanes from records, without writing or changing lead stages.
 export async function readClientBookingGroups(db){
- const tables=new Set((await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('practice_manual_visits','practice_bookings','practice_payments','purchases','practice_appointment_checkouts')").all()).results.map(r=>r.name));
+ const tables=new Set((await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('practice_manual_visits','practice_bookings','practice_payments','purchases','practice_appointment_checkouts','practice_manual_visit_type_origin')").all()).results.map(r=>r.name));
  const parts=[];
  if(tables.has("practice_manual_visits")){
   const paid=tables.has("practice_appointment_checkouts")?"EXISTS(SELECT 1 FROM practice_appointment_checkouts a WHERE a.visit_id=v.id AND a.status='paid' AND a.amount_cents>COALESCE(a.refunded_cents,0))":"0";
-  parts.push(`SELECT v.client_id,CASE WHEN v.package_id IS NOT NULL THEN 3 WHEN ${paid} THEN 2 WHEN v.duration_minutes=30 THEN 1 ELSE 2 END AS rank,CASE WHEN ${paid} THEN 1 ELSE 0 END AS paid,v.starts_at,v.phone_e164 AS phone FROM practice_manual_visits v WHERE v.state='confirmed' AND v.cancelled_at IS NULL`);
+  const originalFree=tables.has("practice_manual_visit_type_origin")?"EXISTS(SELECT 1 FROM practice_manual_visit_type_origin o WHERE o.visit_id=v.id AND o.original_minutes=30)":"0";
+  parts.push(`SELECT v.client_id,CASE WHEN v.package_id IS NOT NULL THEN 3 WHEN ${paid} THEN 2 WHEN v.duration_minutes=30 OR ${originalFree} THEN 1 ELSE 2 END AS rank,CASE WHEN ${paid} THEN 1 ELSE 0 END AS paid,v.starts_at,v.phone_e164 AS phone,v.id AS manual_id FROM practice_manual_visits v WHERE v.state='confirmed' AND v.cancelled_at IS NULL`);
  }
  if(["practice_bookings","practice_payments","purchases"].every(t=>tables.has(t))){
   const paid="EXISTS(SELECT 1 FROM practice_payments q WHERE q.booking_id=b.id AND q.amount_cents>0)";
-  parts.push(`SELECT b.client_id,CASE WHEN p.sessions>1 AND ${paid} THEN 3 ELSE 2 END AS rank,CASE WHEN ${paid} THEN 1 ELSE 0 END AS paid,b.starts_at,'' AS phone FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id WHERE (p.sessions>1 AND ${paid}) OR (b.calendar_status='confirmed' AND b.cancelled_at IS NULL)`);
+  parts.push(`SELECT b.client_id,CASE WHEN p.sessions>1 AND ${paid} THEN 3 ELSE 2 END AS rank,CASE WHEN ${paid} THEN 1 ELSE 0 END AS paid,b.starts_at,'' AS phone,NULL AS manual_id FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id WHERE (p.sessions>1 AND ${paid}) OR (b.calendar_status='confirmed' AND b.cancelled_at IS NULL)`);
  }
  if(!parts.length)return [];
- const {results=[]}=await db.prepare(`WITH outcomes AS (${parts.join(" UNION ALL ")}) SELECT c.id,c.name,c.email,MAX(o.rank) AS rank,MAX(o.paid) AS paid,MAX(o.starts_at) AS starts_at,MAX(COALESCE(o.phone,'')) AS phone,(SELECT COUNT(*) FROM clients other WHERE LOWER(TRIM(other.name))=LOWER(TRIM(c.name))) AS nameCount FROM outcomes o JOIN clients c ON c.id=o.client_id WHERE o.rank>0 GROUP BY c.id,c.name,c.email`).all();
- return results;
+ const {results=[]}=await db.prepare(`WITH outcomes AS (${parts.join(" UNION ALL ")}) SELECT c.id,c.name,c.email,MAX(o.rank) AS rank,MAX(o.paid) AS paid,SUM(CASE WHEN o.rank=2 AND o.paid=0 THEN 1 ELSE 0 END) AS unpaid_count,GROUP_CONCAT(CASE WHEN o.rank=2 AND o.paid=0 THEN o.manual_id END) AS unpaid_manual_ids,MAX(o.starts_at) AS starts_at,MAX(COALESCE(o.phone,'')) AS phone,(SELECT COUNT(*) FROM clients other WHERE LOWER(TRIM(other.name))=LOWER(TRIM(c.name))) AS nameCount FROM outcomes o JOIN clients c ON c.id=o.client_id WHERE o.rank>0 GROUP BY c.id,c.name,c.email`).all();
+ // Public free promos retain their original deterministic appointment ID after a type edit.
+ // Only unpaid manual visits qualify; a successful payment or package outranks free.
+ return Promise.all(results.map(async row=>{
+  if(Number(row.rank)!==2||Number(row.paid)!==0||Number(row.unpaid_count)!==1||!row.unpaid_manual_ids)return row;
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('promo-visit-v1:'+String(row.email||'').trim().toLowerCase()));
+  const promoId=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('').slice(0,32);
+  return row.unpaid_manual_ids===promoId?{...row,rank:1}:row;
+ }));
 }
 const exactEmail=v=>String(v||"").trim().toLowerCase();
 const exactName=v=>{const s=String(v||"").normalize("NFKC").toLowerCase().trim().replace(/\s+/g," ");return /^[\p{L}\p{M}][\p{L}\p{M} .’'-]+ [\p{L}\p{M}][\p{L}\p{M} .’'-]*$/u.test(s)?s:"";};
