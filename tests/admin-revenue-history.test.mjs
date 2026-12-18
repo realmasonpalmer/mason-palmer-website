@@ -112,3 +112,18 @@ for (const [newMinutes,amount,index] of [[60,75,1],[90,150,2]]){
  assert.equal(after.appointmentsBooked,0);
 }
 assert.equal((await readRevenueHistory(db,'all',now)).freeBookings,8);
+
+ // An explicit post-visit promo checkout can also leave the original 30-minute
+ // duration intact. Its payment is a separate milestone, not a new appointment.
+sql.exec(`ALTER TABLE practice_appointment_checkouts ADD COLUMN upgrade_minutes INTEGER;
+ INSERT INTO practice_manual_visits(id,client_id,starts_at,booked_at,duration_minutes,state) VALUES
+ ('direct-60','fixture','2026-12-17T14:00:00Z','2026-12-17T09:00:00Z',30,'confirmed'),
+ ('direct-90','fixture','2026-12-17T15:00:00Z','2026-12-17T09:00:00Z',30,'confirmed');
+ INSERT INTO practice_appointment_checkouts(visit_id,client_id,operation,starts_at,email,amount_cents,created_ms,status,paid_at,upgrade_minutes)
+ VALUES ('direct-60','fixture','direct-60','2026-12-17T14:00:00Z','fixture@example.invalid',7500,1797500000000,'paid','2026-12-17T15:00:00Z',60),
+ ('direct-90','fixture','direct-90','2026-12-17T15:00:00Z','fixture@example.invalid',15000,1797500000000,'paid','2026-12-17T16:00:00Z',90)`);
+const direct=await readRevenueHistory(db,'today',now);
+assert.equal(direct.freeBookings,2);
+assert.equal(direct.verifiedPaidBookings,4);
+assert.equal(direct.appointmentsBooked,2);
+assert.equal(direct.otherBookings,0);
