@@ -224,3 +224,10 @@ test("the full calendar lists and books times up to 90 days out",async t=>{
  assert.equal((await w.visit({proof:p.proof,action:"book",slot:far,operation:attempt})).data.remaining,4);
  assert.equal((await w.visit({proof:p.proof,action:"book",slot:"2027-04-06T17:00:00.000Z",operation:second})).status,409);
 });
+
+test("the booking page opens on the package choice, with packages linking straight to payment",()=>{
+ const html=readFileSync(new URL("../public/book/index.html",import.meta.url),"utf8"),choose=html.match(/<section id="choose"[\s\S]*?<\/section>/)[0];
+ const links=[...choose.matchAll(/class="offer[^"]*"[^>]*href="([^"]+)"/g)].map(m=>m[1]);
+ assert.deepEqual(links,["/book/package/buy/?pack=6","/book/package/buy/?pack=12","/book/?plan=single"]);
+ assert.match(html,/if\(!requested&&!gift&&!q\.get\("session_id"\)&&!q\.get\("release"\)\)\{[\s\S]{0,220}#choose"\)\.hidden=false;return;/);
+});

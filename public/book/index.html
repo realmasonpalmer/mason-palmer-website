@@ -204,12 +204,40 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 @media(max-width:379px){#booking.mobile-scheduled .times{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #entry-sms-slot:has(#smsConsent:not([hidden]))~#entry-phone,#details:has(#smsConsent:not([hidden]))>#review-policy-links{display:none}
 .sms-consent>.note{margin:.12rem 0 .25rem;font-size:.77rem}
+#choose .sub{margin-bottom:22px}
+.offers{display:grid;gap:12px}
+.offer{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 16px;padding:22px 24px;border-radius:20px;background:var(--card);box-shadow:0 0 0 1px var(--line);text-decoration:none;transition:box-shadow .15s,background .15s,transform .1s}
+.offer:hover{box-shadow:0 0 0 1.5px var(--accent)}.offer:active{transform:scale(.99)}
+.offer:focus-visible{outline:3px solid #80593c;outline-offset:3px}
+.offer b{font-size:21px;font-weight:600;letter-spacing:-.01em}
+.offer strong{font:500 30px/1.1 var(--practice-display,Georgia);font-variant-numeric:lining-nums;text-align:right}
+.offer small{font-size:15px;color:var(--soft)}.offer small+small{text-align:right}
+.offer .go{grid-column:1/-1;margin-top:14px;padding:15px 20px;border-radius:980px;text-align:center;font-weight:600;background:#f1e9dd}
+.offer .badge{grid-column:1/-1;justify-self:start;font-size:13px;font-weight:600;color:#f1d4ab;margin-bottom:2px}
+.offer.lead{background:#29251f;color:#f7efe3;box-shadow:none;padding:26px 24px 24px}.offer.lead:hover{background:#353028}
+.offer.lead small{color:#dccfbd}.offer.lead strong{font-size:38px}.offer.lead b{font-size:24px}
+.offer.lead .go{background:#f7efe3;color:#29251f}
+.offers-note{font-size:15px;color:var(--soft);margin:16px 0 22px}
+@media(min-width:620px){.offers{grid-template-columns:1fr 1fr}.offer.lead{grid-column:1/-1}}
+#package-nudge{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 16px;width:100%;margin:14px 0 4px;padding:14px 18px;min-height:52px;border:0;border-radius:var(--r);background:#29251f;color:#f7efe3;font:inherit;font-size:16px;text-align:left;cursor:pointer}
+#package-nudge span:last-child{font-weight:600;color:#f1d4ab}#package-nudge:hover{background:#353028}
 #inline-payment{margin-top:1rem;min-width:0}.paying-inline #bar{visibility:hidden}.paying-inline #close-inline{min-height:44px}
 </style>
 </head>
 <body>
 <main>
 
+<section id="choose" hidden>
+  <h1>Book a massage.</h1>
+  <p class="sub">Private, 90-minute sessions in Sellwood, Portland.</p>
+  <div class="offers">
+    <a class="offer lead" href="/book/package/buy/?pack=6"><span class="badge">Recommended</span><b>6 sessions</b><strong>$1,350</strong><small>$225 each</small><small>Save $150</small><span class="go">Buy 6 sessions</span></a>
+    <a class="offer" href="/book/package/buy/?pack=12"><b>12 sessions</b><strong>$2,400</strong><small>$200 each</small><small>Save $600</small><span class="go">Buy 12 sessions</span></a>
+    <a class="offer" id="choose-single" href="/book/?plan=single"><b>1 session</b><strong>$250</strong><small>One visit</small><small></small><span class="go">Choose a time</span></a>
+  </div>
+  <p class="offers-note">Buy a package now and schedule whenever you’re ready. Use it within six months of your first visit.</p>
+  <nav class="note package-entry return-booking" aria-label="Other ways to book"><a class="package-credit-link" data-package-entry href="/book/package/">Use my package credits</a><a href="/book/gift/redeem/">Redeem a gift card</a></nav>
+</section>
 <p id="entry-loading" role="status">Loading booking…</p>
 <section id="entry-contact" hidden>
   <h1 id="entry-title">Book a massage.</h1>
@@ -258,6 +286,7 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
       <div class="cols" id="cols"></div>
     </div>
     <div class="chosen step" id="chosen" hidden><div><b id="chosenName"></b><span id="chosenPrice"></span><p class="note" id="package-first-visit" hidden>Choose your first appointment below. Book your remaining sessions any time with just your email. Use all sessions within six months of your first visit.</p></div><div class="chosen-actions"><button type="button" class="link" id="change">Change</button><a class="link" data-package-entry href="/book/package/">Already have a package?</a></div></div>
+    <button type="button" id="package-nudge" hidden><span>Coming more than once? 6 sessions for $1,350</span><span>Save $150 →</span></button>
   </section>
 
   <div id="rest" hidden>
@@ -400,6 +429,7 @@ function buyPackage(sessions,contact){
   try{contact?sessionStorage.setItem("portal-buyer",JSON.stringify(contact)):sessionStorage.removeItem("portal-buyer");}catch{}
   location[contact?"assign":"replace"]("/book/package/buy/?pack="+sessions);
 }
+const knownBuyer=()=>entryId?{lead:entryId,email:$("#email").value.trim().toLowerCase()}:{};
 const state = { giftSku:null, giftPurchase:false, review:false, submitting:false, kind: "single", plan: "single", day: null, start: null, plans: [], groups: new Map(), enabled: false };
 
 function press(group, btn) { for (const b of group.children) b.setAttribute("aria-pressed", String(b === btn)); }
@@ -529,6 +559,7 @@ function view(v) {
   $("#return-lengths").hidden=v!=="kinds"||!state.shortAvailable;
   $("#kinds").hidden = v !== "kinds"; $("#plans").hidden = v !== "plans"; $("#chosen").hidden = v !== "chosen";
   $("#rest").hidden = v !== "chosen";
+  $("#package-nudge").hidden=v!=="chosen"||state.plan!=="single";
   if (v === "chosen") {
     const p = state.plans.find(x => x.id === state.plan);
     if(!p){showCounts();return;}
@@ -749,9 +780,10 @@ $("#kinds").onclick = e => {
   const b = e.target.closest(".opt"); if (!b) return;
   if (!state.plans.length) { notice("Availability is loading. Please try again shortly."); return; }
   notice(""); state.kind = b.dataset.kind;
-  if(state.kind!=="single"&&state.minutes===90)return buyPackage(state.kind,entryId?{lead:entryId,email:$("#email").value.trim().toLowerCase()}:{});
+  if(state.kind!=="single"&&state.minutes===90)return buyPackage(state.kind,knownBuyer());
   renderPlans();
 };
+$("#package-nudge").onclick=()=>{if(!state.submitting)buyPackage("6",knownBuyer());};
 $("#details").oninput = () => update();
 $("#installment-ack").onchange=update;
 $("#plansBack").onclick = showCounts;
@@ -869,7 +901,7 @@ const gift=["250","500","750"].includes(q.get("gift"))?q.get("gift"):null;
 let requested=["single","6","12"].includes(q.get("plan"))?q.get("plan"):null;
 let requestedShort=q.get("minutes")==="60"&&["single","6"].includes(requested);
 const placement=["booking-header","booking-hero","booking-final"].includes(q.get("from"))?q.get("from"):"booking-direct";
-const source=gift?"gift-"+gift:requested?"pricing-"+requested:placement;
+const source=gift?"gift-"+gift:requested&&!(requested==="single"&&q.has("from"))?"pricing-"+requested:placement;
 const entryMessage=text=>{$("#entry-status").textContent=text;$("#entry-status").hidden=!text;};
 function clearUnavailableShort(){
   if(!requestedShort||state.shortAvailable)return;
@@ -998,6 +1030,11 @@ $("#inline-gift-form").onsubmit=async e=>{
 };
 async function startFlow(){
   if((requested==="6"||requested==="12")&&!requestedShort&&!gift&&!q.get("session_id")&&!q.get("release"))return buyPackage(requested);
+  // The choice comes first: packages go straight to payment, one visit continues to the calendar.
+  if(!requested&&!gift&&!q.get("session_id")&&!q.get("release")){
+    if(q.has("from"))$("#choose-single").href+="&from="+encodeURIComponent(placement);
+    $("#entry-loading").hidden=true;$("#choose").hidden=false;return;
+  }
   $("#entry-loading").hidden=true;
   if(q.get("session_id"))return showConfirmation(q.get("session_id"));
   if(gift){
