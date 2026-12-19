@@ -124,10 +124,10 @@ test("archive button saves the exact notification and updates both badges; faile
  const doc={querySelectorAll:s=>s==="[data-lead-priority-open]"?[bell,mobile]:[],querySelector:s=>s===".all-board[data-crm-lead-board]"?{querySelectorAll:()=>[node]}:null,getElementById:()=>dialog,createElement:()=>new El(),addEventListener(){}};
  let fail=true,archives=[],posted=[];
  vm.runInNewContext(leadPriorityScript,{document:doc,fetch:async(url,init)=>{if(init.method==="POST"){const record=JSON.parse(init.body);posted.push(record);if(fail)return {ok:false};archives.push(record);return {ok:true,json:async()=>({archived:true})}}return {ok:true,json:async()=>({asOf:now,signals:[],archives})}}});
- const flush=()=>new Promise(resolve=>setImmediate(resolve));await flush();bell.events.get("click")();await flush();
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));await flush();mobile.events.get("click")();await flush();
  const archive=()=>list.children[0].children[1].children[1];
  assert.equal(archive().textContent,"Archive notification");await archive().events.get("click")();
- assert.equal(badge.textContent,"1");assert.equal(list.children[0].children[0].children[2].textContent,"Couldn’t archive. Try again.");
+ assert.equal(badge.hidden,true,"follow-ups are not new activity");assert.equal(mobileBadge.textContent,"1");assert.equal(list.children[0].children[0].children[2].textContent,"Couldn’t archive. Try again.");
  fail=false;await archive().events.get("click")();assert.equal(mobileBadge.textContent,"0");assert.equal(badge.hidden,true);assert.equal(list.children.length,0);
  assert.deepEqual(posted.at(-1),{kind:"b2c",id:"a",reason:"Follow-up due",at:now-4*day});
  bell.events.get("click")();await flush();assert.equal(list.children.length,0);

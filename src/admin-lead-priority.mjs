@@ -1,10 +1,13 @@
 // Owner-only priority feed and notification archives. No outreach or revenue credits.
+import {readPracticeEvents} from "./practice-events.mjs";
 export const leadPriorityPath="/admin/api/lead-priorities";
 const DAY=86_400_000;
 const KINDS=["b2b","b2c","instagram","client"];
 const ID=/^[A-Za-z0-9._-]{1,128}$/;
 const ARCHIVE_REASONS=new Set(["Email reply","Text reply","Missed call","Marked replied","Checkout started","Follow-up due","Warm outreach"]);
 const ARCHIVE_TABLE="practice_lead_priority_archives";
+// The same table holds one private row for when the owner last opened the bell.
+const SEEN={kind:"bell",id:"owner",reason:"seen"};
 const ARCHIVE_SCHEMA="CREATE TABLE IF NOT EXISTS "+ARCHIVE_TABLE+" (kind TEXT NOT NULL, lead_id TEXT NOT NULL, reason TEXT NOT NULL, signal_at INTEGER NOT NULL, PRIMARY KEY(kind,lead_id,reason))";
 const digits=field=>"replace(replace(replace(replace(replace(replace(trim("+field+"),'+',''),'(',''),')',''),' ',''),'-',''),'.','')";
 const canonicalPhone=field=>"(CASE WHEN length("+digits(field)+")=10 THEN '+1'||"+digits(field)+" ELSE '+'||"+digits(field)+" END)";
@@ -68,15 +71,21 @@ export async function readLeadPrioritySignals(db,now=Date.now()){
   if(Object.keys(item).length>2)merged.set(key,item);
  }
  const archives=tables.has(ARCHIVE_TABLE)?(await db.prepare("SELECT kind,lead_id AS id,reason,signal_at AS at FROM "+ARCHIVE_TABLE).all()).results||[]:[];
- return {asOf:now,signals:Array.from(merged.values()),archives};
+ const seenAt=Number(archives.find(x=>x.kind===SEEN.kind)?.at)||0;
+ return {asOf:now,signals:Array.from(merged.values()),archives:archives.filter(x=>x.kind!==SEEN.kind),seenAt};
 }
 
 // Install only below the existing adminIdentity guard in adminPageVerified.
-export async function leadPriorityApi(req,db,origin=new URL(req.url).origin){
+// loadCards supplies the All leads cards to pages that do not show the board.
+export async function leadPriorityApi(req,db,origin=new URL(req.url).origin,loadCards){
  if(!["GET","POST"].includes(req.method))return json({error:"Method not allowed"},405);
  if(!db)return json({error:"Priority feed unavailable"},503);
  if(req.method==="GET"){
-  try{return json(await readLeadPrioritySignals(db));}
+  try{
+   if(new URL(req.url).searchParams.has("cards"))return json({cards:loadCards?await loadCards():[]});
+   const now=Date.now(),[feed,events]=await Promise.all([readLeadPrioritySignals(db,now),readPracticeEvents(db,now).catch(()=>{console.error("Booking notifications unavailable");return null;})]);
+   return json({...feed,events:events||[],eventsUnavailable:events===null});
+  }
   catch{return json({error:"Priority feed unavailable"},503);}
  }
  if(req.headers.get("Origin")!==origin||["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")))return json({error:"Forbidden"},403);
@@ -85,10 +94,11 @@ export async function leadPriorityApi(req,db,origin=new URL(req.url).origin){
   const raw=await req.text();
   if(raw.length>1024)return json({error:"Invalid request"},400);
   let item;try{item=JSON.parse(raw);}catch{return json({error:"Invalid request"},400);}
-  if(!item||!KINDS.includes(item.kind)||typeof item.id!=="string"||!ID.test(item.id)||!ARCHIVE_REASONS.has(item.reason)||!Number.isSafeInteger(item.at)||item.at<=0||item.at>Date.now())return json({error:"Invalid notification"},400);
+  if(item&&Object.keys(item).length===1&&Number.isSafeInteger(item.seen)&&item.seen>0&&item.seen<=Date.now())item={...SEEN,at:item.seen};
+  else if(!item||!KINDS.includes(item.kind)||typeof item.id!=="string"||!ID.test(item.id)||!ARCHIVE_REASONS.has(item.reason)||!Number.isSafeInteger(item.at)||item.at<=0||item.at>Date.now())return json({error:"Invalid notification"},400);
   await db.prepare(ARCHIVE_SCHEMA).run();
   await db.prepare("INSERT INTO "+ARCHIVE_TABLE+" (kind,lead_id,reason,signal_at) VALUES (?,?,?,?) ON CONFLICT(kind,lead_id,reason) DO UPDATE SET signal_at=MAX(signal_at,excluded.signal_at)").bind(item.kind,item.id,item.reason,item.at).run();
-  return json({archived:true});
+  return json(item.kind===SEEN.kind?{seen:true}:{archived:true});
  }catch{return json({error:"Couldn’t archive notification. Try again."},503);}
 }
 
@@ -154,22 +164,144 @@ export function rankLeadPriorities(cards,signals,now,archives=[]){
   (a.rank===2?a.at-b.at:b.at-a.at)||a.key.localeCompare(b.key));
 }
 
-export const leadPriorityMarkup='<div class="lead-priority"><button type="button" class="lead-priority-bell" data-lead-priority-open aria-label="Priority follow-ups" aria-haspopup="dialog" aria-controls="lead-priority-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span class="lead-priority-count" data-lead-priority-count hidden></span></button></div>'+
- '<dialog id="lead-priority-dialog" class="lead-priority-dialog" aria-labelledby="lead-priority-title"><div class="lead-priority-head"><h2 id="lead-priority-title">Notifications</h2><button type="button" data-lead-priority-close aria-label="Close priority follow-ups">×</button></div><p data-lead-priority-status role="status">Loading priorities…</p><ol data-lead-priority-items></ol><button type="button" data-lead-priority-more hidden>Show more</button></dialog>';
+// The bell sits in the admin header on every page; the dialog is rendered once beside it.
+export const leadPriorityMarkup='<button type="button" class="lead-priority-bell" data-lead-priority-open aria-label="Notifications" aria-haspopup="dialog" aria-controls="lead-priority-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span class="lead-priority-count" data-lead-priority-count hidden></span></button>';
+export const leadPriorityDialogMarkup='<dialog id="lead-priority-dialog" class="lead-priority-dialog" aria-labelledby="lead-priority-title"><div class="lead-priority-head"><h2 id="lead-priority-title">Notifications</h2><button type="button" data-lead-priority-close aria-label="Close notifications">×</button></div><div class="lead-priority-tabs" role="group" aria-label="Show"><button type="button" data-lead-priority-tab-activity aria-pressed="true">Activity</button><button type="button" data-lead-priority-tab-followups aria-pressed="false">Follow-ups <span data-lead-priority-due></span></button></div><p data-lead-priority-status role="status">Loading…</p><ol data-lead-priority-items></ol><button type="button" data-lead-priority-more hidden>See previous notifications</button></dialog><button type="button" class="lead-priority-toast" data-lead-priority-toast aria-live="polite" hidden></button>';
 
 export const leadPriorityMobileMarkup='<nav class="lead-mobile-controls" data-lead-mobile-controls aria-label="Kanban columns and follow-ups"><div class="lead-stage-nav"><button type="button" data-lead-stage-prev aria-label="Previous Kanban column">‹</button><span data-lead-stage-label aria-live="polite">To Contact</span><button type="button" data-lead-stage-next aria-label="Next Kanban column">›</button></div><button type="button" class="lead-priority-mobile-button" data-lead-priority-open aria-label="Priority follow-ups" aria-haspopup="dialog" aria-controls="lead-priority-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span>Follow-ups</span><span class="lead-priority-mobile-count" data-lead-priority-count>…</span></button></nav>';
 
-export const leadPriorityStyles=".pipe-head:has(.lead-priority){display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}.lead-priority{margin-left:auto}.lead-priority-bell{position:relative;display:grid;place-items:center;width:44px;height:44px;background:#fffdf8;color:#292723;border:1px solid #d9d0c2;border-radius:50%;cursor:pointer}.lead-priority-bell svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.lead-priority-count{position:absolute;right:-6px;top:-5px;min-width:20px;padding:2px 5px;border-radius:999px;background:#a94830;color:#fff;font-size:.72rem;line-height:1.3;text-align:center}.lead-priority-dialog{box-sizing:border-box;position:fixed;inset:0 0 0 auto;margin:0;width:min(100vw,440px);height:100dvh;max-height:100dvh;max-width:100vw;padding:1.2rem;background:#fffdf8;color:#292723;border:0;border-left:1px solid #ded5c9}.lead-priority-dialog::backdrop{background:#25242355}.lead-priority-head{display:flex;align-items:center;justify-content:space-between;gap:1rem}.lead-priority-head h2{margin:0}.lead-priority-head button{min-width:44px;min-height:44px}.lead-priority-dialog ol{margin:1rem 0;padding:0;list-style:none}.lead-priority-dialog li{border-top:1px solid #ded5c9;padding:.8rem 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.3rem .8rem;align-items:center}.lead-priority-dialog li small,.lead-priority-dialog li strong{display:block;overflow-wrap:anywhere}.lead-priority-dialog li small{color:#745842}.lead-priority-dialog li button,[data-lead-priority-more]{min-height:44px}.lead-priority-actions{display:flex;flex-direction:column;gap:4px;align-items:stretch}.lead-priority-actions .lead-priority-archive{background:transparent;color:#745842;border:1px solid #d9d0c2;border-radius:7px;font-size:.76rem;padding:4px 8px;cursor:pointer}.lead-priority-actions .lead-priority-archive:disabled{opacity:.55;cursor:wait}.lead-priority-preview{display:block;color:#292723;font-size:.88rem;line-height:1.4;margin:.35rem 0 0;overflow-wrap:anywhere;white-space:normal}.lead-priority-time{font-size:.75rem;color:#746e64!important;margin-top:.15rem}.lead-priority-error{color:#a94830;font-size:.8rem;margin:.3rem 0 0}.lead-mobile-controls{display:none}.lead-priority-mobile-button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.lead-priority-mobile-count{border-radius:999px;background:#a94830;color:white;min-width:20px;padding:1px 5px;text-align:center;font-size:.75rem;font-weight:700}.lead-stage-nav{display:flex;align-items:center;min-width:0;flex:1;gap:2px}.lead-stage-nav button{min-width:44px;min-height:44px;padding:0;color:#503827;background:transparent;border:0;font-size:1.65rem;cursor:pointer}.lead-stage-nav button:disabled{opacity:.3;cursor:default}.lead-stage-nav [data-lead-stage-label]{flex:1;min-width:0;font-size:.82rem;font-weight:650;text-align:center;line-height:1.2;overflow-wrap:anywhere}.lead-priority-mobile-button{display:flex;align-items:center;justify-content:center;gap:5px;background:#292723;color:#fffdf8;border:0;border-radius:8px;min-height:44px;padding:5px 8px;font-size:.78rem;font-weight:650;white-space:nowrap;cursor:pointer}.lead-priority-dialog{overflow-y:auto;overscroll-behavior:contain}@media(max-width:680px){.pipe-head .lead-priority{display:none}.lead-mobile-controls{position:sticky;top:0;z-index:12;display:flex;align-items:center;gap:5px;padding:6px 0;background:#f8f5ef;box-shadow:0 2px 0 #ded7ca;margin:0 0 .65rem;min-width:0;max-width:100%}.lead-priority-mobile-button{flex:none}.lead-priority-dialog{width:100vw;padding:1rem;padding-top:max(1rem,env(safe-area-inset-top));padding-bottom:max(1rem,env(safe-area-inset-bottom))}}";
+export const leadPriorityStyles=`
+.side-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.lead-priority-bell{position:relative;flex:none;display:grid;place-items:center;width:44px;height:44px;padding:0;background:#fffdf8;color:#292723;border:0;border-radius:50%;box-shadow:0 1px 3px #2927232e;cursor:pointer}
+.lead-priority-bell svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;transform-origin:50% 10%}
+.lead-priority-count{position:absolute;right:-5px;top:-5px;min-width:21px;height:21px;padding:0 5px;border:2px solid #f0ebe2;box-sizing:content-box;border-radius:999px;background:#e41e3f;color:#fff;font:700 12.5px/21px system-ui;text-align:center}
+.lead-priority-count[hidden],.lead-priority-toast[hidden]{display:none}
+.lead-priority-dialog{box-sizing:border-box;position:fixed;inset:0 0 0 auto;margin:0;width:min(100vw,420px);height:100dvh;max-height:100dvh;max-width:100vw;padding:0 0 max(1rem,env(safe-area-inset-bottom));background:#fff;color:#1c1e21;border:0;box-shadow:-8px 0 40px #0003;overflow-y:auto;overscroll-behavior:contain}
+.lead-priority-dialog::backdrop{background:#25242366}
+.lead-priority-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;background:#fff;padding:max(12px,env(safe-area-inset-top)) 12px 4px 16px}
+.lead-priority-head h2{margin:0;font:750 1.6rem/1.2 system-ui;letter-spacing:-.02em}
+.lead-priority-head button{width:40px;height:40px;padding:0;border:0;border-radius:50%;background:#eceef1;color:#1c1e21;font-size:1.4rem;line-height:1;cursor:pointer}
+.lead-priority-tabs{display:flex;gap:6px;padding:4px 16px 10px}
+.lead-priority-tabs button{min-height:40px;padding:0 15px;border:0;border-radius:999px;background:transparent;color:#1c1e21;font:650 .95rem system-ui;cursor:pointer}
+.lead-priority-tabs button[aria-pressed=true]{background:#e2efff;color:#0b63ce}
+[data-lead-priority-status]{margin:0;padding:0 16px 8px;color:#62666c;font-size:.88rem}
+[data-lead-priority-status]:empty{display:none}
+.lead-priority-dialog ol{margin:0;padding:0 8px;list-style:none}
+.lead-priority-dialog li{position:relative;display:grid;grid-template-columns:60px minmax(0,1fr) auto;gap:0 12px;align-items:center;padding:9px 8px;border-radius:12px}
+.lead-priority-dialog li:hover{background:#f2f3f5}
+.lead-priority-dialog li.is-new{background:#e9f3ff}
+.lead-priority-dialog li.is-new:hover{background:#dcebfd}
+.lead-priority-dialog li.lead-priority-section{display:block;padding:12px 8px 4px;font:700 1.05rem system-ui;background:none}
+.lead-priority-face{grid-column:1;grid-row:1;position:relative;width:56px;height:56px;border-radius:50%;display:grid;place-items:center;color:#fff;font:650 1.2rem system-ui;align-self:start}
+.lead-priority-face i{position:absolute;right:-5px;bottom:-3px;width:27px;height:27px;border-radius:50%;display:grid;place-items:center;background:#fff;box-shadow:0 0 0 1px #0001,0 1px 3px #0003;font-size:14px;font-style:normal}
+.lead-priority-copy{grid-column:2;grid-row:1;min-width:0;font-size:.95rem;line-height:1.32;overflow-wrap:anywhere}
+.lead-priority-copy small{display:block;color:#62666c;font-size:.84rem}
+.lead-priority-copy .lead-priority-time{margin-top:2px}
+.is-new .lead-priority-time{color:#0b63ce;font-weight:700}
+.lead-priority-preview{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#3d4147}
+.lead-priority-copy .lead-priority-error{color:#b3261e}
+.lead-priority-error:empty{display:none!important}
+.lead-priority-actions{grid-column:3;grid-row:1;display:flex;align-items:center}
+.lead-priority-go{border:0;background:none;padding:0;width:12px;height:12px;font-size:0;cursor:pointer}
+.lead-priority-go::after{content:"";position:absolute;inset:0;border-radius:12px}
+.lead-priority-go:focus-visible{outline:0}.lead-priority-go:focus-visible::after{outline:2px solid #0b63ce;outline-offset:-2px}
+.is-new .lead-priority-go::before{content:"";display:block;width:12px;height:12px;border-radius:50%;background:#0866ff}
+.lead-priority-archive{position:relative;z-index:1;width:40px;height:44px;margin-right:-6px;padding:0;border:0;border-radius:50%;background:none;color:#62666c;font-size:0;cursor:pointer}
+.lead-priority-archive::before{content:"×";font-size:1.25rem}
+.lead-priority-archive:hover{background:#0000000f}
+.lead-priority-archive:disabled{opacity:.5;cursor:wait}
+[data-lead-priority-more]{display:block;width:calc(100% - 32px);min-height:44px;margin:10px 16px;border:0;border-radius:9px;background:#e4e6eb;color:#1c1e21;font:650 .95rem system-ui;cursor:pointer}
+[data-lead-priority-more][hidden]{display:none}
+.lead-priority-toast{position:fixed;z-index:60;top:max(12px,env(safe-area-inset-top));right:14px;max-width:min(380px,calc(100vw - 28px));padding:13px 16px;border:0;border-radius:14px;background:#242526;color:#fff;font:600 .95rem/1.35 system-ui;text-align:left;box-shadow:0 10px 34px #0005;cursor:pointer}
+.lead-mobile-controls{display:none}.lead-priority-mobile-button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.lead-priority-mobile-count{border-radius:999px;background:#a94830;color:white;min-width:20px;padding:1px 5px;text-align:center;font-size:.75rem;font-weight:700}.lead-stage-nav{display:flex;align-items:center;min-width:0;flex:1;gap:2px}.lead-stage-nav button{min-width:44px;min-height:44px;padding:0;color:#503827;background:transparent;border:0;font-size:1.65rem;cursor:pointer}.lead-stage-nav button:disabled{opacity:.3;cursor:default}.lead-stage-nav [data-lead-stage-label]{flex:1;min-width:0;font-size:.82rem;font-weight:650;text-align:center;line-height:1.2;overflow-wrap:anywhere}.lead-priority-mobile-button{display:flex;align-items:center;justify-content:center;gap:5px;background:#292723;color:#fffdf8;border:0;border-radius:8px;min-height:44px;padding:5px 8px;font-size:.78rem;font-weight:650;white-space:nowrap;cursor:pointer}
+@media(prefers-reduced-motion:no-preference){
+.lead-priority-dialog[open]{animation:bell-slide .22s cubic-bezier(.2,.8,.3,1)}
+.lead-priority-bell.has-news svg{animation:bell-ring .9s ease 1}
+.lead-priority-bell.has-news .lead-priority-count{animation:bell-pop .45s cubic-bezier(.2,1.8,.4,1) 1}
+.lead-priority-toast{animation:bell-drop .35s cubic-bezier(.2,1.5,.4,1)}
+@keyframes bell-slide{from{transform:translateX(40px);opacity:0}}
+@keyframes bell-pop{from{transform:scale(0)}}
+@keyframes bell-drop{from{transform:translateY(-30px);opacity:0}}
+@keyframes bell-ring{15%{transform:rotate(16deg)}30%{transform:rotate(-14deg)}45%{transform:rotate(10deg)}60%{transform:rotate(-7deg)}80%{transform:rotate(3deg)}}
+}
+@media(max-width:680px){
+.side{display:contents}
+.side-head{position:sticky;top:0;z-index:20;align-items:center;background:#f0ebe2;border-bottom:1px solid #ded7ca;padding:max(5px,env(safe-area-inset-top)) 14px 5px}
+.side .side-head strong{display:flex;align-items:center;gap:8px;padding:0}.side .side-head small{margin:0}
+.side .mobile-nav{background:#f0ebe2;border-bottom:1px solid #ded7ca;padding:0 14px}
+.lead-mobile-controls{position:sticky;top:55px;z-index:12;display:flex;align-items:center;gap:5px;padding:6px 0;background:#f8f5ef;box-shadow:0 2px 0 #ded7ca;margin:0 0 .65rem;min-width:0;max-width:100%}
+.lead-priority-mobile-button{flex:none}
+.lead-priority-dialog{width:100vw}
+.lead-priority-toast{top:calc(62px + env(safe-area-inset-top))}
+}`;
 
 export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLeadPriorities.toString()+";const endpoint="+JSON.stringify(leadPriorityPath)+";"+String.raw`
  const bells=Array.from(document.querySelectorAll?.("[data-lead-priority-open]")||[document.querySelector("[data-lead-priority-open]")]).filter(Boolean), modal=document.getElementById("lead-priority-dialog"), board=document.querySelector(".all-board[data-crm-lead-board]");
- if(!bells.length||!modal||!board)return;
+ if(!bells.length||!modal)return;
  const status=modal.querySelector("[data-lead-priority-status]"), list=modal.querySelector("[data-lead-priority-items]"), more=modal.querySelector("[data-lead-priority-more]");
  const cardNodes=new Map(), cards=[];
- for(const node of board.querySelectorAll("[data-kanban-inline][data-task]")){
+ for(const node of board?board.querySelectorAll("[data-kanban-inline][data-task]"):[]){
   try{const info=JSON.parse(node.dataset.task), key=info.kind+":"+info.id;if(!cardNodes.has(key)){cards.push(info);cardNodes.set(key,node);}}catch{}
  }
- let pending=null, queue=[], shown=12;
+ let pending=null, queue=[], shown=12, events=[], seenAt=0, newSince=0, view="activity", loaded=false, cardsReady=Boolean(board), newest=0, asOf=0;
+ const tabs={activity:modal.querySelector("[data-lead-priority-tab-activity]"),followups:modal.querySelector("[data-lead-priority-tab-followups]")}, due=modal.querySelector("[data-lead-priority-due]"), toast=document.querySelector("[data-lead-priority-toast]");
+ const isFollowUpButton=bell=>Boolean(bell.classList?.contains("lead-priority-mobile-button"));
+ const icons={booking:"📅",package:"💰",payment:"💵",gift:"🎁","Text reply":"💬","Email reply":"✉️","Missed call":"📞"};
+ const replyText={"Text reply":"sent you a text","Email reply":"emailed you","Missed call":"called you"};
+ // Other pages borrow the board's lead cards, kept for five minutes in this tab.
+ let cardsPending=null, eventsDown=false;
+ function loadCards(){
+  if(cardsReady)return Promise.resolve();
+  return cardsPending||=(async()=>{
+   let saved=null;try{saved=JSON.parse(sessionStorage.getItem("bell-lead-cards")||"null");}catch{}
+   if(!saved||!Array.isArray(saved.cards)||Date.now()-saved.at>300000){
+    const response=await fetch(endpoint+"?cards=1",{cache:"no-store",credentials:"same-origin"});
+    if(!response.ok)throw Error("cards unavailable");
+    saved={at:Date.now(),cards:(await response.json()).cards};
+    try{sessionStorage.setItem("bell-lead-cards",JSON.stringify(saved));}catch{}
+   }
+   cards.push(...saved.cards);cardsReady=true;
+  })().finally(()=>{cardsPending=null;});
+ }
+ const activity=()=>events.concat(queue.filter(x=>replyText[x.reason]).map(x=>({...x,type:x.reason,text:replyText[x.reason],lead:x}))).sort((a,b)=>b.at-a.at);
+ const ago=at=>{const m=Math.max(0,Math.floor((asOf-at)/60000));return m<1?"Just now":m<60?m+"m ago":m<1440?Math.floor(m/60)+"h ago":m<10080?Math.floor(m/1440)+"d ago":Math.floor(m/10080)+"w ago";};
+ function face(item){
+  const el=document.createElement("span"),badge=document.createElement("i");
+  const name=String(item.name||"?").replace(/^@/,""),hue=Array.from(name).reduce((n,c)=>(n*31+c.codePointAt(0))%360,7);
+  el.className="lead-priority-face";el.setAttribute("aria-hidden","true");el.setAttribute("style","background:hsl("+hue+" 42% 42%)");
+  el.textContent=name.split(/\s+/).slice(0,2).map(x=>Array.from(x)[0]||"").join("").toUpperCase();
+  badge.textContent=icons[item.type||item.reason]||"⏰";el.append(badge);return el;
+ }
+ function markSeen(){
+  if(!asOf||asOf<=seenAt||!cardsReady)return;
+  const seen=asOf;seenAt=seen;
+  fetch(endpoint,{method:"POST",cache:"no-store",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({seen})}).catch(()=>{});
+ }
+ function announce(items){
+  const latest=items[0]?.at||0;
+  if(loaded&&latest>newest&&!modal.open){
+   for(const bell of bells)if(!isFollowUpButton(bell)&&bell.classList){bell.classList.remove("has-news");void bell.offsetWidth;bell.classList.add("has-news");}
+   if(toast){const item=items[0];toast.textContent=(icons[item.type]||"🔔")+" "+item.name+" "+item.text;toast.hidden=false;setTimeout(()=>{toast.hidden=true;},7000);}
+  }
+  newest=Math.max(newest,latest);if(cardsReady)loaded=true;
+ }
+ function openEvent(item){
+  modal.close();
+  const link=document.createElement("a");link.href=item.href;link.hidden=true;document.body.append(link);link.click();link.remove();
+ }
+ function activityRow(item){
+  const row=document.createElement("li"), detail=document.createElement("div"), line=document.createElement("span"), name=document.createElement("strong"), when=document.createElement("small"), actions=document.createElement("div"), action=document.createElement("button");
+  if(item.at>newSince)row.className="is-new";
+  detail.className="lead-priority-copy";name.textContent=item.name;line.append(name," "+item.text);detail.append(line);
+  const extra=item.lead?.preview?[item.lead.preview.subject,item.lead.preview.body].filter(Boolean).join(" · "):item.detail;
+  if(extra){const more=document.createElement("small");more.className="lead-priority-preview";more.textContent=extra;detail.append(more);}
+  when.className="lead-priority-time";when.textContent=ago(item.at);detail.append(when);
+  actions.className="lead-priority-actions";action.type="button";action.className="lead-priority-go";action.textContent="Open";
+  action.setAttribute("aria-label",(item.at>newSince?"New: ":"")+item.name+" "+item.text+", "+ago(item.at));
+  action.addEventListener("click",()=>item.lead?openCard(item.lead):openEvent(item));
+  actions.append(action);row.append(detail,actions,face(item));return row;
+ }
+ const section=title=>{const row=document.createElement("li");row.className="lead-priority-section";row.textContent=title;return row;};
  const savedArchives=new Map(), archiving=new Set();
  const archiveKey=item=>item.kind+":"+item.id+":"+item.reason;
  function rememberArchive(item){
@@ -192,7 +324,7 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
  function openCard(item){
   const node=cardNodes.get(item.key), toggle=node?.querySelector("[data-kanban-toggle]");
   const exactUrl=["client","b2b","b2c"].includes(item.contactKind)&&item.contactId&&["call","text","email"].includes(item.tab)?"/admin/contact?kind="+encodeURIComponent(item.contactKind)+"&id="+encodeURIComponent(item.contactId)+"&tab="+encodeURIComponent(item.tab):"";
-  if(!toggle){if(exactUrl&&typeof location!=="undefined"){modal.close();location.href=exactUrl;}return;}
+  if(!toggle){if(typeof location!=="undefined"){modal.close();location.href=exactUrl||"/admin/leads#notification="+encodeURIComponent(item.key);}return;}
   modal.close();
   // Open the matching channel if the card has verified CRM tools; otherwise
   // reuse the card's regular drawer (for Instagram and off-platform actions).
@@ -210,10 +342,27 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
  }
  function render(){
   const n=queue.length;
-  for(const bell of bells){const badge=bell.querySelector("[data-lead-priority-count]");if(!badge)continue;badge.textContent=n>99?"99+":String(n);badge.hidden=!n&&!bell.classList?.contains("lead-priority-mobile-button");bell.setAttribute("aria-label","Priority follow-ups: "+n);}
-  status.textContent=n===0?"No follow-ups due.":n+(n===1?" notification needs attention.":" notifications need attention.");
+  const items=activity();announce(items);
+  if(modal.open&&view==="activity")markSeen();
+  const unseen=items.filter(x=>x.at>seenAt).length;
+  for(const bell of bells){
+   const badge=bell.querySelector("[data-lead-priority-count]");if(!badge)continue;
+   const followUps=isFollowUpButton(bell),count=followUps?n:unseen;
+   badge.textContent=count>99?"99+":String(count);badge.hidden=!count&&!followUps;
+   bell.setAttribute("aria-label",followUps?"Priority follow-ups: "+n:"Notifications: "+count+" new");
+  }
+  if(due)due.textContent=cardsReady?String(n):"";
+  for(const [key,tab] of Object.entries(tabs))tab?.setAttribute("aria-pressed",String(key===view));
   if(!modal.open)return;
   list.replaceChildren();
+  if(view==="activity"){
+   status.textContent=eventsDown?"Bookings and purchases couldn’t load. Try again shortly.":items.length?"":cardsReady?"You’re all caught up. New bookings, purchases and replies will show up here.":"Loading…";
+   const page=items.slice(0,shown),fresh=page.filter(x=>x.at>newSince),earlier=page.filter(x=>x.at<=newSince);
+   if(fresh.length)list.append(section("New"),...fresh.map(activityRow));
+   if(earlier.length)list.append(section("Earlier"),...earlier.map(activityRow));
+   more.hidden=items.length<=shown;return;
+  }
+  status.textContent=!cardsReady?"Loading follow-ups…":n===0?"No follow-ups due.":n+(n===1?" person needs a reply or follow-up.":" people need a reply or follow-up.");
   for(const item of queue.slice(0,shown)){
    const row=document.createElement("li"), detail=document.createElement("div"), name=document.createElement("strong"), reason=document.createElement("small"), action=document.createElement("button"), actions=document.createElement("div"), archive=document.createElement("button"), error=document.createElement("small");
    name.textContent=item.name; reason.textContent=item.reason;
@@ -221,6 +370,7 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
    if(item.preview){message.textContent=[item.preview.subject,item.preview.body].filter(Boolean).join(" · ");}
    const when=document.createElement("small");when.className="lead-priority-time";
    if(item.rank===0)when.textContent=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}).format(new Date(item.at));
+   detail.className="lead-priority-copy";action.className="lead-priority-go";
    action.textContent=item.action; action.type="button";
    action.setAttribute("aria-label",item.action+" for "+item.name);
    action.addEventListener("click",()=>openCard(item));
@@ -230,7 +380,7 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
    archive.disabled=archiving.has(item.key+":"+item.reason);
    error.className="lead-priority-error";error.setAttribute("role","status");
    archive.addEventListener("click",()=>archiveNotification(item,archive,error));
-   actions.append(action,archive);detail.append(name,reason,error);if(item.rank===0){detail.append(when);if(message.textContent)detail.append(message);}row.append(detail,actions);list.append(row);
+   actions.append(action,archive);detail.append(name,reason,error);if(item.rank===0){detail.append(when);if(message.textContent)detail.append(message);}row.append(detail,actions,face(item));list.append(row);
   }
   more.hidden=n<=shown;
  }
@@ -241,17 +391,29 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
    const data=await response.json();
    if(!Array.isArray(data.signals)||!Number.isFinite(data.asOf))throw Error("bad response");
    for(const record of data.archives||[])rememberArchive(record);
-   queue=rank(cards,data.signals,data.asOf,Array.from(savedArchives.values()));render();
+   asOf=data.asOf;seenAt=Math.max(seenAt,Number(data.seenAt)||0);events=Array.isArray(data.events)?data.events:[];eventsDown=Boolean(data.eventsUnavailable);
+   const update=()=>{queue=cardsReady?rank(cards,data.signals,data.asOf,Array.from(savedArchives.values())):[];render();};
+   update();
+   if(!cardsReady)loadCards().then(update,()=>{if(modal.open)status.textContent="Couldn’t load lead follow-ups. Bookings and purchases are up to date.";});
   }).catch(()=>{
-   for(const bell of bells){const badge=bell.querySelector("[data-lead-priority-count]");if(badge){badge.hidden=false;badge.textContent="!";}bell.setAttribute("aria-label","Priority follow-ups unavailable; tap to retry");}
-   list.replaceChildren();more.hidden=true;status.textContent="Couldn’t load priorities. Reopen the bell to retry.";
+   for(const bell of bells){const badge=bell.querySelector("[data-lead-priority-count]");if(badge){badge.hidden=false;badge.textContent="!";}bell.setAttribute("aria-label","Notifications unavailable; tap to retry");}
+   list.replaceChildren();more.hidden=true;status.textContent="Couldn’t load notifications. Reopen the bell to retry.";
   }).finally(()=>{pending=null;});
   return pending;
  }
  for(const bell of bells)bell.addEventListener("click",()=>{
-  shown=12;list.replaceChildren();more.hidden=true;
-  status.textContent="Loading priorities…";modal.showModal();refresh();
+  shown=12;view=isFollowUpButton(bell)?"followups":"activity";newSince=seenAt;
+  status.textContent="Loading…";modal.showModal();if(asOf)render();refresh();
  });
+ for(const [key,tab] of Object.entries(tabs))tab?.addEventListener("click",()=>{view=key;shown=12;render();});
+ toast?.addEventListener("click",()=>{toast.hidden=true;(bells.find(b=>!isFollowUpButton(b))||bells[0]).click();});
+ // A follow-up opened from another page lands on its card.
+ if(board&&typeof location!=="undefined"&&location.hash.startsWith("#notification=")){
+  let key="";try{key=decodeURIComponent(location.hash.slice(14));}catch{}
+  history.replaceState(null,"",location.pathname+location.search);
+  const toggle=cardNodes.get(key)?.querySelector("[data-kanban-toggle]");
+  if(toggle)setTimeout(()=>{toggle.scrollIntoView({block:"center",inline:"center"});toggle.click();},0);
+ }
  modal.querySelector("[data-lead-priority-close]").addEventListener("click",()=>modal.close());
  more.addEventListener("click",()=>{shown+=12; render();});
  document.addEventListener("close",event=>{if(event.target!==modal&&event.target.matches?.(".lead-drawer"))refresh();},true);
@@ -262,7 +424,7 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
   window.setInterval(()=>{if(!document.hidden)refresh();},30000);
  }
  const nav=document.querySelector("[data-lead-mobile-controls]");
- if(nav?.querySelector){
+ if(board&&nav?.querySelector){
   const prev=nav.querySelector("[data-lead-stage-prev]"),next=nav.querySelector("[data-lead-stage-next]"),label=nav.querySelector("[data-lead-stage-label]");
   if(prev&&next&&label){
    const lanes=()=>Array.from(board.querySelectorAll(".pipe-lane:not([hidden])"));
