@@ -33,7 +33,7 @@ export const kanbanDashboardMarkup=`<section data-kanban-dashboard aria-label="B
    <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-bookings" data-history-band-2 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-paid>—</strong><span>Paid appointments booked</span><small data-history-ratio-2></small></div></div>
    <div class="kd-funnel-step"><div class="kd-funnel-band kd-funnel-packages" data-history-band-3 aria-hidden="true"></div><div class="kd-funnel-label"><strong data-history-packages>—</strong><span>Packages sold</span><small data-history-ratio-3></small></div></div>
   </div>
-  <div class="kd-funnel-cash"><strong data-history-cash>—</strong><span>Cash collected</span><small>Stripe · net of refunds</small></div>
+  <div class="kd-funnel-cash"><strong data-history-cash>—</strong><span>Cash collected</span><small>Stripe · net of refunds</small><p class="kd-per-action" data-history-per-action hidden></p></div>
   <details class="kd-booked"><summary>Outreach breakdown</summary><dl class="kd-metrics" data-history-breakdown></dl><p class="kd-body-note" data-history-note></p></details>
   <p class="kd-body-note">The board shows current lead/client cards; this funnel shows dated activity and bookings, including bookings later canceled. One person can generate multiple actions or appointments. Percentages compare period volumes, not linked-client conversions. Cash uses a separate dollar scale.</p>
  </div>
@@ -62,7 +62,7 @@ export const kanbanDashboardCss=`
 .kd-funnel-label span,.kd-funnel-cash span{font-size:13px;font-weight:650}.kd-funnel-label small,.kd-funnel-cash small{font-size:11px;color:#655f56}
 .kd-funnel-booking-split b{font-weight:750;color:#362d24}.kd-funnel-label small[data-history-ratio-1],.kd-funnel-label small[data-history-ratio-2],.kd-funnel-label small[data-history-ratio-3]{font-weight:650;color:#805f30}
 .kd-funnel-actions{background:#ede6da}.kd-funnel-people{background:#e2d2bb}.kd-funnel-bookings{background:#d2b68f}.kd-funnel-packages{background:#b99563}
-.kd-funnel-cash{display:grid;justify-items:center;gap:4px;padding:16px;background:#252423;color:#fffefa;border-radius:10px;margin:12px 0}.kd-funnel-cash small{color:#d6d1c8}
+.kd-funnel-cash{display:grid;justify-items:center;gap:4px;padding:16px;background:#252423;color:#fffefa;border-radius:10px;margin:12px 0}.kd-funnel-cash small{color:#d6d1c8}.kd-per-action{margin:10px 0 0;padding:12px 0 0;border-top:1px solid #4a4642;width:100%;text-align:center;font-size:13px;font-weight:650;color:#f3d9a4}.kd-per-action[hidden]{display:none}.kd-per-action b{display:block;font-size:34px;line-height:1.1;font-weight:700;letter-spacing:-.035em;color:#ffd479;font-variant-numeric:tabular-nums}@media(prefers-reduced-motion:no-preference){.kd-per-action b{animation:kd-pop .5s cubic-bezier(.2,1.6,.4,1)}@keyframes kd-pop{from{transform:scale(.6);opacity:0}}}
 .kd-funnel-rate{text-align:center;font-weight:600}
 @media(max-width:380px){.kd-funnel-step{grid-template-columns:minmax(0,.85fr) minmax(0,1fr);gap:8px}.kd-funnel-label strong{font-size:25px}.kd-funnel-label span{font-size:12px}}
 @media(prefers-reduced-motion:reduce){.kd-funnel-band{transition:none!important}}
@@ -415,6 +415,10 @@ export const revenueActionsScript=String.raw`
     h("paid").textContent=n(report.verifiedPaidBookings);
     h("cancelled").textContent=report.freeCanceled>0?n(report.freeCanceled)+" later canceled":"";
     h("cash").textContent=Number.isSafeInteger(report.cashCents)?new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",minimumFractionDigits:0,maximumFractionDigits:2}).format(report.cashCents/100):"Unavailable";
+    // All-time cash includes sales from before actions were logged, so a per-action figure would be inflated.
+    const per=h("per-action"),earned=report.from&&report.total>0&&Number.isSafeInteger(report.cashCents)&&report.cashCents>0;
+    per.hidden=!earned;
+    if(earned){const value=document.createElement("b");value.textContent=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(report.cashCents/100/report.total);per.replaceChildren(value,"earned per revenue action");}
     const counts=[report.total,report.freeBookings,report.verifiedPaidBookings,report.packagesSold];
     const valid=x=>Number.isSafeInteger(x)&&x>=0;
     const max=Math.max(1,...counts.filter(valid));

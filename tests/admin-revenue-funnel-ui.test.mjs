@@ -12,7 +12,7 @@ class Node{
  replaceChildren(...nodes){this.children=nodes}
  querySelector(s){return this.nodes?.[s]}
 }
-const names=["total","free","packages","cash","period","status","body","note","breakdown","close","cancelled","paid","band-0","band-1","band-2","band-3","ratio-1","ratio-2","ratio-3"];
+const names=["total","free","packages","cash","period","status","body","note","breakdown","close","cancelled","paid","band-0","band-1","band-2","band-3","ratio-1","ratio-2","ratio-3","per-action","action-mix"];
 assert.doesNotMatch(kanbanDashboardMarkup,/Contact records reached/);
 for(const id of names)assert.match(kanbanDashboardMarkup,new RegExp("data-history-"+id+"(?:[ >])"));
 const history=new Node(),drawer=new Node(),trigger=new Node(),open=new Node();
@@ -31,6 +31,8 @@ await new Promise(r=>setImmediate(r));
 assert.equal(history.open,true);assert.equal(history.nodes["[data-history-body]"].hidden,false);
 assert.equal(history.nodes["[data-history-cash]"].textContent,"$3,500.99");
 assert.equal(history.nodes["[data-history-packages]"].textContent,"3");
+assert.equal(history.nodes["[data-history-per-action]"].hidden,false);
+assert.equal(history.nodes["[data-history-per-action]"].children[0].textContent,"$8.34");
 assert.equal(history.nodes["[data-history-free]"].textContent,"12");
 assert.equal(history.nodes["[data-history-paid]"].textContent,"9");
 assert.match(history.nodes["[data-history-note]"].textContent,/2 package-credit visits · 1 other\/unpaid visits/);
@@ -49,6 +51,7 @@ assert.equal(history.nodes["[data-history-ratio-3]"].textContent,"0.0% of paid a
 report.total=0;report.freeBookings=0;report.verifiedPaidBookings=0;report.packagesSold=0;
 await history.nodes["[data-history-period]"].fire("change");
 assert.equal(history.nodes["[data-history-ratio-1]"].textContent,"Ratio unavailable");
+assert.equal(history.nodes["[data-history-per-action]"].hidden,true);
 assert.equal(history.nodes["[data-history-band-0]"].style.clipPath,"polygon(50% 0,50% 0,50% 100%,50% 100%)");
 history.nodes["[data-history-period]"].value="all";await history.nodes["[data-history-period]"].fire("change");
 assert.ok(requests.some(x=>x.includes("history=all")));
