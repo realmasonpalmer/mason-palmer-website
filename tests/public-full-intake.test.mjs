@@ -143,12 +143,14 @@ test("the best self slide shows the client’s goal without a photo and shrinks 
  assert.match(slide(""),/best version of yourself/);
 });
 
-test("the deck tidies name capitalization and promises a refund on the main plan slide",async()=>{
+test("the deck tidies name capitalization and makes the same refund promise on both plan slides",async()=>{
  const {renderPlanOfCare,planOfCareFields}=await import("../src/plan-of-care.mjs");
  const row=name=>({version:3,name,answers:JSON.stringify({issues:[],goals:["","","",""]})});
  for(const [typed,shown] of [["JOHN SMITH","John"],["john","John"],["MARY-ANN","Mary-Ann"],["JOSÉ","José"],["McKenna","McKenna"],["TJ","TJ"],["","Your"]])assert.equal(planOfCareFields(row(typed)).first,shown);
  const slides=renderPlanOfCare(row("JOHN")).split("<section").filter(x=>x.includes("No questions asked"));
- assert.equal(slides.length,1);assert.match(slides[0],/Choose your plan[^]*I’ll refund the total/);
+ assert.equal(slides.length,2);assert.match(slides[0],/Choose your plan[^]*I’ll refund the total/);assert.match(slides[1],/Prefer a shorter visit/);
+ // The discount is only for paying upfront, so each plan states its monthly total.
+ assert.match(slides[0],/\$225 a visit[^]*Save \$150 when you pay upfront[^]*3 monthly payments of \$500<br>\(\$1,500 total\)/);
 });
 
 test("an intake waiting for review opens its own deck",async()=>{
