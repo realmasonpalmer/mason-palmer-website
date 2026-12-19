@@ -5,8 +5,8 @@ const gifts=Object.freeze({
   "750":Object.freeze({sku:"750",cents:75000,sessions:3}),
 });
 // Holiday price: $100 off every session on a card. The card keeps its full value.
-// Closes with the massage promo at the end of January 31, 2027 (Pacific).
-export const HOLIDAY_OFFER="holiday-2026",HOLIDAY_ENDS_AT=Date.parse("2027-02-01T08:00:00Z");
+// Closes at the end of Christmas Eve, December 24, 2026 (Pacific).
+export const HOLIDAY_OFFER="holiday-2026",HOLIDAY_ENDS_AT=Date.parse("2026-12-25T08:00:00Z");
 const HOLIDAY_SESSION_CENTS=10000;
 export const giftOffer=now=>now<HOLIDAY_ENDS_AT?HOLIDAY_OFFER:null;
 export function giftPriceCents(gift,offer=null){

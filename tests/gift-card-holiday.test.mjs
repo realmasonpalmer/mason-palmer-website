@@ -18,10 +18,16 @@ async function bought(sku,paid,serviceCents=0){
   const r=await reserveGiftRedemption(db,{...id,code:card().code,amountCents:25000});return r.status==="reserved"?(await finishGiftRedemption(db,{...id,outcome:"redeemed"})).status:r.status;};
  return {db,card,refund,use};
 }
-test("holiday price is $100 off every session and ends with January 31",()=>{
+test("holiday price is $100 off every session and ends after Christmas Eve, Pacific time",()=>{
  assert.deepEqual(giftPrices(giftOffer(HOLIDAY_ENDS_AT-1)),{250:15000,500:30000,750:45000});
  assert.deepEqual(giftPrices(giftOffer(HOLIDAY_ENDS_AT)),{250:25000,500:50000,750:75000});
  assert.equal(giftLineItem(giftSku("750"),0,HOLIDAY_OFFER)["line_items[0][price_data][unit_amount]"],"45000");
+});
+test("the page and the checkout cutoff both say Christmas Eve",()=>{
+ const day=ms=>new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",dateStyle:"long"}).format(ms);
+ assert.equal(day(HOLIDAY_ENDS_AT-1),"December 24, 2026");assert.equal(day(HOLIDAY_ENDS_AT),"December 25, 2026");
+ const html=readFileSync(new URL("../public/book/gift/index.html",import.meta.url),"utf8");
+ assert.match(html,/Through Christmas Eve\./);assert.doesNotMatch(html,/January 31/);
 });
 test("a discounted total only counts with the offer our checkout attached",()=>{
  assert.equal(verifiedGift(session("500",30000),{live:false}).paidCents,30000);
