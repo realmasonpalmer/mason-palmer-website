@@ -1,5 +1,6 @@
 const tabs={activity:"Activity",overview:"Overview",appointments:"Appointments",intake:"Intake",billing:"Billing"};
-export const clientDrawerMarkup='<dialog id="client-workspace" aria-labelledby="client-workspace-name"><div class="client-workspace-top"><header><strong id="client-workspace-name">Client</strong><button type="button" id="client-workspace-close" aria-label="Close client drawer">×</button></header><nav aria-label="Client sections">'+Object.entries(tabs).map(([key,label])=>'<button type="button" data-client-section="'+key+'">'+label+'</button>').join("")+'</nav><p id="client-workspace-status" role="status" hidden></p></div><div id="client-workspace-scroll"><iframe title="Client details" allow="microphone \'self\'"></iframe></div><div id="client-workspace-payment" hidden></div></dialog>';
+const channels={call:"Call",text:"Text",email:"Email"};
+export const clientDrawerMarkup='<dialog id="client-workspace" aria-labelledby="client-workspace-name"><div class="client-workspace-top"><header><strong id="client-workspace-name">Client</strong><button type="button" id="client-workspace-close" aria-label="Close client drawer">×</button></header><nav aria-label="Client sections">'+Object.entries(tabs).map(([key,label])=>'<button type="button" data-client-section="'+key+'">'+label+'</button>').join("")+'</nav><div id="client-workspace-channels" role="group" aria-label="Contact methods" hidden>'+Object.entries(channels).map(([key,label])=>'<button type="button" data-client-channel="'+key+'" aria-pressed="false">'+label+'</button>').join("")+'</div><p id="client-workspace-status" role="status" hidden></p></div><div id="client-workspace-scroll"><iframe title="Client details" allow="microphone \'self\'"></iframe></div><div id="client-workspace-payment" hidden></div></dialog>';
 export const clientDrawerCss=`
 #client-workspace{position:fixed;inset:0 0 0 auto;margin:0;width:min(42rem,100vw);max-width:100vw;height:100dvh;max-height:100dvh;box-sizing:border-box;padding:0 1.15rem 1.15rem;border:1px solid #ded5c9;border-radius:14px 0 0 14px;background:#fffdf8;overflow:auto}
 #client-workspace[open]{display:flex;flex-direction:column;overflow:hidden}
@@ -13,6 +14,8 @@ export const clientDrawerCss=`
 #client-workspace nav{display:flex;gap:.25rem;flex-wrap:wrap;margin:0;border-bottom:1px solid #ded5c9}
 #client-workspace button{border:0;color:#493524;background:transparent;min-height:44px;padding:.4rem .55rem;font:inherit;cursor:pointer}
 #client-workspace button[aria-pressed=true]{background:#ede5d8;border-radius:7px;color:#292723;font-weight:700}
+#client-workspace-channels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.25rem;margin-top:.45rem;padding:.2rem;border:1px solid #ded5c9;border-radius:9px;background:#f5f0e7}
+#client-workspace-channels[hidden]{display:none}
 #client-workspace iframe{display:block;width:100%;min-height:14rem;height:auto;border:0;margin-top:.5rem}
 #client-workspace{scroll-padding-top:8rem}
 @media(max-width:680px){
@@ -32,6 +35,11 @@ export const clientDrawerScript=String.raw`
  if(!box)return;
  const frame=box.querySelector("iframe"),close=document.getElementById("client-workspace-close"),name=document.getElementById("client-workspace-name"),note=document.getElementById("client-workspace-status");
  const buttons=[...box.querySelectorAll("[data-client-section]")];
+ const methods=document.getElementById("client-workspace-channels"),methodButtons=[...box.querySelectorAll("[data-client-channel]")];
+ const channelMenu=mode=>{
+  methods.hidden=!mode;
+  methodButtons.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.clientChannel===mode)));
+ };
  const footer=document.getElementById("client-workspace-payment"),scroll=document.getElementById("client-workspace-scroll")||box;
  const clearPayment=()=>{if(footer){footer.replaceChildren();footer.hidden=true;}};
  let id=null,originLink=null,observer=null,calendarRefresh=false;
@@ -58,12 +66,14 @@ export const clientDrawerScript=String.raw`
   const u=section==="activity"&&!path&&connected
    ?new URL("/admin/contact",location.origin):new URL(path||clientPath,location.origin);
   if(u.origin!==location.origin)return;
-  if(u.pathname==="/admin/contact"){
+  const isContact=u.pathname==="/admin/contact";
+  if(isContact){
    u.search=new URLSearchParams({kind:"client",id,tab:mode,panel:"dialer",layout:"full"}).toString();
   }else{
    if(u.pathname!==clientPath&&!u.pathname.startsWith(clientPath+"/intake/"))return;
    u.searchParams.set("tab",section);u.searchParams.set("panel","client");
   }
+  channelMenu(isContact?(mode==="email"||mode==="text"?mode:"call"):null);
   status("");clearPayment();scroll.scrollTop=0;frame.src=u.href;
  };
  frame.addEventListener("load",()=>{
@@ -114,11 +124,14 @@ export const clientDrawerScript=String.raw`
  close.onclick=requestClose;
  box.addEventListener("cancel",e=>{e.preventDefault();requestClose();});
  box.addEventListener("close",()=>{
-  id=null;delete box.dataset.visit;observer?.disconnect();observer=null;drafts.clear();clearPayment();frame.removeAttribute("src");
+  id=null;channelMenu(null);delete box.dataset.visit;observer?.disconnect();observer=null;drafts.clear();clearPayment();frame.removeAttribute("src");
   originLink?.focus({preventScroll:true});originLink=null;
   if(calendarRefresh){calendarRefresh=false;location.reload();}
  });
  buttons.forEach(b=>b.addEventListener("click",()=>show(b.dataset.clientSection)));
+ methodButtons.forEach(b=>b.addEventListener("click",()=>{
+  if(!methods.hidden&&b.getAttribute("aria-pressed")!=="true")show("activity",b.dataset.clientChannel);
+ }));
  document.addEventListener("click",e=>{
   if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey)return;
   const a=e.target.closest?.("a[href]");
@@ -134,7 +147,7 @@ export const clientDrawerScript=String.raw`
   if(visit&&match&&!match[2]&&/^[0-9a-f]{32}$/.test(visit)){
    e.preventDefault();if(box.open&&blocked()){status(blocked());return;}
    id=key;originLink=a;box.dataset.visit="";frame.title="Appointment details";
-   name.textContent="Appointment";status("");clearPayment();scroll.scrollTop=0;
+   name.textContent="Appointment";channelMenu(null);status("");clearPayment();scroll.scrollTop=0;
    u.searchParams.set("panel","client");frame.src=u.href;
    if(!box.open)box.showModal();close.focus({preventScroll:true});return;
   }

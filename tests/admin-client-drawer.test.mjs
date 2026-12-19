@@ -1,16 +1,17 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {runInNewContext} from "node:vm";
-import {clientDrawerMarkup,clientDrawerScript} from "../src/admin-client-drawer.mjs";
-function fixture(){
+import {clientDrawerMarkup,clientDrawerCss,clientDrawerScript} from "../src/admin-client-drawer.mjs";
+function fixture(connected=true){
  const docEvents={},boxEvents={},frameEvents={},footer={hidden:true,replaceChildren(...children){this.children=children;}},buttons=[...clientDrawerMarkup.matchAll(/data-client-section="([^"]+)"/g)].map(([,key])=>({dataset:{clientSection:key},addEventListener(_,cb){this.click=cb},setAttribute(k,v){this[k]=v}}));
+ const methods={hidden:true},methodButtons=[...clientDrawerMarkup.matchAll(/data-client-channel="([^"]+)"/g)].map(([,key])=>({dataset:{clientChannel:key},addEventListener(_,cb){this.click=cb},setAttribute(k,v){this[k]=v},getAttribute(k){return this[k]}}));
  let active,reloads=0;
  const frame={contentDocument:null,style:{},addEventListener:(k,f)=>frameEvents[k]=f,removeAttribute(){this.src=""}};
- const box={dataset:{communications:"enabled"},querySelector:()=>frame,querySelectorAll:()=>buttons,addEventListener:(k,f)=>boxEvents[k]=f,
+ const box={dataset:{communications:connected?"enabled":""},querySelector:()=>frame,querySelectorAll:sel=>sel==="[data-client-channel]"?methodButtons:buttons,addEventListener:(k,f)=>boxEvents[k]=f,
   showModal(){this.open=true},close(){this.open=false;boxEvents.close()}};
  const node=()=>({focus(opts){active={node:this,opts}}});
  const close=node(),title=node(),note=node();
- const doc={getElementById:k=>({"client-workspace":box,"client-workspace-close":close,"client-workspace-name":title,"client-workspace-status":note,"client-workspace-payment":footer})[k],addEventListener:(k,f)=>docEvents[k]=f};
+ const doc={getElementById:k=>({"client-workspace":box,"client-workspace-close":close,"client-workspace-name":title,"client-workspace-status":note,"client-workspace-payment":footer,"client-workspace-channels":methods})[k],addEventListener:(k,f)=>docEvents[k]=f};
  runInNewContext(clientDrawerScript,{document:doc,location:{origin:"https://masonpalmer.co",href:"https://masonpalmer.co/admin?quickDate=2026-12-28#quick-booking",reload(){reloads++;}},URL,URLSearchParams});
  const click=(href,extra={})=>{
   const {data,...flags}=extra;
@@ -19,7 +20,7 @@ function fixture(){
   docEvents.click({target:{closest:()=>link},button:0,preventDefault:()=>result.prevented=true,...flags});
   return result;
  };
- return {frame,box,close,buttons,click,title,footer,load:()=>frameEvents.load(),active:()=>active,reloads:()=>reloads};
+ return {frame,box,close,buttons,click,title,footer,methods,methodButtons,load:()=>frameEvents.load(),active:()=>active,reloads:()=>reloads};
 }
 test("client name, email and phone open a single in-place workspace",()=>{
  const t=fixture(),base="https://masonpalmer.co";
@@ -112,4 +113,49 @@ test("a saved type stays in the appointment drawer and refreshes the calendar on
  t.close.onclick();
  assert.equal(t.reloads(),1);
  assert.equal(t.active().node,r.link);
+});
+
+test("client Activity pins Call, Text, and Email to the drawer and changes only the composer",()=>{
+ const t=fixture(),origin="https://masonpalmer.co";
+ const activity=t.buttons.find(b=>b.dataset.clientSection==="activity");
+ const mode=key=>t.methodButtons.find(b=>b.dataset.clientChannel===key);
+ assert.match(clientDrawerMarkup,/aria-label="Contact methods"/);
+ assert.match(clientDrawerCss,/client-workspace-channels\[hidden\]\{display:none\}/);
+ assert.match(clientDrawerCss,/\.client-workspace-top\{position:sticky;top:0/);
+ t.click(origin+"/admin/clients/ex");
+ assert.equal(t.methods.hidden,false);
+ assert.equal(mode("email")["aria-pressed"],"true");
+ for(const key of ["text","call","email"]){
+  mode(key).click();
+  const u=new URL(t.frame.src);
+  assert.equal(u.pathname,"/admin/contact");
+  assert.equal(u.searchParams.get("id"),"ex");
+  assert.equal(u.searchParams.get("tab"),key);
+  assert.equal(u.searchParams.get("layout"),"full");
+  assert.equal(activity["aria-pressed"],"true");
+  assert.deepEqual(t.methodButtons.filter(b=>b["aria-pressed"]==="true"),[mode(key)]);
+ }
+ t.buttons.find(b=>b.dataset.clientSection==="overview").click();
+ assert.equal(t.methods.hidden,true);
+ activity.click();
+ assert.equal(t.methods.hidden,false);
+ t.click(origin+"/admin/clients/ex?appointment="+"b".repeat(32));
+ assert.equal(t.methods.hidden,true);
+ t.close.onclick();
+ assert.equal(t.methods.hidden,true);
+ const unavailable=fixture(false);
+ unavailable.click(origin+"/admin/clients/ex");
+ assert.equal(unavailable.methods.hidden,true);
+});
+
+test("channel buttons do not navigate away during an active call or send",()=>{
+ const t=fixture(),origin="https://masonpalmer.co";
+ t.click(origin+"/admin/contact?kind=client&id=ex&tab=call");
+ const href=t.frame.src;
+ t.frame.contentDocument={getElementById:key=>key==="dial-end"?{matches:()=>true}:null};
+ t.methodButtons.find(b=>b.dataset.clientChannel==="text").click();
+ assert.equal(t.frame.src,href);
+ t.frame.contentDocument={getElementById:key=>key==="contact-send"?{disabled:true}:null};
+ t.methodButtons.find(b=>b.dataset.clientChannel==="email").click();
+ assert.equal(t.frame.src,href);
 });
