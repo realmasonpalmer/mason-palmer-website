@@ -1,3 +1,4 @@
+import {giftPaidCents} from "./gift-card-cart.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./practice-hours.mjs";
 
 export const DASHBOARD_ZONE = "America/Los_Angeles";
@@ -106,9 +107,10 @@ const add = (a,b) => {
 };
 
 export async function readDashboardGifts(db){
-  const result=await db.prepare("SELECT stripe_intent_id,value_cents FROM practice_gift_cards").all();
+  const result=await db.prepare("SELECT * FROM practice_gift_cards").all();
   if(!Array.isArray(result?.results))throw new Error("gift records unavailable");
-  return result.results;
+  // Cash views use what was collected, not the face value of a discounted card.
+  return result.results.map(card=>({stripe_intent_id:card.stripe_intent_id,value_cents:giftPaidCents(card)}));
 }
 
 export async function readAnnualDashboardCash({listStripe,now=Date.now(),goalCents=DEFAULT_DASHBOARD_GOAL_CENTS,loadGifts,loadManualPayments,range}={}){

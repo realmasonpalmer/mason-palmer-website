@@ -369,3 +369,13 @@ if(matchMedia("(max-width: 700px)").matches)for(const v of videos)if(v.dataset.m
 function playPreference(){for(const video of videos)if(motion.matches)video.pause();else video.play().catch(()=>{});}
 motion.addEventListener("change",playPreference);
 playPreference();
+// Gift cards here follow the same current price as the gift card page.
+fetch("/api/gift-card",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(data=>{
+  if(!data?.holiday)return;
+  for(const link of document.querySelectorAll('.gift-section a[href*="amount="]')){
+    const sku=new URL(link.href).searchParams.get("amount"),now="$"+data.prices[sku]/100,old=document.createElement("s");
+    old.textContent="$"+sku;old.className="gift-was";
+    link.closest("article").querySelector(".massage-price").replaceChildren(old," ",now);
+    link.setAttribute("aria-label","Choose $"+sku+" gift card for "+now);
+  }
+}).catch(()=>{});

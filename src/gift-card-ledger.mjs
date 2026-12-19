@@ -1,3 +1,4 @@
+import {giftPaidCents} from "./gift-card-cart.mjs";
 const cents=value=>Number.isSafeInteger(value)&&value>=0;
 const stripeId=(value,prefix)=>typeof value==="string"&&value.startsWith(prefix)&&/^[a-zA-Z0-9_]+$/.test(value);
 const linkedId=value=>typeof value==="string"?value:value?.id;
@@ -8,7 +9,8 @@ const review=reason=>({status:"review",reason});
 // Inputs must be a current Stripe charge and its entire refund list, fetched
 // by the trusted server for this payment intent. Never accept client amounts.
 export function allocateGiftRefunds(card,charge,refunds,{live}={}){
-  const gift=card?.value_cents,booking=card?.booking_cents;
+  // Refunds are limited to what was paid, which is less than the card value on a holiday card.
+  const gift=card?giftPaidCents(card):undefined,booking=card?.booking_cents;
   if(typeof live!=="boolean"||!cents(gift)||gift===0||!cents(booking)
     || !stripeId(card.stripe_intent_id,"pi_") || !stripeId(charge?.id,"ch_")
     || charge.livemode!==live||charge.currency!=="usd"||charge.paid!==true||charge.captured!==true
@@ -61,15 +63,16 @@ export async function reconcileGiftRefunds(db,charge,refunds,{live}={}){
     await db.prepare("UPDATE practice_gift_cards SET refund_hold=1 WHERE stripe_intent_id=?").bind(intent).run();
     return a;
   }
+  const full=a.giftCents===giftPaidCents(card)?1:0;
   // Never let reordered or stale provider reads restore previously refunded value.
   const result=await db.prepare(`UPDATE practice_gift_cards SET gift_refunded_cents=?, booking_refunded_cents=?,
-    refund_hold=0, remaining_cents=MAX(0,value_cents-?-(
+    refund_hold=0, remaining_cents=CASE WHEN ?=1 THEN 0 ELSE MAX(0,value_cents-?-(
       SELECT COALESCE(SUM(amount_cents),0) FROM practice_gift_redemptions
       WHERE stripe_session_id=practice_gift_cards.stripe_session_id AND state IN ('reserved','redeemed')
-    )),
-    revoked_at=CASE WHEN ?=value_cents THEN COALESCE(revoked_at,CURRENT_TIMESTAMP) ELSE revoked_at END
+    )) END,
+    revoked_at=CASE WHEN ?=1 THEN COALESCE(revoked_at,CURRENT_TIMESTAMP) ELSE revoked_at END
     WHERE stripe_intent_id=? AND gift_refunded_cents<=? AND booking_refunded_cents<=?`)
-    .bind(a.giftCents,a.bookingCents,a.giftCents,a.giftCents,intent,a.giftCents,a.bookingCents).run();
+    .bind(a.giftCents,a.bookingCents,full,a.giftCents,full,intent,a.giftCents,a.bookingCents).run();
   return Number(result.meta?.changes??result.changes)===1?a:{status:"stale"};
 }
 

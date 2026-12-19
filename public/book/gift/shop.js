@@ -1,32 +1,48 @@
-const $=selector=>document.querySelector(selector);
-const amounts={250:"One private, 90-minute massage",500:"Two private, 90-minute massages",750:"Three private, 90-minute massages"};
-const query=new URLSearchParams(location.search),amount=$("#gift-amount"),status=$("#gift-status");
-const show=()=>{
-  $("#gift-preview-value").textContent="$"+amount.value;
-  $("#gift-preview-sessions").textContent=amounts[amount.value];
-};
-if(Object.hasOwn(amounts,query.get("amount")))amount.value=query.get("amount");
-let attempt=null;
-amount.onchange=()=>{attempt=null;show();};
-show();
-const purchase=$("#gift-store-form button");
+const $=selector=>document.querySelector(selector),$$=selector=>document.querySelectorAll(selector);
+const query=new URLSearchParams(location.search),status=$("#gift-status"),buttons=$$("[data-buy]");
+const money=cents=>"$"+(cents/100).toLocaleString("en-US");
+let prices=null,attempt=null;
+
+// Draw each green circle as its card comes into view.
+const cards=$$("[data-gift]");
+if(typeof IntersectionObserver==="undefined")cards.forEach(card=>card.classList.add("is-drawn"));
+else{
+  const seen=new IntersectionObserver(entries=>entries.forEach(entry=>{if(entry.isIntersecting){entry.target.classList.add("is-drawn");seen.unobserve(entry.target);}}),{threshold:.4});
+  cards.forEach(card=>seen.observe(card));
+}
+const chosen=$('[data-gift="'+(["250","500","750"].includes(query.get("amount"))?query.get("amount"):"none")+'"]');
+if(chosen){chosen.classList.add("is-chosen");if(!location.hash)chosen.scrollIntoView({block:"center"});}
+
+// The server owns the price. When the holiday price ends, the page returns to regular prices.
+function showPrices(data){
+  prices=data.prices;
+  $$("[data-holiday]").forEach(el=>{el.hidden=!data.holiday;});
+  cards.forEach(card=>{
+    const price=prices[card.dataset.gift],off=price<Number(card.dataset.gift)*100;
+    card.querySelector("[data-price]").textContent=money(price);
+    for(const part of ["regular","now","deal"])card.querySelector("[data-"+part+"]").hidden=!off;
+  });
+}
 const unavailable=()=>{status.textContent="Gift card checkout isn’t available right now. Please try again shortly.";};
-fetch("/api/gift-card",{cache:"no-store"}).then(async r=>{
-  if(!r.ok||!(await r.json()).enabled){unavailable();return;}
-  purchase.disabled=false;
-  if(query.has("paid"))status.textContent="If your payment completed, your digital gift card will arrive by email.";
+fetch("/api/gift-card",{cache:"no-store"}).then(async response=>{
+  const data=response.ok?await response.json():null;
+  if(!data?.enabled||!data.prices){unavailable();return;}
+  showPrices(data);
+  buttons.forEach(button=>{button.disabled=false;});
+  if(query.has("paid")){status.textContent="Thank you. Once your payment goes through, your gift card will arrive by email.";status.scrollIntoView({block:"center"});}
 }).catch(unavailable);
-$("#gift-store-form").onsubmit=async event=>{
-  event.preventDefault();
-  const button=event.currentTarget.querySelector("button");
-  if(button.disabled||!Object.hasOwn(amounts,amount.value))return;
-  button.disabled=true;amount.disabled=true;status.textContent="";
+buttons.forEach(button=>button.addEventListener("click",async()=>{
+  const sku=button.dataset.buy,label=button.textContent;
+  if(attempt?.sku!==sku)attempt={sku,id:crypto.randomUUID()};
+  buttons.forEach(other=>{other.disabled=true;});button.textContent="Opening checkout…";status.textContent="";
   try{
-    const response=await fetch("/api/gift-card",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({sku:amount.value,attempt:attempt||=crypto.randomUUID()})});
+    const response=await fetch("/api/gift-card",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sku,attempt:attempt.id,priceCents:prices[sku]})});
     const data=await response.json();
-    if(!response.ok||typeof data.url!=="string"||!data.url.startsWith("https://checkout.stripe.com/"))throw Error();
+    if(response.status===409)throw Error(data.error);
+    if(!response.ok||typeof data.url!=="string"||!data.url.startsWith("https://checkout.stripe.com/"))throw Error("We couldn’t open checkout. Please try again.");
     location.assign(data.url);
-  }catch{status.textContent="We couldn’t open checkout. Please try again.";}
-  finally{button.disabled=false;amount.disabled=false;}
-};
+  }catch(error){
+    status.textContent=error instanceof TypeError?"We couldn’t open checkout. Please try again.":error.message;
+    status.scrollIntoView({block:"center"});
+  }finally{buttons.forEach(other=>{other.disabled=false;});button.textContent=label;}
+}));
