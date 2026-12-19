@@ -13,7 +13,7 @@ import {fullIntakePublic,readFullIntakes,renderFullIntakes} from "./src/public-f
 import {parsePromoFit,savePromoFit,readPromoFits,promoFitHtml} from "./src/promo-fit.mjs";
 import {renderPlanOfCare,planOfCareHeaders} from "./src/plan-of-care.mjs";
 import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList,wallTime} from "./src/admin-calendar-blocks.mjs";
-import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows} from "./src/booking-conflict-calendar.mjs";
+import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows,conflictCalendarEvents,subtractWindows} from "./src/booking-conflict-calendar.mjs";
 import {dailyCapacityWindows,capacityWindow,capacityBlocks} from "./src/booking-daily-capacity.mjs";
 import {revenueActionsPath,revenueActionsApi} from "./src/admin-revenue-actions.mjs";
 import { adminIntake, adminIntakePath, adminIntakeCss } from "./src/admin-intake.mjs";
@@ -1890,8 +1890,8 @@ async function actionEmailOutcome(req,status,kind,id){
 }
 async function visibleCalendarAppointments(db,range){
   const start=new Date(range.from-LENGTH).toISOString(),end=new Date(range.to).toISOString();
-  // The owner-only admin view gets display names from practice records. Free/busy
-  // intervals for everything else never include a personal calendar title.
+  // The owner-only admin view gets display names from practice records. Conflict
+  // calendar event names are added separately, for this owner-only view.
   const [paid,manual]=await Promise.all([
     db.prepare(`SELECT b.id,b.starts_at,b.calendar_status AS state,c.id AS client_id,c.name,p.plan
       FROM practice_bookings b JOIN clients c ON c.id=b.client_id JOIN purchases p ON p.id=b.purchase_id
@@ -1915,26 +1915,28 @@ async function formatQuickCalendar(req,env){
   const query=new URL(req.url).searchParams,now=Date.now();
   try{
     const {range,appointments}=await loadQuickCalendarRange(now,query.get("quickDate"),query.get("quickView"),r=>visibleCalendarAppointments(env.PRACTICE_DB,r));
-    const [busy,manual]=await Promise.all([
+    const conflictId=range.mode==="month"?"":await configuredConflictCalendar(env.PRACTICE_DB);
+    const [busy,conflict,manual]=await Promise.all([
       busyTimes(env,range.from-LENGTH-BUFFER,range.to+BUFFER),
+      conflictId?conflictCalendarEvents(env,googleToken,conflictId,range.from,range.to):null,
       manualBlockedWindows(env.PRACTICE_DB,range.from,range.to,{includeMoves:quickChangesEnabled(env)}),
     ]);
     const unavailable=[...busy,...manual],open=[];
     for(let t=Math.ceil(range.from/SLOT)*SLOT;t<range.to;t+=SLOT)
       if(adminFlexibleSlot(t,unavailable,now,30*60000))open.push(new Date(t).toISOString());
     const reserved=appointments.map(a=>[Date.parse(a.start),Date.parse(a.end)]);
-    const external=reserved.reduce((ranges,[start,end])=>ranges.flatMap(([from,to])=>{
-      if(to<=start||from>=end)return [[from,to]];
-      return [[from,Math.min(to,start)],[Math.max(from,end),to]].filter(([a,b])=>a<b);
-    }),busy.filter(r=>!capacityWindow(r)));
+    // An appointment that was also invited to the conflict calendar is drawn once.
+    const booked=new Set(appointments.flatMap(a=>[a.appointmentId,a.appointmentId+"@google.com"]));
+    const events=(conflict?.events||[]).filter(e=>!booked.has(e.id)&&!booked.has(e.uid));
+    const external=subtractWindows(busy.filter(r=>!capacityWindow(r)),[...reserved,...events.filter(e=>e.blocks).map(e=>[e.start,e.end])]);
     const blockResult=query.get("block"),notice=blockResult==="saved"?'<p role="status">Time blocked.</p>':blockResult==="removed"?'<p role="status">Block removed.</p>':"";
     const blockControl=actionsEnabled(env)?'<style>'+timeBlockStyles+'</style>'+notice+await timeBlockControl(req,range):"";
     const customForm=actionsEnabled(env)?'<details class="quick-time-block"><summary>Book a custom time</summary>'+
       ownerForm("quick-client",await signAdminForm(req,{action:"quick-client"}),customTimeFields(range.first)+'<button>Choose client</button><p>Staff only. Existing bookings and blocks still apply.</p>')+'</details>':"";
-    const view=quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}),true,{appointments,busy:external,blockControl,customForm,now});
+    const view=quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}),true,{appointments,busy:external,events,blockControl,customForm,now});
     if(blockControl&&range.mode==="day")view.calendar+=await timeBlockList(req,env,gcal,range.first).catch(()=>"");
     view.calendar+=await dayBlockControls(req,env,range).catch(()=>"");
-    view.calendar+='<p><a href="'+conflictCalendarPath+'">Conflict calendar</a></p>';
+    view.calendar+='<p><a href="'+conflictCalendarPath+'">Conflict calendar</a>'+(conflict?.access==="busy"?' · Showing busy times only. Open it to show event names.':conflict?.access==="unavailable"?' · Event names couldn’t load. Busy times still block bookings.':"")+'</p>';
     return view;
   }catch{return '<section id="quick-booking"><h2>Book a client</h2><p>Availability isn’t ready. <a href="/admin#quick-booking">Try again</a> or <a href="'+conflictCalendarPath+'">check the conflict calendar</a>.</p></section>';}
 }

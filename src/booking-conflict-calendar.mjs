@@ -1,4 +1,5 @@
 import {safeAdminPost,signAdminForm,verifyAdminForm} from "./admin-action-forms.mjs";
+import {wallTime} from "./admin-calendar-blocks.mjs";
 
 export const conflictCalendarPath="/admin/calendar/conflicts";
 const scope="https://www.googleapis.com/auth/calendar.events.freebusy";
@@ -53,6 +54,42 @@ export async function googleBusyWindows(env,googleToken,ids,from,to,{privateRead
  });
 }
 
+// Event names for the owner-only appointment calendar. Read live, never stored,
+// and never used to decide availability: free/busy above stays authoritative.
+// access: "names", "busy" (shared as free/busy only) or "unavailable".
+const eventFields="accessRole,nextPageToken,items(id,iCalUID,summary,status,visibility,transparency,eventType,start,end,attendees(self,responseStatus))";
+export async function conflictCalendarEvents(env,googleToken,id,from,to){
+ const events=[];
+ try{
+  const token=await googleToken(env,"https://www.googleapis.com/auth/calendar.events.readonly",undefined,AbortSignal.timeout(5000));
+  let pageToken="";
+  for(let page=0;page<5;page++){
+   const q=new URLSearchParams({singleEvents:"true",orderBy:"startTime",timeMin:new Date(from).toISOString(),timeMax:new Date(to).toISOString(),
+    maxResults:"250",maxAttendees:"1",fields:eventFields,...(pageToken?{pageToken}:{})});
+   const r=await fetch("https://www.googleapis.com/calendar/v3/calendars/"+encodeURIComponent(id)+"/events?"+q,{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(5000)});
+   if(r.status===403||r.status===404)return {access:"busy",events:[]};
+   if(!r.ok)throw Error("calendar_http_"+r.status);
+   const body=await r.json();
+   if(!["reader","writer","owner"].includes(body.accessRole))return {access:"busy",events:[]};
+   events.push(...(body.items||[]).flatMap(conflictEvent));
+   pageToken=body.nextPageToken||"";
+   if(!pageToken)return {access:"names",events};
+  }
+  return {access:"names",events};
+ }catch{return {access:"unavailable",events:[]};}
+}
+function conflictEvent(e){
+ if(!e||e.status==="cancelled"||e.eventType==="workingLocation"||e.attendees?.some(a=>a.self&&a.responseStatus==="declined"))return [];
+ const allDay=Boolean(e.start?.date),time=x=>Date.parse(allDay?wallTime(x?.date,"00:00"):x?.dateTime);
+ const start=time(e.start),end=time(e.end);
+ if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return [];
+ const name=String(e.summary||"").trim().slice(0,200)||(["private","confidential"].includes(e.visibility)?"Private event":"(No title)");
+ return [{id:String(e.id||""),uid:String(e.iCalUID||""),name,start,end,allDay,blocks:e.transparency!=="transparent"}];
+}
+// What is left of each window after removing the given intervals.
+export const subtractWindows=(windows,cuts)=>cuts.reduce((ranges,[start,end])=>ranges.flatMap(([from,to])=>
+ to<=start||from>=end?[[from,to]]:[[from,Math.min(to,start)],[Math.max(from,end),to]].filter(([a,b])=>a<b)),windows);
+
 export async function conflictCalendarSettings(req,env,{origin,bookingCalendar,googleToken,render}){
  const db=env.PRACTICE_DB;
  const back='<p><a href="/admin">← Calendar</a></p>';
@@ -66,10 +103,14 @@ export async function conflictCalendarSettings(req,env,{origin,bookingCalendar,g
   const hidden='<input type="hidden" name="proof" value="'+escape(proof)+'">';
   const url=new URL(req.url);
   const notice=message||(url.searchParams.has("saved")?"Conflict calendar connected. Busy times now block booking.":url.searchParams.has("removed")?"Conflict calendar disconnected.":"");
+  const access=current&&["GET","HEAD"].includes(req.method)?(await conflictCalendarEvents(env,googleToken,current,Date.now(),Date.now()+86400000)).access:"";
+  const names=access==="names"?'<p>Event names are showing on your appointment calendar.</p>':
+   access==="busy"?'<p>Only busy times are shared, so events show as “Busy”. To see names, change the sharing below to <strong>See all event details</strong>.</p>':
+   access?'<p>Event names couldn’t be checked right now. Busy times still block bookings.</p>':"";
   return render(heading+(notice?'<p role="status">'+escape(notice)+'</p>':"")+
-   '<section><p>'+ (current?'Connected: <strong>'+escape(current)+'</strong>':'No extra calendar connected.')+'</p>'+
-   '<p>Appointments stay on your booking calendar. This calendar’s busy times block bookings; no event titles or details are imported.</p>'+
-   '<details><summary>Share free/busy in Google Calendar</summary><ol><li>On the calendar you want to block, open Settings and sharing.</li><li>Under Share with specific people or groups, add <code>'+escape(account)+'</code> with <strong>See only free/busy (hide details)</strong>.</li><li>Copy the link or Calendar ID from Integrate calendar and paste it below. For a primary calendar, you can usually enter your Google email. Do not use the secret iCal address.</li></ol></details>'+
+   '<section><p>'+ (current?'Connected: <strong>'+escape(current)+'</strong>':'No extra calendar connected.')+'</p>'+names+
+   '<p>Appointments stay on your booking calendar. This calendar’s busy times block bookings. Event names show only on your private admin calendar. Clients never see them, and they aren’t saved.</p>'+
+   '<details><summary>Share in Google Calendar</summary><ol><li>On the calendar you want to block, open Settings and sharing.</li><li>Under Share with specific people or groups, add <code>'+escape(account)+'</code> with <strong>See all event details</strong> to show event names. With <strong>See only free/busy (hide details)</strong>, events still block bookings but show as “Busy”.</li><li>Copy the link or Calendar ID from Integrate calendar and paste it below. For a primary calendar, you can usually enter your Google email. Do not use the secret iCal address.</li></ol></details>'+
    '<form method="post" action="'+conflictCalendarPath+'">'+hidden+'<p><label>Google Calendar link or ID <input name="calendar_id" autocapitalize="off" maxlength="2048" required value="'+escape(draft)+'"></label></p><button name="mode" value="connect">Verify and connect</button></form>'+
    (current?'<details><summary>Disconnect this calendar</summary><p>Busy times from this calendar will no longer block new bookings.</p><form method="post" action="'+conflictCalendarPath+'">'+hidden+'<button name="mode" value="disconnect">Disconnect calendar</button></form></details>':"")+"</section>",status);
  };

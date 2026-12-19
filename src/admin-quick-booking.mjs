@@ -101,6 +101,11 @@ export const quickBookingCalendarCss=`
 .quick-time-grid .quick-open:hover{background:#dcebd4}.quick-time-grid .quick-event{color:#3a3042;background:#eee6f4;border:1px solid #dcd1e8;z-index:2}
 .quick-time-grid .quick-event.is-pending{background:#fbecd0;border-color:#edd9ac;color:#664a20}
 .quick-time-grid .quick-event.is-busy{background:#efebe4;border-color:#dfd7cb;color:#555047}
+.quick-time-grid .quick-event.is-free{background:#fffdf8;border-style:dashed}
+.quick-all-day{display:grid;gap:3px;align-content:start;padding:4px 3px;border-left:1px solid #eee7dd;border-bottom:1px solid #e9e2d8;min-width:0}
+.quick-all-day span,.quick-all-day-agenda span{box-sizing:border-box;border:1px dashed #dfd7cb;border-radius:6px;background:#fffdf8;color:#555047}
+.quick-all-day span{padding:.1rem .3rem;font-size:.72rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.quick-all-day-label{min-height:0}
+.quick-all-day-agenda{display:none}
 .quick-time-grid :is(a,button):focus-visible{outline:2px solid #634323;outline-offset:-2px;z-index:3}
 @media(max-width:700px){.quick-time-grid{--quick-hour:52px}.quick-toolbar .quick-nav{margin-bottom:.35rem}}
 .quick-agenda-heading{display:none}
@@ -131,7 +136,8 @@ export const quickBookingCalendarCss=`
  .quick-time-grid .quick-hour-canvas.quick-earlier-empty{display:none}
  .quick-grid-scroll{overflow:visible}
  .quick-time-grid.quick-is-week,.quick-time-grid{display:block;min-width:0}
- .quick-time-grid :is(.quick-clock-head,.quick-clock-axis,.quick-day-head){display:none}
+ .quick-time-grid :is(.quick-clock-head,.quick-clock-axis,.quick-day-head,.quick-all-day){display:none}
+ .quick-all-day-agenda{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;font-size:.85rem}.quick-all-day-agenda span{padding:.25rem .5rem;overflow-wrap:anywhere}
  .quick-time-grid .quick-hour-canvas{height:auto;min-height:0;border:0;background:none;padding:.55rem .7rem .75rem;display:grid;gap:.4rem}
  .quick-time-grid .quick-hour-canvas+.quick-hour-canvas{border-top:1px solid #e9e2d8}
  .quick-agenda-heading{display:block;margin:0;font-size:1rem;line-height:1.3}
@@ -147,7 +153,7 @@ export const quickBookingCalendarCss=`
 
 `;
 
-function appointmentGrid(range,open,appointments,externalBusy,url){
+function appointmentGrid(range,open,appointments,externalBusy,url,events=[]){
   const perDay=new Map(range.days.map(d=>[d,[]]));
   function add(item,busy,slot){
     const start=Date.parse(slot?item:item?.start), end=slot?start+30*60_000:Date.parse(item?.end);
@@ -158,15 +164,24 @@ function appointmentGrid(range,open,appointments,externalBusy,url){
       if(day<startDay||day>endDay)continue;
       const a=Math.max(day===startDay?localMinute(start):0,busy?min*60:0),b=Math.min(day===endDay?localMinute(end):1440,busy?max*60:1440);
       if(b<=a)continue;
-      const name=busy?"Busy":slot?"Open":clean(item?.name,100)||"Appointment";
+      const name=busy?clean(item.name,200)||"Busy":slot?"Open":clean(item?.name,100)||"Appointment";
       entries.push({a,b,name,clientName:!slot&&!busy?item?.clientName:"",appointmentId:!slot&&!busy?item?.appointmentId:"",slot:slot?item:null,busy,href:busy||slot?"":privateCalendarLink(item?.href),
-        tone:busy?"is-busy":String(item?.status||"").toLowerCase()==="pending"?"is-pending":""});
+        at:item?.allDay?"All day":"",free:Boolean(busy&&item.free),tone:busy?(item.free?"is-busy is-free":"is-busy"):String(item?.status||"").toLowerCase()==="pending"?"is-pending":""});
     }
   }
   for(const item of appointments||[])add(item,false,false);
   for(const item of open)add(item,false,true);
-  const all=[...perDay.values()].flat(), min=Math.min(PRACTICE_OPEN/60,...all.map(e=>Math.floor(e.a/60))),max=Math.max(PRACTICE_CLOSE/60,...all.map(e=>Math.ceil(e.b/60)));
+  // Show early and evening events too, instead of cutting them off at practice hours.
+  const named=(events||[]).filter(e=>Number.isFinite(e?.start)&&Number.isFinite(e?.end)&&e.end>e.start);
+  const timed=named.filter(e=>!e.allDay&&range.days.includes(pacificDay(new Date(e.start)))&&pacificDay(new Date(e.start))===pacificDay(new Date(e.end-1)))
+    .map(e=>({a:localMinute(e.start),b:localMinute(e.end)||1440}));
+  const all=[...perDay.values()].flat().concat(timed), min=Math.min(PRACTICE_OPEN/60,...all.map(e=>Math.floor(e.a/60))),max=Math.max(PRACTICE_CLOSE/60,...all.map(e=>Math.ceil(e.b/60)));
   for(const [start,end] of externalBusy||[])if(Number.isFinite(start)&&Number.isFinite(end)&&end>start)add({start:new Date(start).toISOString(),end:new Date(end).toISOString()},true,false);
+  for(const e of named)if(!e.allDay||e.blocks)add({start:new Date(e.start).toISOString(),end:new Date(e.end).toISOString(),name:e.name,allDay:e.allDay,free:!e.blocks},true,false);
+  // All-day events marked Free (birthdays, reminders) don't take up bookable hours.
+  const notes=new Map(range.days.map(d=>[d,named.filter(e=>e.allDay&&!e.blocks&&pacificDay(new Date(e.start))<=d&&pacificDay(new Date(e.end-1))>=d)]));
+  const noteList=d=>notes.get(d).map(e=>`<span title="${esc(e.name)}">${esc(e.name)}</span>`).join("");
+  const allDayRow=range.days.some(d=>notes.get(d).length)?`<div class="quick-clock-head quick-all-day-label">All day</div>${range.days.map(d=>`<div class="quick-all-day">${noteList(d)}</div>`).join("")}`:"";
   const percent=m=>((m-min*60)/((max-min)*60)*100).toFixed(5)+"%";
   const time=m=>`${Math.floor(m/60)%12||12}:${String(m%60).padStart(2,"0")} ${m>=720&&m<1440?"PM":"AM"}`;
   const headers=range.days.map(d=>{
@@ -190,19 +205,19 @@ function appointmentGrid(range,open,appointments,externalBusy,url){
       for(const e of g.entries){let lane=lanes.findIndex(x=>x<=e.a);if(lane<0)lane=lanes.length;lanes[lane]=e.b;e.lane=lane;}
       return g.entries.map(e=>{
         const style=`--quick-top:${percent(e.a)};--quick-length:${((e.b-e.a)/((max-min)*60)*100).toFixed(5)}%;--quick-left:${e.lane/lanes.length*100}%;--quick-width:${100/lanes.length}%`;
-        const at=`${time(e.a)}–${time(e.b)}`;
+        const at=(e.at||`${time(e.a)}–${time(e.b)}`)+(e.free?" · Free":"");
         const content=e.slot?`<strong>${esc(time(e.a))} <span aria-hidden="true">+</span></strong>`:`<strong>${esc(e.name)}</strong><small>${esc(at)}</small>`;
         if(e.slot)return `<button class="quick-entry quick-open" name="slot" value="${esc(e.slot)}" style="${style}" aria-label="Book ${esc(labelDay.format(utcDate(d)))} at ${time(e.a)}">${content}</button>`;
-        const attrs=`class="quick-entry quick-event ${e.tone}" style="${style}"`;
+        const attrs=`class="quick-entry quick-event ${e.tone}" style="${style}"${e.busy&&e.name!=="Busy"?` title="${esc(e.name+" · "+at)}"`:""}`;
         return e.href?`<a ${attrs} href="${esc(e.href)}"${e.appointmentId?` data-client-appointment="${esc(e.appointmentId)}" data-client-name="${esc(e.clientName||e.name)}"`:""}>${content}</a>`:`<div ${attrs}>${content}</div>`;
       }).join("");
     }).join("");
-    return `<div class="quick-hour-canvas${closed?' quick-closed':''}${d<range.today&&!entries.length?' quick-earlier-empty':''}" role="group" aria-label="${esc(labelDay.format(utcDate(d)))}"><h3 class="quick-agenda-heading">${esc(labelDay.format(utcDate(d)))}</h3>${blocks||`<span class="quick-no-times">${closed?"Closed":"No openings"}</span>`}</div>`;
+    return `<div class="quick-hour-canvas${closed?' quick-closed':''}${d<range.today&&!entries.length&&!notes.get(d).length?' quick-earlier-empty':''}" role="group" aria-label="${esc(labelDay.format(utcDate(d)))}"><h3 class="quick-agenda-heading">${esc(labelDay.format(utcDate(d)))}</h3>${notes.get(d).length?`<div class="quick-all-day-agenda"><strong>All day</strong>${noteList(d)}</div>`:""}${blocks||`<span class="quick-no-times">${closed?"Closed":"No openings"}</span>`}</div>`;
   }).join("");
-  return `<div class="quick-scroll quick-grid-scroll" tabindex="0" aria-label="Appointment times, Pacific time"><div class="quick-time-grid${range.mode==="week"?' quick-is-week':''}" style="--quick-days:${range.days.length};--quick-hours:${max-min}"><div class="quick-clock-head">Pacific</div>${headers}<div class="quick-clock-axis" aria-hidden="true">${axis}</div>${canvas}</div></div>`;
+  return `<div class="quick-scroll quick-grid-scroll" tabindex="0" aria-label="Appointment times, Pacific time"><div class="quick-time-grid${range.mode==="week"?' quick-is-week':''}" style="--quick-days:${range.days.length};--quick-hours:${max-min}"><div class="quick-clock-head">Pacific</div>${headers}${allDayRow}<div class="quick-clock-axis" aria-hidden="true">${axis}</div>${canvas}</div></div>`;
 }
 
-export function quickBookingCalendar(range,open,proof,inSidebar=false,{appointments=[],busy=[],blockControl="",customForm="",now=Date.now()}={}){
+export function quickBookingCalendar(range,open,proof,inSidebar=false,{appointments=[],busy=[],events=[],blockControl="",customForm="",now=Date.now()}={}){
   const url=(day,view)=>"/admin?quickDate="+encodeURIComponent(day)+"&quickView="+view+"#quick-booking";
   const monthStart=range.first.slice(0,7)+"-01", monthStamp=new Date(monthStart+"T12:00:00Z");
   const monthFmt=new Intl.DateTimeFormat("en-US",{month:"long",year:"numeric",timeZone:"UTC"});
@@ -249,7 +264,7 @@ export function quickBookingCalendar(range,open,proof,inSidebar=false,{appointme
     <a href="${url(range.first,"month")}"${range.mode==="month"?' aria-current="true"':""}>Month</a>
     ${range.prev===range.first?'<span aria-disabled="true" aria-label="Previous dates">‹</span>':`<a href="${url(range.prev,range.mode)}" aria-label="Previous dates">‹</a>`}
     ${range.next===range.first?'<span aria-disabled="true" aria-label="Next dates">›</span>':`<a href="${url(range.next,range.mode)}" aria-label="Next dates">›</a>`}
-   </nav></div>${range.mode==="month"?monthly:`<form action="/admin/actions/quick-client" method="post"><input type="hidden" name="proof" value="${esc(proof)}">${appointmentGrid(range,open,appointments,busy,url)}</form>`}</div></div><details class="quick-mobile-search"><summary>Find a client</summary>${searchForm}</details></section>`;
+   </nav></div>${range.mode==="month"?monthly:`<form action="/admin/actions/quick-client" method="post"><input type="hidden" name="proof" value="${esc(proof)}">${appointmentGrid(range,open,appointments,busy,url,events)}</form>`}</div></div><details class="quick-mobile-search"><summary>Find a client</summary>${searchForm}</details></section>`;
   return inSidebar?{calendar,datePicker:datePicker(range.mode)}:calendar;
 }
 
