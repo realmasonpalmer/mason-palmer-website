@@ -89,7 +89,6 @@ const dialog=()=>{
  if(d)return d;
  d=document.createElement("dialog");d.className="task-dialog lead-drawer";d.setAttribute("aria-label","Next task");
  document.body.append(d);
- d.addEventListener("click",ev=>{if(ev.target===d)exitDrawer();});
  d.addEventListener("cancel",ev=>{ev.preventDefault();exitDrawer();});
  d.addEventListener("close",()=>{
   if(d.open||!refreshBoardOnExit)return; // stay in the queue during handoff

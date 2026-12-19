@@ -1749,6 +1749,8 @@ const dialDrawerCss = `
 #dialer-drawer iframe{width:100%;flex:1;min-height:0;border:0}
 #dialer-drawer-note{margin:.5rem 1.1rem;font-size:.875rem;color:#654c36}
 `;
+// Phones keep a strip of the page visible beside each drawer, so there is somewhere to tap to close it.
+const drawerEdgeCss=`@media(max-width:680px){dialog#client-workspace,dialog#dialer-drawer,dialog.kd-drawer,dialog.lead-priority-dialog,dialog.lead-drawer{width:calc(100vw - 48px)!important;border-radius:14px 0 0 14px!important}}`;
 const dialDrawerMarkup='<dialog id="dialer-drawer" aria-labelledby="dialer-drawer-title"><div class="dialer-drawer-bar"><strong id="dialer-drawer-title">Contact</strong><button type="button" id="dialer-drawer-close" autofocus>Close</button></div><p id="dialer-drawer-note" role="status" hidden></p><iframe title="Contact tools" allow="microphone \'self\'"></iframe></dialog>';
 const dialDrawerScript = `
 (()=>{
@@ -1765,7 +1767,6 @@ const dialDrawerScript = `
   };
   document.getElementById("dialer-drawer-close").onclick=close;
   drawer.addEventListener("cancel",event=>{event.preventDefault();close();});
-  drawer.addEventListener("click",event=>{if(event.target===drawer)close();});
   drawer.addEventListener("close",()=>{frame.removeAttribute("src");note.hidden=true;drafts.clear();restoreDraft=false;trigger?.focus();trigger=null;});
   frame.addEventListener("load",()=>{
     const doc=frame.contentDocument;
@@ -1851,9 +1852,9 @@ a{color:#69452e;text-underline-offset:.25em}a:focus-visible,button:focus-visible
 ${quickBookingCalendarCss}
 .quick-page-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0}.quick-page-header h2{margin:0}.admin-client-lookup{display:flex;gap:6px;align-items:center;min-width:0}.admin-client-lookup input{width:clamp(12rem,25vw,22rem);min-width:0;border:1px solid #d3c8b9;border-radius:7px;padding:9px 11px;background:#fffdf8;font:inherit}.admin-client-lookup button{border:1px solid #c8b8a3;border-radius:7px;background:#efe8dd;color:#493524;cursor:pointer;padding:9px 12px;font:inherit}@media(max-width:580px){.quick-page-header{align-items:stretch;flex-direction:column}.admin-client-lookup input{flex:1}}
 .confirmation-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,25rem),1fr));gap:1rem}.confirmation-editor{margin:0;min-width:0}.confirmation-editor textarea,.confirmation-editor input:not([type=checkbox]){width:100%;font:inherit}.confirmation-editor textarea{resize:vertical}
-${extra.css||""}${workspace?clientDrawerCss+appointmentCheckoutCss:""}${dialer?dialDrawerCss:""}
+${extra.css||""}${workspace?clientDrawerCss+appointmentCheckoutCss:""}${dialer?dialDrawerCss:""}${drawerEdgeCss}
 </style>
-${extra.embedded?"":`<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong>${datePicker}<nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside>`}<main id="admin-content">${body}</main>${workspaceMarkup}${workspace?`<script nonce="${nonce}">${clientDrawerScript}</script>`:""}${dialer?dialDrawerMarkup+`<script nonce="${nonce}">${dialDrawerScript}</script>`:""}${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}${extra.voice?`<script nonce="${nonce}" src="${voiceSdkUrl}" crossorigin="anonymous" integrity="${voiceSdkIntegrity}"></script>`:""}${extra.script?`<script nonce="${nonce}">${extra.script}</script>`:""}${!extra.embedded?`<script nonce="${nonce}">${adminResumeScript}${active==="clients"?clientResumeScript:""}</script>`:""}</html>`, { status, headers });
+${extra.embedded?"":`<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong>${datePicker}<nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside>`}<main id="admin-content">${body}</main>${workspaceMarkup}${nonce?`<script nonce="${nonce}" src="/outside-close.js" data-confirm-close></script>`:""}${workspace?`<script nonce="${nonce}">${clientDrawerScript}</script>`:""}${dialer?dialDrawerMarkup+`<script nonce="${nonce}">${dialDrawerScript}</script>`:""}${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}${extra.voice?`<script nonce="${nonce}" src="${voiceSdkUrl}" crossorigin="anonymous" integrity="${voiceSdkIntegrity}"></script>`:""}${extra.script?`<script nonce="${nonce}">${extra.script}</script>`:""}${!extra.embedded?`<script nonce="${nonce}">${adminResumeScript}${active==="clients"?clientResumeScript:""}</script>`:""}</html>`, { status, headers });
 }
 function adminWhen(iso) {
   const date = new Date(iso);
