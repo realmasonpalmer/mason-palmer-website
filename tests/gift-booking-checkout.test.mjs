@@ -5,11 +5,11 @@ import {createHmac,generateKeyPairSync} from "node:crypto";
 import {DatabaseSync} from "node:sqlite";
 const source=readFileSync(new URL("../worker.js",import.meta.url),"utf8").replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL("../src/"+f,import.meta.url).href+'"');
 const {default:worker,BookingLock}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
-const origin="https://masonpalmer.co",start="2027-01-11T18:00:00.000Z",id="cs_live_giftbooking";
-for(const [when,now,giftCents] of [["during the holiday offer","2027-01-04T19:00:00Z",30000],["after it ends","2027-02-02T19:00:00Z",50000]])
+const origin="https://masonpalmer.co",start="2026-12-28T18:00:00.000Z",id="cs_live_giftbooking";
+for(const [when,now,giftCents] of [["during the holiday offer","2026-12-21T19:00:00Z",30000],["after it ends","2026-12-28T19:00:00Z",50000]])
 test("booking with a gift card added "+when+" charges the shown price, confirms the visit and issues the full card",async t=>{
  t.mock.timers.enable({apis:["Date"],now:Date.parse(now)});
- const sql=new DatabaseSync(":memory:"),slot=giftCents===30000?start:"2027-02-08T18:00:00.000Z";t.after(()=>sql.close());
+ const sql=new DatabaseSync(":memory:"),slot=giftCents===30000?start:"2027-01-04T18:00:00.000Z";t.after(()=>sql.close());
  for(const file of ["0001_practice.sql","0004_single_booking_admin.sql","0006_admin_scheduling.sql","0007_confirmation_copy.sql","0009_booking_sms_consent.sql","0025_gift_card_ledger.sql"])
   sql.exec(readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
  const db={prepare:q=>{const bind=(...p)=>({first:async()=>sql.prepare(q).get(...p)||null,all:async()=>({results:sql.prepare(q).all(...p)}),run:async()=>({meta:{changes:sql.prepare(q).run(...p).changes}})});return {...bind(),bind};},
