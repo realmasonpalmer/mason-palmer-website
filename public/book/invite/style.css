@@ -129,6 +129,7 @@
 .gift-grid .btn {margin-top:auto;min-height:44px;display:inline-flex;align-items:center;text-align:center;}
 .gift-grid p:not(.eyebrow):not(.massage-price) {margin-bottom:1.3rem;}
 .gift-section {scroll-margin-top:1.5rem;}
+.gift-was {font-size:.55em;opacity:.65;margin-right:.2em;}
 #about {scroll-margin-top:6rem;}
 
 /* Subtle tonal bands distinguish adjacent sections without changing the brand palette. */

@@ -21,6 +21,7 @@ export async function renderAdminPayments(db,{formatDate,planName}){
   const read=async(sql,...params)=>(await db.prepare(sql).bind(...params).run()).results||[];
   const tables=new Set((await read("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('practice_admin_refunds','practice_gift_cards','practice_appointment_checkouts','practice_credit_topups')")).map(row=>row.name));
   const gifts=tables.has("practice_gift_cards");
+  const giftPaid=gifts&&/\bdiscount_cents\b/.test((await read("SELECT sql FROM sqlite_schema WHERE type='table' AND name='practice_gift_cards'"))[0]?.sql||"")?"g.value_cents-g.discount_cents":"g.value_cents";
   const refunds=tables.has("practice_admin_refunds")
     ? "COALESCE((SELECT SUM(r.amount_cents) FROM practice_admin_refunds r WHERE r.stripe_intent_id=p.stripe_intent_id AND r.booking_id=p.booking_id AND lower(r.currency)=lower(p.currency) AND r.livemode=1 AND r.stripe_status='succeeded'),0)"
     : "0";
@@ -32,7 +33,7 @@ export async function renderAdminPayments(db,{formatDate,planName}){
     JOIN clients c ON c.id=b.client_id JOIN purchases u ON u.id=b.purchase_id
     ${gifts?"LEFT JOIN practice_gift_cards g ON g.stripe_session_id=u.stripe_session_id AND g.stripe_intent_id=p.stripe_intent_id":""}`;
   // A combined cart is one Stripe payment. Do not also render a gift-only row for it.
-  const giftOnly=gifts?` UNION ALL SELECT g.stripe_intent_id,g.stripe_session_id,g.value_cents AS amount_cents,'usd',g.paid_at,
+  const giftOnly=gifts?` UNION ALL SELECT g.stripe_intent_id,g.stripe_session_id,${giftPaid} AS amount_cents,'usd',g.paid_at,
     NULL,NULL,NULL,NULL,1,g.gift_refunded_cents,g.refund_review OR g.refund_hold
     FROM practice_gift_cards g WHERE g.booking_cents=0 AND NOT EXISTS
     (SELECT 1 FROM practice_payments p WHERE p.stripe_intent_id=g.stripe_intent_id)`:"";

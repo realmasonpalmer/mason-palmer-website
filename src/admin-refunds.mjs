@@ -1,3 +1,4 @@
+import {giftPaidCents} from "./gift-card-cart.mjs";
 import {allocateGiftRefunds} from "./gift-card-ledger.mjs";
 // Input actor must be the authenticated owner, never a body field. Routes must enforce same-origin POST.
 const intentId = /^pi_[A-Za-z0-9]+$/;
@@ -73,7 +74,7 @@ async function stripeState(stripe, row, live, db) {
   const pi = await stripe("payment_intents/" + row.stripe_intent_id);
   const mixed=pi?.metadata?.practice_mixed_gift==="yes";
   const gift=mixed?await query(db,"SELECT * FROM practice_gift_cards WHERE stripe_intent_id=?",row.stripe_intent_id).first():null;
-  if(mixed&&(!gift||gift.booking_cents<=0||gift.value_cents+gift.booking_cents!==row.amount_cents))fail("mixed_gift_refund_needs_allocation");
+  if(mixed&&(!gift||gift.booking_cents<=0||giftPaidCents(gift)+gift.booking_cents!==row.amount_cents))fail("mixed_gift_refund_needs_allocation");
   const charge = refId(pi?.latest_charge);
   if (pi?.id !== row.stripe_intent_id || pi.livemode !== live || pi.status !== "succeeded" ||
       pi.currency !== row.currency || pi.amount_received !== row.amount_cents || !chargeId.test(charge) ||

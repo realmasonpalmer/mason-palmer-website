@@ -38,7 +38,7 @@ import {contactScript,contactCss,fullContactDrawerCss,voiceSdkUrl,voiceSdkIntegr
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./src/practice-hours.mjs";
 import {OFFER_ID,DISCOUNT_CENTS,SHORT_OFFER_ID,SHORT_DISCOUNT_CENTS,offerEnabled,codeMatches,reserveOffer,bindOffer,clearOffer,pricedBooking,validPaidOffer,WELCOME_ID,WELCOME_CENTS,welcomeReady,welcomeEmail,welcomeMatch,knownOffer,requestWelcome} from "./src/first-visit-offer.mjs";
 import {reconcileGiftRefunds,reserveGiftRedemption,finishGiftRedemption} from "./src/gift-card-ledger.mjs";
-import {GIFT_FLOW,giftSku,giftLineItem,verifiedGift,issuePaidGift} from "./src/gift-card-cart.mjs";
+import {GIFT_FLOW,HOLIDAY_ENDS_AT,giftSku,giftLineItem,giftOffer,giftPrices,giftPriceCents,giftPaidCents,verifiedGift,issuePaidGift} from "./src/gift-card-cart.mjs";
 import {clientPortal,portalPath} from "./src/client-portal.mjs";
 import {TOPUP_FLOW,NO_EXPIRY,fulfillTopup,mailTopup,refreshTopup,topupBookingId,topupName,topupsForClient} from "./src/credit-topup.mjs";
 import {selfPackagesReady,selfPackageProof,readSelfPackageProof,eligiblePackage,selfOperationId,pacificDate,availableForPackage,goodPackagePayment,claimRecovery,packageRecoveryKey,legacyRecoveryPackages} from "./src/package-self-booking.mjs";
@@ -962,8 +962,8 @@ async function packageRequest(req,env,u){
     WHERE v.id=? AND v.client_id=? AND v.package_id=? AND v.starts_at=?`).bind(operationId,pkg.client_id,pkg.id,a.slot).first():null;
   if(!replay&&!pkg.legacy&&!await goodPackagePayment((path)=>stripe(env,path,null,"GET",undefined,STRIPE_SCHEDULE_API_VERSION),pkg,now,{
     async mixedBookingAmount(p){
-      const card=await db.prepare("SELECT value_cents,booking_cents FROM practice_gift_cards WHERE stripe_intent_id=?").bind(pkg.stripe_intent_id).first();
-      if(!card||card.value_cents+card.booking_cents!==p.amount_received)return null;
+      const card=await db.prepare("SELECT * FROM practice_gift_cards WHERE stripe_intent_id=?").bind(pkg.stripe_intent_id).first();
+      if(!card||giftPaidCents(card)+card.booking_cents!==p.amount_received)return null;
       const a=await freshGiftRefundState(env,pkg.stripe_intent_id);
       return a.status==="allocated"&&a.bookingCents===0?card.booking_cents:null;
     }
@@ -1156,7 +1156,7 @@ async function confirm(env, session, { notifyClient = true } = {}) {
   const m = { ...session.metadata, session: session.id, createdAt: Number(session.created) * 1000 };
   const serviceCents=pricedBooking(session,expectedCents(m.plan,m.care_pricing));
   const mixedGift=m.gift_sku?verifiedGift(session,{live:true,serviceCents}):null;
-  if ((!singlePlan(m.plan)&&!packagePlan(m.plan)&&!invitePlan(m.plan)) || (m.gift_sku&&!mixedGift) || session.mode !== "payment" || session.amount_total !== serviceCents+(mixedGift?.cents||0) || (m.care_pricing && m.care_pricing!==PLAN_PRICING_V2 && m.care_pricing!==PLAN_PRICING_CURRENT) || session.currency !== "usd"
+  if ((!singlePlan(m.plan)&&!packagePlan(m.plan)&&!invitePlan(m.plan)) || (m.gift_sku&&!mixedGift) || session.mode !== "payment" || session.amount_total !== serviceCents+(mixedGift?.paidCents||0) || (m.care_pricing && m.care_pricing!==PLAN_PRICING_V2 && m.care_pricing!==PLAN_PRICING_CURRENT) || session.currency !== "usd"
       || !/^[0-9a-f]{32}$/.test(m.event || "")) throw new Fail("paid_session_mismatch");
   if(m.booking_offer&&!await validPaidOffer(env.PRACTICE_DB,session))throw new Fail("paid_offer_mismatch");
   if(invitePlan(m.plan)){
@@ -1180,7 +1180,7 @@ async function confirm(env, session, { notifyClient = true } = {}) {
     try{
       await recordSingleBooking(env.PRACTICE_DB,session,m,"pending");
       await ensureInstallmentSchedule({db:env.PRACTICE_DB,transport:(...args)=>stripe(env,...args),
-        session,bookingId:m.event,plan:m.plan,priceId,terms:paymentTerms(m.plan,m.care_pricing),live:true,extraCents:mixedGift?.cents||0});
+        session,bookingId:m.event,plan:m.plan,priceId,terms:paymentTerms(m.plan,m.care_pricing),live:true,extraCents:mixedGift?.paidCents||0});
     }catch{throw new Fail("installment_schedule_pending");}
   }
   let event, consent;
@@ -1378,7 +1378,7 @@ const routes = {
        ...(p.total?{terms:paymentTerms(id,version),disclosure:installmentDisclosure(id,paymentTerms(id,version))}:{}),
        available:shortPlan(id)?shortAvailable:id==="single"?Boolean(config?.priceIds[id]):validPackages.has(id)};
     });
-    return reply({ slots, timeZone: zone, durationMinutes: duration, shortAvailable, address: ADDRESS, plans, bookingEnabled: Boolean(config), ...(bookingPublishableKey(env,u.origin,LIVE_ORIGIN)?{embeddedBooking:true,embeddedInstallments:env.PRACTICE_EMBEDDED_INSTALLMENTS==="enabled"}:{}), pricingVersion: version, smsOptInEnabled: smsOptInEnabled(env, config), firstVisitOffer:Boolean(config)&&(offerEnabled(env)||welcomeReady(env)), giftPurchaseEnabled: Boolean(config)&&await giftCheckoutReady(env) });
+    return reply({ slots, timeZone: zone, durationMinutes: duration, shortAvailable, address: ADDRESS, plans, bookingEnabled: Boolean(config), ...(bookingPublishableKey(env,u.origin,LIVE_ORIGIN)?{embeddedBooking:true,embeddedInstallments:env.PRACTICE_EMBEDDED_INSTALLMENTS==="enabled"}:{}), pricingVersion: version, smsOptInEnabled: smsOptInEnabled(env, config), firstVisitOffer:Boolean(config)&&(offerEnabled(env)||welcomeReady(env)), giftPurchaseEnabled: Boolean(config)&&await giftCheckoutReady(env), giftPrices:giftPrices(giftOffer(Date.now())) });
   },
 
   "GET /api/booking/welcome": async (_req,env,u)=>reply({enabled:u.origin===LIVE_ORIGIN&&Boolean(checkoutConfig(env))&&welcomeReady(env)}),
@@ -1431,6 +1431,8 @@ const routes = {
     const gift=giftSku(b.giftSku);
     if(b.giftSku!=null&&(!gift||staffAttempt||!await giftCheckoutReady(env)||req.headers.get("Origin")!==LIVE_ORIGIN))
       return reply({error:"This gift card is not available. Remove it to continue booking."},400);
+    const giftDeal=gift?giftOffer(now):null;
+    if(gift&&b.giftCents!=null&&b.giftCents!==giftPriceCents(gift,giftDeal))return reply({error:"The gift card price changed. Refresh to see the current price."},409);
     if(!staffAttempt&&b.plan!=="single"&&version!==b.pricingVersion)
       return reply({error:"The plan prices changed. Refresh to review the current prices."},409);
     const embeddedKey=embeddedBookingKeyFor(env,u.origin,LIVE_ORIGIN,{plan:b.plan,requested:b.embedded,staff:Boolean(staffAttempt)});
@@ -1520,7 +1522,7 @@ const routes = {
         });
       }
       if(gift){
-        Object.assign(params,giftLineItem(gift,1));
+        Object.assign(params,giftLineItem(gift,1,giftDeal));
         params["payment_intent_data[description]"]+=" · Massage gift card";
         params["payment_intent_data[metadata][practice_mixed_gift]"]="yes";
         params["custom_text[submit][message]"]+=` A $${gift.sku} gift card is paid in full today.`;
@@ -1599,17 +1601,21 @@ const routes = {
 
   "GET /api/gift-card": async (_req,env,u) => {
     if(u.origin!==LIVE_ORIGIN)return reply({enabled:false},404);
-    return reply({enabled:await giftCheckoutReady(env),redemptionEnabled:await giftRedemptionReady(env)});
+    const offer=giftOffer(Date.now());
+    return reply({enabled:await giftCheckoutReady(env),redemptionEnabled:await giftRedemptionReady(env),prices:giftPrices(offer),holiday:Boolean(offer),...(offer?{holidayEndsAt:HOLIDAY_ENDS_AT}:{})});
   },
   "POST /api/gift-card": async (req,env,u) => {
     if(u.origin!==LIVE_ORIGIN||req.headers.get("Origin")!==LIVE_ORIGIN||["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")||"")
         ||!/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||"")||!await giftCheckoutReady(env))return reply({error:"Gift card checkout is unavailable."},404);
     const b=await selfPayload(req,u),gift=giftSku(b?.sku),attempt=b?.attempt;
     if(!gift||!/^[-a-f0-9]{36}$/.test(attempt||""))return reply({error:"Choose a gift card amount."},400);
+    const offer=giftOffer(Date.now());
+    // Never charge a different price from the one on the page.
+    if(b.priceCents!=null&&b.priceCents!==giftPriceCents(gift,offer))return reply({error:"The gift card price changed. Refresh to see the current price."},409);
     const params={mode:"payment","payment_method_types[0]":"card",customer_creation:"always",
-      ...giftLineItem(gift),"metadata[flow]":GIFT_FLOW,
+      ...giftLineItem(gift,0,offer),"metadata[flow]":GIFT_FLOW,
       success_url:LIVE_ORIGIN+"/book/gift/?paid=1",cancel_url:LIVE_ORIGIN+"/book/gift/?amount="+gift.sku};
-    const session=await stripe(env,"checkout/sessions",params,"POST","gift-checkout:"+gift.sku+":"+attempt);
+    const session=await stripe(env,"checkout/sessions",params,"POST","gift-checkout:"+gift.sku+":"+(offer?offer+":":"")+attempt);
     return reply({url:session.url});
   },
   "POST /api/gift-card/redeem":giftRedemption,

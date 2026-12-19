@@ -448,7 +448,7 @@ function buyPackage(sessions,contact){
   location[contact?"assign":"replace"]("/book/package/buy/?pack="+sessions+(contact?.lead?"":"&direct=1"));
 }
 const knownBuyer=()=>entryId?{lead:entryId,email:$("#email").value.trim().toLowerCase()}:{};
-const state = { giftSku:null, giftPurchase:false, review:false, submitting:false, kind: "single", plan: "single", day: null, start: null, plans: [], groups: new Map(), enabled: false };
+const state = { giftSku:null, giftPurchase:false, giftPrices:{250:25000,500:50000,750:75000}, review:false, submitting:false, kind: "single", plan: "single", day: null, start: null, plans: [], groups: new Map(), enabled: false };
 
 function press(group, btn) { for (const b of group.children) b.setAttribute("aria-pressed", String(b === btn)); }
 function notice(text) { $("#notice").textContent = text; $("#notice").hidden = !text; }
@@ -734,10 +734,10 @@ function update() {
   const bookingCharge=Number(plan.amount.replace(/[^0-9.]/g,""))-(isSingle(plan.id)&&state.appliedOffer?state.appliedOffer.discount/100:0);
   const money = n=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:Number.isInteger(n)?0:2}).format(n);
   if(isSingle(plan.id))$("#summary span").textContent=money(bookingCharge);
-  const dueToday=bookingCharge+Number(state.giftSku||0);
+  const dueToday=bookingCharge+(state.giftSku?state.giftPrices[state.giftSku]/100:0);
   if(state.giftSku){
-    const amount=Number(state.giftSku);
-    $("#gift-cart-label").textContent="Gift card · $"+amount+" · $"+(amount+bookingCharge).toLocaleString("en-US")+" due today";
+    const price=state.giftPrices[state.giftSku]/100;
+    $("#gift-cart-label").textContent="$"+state.giftSku+" gift card"+(price<Number(state.giftSku)?" for $"+price:"")+" · $"+(price+bookingCharge).toLocaleString("en-US")+" due today";
   }
   const ack=$("#installment-ack"), terms=$("#installment-terms");
   const installments=open&&plan.installments>1;
@@ -772,6 +772,13 @@ async function load(keepChoice) {
   state.shortAvailable=d.shortAvailable===true;
   if(state.minutes===60&&d.durationMinutes!==60)throw Error("60-minute booking is unavailable.");
   state.giftPurchase=d.giftPurchaseEnabled===true;
+  if(d.giftPrices){
+    state.giftPrices=d.giftPrices;
+    for(const option of $("#inline-gift-amount").options){
+      const price=d.giftPrices[option.value]/100,sessions={250:"One session",500:"Two sessions",750:"Three sessions"}[option.value];
+      option.textContent="$"+option.value+" · "+sessions+(price<Number(option.value)?" · holiday price $"+price:"");
+    }
+  }
   state.offerEnabled=d.firstVisitOffer===true;
   state.smsAvailable = d.smsOptInEnabled === true;
   state.plans = d.plans; state.pricingVersion=d.pricingVersion; state.enabled = d.bookingEnabled; state.groups = new Map();
@@ -851,7 +858,7 @@ $("#pay").onclick = async () => {
   try {
     const r = await fetch("/api/booking/checkout", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ embedded, leadId:entryId, referral:bookingReferral, offerCode:isSingle(plan.id)?state.appliedOffer?.code:null, giftSku:state.giftSku, plan: state.plan, start: state.start, first: $("#first-name").value.trim(), last: $("#last-name").value.trim(), email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsConsent").hidden, pricingVersion:state.pricingVersion, installmentTerms:$("#installment-ack")?.checked?(state.plans.find(x=>x.id===state.plan)?.terms||"fixed-monthly-v1"):null }),
+      body: JSON.stringify({ embedded, leadId:entryId, referral:bookingReferral, offerCode:isSingle(plan.id)?state.appliedOffer?.code:null, giftSku:state.giftSku, ...(state.giftSku?{giftCents:state.giftPrices[state.giftSku]}:{}), plan: state.plan, start: state.start, first: $("#first-name").value.trim(), last: $("#last-name").value.trim(), email: $("#email").value, phone: $("#phone").value, smsOptIn: !$("#smsConsent").hidden, pricingVersion:state.pricingVersion, installmentTerms:$("#installment-ack")?.checked?(state.plans.find(x=>x.id===state.plan)?.terms||"fixed-monthly-v1"):null }),
     });
     const d = await r.json();
     if (r.ok && d.checkout) {
