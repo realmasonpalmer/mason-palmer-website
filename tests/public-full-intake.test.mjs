@@ -143,6 +143,14 @@ test("the best self slide shows the client’s goal without a photo and shrinks 
  assert.match(slide(""),/best version of yourself/);
 });
 
+test("the deck tidies name capitalization and promises a refund on the main plan slide",async()=>{
+ const {renderPlanOfCare,planOfCareFields}=await import("../src/plan-of-care.mjs");
+ const row=name=>({version:3,name,answers:JSON.stringify({issues:[],goals:["","","",""]})});
+ for(const [typed,shown] of [["JOHN SMITH","John"],["john","John"],["MARY-ANN","Mary-Ann"],["JOSÉ","José"],["McKenna","McKenna"],["TJ","TJ"],["","Your"]])assert.equal(planOfCareFields(row(typed)).first,shown);
+ const slides=renderPlanOfCare(row("JOHN")).split("<section").filter(x=>x.includes("No questions asked"));
+ assert.equal(slides.length,1);assert.match(slides[0],/Choose your plan[^]*I’ll refund the total/);
+});
+
 test("an intake waiting for review opens its own deck",async()=>{
  const {adminIntake}=await import("../src/admin-intake.mjs");
  const {env,input,submit}=fixture(),id=crypto.randomUUID();

@@ -8,6 +8,8 @@ const fieldsByVersion={
 };
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const clip=(s,n)=>{s=String(s||"").replace(/\s+/g," ").trim();return s.length>n?s.slice(0,n).replace(/\s+\S*$/,"")+"…":s;};
+// Fix names typed in all caps or all lowercase. Mixed case (McKenna) and two-letter initials (TJ) stay as typed.
+const nameCase=s=>(s===s.toUpperCase()&&s.length>2)||s===s.toLowerCase()?s.toLowerCase().replace(/(^|[-'’])\p{L}/gu,x=>x.toUpperCase()):s;
 const money=c=>"$"+(c/100).toLocaleString("en-US",{maximumFractionDigits:0});
 
 export const planOfCareHeaders={
@@ -15,7 +17,7 @@ export const planOfCareHeaders={
  "Content-Security-Policy":"default-src 'none'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
 };
 export function planOfCareFields(row){
- const first=clip(String(row?.name||"").trim().split(/\s+/)[0],40)||"Your";
+ const first=nameCase(clip(String(row?.name||"").trim().split(/\s+/)[0],40))||"Your";
  if(row?.version===3){
   const a=readV3(row.answers);if(!a)return null;
   const [pattern,impact,outcome,why]=a.goals.map(g=>clip(g,200));
@@ -32,7 +34,7 @@ export function planOfCareFields(row){
  };
 }
 
-function priceSlide(key,title,eyebrow,closing){
+function priceSlide(key,title,eyebrow,closing,promise=""){
  const svc=MASSAGE_CATALOG.services[key];
  const single=svc.offers.find(o=>o.sessions===1);
  const packs=svc.offers.filter(o=>o.sessions>1);
@@ -42,7 +44,7 @@ function priceSlide(key,title,eyebrow,closing){
   const sub=o.sessions===1?"One visit":(save>0?money(save)+" off":"")+(o.installments?"<br>or "+money(o.installments.amountCents)+"/mo for "+o.installments.count+" months":"");
   return `<div class="price${rec?" rec":""}"><p class="tiny">${rec?"Recommended":o.sessions===1?"Single":o.sessions+" sessions"}</p>${rec?`<p class="pack">${o.sessions} sessions</p>`:""}<p class="amount">${money(o.upfrontCents)}</p><p class="sub">${sub}</p></div>`;
  }).join("");
- return `<section class="slide ivory center"><p class="eyebrow rust">${eyebrow}</p><h2>${title}</h2><div class="prices n${packs.length+1}">${cols}</div>${closing?`<p class="ask">${closing}</p>`:""}</section>`;
+ return `<section class="slide ivory center"><p class="eyebrow rust">${eyebrow}</p><h2>${title}</h2><div class="prices n${packs.length+1}">${cols}</div>${promise?`<div class="promise"><p class="tiny">My promise</p><p>${promise}</p></div>`:""}${closing?`<p class="ask">${closing}</p>`:""}</section>`;
 }
 
 export function renderPlanOfCare(row,{back="/admin/clients",promo=null}={}){
@@ -70,7 +72,7 @@ export function renderPlanOfCare(row,{back="/admin/clients",promo=null}={}){
 // No photo here: the client’s own goal is the picture, so it fits every client.
 `<section class="slide dark center best${goal.length>130?" long":goal.length>65?" medium":""}"><p class="eyebrow sand">${name} best self</p><blockquote>“${esc(goal)}”</blockquote>${f.why?`<p class="why"><span>Your why</span> ${esc(f.why)}</p>`:""}<p class="ask sand">Is that what you want?</p></section>`,
 ...(f.issues.some(x=>x.score)?[`<section class="slide ivory center"><p class="eyebrow rust">How we’ll know it’s working</p><h2>We measure it, together.</h2><div class="measure"><div><p class="tiny">Today</p>${f.issues.filter(x=>x.score).map(x=>`<p class="now"><b>${x.score}</b>/10 <span>${esc(x.area)}</span></p>`).join("")}</div><div><p class="tiny">What you’re working toward</p><p class="goal">${f.outcome?esc(f.outcome):"Moving through your day with less in the way."}</p></div></div><p class="lead">We’ll rate it again as we go, so you can see what’s changing and decide what’s next.</p><p class="ask">Does that feel like a fair way to judge it?</p></section>`]:[]),
-priceSlide("massage_90","Choose your plan.","Private 90-minute sessions",rhythm?"You said "+rhythm+" would be realistic. Does that still sound right?":""),
+priceSlide("massage_90","Choose your plan.","Private 90-minute sessions",rhythm?"You said "+rhythm+" would be realistic. Does that still sound right?":"","If it’s a complete waste of your time, or you don’t feel you received any benefit, I’ll refund the total. No questions asked."),
 priceSlide("massage_60","Prefer a shorter visit?","60-minute option","Which plan feels right for you?"),
  ];
  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${name} Plan of Care</title><style>${css}</style></head><body><nav class="bar"><a href="${esc(back)}">Back to client</a><span>${name} Plan of Care</span><button id="print" type="button">Save as PDF</button></nav>${slides.join("")}<script>document.getElementById("print").onclick=()=>print();</script></body></html>`;
@@ -113,6 +115,7 @@ blockquote{font-size:1.9em;font-style:italic;line-height:1.2;margin-top:.8em}
 .end{position:absolute;top:13.2em;font-size:.65em;font-weight:700;letter-spacing:.25em;text-transform:uppercase;color:var(--dim)}.end.l{left:0}.end.r{right:0;color:var(--sand)}
 .prices{display:flex;justify-content:center;gap:2.5em;margin-top:2.2em}
 .price{width:13em;padding:2em 1em;border-radius:.6em}.price.rec{background:var(--rust);color:var(--iv)}
+.prices:has(+.promise){margin-top:1.3em}.promise+.ask{margin-top:.9em}.promise{width:100%;max-width:44em;margin-top:1.3em;padding-top:1.1em;border-top:1px solid var(--line)}.promise .tiny{color:var(--rust)}.promise p+p{font:italic 400 1.35em/1.35 var(--serif);margin-top:.4em;text-wrap:balance}
 .tiny{font-size:.62em;font-weight:700;letter-spacing:.25em;text-transform:uppercase;color:var(--mute)}.rec .tiny,.rec .sub{color:var(--sand)}
 .pack{font-style:italic;margin-top:.4em}.amount{font-size:3.1em;margin:.25em 0 .3em}.sub{font-size:.78em;color:var(--mute);line-height:1.5}
 @media print{@page{size:13.333in 7.5in;margin:0}html{background:none}.bar{display:none}.slide{width:13.333in;height:7.5in;margin:0;font-size:21px;break-after:page;-webkit-print-color-adjust:exact;print-color-adjust:exact}}`;
