@@ -135,6 +135,14 @@ test("v3 scores discomfort only and carries every answer to the record and the d
  const page=await (await worker.fetch(new Request(origin+"/intake"),env)).text();
  for(const q of questionsV3)assert.ok(page.includes(q),q);
 });
+test("the best self slide shows the client’s goal without a photo and shrinks long goals",async()=>{
+ const {renderPlanOfCare}=await import("../src/plan-of-care.mjs");
+ const slide=goal=>renderPlanOfCare({version:3,name:"Ana",answers:JSON.stringify({issues:[],goals:["","",goal,""]})}).match(/<section class="slide dark center best[^]*?<\/section>/)[0];
+ assert.match(slide("Run a 10K"),/center best">[^]*“Run a 10K”/);assert.doesNotMatch(slide("Run a 10K"),/url\(/);
+ assert.match(slide("a".repeat(66)),/best medium"/);assert.match(slide("word ".repeat(40)),/best long"/);
+ assert.match(slide(""),/best version of yourself/);
+});
+
 test("an intake waiting for review opens its own deck",async()=>{
  const {adminIntake}=await import("../src/admin-intake.mjs");
  const {env,input,submit}=fixture(),id=crypto.randomUUID();
