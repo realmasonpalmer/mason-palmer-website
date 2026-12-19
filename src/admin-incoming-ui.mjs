@@ -22,7 +22,7 @@ ${phoneSurfaceCss}
 #incoming-crm-end .phone-action-icon{background:#c4333d;color:white}
 </style>
 <div id="incoming-crm-controls"><a href="${inboundVoiceLogPath}">Call history</a><button id="incoming-crm-toggle" type="button" aria-pressed="false">Enable incoming calls</button></div>
-<dialog id="incoming-crm-drawer" aria-labelledby="incoming-crm-title">
+<dialog id="incoming-crm-drawer" data-outside-close="off" aria-labelledby="incoming-crm-title">
  <div class="phone-surface">
   <span class="phone-avatar" id="incoming-crm-avatar" aria-hidden="true">${icon(handset)}</span>
   <h2 id="incoming-crm-title">Incoming call</h2>
