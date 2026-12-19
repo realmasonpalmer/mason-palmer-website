@@ -52,7 +52,8 @@ import { leadLogApi } from "./src/lead-log.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
 import {allLeadsPage} from "./src/admin-all-leads.mjs";
 import {reschedulePicker,reschedulePickerCSS,reschedulePickerScript} from "./src/admin-reschedule-picker.mjs";
-import {leadPriorityPath,leadPriorityApi,leadPriorityScript} from "./src/admin-lead-priority.mjs";
+import {leadPriorityPath,leadPriorityApi,leadPriorityScript,leadPriorityMarkup,leadPriorityDialogMarkup,leadPriorityStyles} from "./src/admin-lead-priority.mjs";
+import {leadCardsFromBoard} from "./src/practice-events.mjs";
 import {archiveLeadLink,leadArchiveBoard,leadArchivePage,leadArchivePath,leadArchiveScript} from "./src/admin-lead-archive.mjs";
 import { referralCode,parseReferrer,registerReferrer,validReferralFor,recordReferral,visitForOwner,fullyPaidUnrefunded,awardReferral,useReferralReward,referralDashboard,claimReferralInvite,finishReferralInvite } from "./src/practice-referrals.mjs";
 import {renderSequenceEditor,sequenceEditorCss,sequenceEditorScript} from "./src/admin-sequence-editor.mjs";
@@ -1858,9 +1859,9 @@ a{color:#69452e;text-underline-offset:.25em}a:focus-visible,button:focus-visible
 ${quickBookingCalendarCss}
 .quick-page-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0}.quick-page-header h2{margin:0}.admin-client-lookup{display:flex;gap:6px;align-items:center;min-width:0}.admin-client-lookup input{width:clamp(12rem,25vw,22rem);min-width:0;border:1px solid #d3c8b9;border-radius:7px;padding:9px 11px;background:#fffdf8;font:inherit}.admin-client-lookup button{border:1px solid #c8b8a3;border-radius:7px;background:#efe8dd;color:#493524;cursor:pointer;padding:9px 12px;font:inherit}@media(max-width:580px){.quick-page-header{align-items:stretch;flex-direction:column}.admin-client-lookup input{flex:1}}
 .confirmation-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,25rem),1fr));gap:1rem}.confirmation-editor{margin:0;min-width:0}.confirmation-editor textarea,.confirmation-editor input:not([type=checkbox]){width:100%;font:inherit}.confirmation-editor textarea{resize:vertical}
-${extra.css||""}${workspace?clientDrawerCss+appointmentCheckoutCss:""}${dialer?dialDrawerCss:""}${drawerEdgeCss}
+${extra.css||""}${workspace?leadPriorityStyles:""}${workspace?clientDrawerCss+appointmentCheckoutCss:""}${dialer?dialDrawerCss:""}${drawerEdgeCss}
 </style>
-${extra.embedded?"":`<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong>${datePicker}<nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside>`}<main id="admin-content">${body}</main>${workspaceMarkup}${nonce?`<script nonce="${nonce}" src="/outside-close.js" data-confirm-close></script>`:""}${workspace?`<script nonce="${nonce}">${clientDrawerScript}</script>`:""}${dialer?dialDrawerMarkup+`<script nonce="${nonce}">${dialDrawerScript}</script>`:""}${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}${extra.voice?`<script nonce="${nonce}" src="${voiceSdkUrl}" crossorigin="anonymous" integrity="${voiceSdkIntegrity}"></script>`:""}${extra.script?`<script nonce="${nonce}">${extra.script}</script>`:""}${!extra.embedded?`<script nonce="${nonce}">${adminResumeScript}${active==="clients"?clientResumeScript:""}</script>`:""}</html>`, { status, headers });
+${extra.embedded?"":`<a class="skip-link" href="#admin-content">Skip to main content</a><aside class="side"><div class="side-head"><strong><img class="side-mark" src="/images/mp-monogram.webp" alt="Mason Palmer" width="44" height="42"><small>Practice Admin</small></strong>${leadPriorityMarkup}</div>${datePicker}<nav class="desktop-nav" aria-label="Admin sections">${navigation}</nav><details class="mobile-nav"><summary>Practice menu</summary><nav aria-label="Admin sections">${navigation}</nav></details></aside>`}<main id="admin-content">${body}</main>${workspaceMarkup}${workspace?leadPriorityDialogMarkup:""}${nonce?`<script nonce="${nonce}" src="/outside-close.js" data-confirm-close></script>`:""}${workspace?`<script nonce="${nonce}">${clientDrawerScript}</script>`:""}${dialer?dialDrawerMarkup+`<script nonce="${nonce}">${dialDrawerScript}</script>`:""}${picker?quickDialogMarkup+`<script nonce="${nonce}">${quickDialogScript}</script>`:""}${extra.voice?`<script nonce="${nonce}" src="${voiceSdkUrl}" crossorigin="anonymous" integrity="${voiceSdkIntegrity}"></script>`:""}${extra.script?`<script nonce="${nonce}">${extra.script}</script>`:""}${workspace?`<script nonce="${nonce}">${leadPriorityScript}</script>`:""}${!extra.embedded?`<script nonce="${nonce}">${adminResumeScript}${active==="clients"?clientResumeScript:""}</script>`:""}</html>`, { status, headers });
 }
 function adminWhen(iso) {
   const date = new Date(iso);
@@ -3227,6 +3228,14 @@ async function readKanbanDashboard(req,env) {
  return reply({cash,week,rebooking});
 }
 
+// The bell outside the leads page ranks the same cards the board would show.
+async function bellLeadCards(req,env){
+  if(!pipelinesOn(env))return [];
+  const board=new Request(LIVE_ORIGIN+"/admin/leads",{headers:req.headers});
+  return leadCardsFromBoard(await allLeadsPage(board,{db:env.PRACTICE_DB,origin:LIVE_ORIGIN,communication:communicationsOn(env),pretty:pipelinePretty,
+    consumers:leadCaptureReady(env)?await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env),true,1000):[],render:body=>body}));
+}
+
 async function adminPageVerified(req,env) {
   const path = new URL(req.url).pathname;
   if(path==="/admin/calendar/rsvp-check")return adminCalendarRsvpCheck(req,env,{gcal,origin:LIVE_ORIGIN,render:(body,status)=>practiceHtml(body,status,"today")});
@@ -3235,7 +3244,7 @@ async function adminPageVerified(req,env) {
     try{return await conflictCalendarSettings(req,env,{origin:LIVE_ORIGIN,bookingCalendar:env.GOOGLE_CALENDAR_ID||calendar,googleToken,render:(body,status)=>practiceHtml(body,status,"today")});}
     catch{return practiceHtml('<h1>Conflict calendar</h1><p>Settings are temporarily unavailable.</p><p><a href="/admin">Back to Calendar</a></p>',503,"today");}
   }
-  if(path===leadPriorityPath)return leadPriorityApi(req,env.PRACTICE_DB);
+  if(path===leadPriorityPath)return leadPriorityApi(req,env.PRACTICE_DB,LIVE_ORIGIN,()=>bellLeadCards(req,env));
   if(path===revenueActionsPath){
     try{return await revenueActionsApi(req,env.PRACTICE_DB,LIVE_ORIGIN,Date.now(),range=>readAnnualDashboardCash({range,listStripe:path=>{if(!isLiveKey(env.STRIPE_SECRET_KEY))throw new Error("Live Stripe ledger required");return stripe(env,path);}}));}
     catch{return reply({error:"Revenue actions are unavailable."},503);}
@@ -3306,7 +3315,7 @@ async function adminPageVerified(req,env) {
   if(pipelinesOn(env)&&["/admin/leads","/admin/leads/"].includes(path)&&!new URL(req.url).searchParams.has("segment")){
     try{return await allLeadsPage(req,{db:env.PRACTICE_DB,origin:LIVE_ORIGIN,communication:communicationsOn(env),
       pretty:pipelinePretty,consumers:leadCaptureReady(env)?await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env),true,1000):[],
-      render:(body,status=200)=>practiceHtml(body,status,"leads-all","",{script:pipelineScript+"\n"+draftCopyScript+"\n"+leadTableScript+"\n"+leadPriorityScript,leadTools:communicationsOn(env)})});}
+      render:(body,status=200)=>practiceHtml(body,status,"leads-all","",{script:pipelineScript+"\n"+draftCopyScript+"\n"+leadTableScript,leadTools:communicationsOn(env)})});}
     catch{console.error("All leads unavailable");return practiceHtml("<h1>All leads</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-all");}
   }
   if(pipelinesOn(env)&&["/admin/leads","/admin/leads/","/admin/leads/new","/admin/leads/facebook","/admin/leads/facebook/"].includes(path))return pipelinePage(req,env,new URL(req.url));

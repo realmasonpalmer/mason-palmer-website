@@ -9,7 +9,7 @@ import {contactLink} from "./admin-communications.mjs";
 import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFacebookLead,isInstagramLead,typeTabs,pipelineStyles,leadDmDraft,leadFacebookProfile,leadFinder} from "./admin-lead-pipelines.mjs";
 import {ensureInstagramTables,setInstagramStage,IG_STAGES,commentPairs} from "./instagram-leads.mjs";
 import {taskAttr,taskName} from "./next-task.mjs";
-import {leadPriorityMarkup,leadPriorityMobileMarkup,leadPriorityStyles} from "./admin-lead-priority.mjs";
+import {leadPriorityMobileMarkup} from "./admin-lead-priority.mjs";
 
 // The combined board maps Instagram DMed to Contacted and Not now to Closed.
 export const ALL_STAGES=Object.freeze([
@@ -249,5 +249,5 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
  }
  const activeCount=rows.filter(r=>allBoardGroup(r)!=="closed").length,closedCount=rows.length-activeCount;
  const views='<nav aria-label="Lead view" class="pipe-tabs">'+["list","kanban"].map(v=>'<a '+(v===view?'aria-current="page" ':"")+'href="'+allUrl(v)+'">'+(v==="list"?"List":"Kanban")+'</a>').join("")+'</nav>';
- return render('<style>'+pipelineStyles+(view==="kanban"?leadPriorityStyles:"")+'.all-board{grid-template-columns:repeat(6,minmax(202px,1fr))}.all-board[data-closed-view]{grid-template-columns:minmax(202px,1fr)}.all-board [data-board-group][hidden]{display:none!important}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+(view==="kanban"?activeCount+' active cards · '+closedCount+' not moving forward'+(visualDuplicates?' · '+visualDuplicates+' matching lead combined in view':''):rows.length+' leads · every type')+'</p></div>'+(view==="kanban"?leadPriorityMarkup:"")+'</header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+'</div>'+leadFinder(view==="kanban"?ALL_BOARD_GROUPS.map(([id,title])=>[id,title]):ALL_STAGES)+body,200);
+ return render('<style>'+pipelineStyles+'.all-board{grid-template-columns:repeat(6,minmax(202px,1fr))}.all-board[data-closed-view]{grid-template-columns:minmax(202px,1fr)}.all-board [data-board-group][hidden]{display:none!important}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+(view==="kanban"?activeCount+' active cards · '+closedCount+' not moving forward'+(visualDuplicates?' · '+visualDuplicates+' matching lead combined in view':''):rows.length+' leads · every type')+'</p></div>'+'</header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+'</div>'+leadFinder(view==="kanban"?ALL_BOARD_GROUPS.map(([id,title])=>[id,title]):ALL_STAGES)+body,200);
 }
