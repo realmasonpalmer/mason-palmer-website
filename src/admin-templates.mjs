@@ -9,12 +9,24 @@ export const bookingEmailIntakeUrl="https://masonpalmer.co/intake";
 const intakeUrlPattern=/https:\/\/masonpalmer\.co\/intake(?![\w/?#=%&.-])/g;
 export const hasBookingEmailIntake=text=>typeof text==="string"&&text.search(intakeUrlPattern)>=0;
 const intakeLine="Complete your intake before your visit: "+bookingEmailIntakeUrl;
+const studioLine="My private massage studio is on the second floor of the Waterborne Apartments. Look for unit 1311.";
+const parkingLine="Street parking is usually available nearby on SE Miller Street.";
+const afterLocation=/^Where: [^\n]+/m;
+export function bookingArrivalLines(text){
+ const hasBuilding=/\bWaterborne\b/i.test(text);
+ const hasFloor=/\b(?:second|2nd) (?:floor|level)\b|\b(?:floor|level) (?:2|two)\b/i.test(text);
+ return [
+   ...(!hasBuilding||!hasFloor?[studioLine]:[]),
+   ...(!/\b(?:park(?:ing)?|street spots)\b/i.test(text)?[parkingLine]:[]),
+ ];
+}
 function currentBookingTemplate(id,row){
  if(id!=="booking_confirmation"||typeof row?.body!=="string")return row;
  const body=row.body.replace(oldBookingOpening,bookingOpeningTemplate);
- if(hasBookingEmailIntake(body))return {...row,body};
- const afterLocation=/^Where: [^\n]+/m;
- return {...row,body:afterLocation.test(body)?body.replace(afterLocation,line=>line+"\n\n"+intakeLine):body.trimEnd()+"\n\n"+intakeLine};
+ const additions=[...bookingArrivalLines(body),...(hasBookingEmailIntake(body)?[]:[intakeLine])];
+ if(!additions.length)return {...row,body};
+ const block="\n\n"+additions.join("\n\n");
+ return {...row,body:afterLocation.test(body)?body.replace(afterLocation,line=>line+block):body.trimEnd()+block};
 }
 
 // Transactional message copy only. This module never sends mail and callers must
@@ -26,7 +38,7 @@ const TEMPLATES = new Map(Object.entries({
     required: ["appointment_date","location"],
     missing: "missing_appointment_details",
     subject: "You're booked: {{appointment_date}}",
-    body: "Hi {{first_name}},\n\n"+bookingOpeningTemplate+"\n\nWhen: {{appointment_date}}\nWhere: {{location}}\n\n"+intakeLine+"\n\nNeed to change your time? Reply to this email or contact {{support_email}}.\n\nSee you soon,\nMason",
+    body: "Hi {{first_name}},\n\n"+bookingOpeningTemplate+"\n\nWhen: {{appointment_date}}\nWhere: {{location}}\n\n"+studioLine+"\n\n"+parkingLine+"\n\n"+intakeLine+"\n\nNeed to change your time? Reply to this email or contact {{support_email}}.\n\nSee you soon,\nMason",
   },
   reschedule_confirmation: {
     name: "Reschedule confirmation",
