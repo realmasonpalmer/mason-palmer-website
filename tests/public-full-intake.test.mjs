@@ -117,7 +117,7 @@ test("plan of care deck is prefilled from intake answers and escapes them",async
 
 test("v3 scores discomfort only and carries every answer to the record and the deck",async()=>{
  const {renderPlanOfCare}=await import("../src/plan-of-care.mjs");
- const {questionsV3}=await import("../src/intake-questions.mjs");
+ const {questionsV3,motivationQuestion}=await import("../src/intake-questions.mjs");
  const {db,env,input,submit}=fixture();
  const v3={...input,id:crypto.randomUUID(),version:3,issues:[{area:"Low back <b>",score:8},{area:"Left hip",score:null},{area:"",score:null}],goals:["Since May, worse sitting","Can’t lift my son","Hike Dog Mountain","He turns five in June"]};
  for(const bad of [{issues:undefined},{issues:[{area:"x",score:11}]},{issues:[{area:"x",score:"8"}]},{issues:[{area:"x",score:0}]},{goals:["a"]}])
@@ -134,7 +134,7 @@ test("v3 scores discomfort only and carries every answer to the record and the d
  assert.doesNotMatch(renderPlanOfCare({version:3,name:"A",answers:JSON.stringify({issues:[],goals:["","","",""]})}),/How we’ll know/);
  assert.equal(renderPlanOfCare({version:3,name:"A",answers:"[]"}),null);
  const page=await (await worker.fetch(new Request(origin+"/intake"),env)).text();
- for(const q of questionsV3)assert.ok(page.includes(q),q);
+ for(const q of [...questionsV3.slice(0,-1),motivationQuestion])assert.ok(page.includes(q),q);
 });
 test("the best self slide shows the client’s goal without a photo and shrinks long goals",async()=>{
  const {renderPlanOfCare}=await import("../src/plan-of-care.mjs");
