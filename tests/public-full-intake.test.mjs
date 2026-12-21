@@ -63,7 +63,8 @@ test("v2 form captures top priority and why, v1 copies still render",async()=>{
  assert.match(html,/top priority[\s\S]*Low back/);assert.match(html,/matter to you right now\?<\/dt><dd>Keep up with my kids/);
  assert.match(html,/form v1/);
  const page=await (await worker.fetch(new Request(origin+"/intake"),{})).text();
- assert.match(page,/How your care works/);assert.match(page,/The threshold/);
+ assert.doesNotMatch(page,/How your care works|The threshold|Why does that matter to you now/);
+ assert.ok(page.includes("5. Everyone needs a \"why\", what keeps you going when things are tough, and what keeps you going?"));
  assert.equal((page.match(/<textarea id="goal/g)||[]).length,4);
  assert.equal((page.match(/type="radio" name="score1"/g)||[]).length,10);
 });
@@ -116,7 +117,7 @@ test("plan of care deck is prefilled from intake answers and escapes them",async
 
 test("v3 scores discomfort only and carries every answer to the record and the deck",async()=>{
  const {renderPlanOfCare}=await import("../src/plan-of-care.mjs");
- const {questionsV3}=await import("../src/intake-questions.mjs");
+ const {questionsV3,motivationQuestion}=await import("../src/intake-questions.mjs");
  const {db,env,input,submit}=fixture();
  const v3={...input,id:crypto.randomUUID(),version:3,issues:[{area:"Low back <b>",score:8},{area:"Left hip",score:null},{area:"",score:null}],goals:["Since May, worse sitting","Can’t lift my son","Hike Dog Mountain","He turns five in June"]};
  for(const bad of [{issues:undefined},{issues:[{area:"x",score:11}]},{issues:[{area:"x",score:"8"}]},{issues:[{area:"x",score:0}]},{goals:["a"]}])
@@ -133,7 +134,7 @@ test("v3 scores discomfort only and carries every answer to the record and the d
  assert.doesNotMatch(renderPlanOfCare({version:3,name:"A",answers:JSON.stringify({issues:[],goals:["","","",""]})}),/How we’ll know/);
  assert.equal(renderPlanOfCare({version:3,name:"A",answers:"[]"}),null);
  const page=await (await worker.fetch(new Request(origin+"/intake"),env)).text();
- for(const q of questionsV3)assert.ok(page.includes(q),q);
+ for(const q of [...questionsV3.slice(0,-1),motivationQuestion])assert.ok(page.includes(q),q);
 });
 test("the best self slide shows the client’s goal without a photo and shrinks long goals",async()=>{
  const {renderPlanOfCare}=await import("../src/plan-of-care.mjs");
@@ -170,4 +171,14 @@ test("an invited guest with no discomfort still gets a sensible form and deck",a
  assert.doesNotMatch(page,/brought you in/);
  const deck=renderPlanOfCare({version:3,name:"Ana",answers:JSON.stringify({issues:[],goals:["","","Run a 10K",""]})});
  assert.match(deck,/find it together/);assert.match(deck,/Run a 10K/);assert.match(deck,/Does that sound useful to you\?/);assert.doesNotMatch(deck,/feel easier in 90 days/);
+});
+
+test("updated question five is recorded without relabeling earlier form answers",async()=>{
+ const {db,input,submit}=fixture();
+ const old={...input,id:crypto.randomUUID(),version:3,issues:[],goals:["","","","Earlier response"]};
+ const updated={...old,id:crypto.randomUUID(),question5:"motivation",goals:["","","","New response"]};
+ for(const x of [old,updated])assert.equal((await submit(x)).status,200);
+ const html=renderFullIntakes(await readFullIntakes(db,client),{when:()=>"",esc:String});
+ assert.ok(html.includes("Why does that matter to you now?</dt><dd>Earlier response"));
+ assert.ok(html.includes("Everyone needs a \"why\", what keeps you going when things are tough, and what keeps you going?</dt><dd>New response"));
 });
