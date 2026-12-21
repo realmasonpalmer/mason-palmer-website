@@ -1,3 +1,4 @@
+import {motivationQuestion} from "./intake-questions.mjs";
 // Staff-only blank copy of the full intake. No submission, storage or external resources.
 const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Massage intake form | Practice Admin</title><style>
 :root{color-scheme:light;font:16px/1.55 system-ui,sans-serif;color:#292421;background:#f6f2eb}
@@ -166,7 +167,7 @@ form.addEventListener("submit",async e=>{
   say("Add a signature. If drawing isn’t working, choose Type instead.");return;
  }
  submissionId ||= crypto.randomUUID();
- const body={id:submissionId,version:3,agreed:true,signature,name:$("client-name").value,email:$("client-email").value,phone:$("client-phone").value,date:"",company:$("check-company").value,issues:[1,2,3].map(n=>({area:$("area"+n).value,score:Number(document.querySelector("input[name=score"+n+"]:checked")?.value)||null})),goals:[1,2,3,4].map(x=>$("goal"+x).value)};
+ const body={id:submissionId,version:3,question5:"motivation",agreed:true,signature,name:$("client-name").value,email:$("client-email").value,phone:$("client-phone").value,date:"",company:$("check-company").value,issues:[1,2,3].map(n=>({area:$("area"+n).value,score:Number(document.querySelector("input[name=score"+n+"]:checked")?.value)||null})),goals:[1,2,3,4].map(x=>$("goal"+x).value)};
  pending=true;save.disabled=true;say("Submitting…",false);
  try{
   const r=await fetch("/api/intake",{method:"POST",credentials:"omit",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -185,6 +186,7 @@ function publicHtml(){
   .replace('Client name<input type="text" maxlength="100" autocomplete="off">','Full name<input id="client-name" type="text" maxlength="100" autocomplete="name" required>')
   .replace(/<label>Appointment date<input[^>]*><span[^>]*><\/span><\/label>/,"")
   .replace('<label>Full name','<label class="wide">Full name')
+  .replace('<label for="goal4">5. Why does that matter to you now?</label>',`<label for="goal4">5. ${motivationQuestion}</label>`)
   .replace(/<\/div>\n<section aria-labelledby="plan">[\s\S]*?<\/section>/,'<label>Email<input id="client-email" type="email" maxlength="254" autocomplete="email" required></label><label>Phone<input id="client-phone" type="tel" maxlength="30" autocomplete="tel" required></label><label hidden>Leave blank<input id="check-company" tabindex="-1" autocomplete="off"></label></div>')
   .replace('<div class="action-row no-print"><button id="print" class="primary" type="button">Print form</button></div>','<p id="status" role="status" tabindex="-1"></p><div class="action-row no-print"><button id="save-intake" class="primary" type="submit">Submit intake form</button></div></form><section id="intake-done" tabindex="-1" hidden><h2>Intake received</h2><p>Thank you. Your form was sent to the practice.</p></section>')
   .replace("JavaScript is required to draw a signature or print a filled copy. You can use your browser to print a blank copy.","Turn on JavaScript or contact Mason for a paper form.")

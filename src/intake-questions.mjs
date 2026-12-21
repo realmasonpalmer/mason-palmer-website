@@ -8,6 +8,7 @@ export const questionsV3=Object.freeze([
  "If your body felt its best 90 days from now, what would you do first?",
  "Why does that matter to you now?",
 ]);
+export const motivationQuestion="Everyone needs a \"why\", what keeps you going when things are tough, and what keeps you going?";
 const isScore=x=>Number.isInteger(x)&&x>=1&&x<=10;
 export function cleanIssues(list){
  if(!Array.isArray(list)||list.length>maxIssues)return null;
