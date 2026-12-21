@@ -44,6 +44,13 @@ export async function readFullIntakes(db,clientId=null){
  const {results}=await (clientId?query.bind(clientId):query).all();
  return results||[];
 }
+// Matched intakes, newest first, without answers: enough to list their slide decks.
+export async function readMatchedIntakes(db){
+ if(!(await existing(db))?.present)return [];
+ const {results}=await db.prepare(`SELECT i.id,i.submitted_at,c.id AS client_id,c.name FROM practice_full_intakes i
+ JOIN clients c ON c.id=i.client_id WHERE i.version IN (1,2,3) ORDER BY i.submitted_at DESC,i.id DESC LIMIT 50`).all();
+ return results||[];
+}
 const reply=(error,status)=>Response.json(error?{error}:{ok:true},{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
 export async function fullIntakePublic(req,env,{origin,phone,loadContact}){
  const url=new URL(req.url);

@@ -68,3 +68,17 @@ test("the browser script still runs after the deploy bundler adds __name helpers
  new Function("document",bundled)({querySelectorAll(){looked++;return [];}});
  assert.equal(looked,1);
 });
+test("a matched intake keeps its slide deck on the intake page",async()=>{
+ const {send,link}=fixture(),deck="/admin/clients/"+owner+"/plan-of-care/"+intake;
+ assert.doesNotMatch(await (await send()).text(),/Slide decks/);
+ await link();
+ const page=await (await send()).text();
+ assert.doesNotMatch(page,/Intakes to review/);
+ assert.match(page,/<h2>Slide decks<\/h2>/);
+ assert.ok(page.includes('href="'+deck+'"'));
+ assert.match(page,/Legal Name/);
+ assert.doesNotMatch(page,/fixture-only answer/);
+ const stale=await send("?plan="+intake);
+ assert.equal(stale.status,303);
+ assert.equal(stale.headers.get("Location"),deck);
+});

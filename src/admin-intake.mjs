@@ -1,4 +1,4 @@
-import {readFullIntakes,renderFullIntakes} from "./public-full-intake.mjs";
+import {readFullIntakes,readMatchedIntakes,renderFullIntakes} from "./public-full-intake.mjs";
 import {renderPlanOfCare,planOfCareHeaders} from "./plan-of-care.mjs";
 import {fullIntakeBlank} from "./admin-full-intake.mjs";
 import {findQuickClients} from "./admin-quick-booking.mjs";
@@ -26,6 +26,7 @@ async function availableKinds(db){
 // Client ids are UUIDs with dashes; same pattern as the client profile route.
 const clientId=/^[A-Za-z0-9_-]{1,128}$/;
 const fullId=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const clientDeck=r=>"/admin/clients/"+encodeURIComponent(r.client_id)+"/plan-of-care/"+encodeURIComponent(r.id);
 const json=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
 // One owner-only endpoint: `q` searches clients, `intake` + `client` saves the
 // match the owner confirmed. The owner may match any client, whatever its email.
@@ -62,15 +63,24 @@ export async function adminIntake(req,env,{render,when,now=Date.now()}){
  const planId=url.pathname===adminIntakePath&&url.searchParams.get("plan");
  if(planId&&db){
   try{
-   const row=(await readFullIntakes(db)).find(r=>r.id===planId),page=row&&renderPlanOfCare(row,{back:adminIntakePath});
+   const row=(await readFullIntakes(db)).find(r=>r.id===planId);
+   // Matched since this page loaded: the deck now lives on the client's record.
+   const matched=!row&&fullId.test(planId)&&(await readMatchedIntakes(db)).find(r=>r.id===planId);
+   if(matched)return new Response(null,{status:303,headers:{Location:clientDeck(matched),"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"}});
+   const page=row&&renderPlanOfCare(row,{back:adminIntakePath});
    return page?new Response(req.method==="HEAD"?null:page,{headers:planOfCareHeaders}):render("<h1>Slide deck not found</h1><p><a href='/admin/intake-form'>Back to intake</a></p>",404);
   }catch{return render("<h1>Slide deck</h1><p>Temporarily unavailable. Try again.</p>",503);}
  }
  let review="";
  if(url.pathname===adminIntakePath&&db){
+  const submitted=t=>when(t.includes(" ")?t.replace(" ","T")+"Z":t);
   try{
-   const copies=renderFullIntakes(await readFullIntakes(db),{esc,when:t=>when(t.includes(" ")?t.replace(" ","T")+"Z":t),planHref:r=>adminIntakePath+"?plan="+encodeURIComponent(r.id),matchControl:intakeMatchMarkup});
+   const copies=renderFullIntakes(await readFullIntakes(db),{esc,when:submitted,planHref:r=>adminIntakePath+"?plan="+encodeURIComponent(r.id),matchControl:intakeMatchMarkup});
    if(copies)review='<section><h2>Intakes to review</h2><p>These did not match a client by name, email, and phone.</p><ul class="record-list">'+copies+'</ul></section>';
+  }catch{}
+  try{
+   const decks=await readMatchedIntakes(db);
+   if(decks.length)review+='<section><h2>Slide decks</h2><ul class="record-list intake-queue">'+decks.map(r=>'<li><div><a href="/admin/clients/'+encodeURIComponent(r.client_id)+'?tab=intake"><strong>'+esc(r.name||"Unnamed client")+'</strong></a><br><span class="muted">'+esc(submitted(r.submitted_at))+'</span></div><a class="primary" target="_blank" rel="noopener" aria-label="Open slide deck for '+esc(r.name||"unnamed client")+'" href="'+esc(clientDeck(r))+'">Open slide deck</a></li>').join("")+'</ul></section>';
   }catch{}
  }
  if(!intakeReady(env))return render(pageHeading+review+"<p>Appointment-linked intake isn’t available right now.</p>",503);
