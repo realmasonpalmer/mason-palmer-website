@@ -63,7 +63,7 @@ async function linkFullIntake(req,db,render,id){
 // receives the short-lived fragment; no answers or access tokens in the index.
 export async function adminIntake(req,env,{render,when,now=Date.now()}){
  const url=new URL(req.url);
- if(url.pathname===adminIntakePath&&req.method==="POST")return linkFullIntake(req,env.PRACTICE_DB,render);
+ if(url.pathname===adminIntakePath&&!url.search&&req.method==="POST")return linkFullIntake(req,env.PRACTICE_DB,render);
  if(!["GET","HEAD"].includes(req.method))return render("<h1>Method not allowed</h1>",405);
  if(url.pathname===adminIntakePath&&url.searchParams.has("match"))return linkFullIntake(req,env.PRACTICE_DB,render,url.searchParams.get("match"));
  if(url.pathname===adminIntakePath&&url.searchParams.get("form")==="full")return fullIntakeBlank(req);
