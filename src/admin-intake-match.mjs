@@ -75,4 +75,5 @@ function setupIntakeMatch(path){
   });
  }
 }
-export const intakeMatchScript=path=>"("+setupIntakeMatch.toString()+")("+JSON.stringify(path)+");";
+// The deploy bundler adds __name() calls inside functions; browsers don't have that helper.
+export const intakeMatchScript=path=>"(()=>{const __name=fn=>fn;("+setupIntakeMatch.toString()+")("+JSON.stringify(path)+");})();";

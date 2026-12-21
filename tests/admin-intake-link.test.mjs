@@ -60,3 +60,10 @@ test("cross-origin requests, unknown clients, and malformed ids change nothing",
  assert.equal((await link("nope")).status,400);
  assert.equal((await readFullIntakes(db)).length,1);
 });
+test("the browser script still runs after the deploy bundler adds __name helpers",()=>{
+ const bundled=adminIntakeScript.replace(/(function setupIntakeMatch\([^)]*\)\s*\{)/,'$1__name(()=>{},"send");');
+ assert.notEqual(bundled,adminIntakeScript);
+ let looked=0;
+ new Function("document",bundled)({querySelectorAll(){looked++;return [];}});
+ assert.equal(looked,1);
+});
