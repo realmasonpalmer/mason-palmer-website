@@ -23,6 +23,8 @@ async function availableKinds(db){
   ...(["practice_manual_visits","practice_manual_visit_intake"].every(n=>has.has(n))?["manual"]:[]),
  ];
 }
+// Client ids are UUIDs with dashes; same pattern as the client profile route.
+const clientId=/^[A-Za-z0-9_-]{1,128}$/;
 const fullId=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const json=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
 // One owner-only endpoint: `q` searches clients, `intake` + `client` saves the
@@ -38,11 +40,11 @@ async function matchFullIntakeAction(req,db){
  const values=new URLSearchParams(body);
  try{
   if(values.has("q")){
-   const clients=(await findQuickClients(db,values.get("q"))).filter(c=>idPattern.test(c.id));
+   const clients=(await findQuickClients(db,values.get("q"))).filter(c=>clientId.test(c.id));
    return json({clients:clients.slice(0,8).map(c=>({id:c.id,name:c.name||"Unnamed client",email:c.email||""}))});
   }
   const intake=values.get("intake"),client=values.get("client");
-  if(!fullId.test(intake||"")||!idPattern.test(client||""))return json({error:"Invalid request."},400);
+  if(!fullId.test(intake||"")||!clientId.test(client||""))return json({error:"Invalid request."},400);
   const result=await db.prepare(`UPDATE practice_full_intakes SET client_id=?
     WHERE id=? AND client_id IS NULL AND EXISTS (SELECT 1 FROM clients c WHERE c.id=?)`).bind(client,intake,client).run();
   if(result.meta?.changes!==1)return json({error:"Not matched. This intake may already be matched to a client. Reload to check."},409);

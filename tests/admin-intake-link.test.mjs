@@ -4,7 +4,8 @@ import {DatabaseSync} from "node:sqlite";
 import {adminIntake,adminIntakeScript} from "../src/admin-intake.mjs";
 import {createFullIntakeTable,readFullIntakes} from "../src/public-full-intake.mjs";
 const origin="https://masonpalmer.co",path="/admin/intake-form";
-const owner="a".repeat(32), other="b".repeat(32), intake="12345678-1234-4abc-abcd-0123456789ab";
+// Same id format the booking flow gives real clients.
+const owner="aaaaaaaa-1111-4aaa-8aaa-aaaaaaaaaaaa", other="bbbbbbbb-2222-4bbb-8bbb-bbbbbbbbbbbb", intake="12345678-1234-4abc-abcd-0123456789ab";
 function fixture(){
  const sql=new DatabaseSync(":memory:");
  sql.exec("CREATE TABLE clients(id TEXT PRIMARY KEY,name TEXT,email TEXT,created_at TEXT);"+createFullIntakeTable);
@@ -33,7 +34,7 @@ test("the queue offers an inline search and confirm control, not a separate page
 });
 test("search is fuzzy, returns only client fields, and needs two characters",async()=>{
  const {send}=fixture();
- for(const q of ["legal","Legel Nam","client@ex"]){
+ for(const q of ["Legal","Leagl","legal","legl","Legel Nam","client@ex"]){
   const response=await search(send,q);
   assert.equal(response.status,200);
   assert.match(response.headers.get("Cache-Control"),/no-store/);
@@ -56,8 +57,8 @@ test("confirming links the unchanged signed intake once, even when the email dif
 test("cross-origin requests, unknown clients, and malformed ids change nothing",async()=>{
  const {link,db}=fixture();
  assert.equal((await link(owner,"https://different.example")).status,403);
- assert.equal((await link("c".repeat(32))).status,409);
- assert.equal((await link("nope")).status,400);
+ assert.equal((await link("cccccccc-3333-4ccc-8ccc-cccccccccccc")).status,409);
+ assert.equal((await link("not an id")).status,400);
  assert.equal((await readFullIntakes(db)).length,1);
 });
 test("the browser script still runs after the deploy bundler adds __name helpers",()=>{

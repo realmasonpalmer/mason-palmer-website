@@ -277,13 +277,19 @@ const editDistance=(a,b)=>{
   }
   return rows.at(-1);
 };
+// "Jhon" for "John": one adjacent pair typed in the wrong order.
+const swappedLetters=(a,b)=>{
+  if(a.length!==b.length)return false;
+  const i=[...a].findIndex((c,n)=>c!==b[n]);
+  return i>=0&&a[i]===b[i+1]&&a[i+1]===b[i]&&a.slice(i+2)===b.slice(i+2);
+};
 export function rankQuickClients(rows, query) {
   const terms=tokens(query).slice(0,8);
   if(!terms.length)return [];
   return rows.map(row=>{
     const names=tokens(row.name), email=tokens(row.email), all=[...names,...email];
     const scores=terms.map(term=>Math.max(0,...all.map(w=>w===term?8:w.startsWith(term)?6:w.includes(term)?4:
-      term.length>=3 && Math.abs(w.length-term.length)<=1 && editDistance(w,term)<=1?2:0)));
+      term.length>=3 && Math.abs(w.length-term.length)<=1 && (editDistance(w,term)<=1||swappedLetters(w,term))?2:0)));
     return {row,score:scores.every(Boolean)?scores.reduce((a,b)=>a+b,0):0};
   }).filter(x=>x.score).sort((a,b)=>b.score-a.score||a.row.name.localeCompare(b.row.name)).slice(0,12).map(x=>x.row);
 }
