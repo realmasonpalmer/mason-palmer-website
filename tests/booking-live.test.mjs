@@ -115,6 +115,10 @@ test("paid confirmation persists each Resend success and retries only the remain
   assert.equal(sends[0].from,"Mason Palmer <hello@bookings.masonpalmer.co>");
   assert.equal(sends[0].reply_to,"hello@masonpalmer.co");
   assert.deepEqual(sends[0].to,["client@example.invalid"]);
+ for (const body of [sends[0].text,sends[0].html]) {
+   assert.match(body,/second floor of the Waterborne Apartments/i);
+   assert.match(body,/street parking is usually available nearby on SE Miller Street/i);
+ }
   assert.equal(sends[0].attachments[0].filename,"invite.ics");
   assert.deepEqual(sends[1].to,["hello@masonpalmer.co"]);
   assert.doesNotMatch(JSON.stringify(sends),/PRIVATE DO NOT SEND/);

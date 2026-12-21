@@ -76,7 +76,7 @@ import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verif
 import { applySchedulingAction } from "./src/admin-scheduling.mjs";
 import { prepareAdminRefund, confirmAdminRefund } from "./src/admin-refunds.mjs";
 import { confirmationTabs, confirmationTab, confirmationTabUrl, confirmationTabsCss, confirmationTabsScript, clearConfirmationDraftScript, bookingTextUrl, confirmationChannelCss, bookingTextPreviewScript } from "./src/admin-confirmation-tabs.mjs";
-import { EmailTemplateError, emailTemplateFields, bookingEmailIntakeUrl, hasBookingEmailIntake, bookingAppointment, bookingOpening, getEmailTemplate, listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmailTemplate, renderEmailTemplate, renderGiftCardConfirmationPreview } from "./src/admin-templates.mjs";
+import { EmailTemplateError, emailTemplateFields, bookingEmailIntakeUrl, hasBookingEmailIntake, bookingArrivalLines, bookingAppointment, bookingOpening, getEmailTemplate, listEmailTemplates, saveEmailTemplate, resetEmailTemplate, previewEmailTemplate, renderEmailTemplate, renderGiftCardConfirmationPreview } from "./src/admin-templates.mjs";
 const zone = "America/Los_Angeles";
 const calendar = "c_a46c051f3318a9c412dc4146b015d7b554b7957708f9e76133aa2635244e87a1@group.calendar.google.com";
 const ADDRESS = "1311 SE Miller St, Portland, OR 97202";
@@ -606,6 +606,10 @@ function appendVisitLinks(env,message,{paid}={}){
   ];
   let text=message.text;
   let html=message.html||"<p>"+esc(text).replace(/\n/g,"<br>")+"</p>";
+  for(const line of bookingArrivalLines(text)){
+    text+="\n\n"+line;
+    html+="<p>"+esc(line)+"</p>";
+  }
   for(const x of extra){
     text+="\n\n"+(x.notice?x.notice+"\n":"")+x.label+": "+x.url;
     html+="<p>"+(x.notice?esc(x.notice)+"<br>":"")+'<a href="'+esc(x.url)+'">'+esc(x.label)+"</a></p>";

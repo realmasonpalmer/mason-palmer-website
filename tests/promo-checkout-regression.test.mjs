@@ -171,6 +171,10 @@ test("isolated 60-minute promo checkout creates the hold that the paid webhook c
  assert.equal(sql.prepare("SELECT COUNT(*) n FROM practice_bookings WHERE id=?").get(event).n,1);
  assert.equal(email.length,1);
  assert.deepEqual(email[0].to,[to]);
+ for (const body of [email[0].text,email[0].html]) {
+   assert.match(body,/second floor of the Waterborne Apartments/i);
+   assert.match(body,/street parking is usually available nearby on SE Miller Street/i);
+ }
  assert.match(email[0].text,/https:\/\/masonpalmer\.co\/intake/);
  assert.equal(sms.length,1);
  assert.equal(sms[0].To,phone);
