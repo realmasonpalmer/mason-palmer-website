@@ -61,7 +61,7 @@ export function renderPlanOfCare(row,{back="/admin/clients",promo=null}={}){
  const goal=f.outcome||"So you can be the best version of yourself, body and mind.";
  const slides=[
 `<section class="slide photo" style="background-image:url(/images/plan-of-care/cover.webp)"><p class="eyebrow sand">Mason Palmer · Functional Massage</p><h1>${name}<br><em>Plan of Care</em></h1><span class="rule"></span></section>`,
-`<section class="slide split ivory"><div class="img" style="background-image:url(/images/plan-of-care/method.webp)"></div><div class="copy"><p class="eyebrow rust">The method</p><h2 class="stack">Listen.<br>Lengthen.<br><em>Strengthen &amp; maintain.</em></h2><p class="lead">A functional approach to massage and movement.</p></div></section>`,
+`<section class="slide split ivory rev"><div class="copy"><p class="eyebrow rust">The method</p><h2 class="stack">Listen.<br>Lengthen.<br><em>Strengthen &amp; maintain.</em></h2><p class="lead">A functional approach to massage and movement.</p></div><div class="img" style="background-image:url(/images/plan-of-care/method.webp)"></div></section>`,
 `<section class="slide dark center"><p class="eyebrow sand">How your care works</p><h2>The path to your best self.</h2>
 <div class="path"><div class="track"><span class="done"></span></div>
 <div class="node" style="left:12.5%"><b>1</b><h3>Listen</h3><p>Decrease pain</p></div>
