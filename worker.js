@@ -16,7 +16,7 @@ import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlock
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows,conflictCalendarEvents,subtractWindows} from "./src/booking-conflict-calendar.mjs";
 import {dailyCapacityWindows,capacityWindow,capacityBlocks} from "./src/booking-daily-capacity.mjs";
 import {revenueActionsPath,revenueActionsApi} from "./src/admin-revenue-actions.mjs";
-import { adminIntake, adminIntakePath, adminIntakeCss } from "./src/admin-intake.mjs";
+import { adminIntake, adminIntakePath, adminIntakeCss, adminIntakeScript } from "./src/admin-intake.mjs";
 import { enableBookingTextRollout, bookingTextReady, bookingSmsFields, readBookingText, saveBookingText, sendBookingText, sendPromoBookingText, sendManualBookingText, renderBookingText } from "./src/appointment-confirmation-sms.mjs";
 import {leadMagnetsPath,publicMagnetPrefix,leadMagnetsAdmin,leadMagnetPublic} from "./src/admin-lead-magnets.mjs";
 import {emailTrackingConfigured,readEmailTracking,resendTrackingWebhook} from "./src/admin-email-tracking.mjs";
@@ -3320,7 +3320,7 @@ async function adminPageVerified(req,env) {
     catch{return reply({error:"Revenue actions are unavailable."},503);}
   }
   if(path===adminIntakePath||path===adminIntakePath+"/open")
-    return adminIntake(req,env,{when:adminWhen,render:(body,status)=>practiceHtml(body,status,"intake-form","",{css:adminIntakeCss})});
+    return adminIntake(req,env,{when:adminWhen,render:(body,status)=>practiceHtml(body,status,"intake-form","",{css:adminIntakeCss,script:adminIntakeScript})});
   if(path===gmailAdminPath||path.startsWith(gmailAdminPath+"/"))return gmailOwnerPage(req,env,body=>practiceHtml(body,200,"",""));
   if(path===legacyClientPath)return legacyClientAdmin(req,env.PRACTICE_DB,{origin:LIVE_ORIGIN,normalizePhone:dialPhone,render:(body,status)=>practiceHtml(body,status,"clients")});
   if(path===clientPhonePath){

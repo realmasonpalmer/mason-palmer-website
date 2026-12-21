@@ -80,7 +80,7 @@ export async function fullIntakePublic(req,env,{origin,phone,loadContact}){
   return reply(null,200);
  }catch{return reply(unavailable,503);}
 }
-export function renderFullIntakes(rows,{esc,when,planHref,matchHref}){
+export function renderFullIntakes(rows,{esc,when,planHref,matchControl}){
  return rows.map(r=>{
   const questions=[1,2,3].includes(r.version)?questionSets[r.version]:null;
   if(!questions)return "";
@@ -91,6 +91,6 @@ export function renderFullIntakes(rows,{esc,when,planHref,matchHref}){
   const signature=s.mode==="type"?esc(s.value):Array.isArray(s.value)?'<svg role="img" aria-label="Drawn signature" viewBox="0 0 1000 1000" preserveAspectRatio="none" width="230" height="105"><g fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">'+s.value.filter(Array.isArray).map(line=>'<polyline points="'+line.filter(p=>Array.isArray(p)&&p.length===2&&p.every(x=>Number.isInteger(x)&&x>=0&&x<=1000)).map(p=>p.join(",")).join(" ")+'"/>').join("")+'</g></svg>':"";
   return '<li><details><summary>'+esc(r.name)+' · '+esc(when(r.submitted_at))+'</summary><p>'+esc(r.email)+' · '+esc(r.phone)+'</p>'+
    (r.appointment_date?'<p>Appointment: '+esc(r.appointment_date)+'</p>':"")+'<dl class="intake-list">'+(v3?'<dt>'+esc(issueQuestion)+'</dt><dd>'+(v3.issues.map(x=>esc(x.area||"Area not named")+(x.score?' · <strong>'+x.score+'/10</strong>':"")).join("<br>")||"Not answered")+'</dd>':"")+goals.map((g,i)=>'<dt>'+esc(questions[i])+'</dt><dd>'+esc(g||"Not answered")+'</dd>').join("")+
-   '</dl><p>Public intake · consent and limited release signed · form v'+r.version+'</p>'+'<div>'+signature+'</div></details>'+(planHref?'<p><a class="primary" target="_blank" rel="noopener" href="'+esc(planHref(r))+'">Open slide deck</a></p>':"")+(matchHref?'<p><a href="'+esc(matchHref(r))+'">Find matching client</a></p>':"")+'</li>';
+   '</dl><p>Public intake · consent and limited release signed · form v'+r.version+'</p>'+'<div>'+signature+'</div></details>'+(planHref?'<p><a class="primary" target="_blank" rel="noopener" href="'+esc(planHref(r))+'">Open slide deck</a></p>':"")+(matchControl?matchControl(r):"")+'</li>';
  }).join("");
 }

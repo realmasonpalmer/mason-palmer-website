@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
-import {adminIntake} from "../src/admin-intake.mjs";
+import {adminIntake,adminIntakeScript} from "../src/admin-intake.mjs";
 import {createFullIntakeTable,readFullIntakes} from "../src/public-full-intake.mjs";
 const origin="https://masonpalmer.co",path="/admin/intake-form";
 const owner="a".repeat(32), other="b".repeat(32), intake="12345678-1234-4abc-abcd-0123456789ab";
 function fixture(){
  const sql=new DatabaseSync(":memory:");
- sql.exec("CREATE TABLE clients(id TEXT PRIMARY KEY,name TEXT,email TEXT);"+createFullIntakeTable);
- const insert=sql.prepare("INSERT INTO clients VALUES(?,?,?)");
+ sql.exec("CREATE TABLE clients(id TEXT PRIMARY KEY,name TEXT,email TEXT,created_at TEXT);"+createFullIntakeTable);
+ const insert=sql.prepare("INSERT INTO clients(id,name,email) VALUES(?,?,?)");
  insert.run(owner,"Legal Name"," Client@Example.Test ");
  insert.run(other,"Other Client","other@example.test");
  sql.prepare("INSERT INTO practice_full_intakes(id,version,name,email,phone,appointment_date,answers,signature) VALUES(?,?,?,?,?,?,?,?)")
@@ -20,35 +20,43 @@ function fixture(){
  }};
  const send=(suffix="",init)=>adminIntake(new Request(origin+path+suffix,init),{PRACTICE_DB:db},{render:(body,status)=>new Response(body,{status}),when:String});
  const link=(client=owner,requestOrigin=origin)=>send("",{method:"POST",headers:{Origin:requestOrigin},body:new URLSearchParams({intake,client})});
- return {insert,send,link,sql,db};
+ return {send,link,db};
 }
-test("review offers a matching email even when names differ, then links the unchanged signed intake",async()=>{
- const {send,link,db}=fixture();
- const queue=await (await send()).text();
- assert.match(queue,/Find matching client/);
- const review=await send("?match="+intake);
- assert.equal(review.status,200);
- const page=await review.text();
- assert.match(page,/Nickname &amp; Surname/);
- assert.match(page,/Legal Name/);
- assert.doesNotMatch(page,/fixture-only answer/);
- const before=(await readFullIntakes(db))[0];
- assert.equal((await readFullIntakes(db,owner)).length,0);
- const result=await link();
- assert.equal(result.status,303);
- assert.equal(result.headers.get("Location"),"/admin/clients/"+owner+"?tab=intake");
- assert.deepEqual(await readFullIntakes(db,owner),[before]);
- assert.deepEqual(await readFullIntakes(db),[]);
- assert.equal((await link()).status,409);
+const search=(send,q)=>send("",{method:"POST",headers:{Origin:origin},body:new URLSearchParams({q})});
+test("the queue offers an inline search and confirm control, not a separate page",async()=>{
+ const {send}=fixture(),queue=await (await send()).text();
+ assert.match(queue,/<button type="button"[^>]*>Find matching client<\/button>/);
+ assert.match(queue,/data-intake-match="12345678-/);
+ assert.match(queue,/Confirm match/);
+ assert.doesNotMatch(queue,/\?match=/);
+ assert.doesNotThrow(()=>new Function(adminIntakeScript));
 });
-test("cross-origin writes, a different email, and duplicate email matches are rejected",async()=>{
- const {send,insert,link,db}=fixture();
+test("search is fuzzy, returns only client fields, and needs two characters",async()=>{
+ const {send}=fixture();
+ for(const q of ["legal","Legel Nam","client@ex"]){
+  const response=await search(send,q);
+  assert.equal(response.status,200);
+  assert.match(response.headers.get("Cache-Control"),/no-store/);
+  assert.equal((await response.json()).clients[0].id,owner,q);
+ }
+ assert.deepEqual(Object.keys((await (await search(send,"legal")).json()).clients[0]),["id","name","email"]);
+ assert.deepEqual((await (await search(send,"l")).json()).clients,[]);
+ assert.deepEqual((await (await search(send,"zzzz")).json()).clients,[]);
+});
+test("confirming links the unchanged signed intake once, even when the email differs",async()=>{
+ const {link,db}=fixture(),before=(await readFullIntakes(db))[0];
+ const result=await link(other);
+ assert.equal(result.status,200);
+ assert.deepEqual(await result.json(),{ok:true});
+ assert.deepEqual(await readFullIntakes(db,other),[before]);
+ assert.deepEqual(await readFullIntakes(db),[]);
+ assert.equal((await link(owner)).status,409);
+ assert.equal((await readFullIntakes(db,other)).length,1);
+});
+test("cross-origin requests, unknown clients, and malformed ids change nothing",async()=>{
+ const {link,db}=fixture();
  assert.equal((await link(owner,"https://different.example")).status,403);
- assert.equal((await link(other)).status,409);
- insert.run("c".repeat(32),"Duplicate","client@example.test");
- const review=await send("?match="+intake);
- assert.equal(review.status,409);
- assert.doesNotMatch(await review.text(),/Link to this client/);
- assert.equal((await link()).status,409);
+ assert.equal((await link("c".repeat(32))).status,409);
+ assert.equal((await link("nope")).status,400);
  assert.equal((await readFullIntakes(db)).length,1);
 });
