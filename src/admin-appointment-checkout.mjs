@@ -31,6 +31,14 @@ const schema=`CREATE TABLE IF NOT EXISTS practice_appointment_checkouts(
  status TEXT NOT NULL CHECK(status IN ('creating','open','expired','paid')),
  upgrade_minutes INTEGER CHECK(upgrade_minutes IN (60,90)), checkout_customer TEXT,
  paid_at TEXT, refunded_cents INTEGER NOT NULL DEFAULT 0 CHECK(refunded_cents>=0 AND refunded_cents<=amount_cents))`;
+export const ensureAppointmentCheckouts=db=>ensure(db);
+// One statement for a caller's transaction: this visit was paid outside its own Checkout page.
+export const settledAppointmentPayment=(db,{visitId,operation,cents,createdMs,sessionId,intent,paidAt})=>db.prepare(`INSERT INTO practice_appointment_checkouts
+ (visit_id,client_id,operation,starts_at,email,amount_cents,created_ms,session_id,stripe_intent_id,status,paid_at)
+ SELECT v.id,v.client_id,?,v.starts_at,c.email,?,?,?,?,'paid',? FROM practice_manual_visits v JOIN clients c ON c.id=v.client_id WHERE v.id=?
+ ON CONFLICT(visit_id) DO UPDATE SET operation=excluded.operation,starts_at=excluded.starts_at,email=excluded.email,amount_cents=excluded.amount_cents,
+ created_ms=excluded.created_ms,session_id=excluded.session_id,stripe_intent_id=excluded.stripe_intent_id,upgrade_minutes=NULL,checkout_customer=NULL,status='paid',paid_at=excluded.paid_at
+ WHERE practice_appointment_checkouts.status='expired'`).bind(operation,cents,createdMs,sessionId,intent,paidAt,visitId);
 async function ensure(db){
  if(!await exists(db,"practice_appointment_checkouts"))await db.prepare(schema).run();
  const col=async name=>(await db.prepare("PRAGMA table_info(practice_appointment_checkouts)").all()).results?.some(r=>r.name===name);
@@ -146,6 +154,7 @@ export async function beginAppointmentCheckout(env,proof,amount,{stripe,origin,o
  if(await pendingAppointmentType(db,v.id))return failure("An appointment type change is pending. Finish it before collecting payment.");
  if((await giftCoveredVisits(db,v.client_id)).has(v.id))return failure("This visit is covered by a gift card.");
  if(await exists(db,"practice_manual_schedule_actions")&&await first(db,"SELECT 1 AS pending FROM practice_manual_schedule_actions WHERE visit_id=? AND state='pending' LIMIT 1",v.id))return failure("An appointment change is pending. Finish it before collecting payment.");
+ if(await exists(db,"practice_plan_sales")&&await first(db,"SELECT 1 AS active FROM practice_plan_sales WHERE visit_id=? AND status IN ('creating','open') LIMIT 1",v.id))return failure("Another checkout is open for this visit. Reopen the appointment to finish it.");
  await ensure(db);
  let c=await getCheckout(db,v.id);
  const visitLength=manualVisitMinutes(v),introductory=visitLength===30,chosen=Object.hasOwn(priceOptions,offer||"")?priceOptions[offer]:null;

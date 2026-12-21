@@ -317,7 +317,8 @@ export async function quickPackages(db,clientId,start){
   if(!ID.test(clientId||"")||!Number.isFinite(canonical(start)))return [];
   const {results=[]}=await db.prepare(`SELECT id,plan,sessions,remaining,expires_on FROM practice_quick_book_packages
     WHERE client_id=? AND remaining>0 AND first_visit<? AND date(?)<expires_on ORDER BY expires_on,id`).bind(clientId,start,start).all();
-  return results;
+  // Admin booking holds 90 minutes; 60-minute credits are booked from the client's package page.
+  return results.filter(p=>!shortPackageId(p.id));
 }
 export async function quickPendingTimes(db,from,to){
   const {results=[]}=await db.prepare(`SELECT starts_at FROM practice_manual_visits

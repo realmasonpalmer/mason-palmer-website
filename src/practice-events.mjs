@@ -7,7 +7,7 @@ const visit=iso=>{
  const t=Date.parse(iso||"");
  return Number.isFinite(t)?new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}).format(t):"";
 };
-const planMinutes=plan=>/^short-|-60$/.test(plan||"")?60:90;
+const planMinutes=plan=>/^short-|-60$|^topup60-/.test(plan||"")?60:90;
 const pack=(sessions,minutes)=>sessions+(minutes===60?" 60-minute":"")+" massage "+(sessions===1?"credit":"credits");
 
 export async function readPracticeEvents(db,now=Date.now()){

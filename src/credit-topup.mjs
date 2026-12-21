@@ -15,15 +15,19 @@ const PACKS=Object.freeze(Object.fromEntries([[6,"6-full"],[12,"12-full"],[1,"si
 })));
 export const topupPack=id=>typeof id==="string"&&Object.hasOwn(PACKS,id)?PACKS[id]:null;
 export const topupPacks=config=>config?Object.values(PACKS).filter(p=>config.priceIds?.[p.price]).map(({price,...p})=>p):[];
-export const topupPlan=sessions=>"topup-"+sessions+"-full";
+export const topupPlan=(sessions,minutes=90,payments=1)=>(minutes===60?"topup60-":"topup-")+sessions+"-"+(payments>1?payments:"full");
 export const topupName=plan=>{
-  const n=/^topup-(\d+)-full$/.exec(plan||"")?.[1];
-  return n?n+" prepaid 90-minute "+(n==="1"?"credit":"credits"):null;
+  const m=/^topup(60)?-(\d+)-(full|\d)$/.exec(plan||"");
+  return m?m[2]+" prepaid "+(m[1]||"90")+"-minute "+(m[2]==="1"?"credit":"credits")+(m[3]==="full"?"":" · "+m[3]+" monthly payments"):null;
 };
 
 const ID=/^[0-9a-f]{32}$/;
-const purchaseId=id=>"topup:"+id;
-export const topupBookingId=purchase=>/^topup:[0-9a-f]{32}$/.test(purchase||"")?"t"+purchase.slice(6):null;
+export const creditPurchaseId=(id,minutes=90)=>(minutes===60?"topup60:":"topup:")+id;
+const purchaseId=id=>creditPurchaseId(id);
+export const topupBookingId=purchase=>{
+  const m=/^topup(60)?:([0-9a-f]{32})$/.exec(purchase||"");
+  return m?(m[1]?"s":"t")+m[2]:null;
+};
 const hex=v=>Array.from(new Uint8Array(v),x=>x.toString(16).padStart(2,"0")).join("");
 // Stable per client and attempt, so a retried request reuses one Stripe session.
 export async function topupId(client,attempt){
@@ -66,9 +70,16 @@ export async function enableTopups(db){
 const missing=e=>/no such table.*practice_credit_topups/i.test(String(e?.message||e));
 const optional=async(run,fallback)=>{try{return await run();}catch(e){if(missing(e))return fallback;throw e;}};
 
-export const eligibleTopup=(db,bookingId)=>optional(()=>db.prepare(`SELECT p.id,p.client_id,p.plan,p.sessions,c.name,c.email,t.stripe_intent_id,
+export async function eligibleTopup(db,bookingId){
+  const row=await loadEligibleTopup(db,bookingId);
+  if(!row||row.plan.endsWith("-full"))return row;
+  // Monthly plans carry their schedule so booking pauses when a payment is missed.
+  const sale=await db.prepare("SELECT schedule_id FROM practice_plan_sales WHERE id=? AND schedule_state='scheduled'").bind(bookingId.slice(1)).first();
+  return {...row,schedule_id:sale?.schedule_id||null};
+}
+const loadEligibleTopup=(db,bookingId)=>optional(()=>db.prepare(`SELECT p.id,p.client_id,p.plan,p.sessions,c.name,c.email,t.stripe_intent_id,
   '0001-01-01T00:00:00.000Z' AS first_visit,${expiry} AS expires_on,${remaining} AS remaining
-  ${source} JOIN clients c ON c.id=p.client_id WHERE p.id=? AND t.state='active'`).bind(purchaseId(bookingId.slice(1))).first(),null);
+  ${source} JOIN clients c ON c.id=p.client_id WHERE p.id=? AND t.state='active'`).bind(creditPurchaseId(bookingId.slice(1),bookingId[0]==="s"?60:90)).first(),null);
 export const topupsForClient=(db,client)=>optional(async()=>{
   const {results=[]}=await db.prepare(`SELECT p.id,p.plan,p.sessions,t.state,t.paid_at,NULL AS starts_at,NULL AS cancelled_at,
     ${expiry} AS expires_on,${remaining} AS remaining ${source} WHERE p.client_id=? ORDER BY t.paid_at DESC LIMIT 30`).bind(client).all();

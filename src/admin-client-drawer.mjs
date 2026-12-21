@@ -1,16 +1,21 @@
 const tabs={activity:"Activity",overview:"Overview",appointments:"Appointments",intake:"Intake",billing:"Billing"};
 const channels={call:"Call",text:"Text",email:"Email"};
-export const clientDrawerMarkup='<dialog id="client-workspace" aria-labelledby="client-workspace-name"><div class="client-workspace-top"><header><strong id="client-workspace-name">Client</strong><button type="button" id="client-workspace-close" aria-label="Close client drawer">×</button></header><nav aria-label="Client sections">'+Object.entries(tabs).map(([key,label])=>'<button type="button" data-client-section="'+key+'">'+label+'</button>').join("")+'</nav><div id="client-workspace-channels" role="group" aria-label="Contact methods" hidden>'+Object.entries(channels).map(([key,label])=>'<button type="button" data-client-channel="'+key+'" aria-pressed="false">'+label+'</button>').join("")+'</div><p id="client-workspace-status" role="status" hidden></p></div><div id="client-workspace-scroll"><iframe title="Client details" allow="microphone \'self\'"></iframe></div><div id="client-workspace-payment" hidden></div></dialog>';
+export const clientDrawerMarkup='<dialog id="client-workspace" aria-labelledby="client-workspace-name"><div class="client-workspace-top"><header><strong id="client-workspace-name">Client</strong><div id="client-workspace-visit" hidden></div><button type="button" id="client-workspace-close" aria-label="Close client drawer">×</button></header><nav aria-label="Client sections">'+Object.entries(tabs).map(([key,label])=>'<button type="button" data-client-section="'+key+'">'+label+'</button>').join("")+'</nav><div id="client-workspace-channels" role="group" aria-label="Contact methods" hidden>'+Object.entries(channels).map(([key,label])=>'<button type="button" data-client-channel="'+key+'" aria-pressed="false">'+label+'</button>').join("")+'</div><p id="client-workspace-status" role="status" hidden></p></div><div id="client-workspace-scroll"><iframe title="Client details" allow="microphone \'self\'"></iframe></div><div id="client-workspace-payment" hidden></div></dialog>';
 export const clientDrawerCss=`
 #client-workspace{position:fixed;inset:0 0 0 auto;margin:0;width:min(42rem,100vw);max-width:100vw;height:100dvh;max-height:100dvh;box-sizing:border-box;padding:0 1.15rem 1.15rem;border:1px solid #ded5c9;border-radius:14px 0 0 14px;background:#fffdf8;overflow:auto}
 #client-workspace[open]{display:flex;flex-direction:column;overflow:hidden}
 #client-workspace-scroll{flex:1;min-height:0;overflow:auto;scroll-padding-top:.5rem}
-#client-workspace-payment{flex:none;padding:.6rem 0 0;border-top:1px solid #ded5c9;background:#fffdf8}
+#client-workspace-payment{flex:none;max-height:72dvh;overflow:auto;padding:.6rem 0 0;border-top:1px solid #ded5c9;background:#fffdf8}
 #client-workspace-payment[hidden]{display:none}
 #client-workspace::backdrop{background:#29241f42}
 #client-workspace .client-workspace-top{position:sticky;top:0;z-index:1;background:#fffdf8;padding:.5rem 0}
 #client-workspace header{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:1.2rem}
 #client-workspace[data-visit] nav{display:none}
+#client-workspace[data-visit]{width:min(36rem,100vw);background:#fff}
+#client-workspace[data-visit] .client-workspace-top{margin:0 -1.15rem;padding:.5rem 1.15rem;background:#fff;border-bottom:1px solid #e2e2e2}
+#client-workspace[data-visit] #client-workspace-name{display:none}#client-workspace-visit[hidden]{display:none}
+#client-workspace[data-visit] #client-workspace-close{order:-1;padding-inline:0;font-size:0;color:#2b2b2b}
+#client-workspace[data-visit] #client-workspace-close::after{content:"Close";font-size:.95rem}
 #client-workspace nav{display:flex;gap:.25rem;flex-wrap:wrap;margin:0;border-bottom:1px solid #ded5c9}
 #client-workspace button{border:0;color:#493524;background:transparent;min-height:44px;padding:.4rem .55rem;font:inherit;cursor:pointer}
 #client-workspace button[aria-pressed=true]{background:#ede5d8;border-radius:7px;color:#292723;font-weight:700}
@@ -41,13 +46,16 @@ export const clientDrawerScript=String.raw`
   methodButtons.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.clientChannel===mode)));
  };
  const footer=document.getElementById("client-workspace-payment"),scroll=document.getElementById("client-workspace-scroll")||box;
- const clearPayment=()=>{if(footer){footer.replaceChildren();footer.hidden=true;}};
+ const bar=document.getElementById("client-workspace-visit");
+ const clearPayment=()=>{if(bar){bar.replaceChildren();bar.hidden=true;}if(footer){footer.replaceChildren();footer.hidden=true;}};
  let id=null,originLink=null,observer=null,calendarRefresh=false;
  const drafts=new Map();
  const status=msg=>{note.textContent=msg;note.hidden=!msg;};
  const blocked=()=>{
   const d=frame.contentDocument;
   if(d?.getElementById("dial-end")?.matches(":enabled"))return "Hang up before leaving the call.";
+  if(d?.querySelector?.("[data-plan-busy]"))return "Wait for the payment to finish.";
+  if(d?.querySelector?.("[data-note-unsaved]"))return "Saving your note. Try again in a moment.";
   if(d?.getElementById("contact-send")?.disabled||d?.querySelector("[data-contact-sending]"))return "Wait for the message to finish sending.";
   return "";
  };
@@ -93,7 +101,29 @@ export const clientDrawerScript=String.raw`
   }
   if(focused){
    const payment=focused.querySelector('form[data-appointment-checkout][action="/admin/actions/appointment-checkout"]');
-   if(footer&&payment){footer.replaceChildren(payment.cloneNode(true));footer.hidden=false;payment.hidden=true;}
+   const plans=focused.querySelector("[data-plan-checkout]");
+   if(plans){
+    plans.addEventListener("plan-checkout-done",()=>{
+     if(/^\/admin\/?$/.test(new URL(location.href).pathname))calendarRefresh=true;
+     if(id&&frame.contentDocument===d)frame.contentWindow.location.reload();
+    });
+    window.planCheckout?.start(plans);
+   }else if(footer&&payment){footer.replaceChildren(payment.cloneNode(true));footer.hidden=false;payment.hidden=true;}
+  }
+  if(focused&&bar){
+   // The page's own buttons do the work; the header shows a copy that stays in reach.
+   const source=focused.querySelector("[data-visit-bar]"),items=x=>[...x.querySelectorAll("button,a")];
+   const mirror=()=>{bar.replaceChildren(source.cloneNode(true));bar.hidden=false;};
+   if(source){
+    focused.setAttribute("data-in-drawer","");mirror();
+    bar.onclick=e=>{
+     const b=e.target.closest("button,a");if(!b)return;
+     e.preventDefault();e.stopPropagation();
+     const msg=blocked();if(msg){status(msg);return;}
+     const i=items(bar).indexOf(b);items(source)[i]?.click();
+     if(b.dataset.visitDo){mirror();scroll.scrollTop=0;items(bar).find(x=>x.getClientRects().length)?.focus({preventScroll:true});}
+    };
+   }
   }
   const hash=new URL(d.URL||frame.src,location.origin).hash;
   if(/^#client-appointment-[A-Za-z0-9_-]{1,128}$/.test(hash)){
@@ -113,7 +143,11 @@ export const clientDrawerScript=String.raw`
    const a=e.target.closest?.("a[href]");if(!a||e.button!==0||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey)return;
    const u=new URL(a.href),clientPath="/admin/clients/"+encodeURIComponent(id);
    if(u.origin!==location.origin)return;
-   if(box.dataset.visit!==undefined){if(u.pathname.startsWith(clientPath+"/intake/"))a.target="_top";return;}
+   if(box.dataset.visit!==undefined){if(u.pathname.startsWith(clientPath+"/intake/"))a.target="_top";
+    else if(/^\/admin\/?$/.test(u.pathname)&&/^\/admin\/?$/.test(new URL(location.href).pathname)){e.preventDefault();requestClose();}
+    else if(/^\/admin\/?$/.test(u.pathname))a.target="_top";
+    else if(u.pathname==="/admin/contact"||u.pathname===clientPath)follow(e,a);
+    return;}
    if(u.pathname==="/admin/contact"&&u.searchParams.get("id")===id){e.preventDefault();if(a.getAttribute("aria-current")!=="page")show("activity",u.searchParams.get("tab")||"call");}
    else if(u.pathname===clientPath||u.pathname.startsWith(clientPath+"/intake/")){
     e.preventDefault();const section=u.pathname.startsWith(clientPath+"/intake/")?"intake":u.searchParams.get("tab")||"overview";show(clientSections.includes(section)?section:"overview","email",u);
@@ -132,9 +166,7 @@ export const clientDrawerScript=String.raw`
  methodButtons.forEach(b=>b.addEventListener("click",()=>{
   if(!methods.hidden&&b.getAttribute("aria-pressed")!=="true")show("activity",b.dataset.clientChannel);
  }));
- document.addEventListener("click",e=>{
-  if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey)return;
-  const a=e.target.closest?.("a[href]");
+ const follow=(e,a)=>{
   if(!a||a.download||a.target&&a.target!=="_self")return;
   const u=new URL(a.href,location.origin);
   if(u.origin!==location.origin)return;
@@ -146,7 +178,7 @@ export const clientDrawerScript=String.raw`
   const visit=u.searchParams.get("appointment");
   if(visit&&match&&!match[2]&&/^[0-9a-f]{32}$/.test(visit)){
    e.preventDefault();if(box.open&&blocked()){status(blocked());return;}
-   id=key;originLink=a;box.dataset.visit="";frame.title="Appointment details";
+   id=key;if(!box.open)originLink=a;box.dataset.visit="";frame.title="Appointment details";
    name.textContent="Appointment";channelMenu(null);status("");clearPayment();scroll.scrollTop=0;
    u.searchParams.set("panel","client");frame.src=u.href;
    if(!box.open)box.showModal();close.focus({preventScroll:true});return;
@@ -157,13 +189,17 @@ export const clientDrawerScript=String.raw`
   if(section==="appointments"&&/^[A-Za-z0-9_-]{1,128}$/.test(appointment||""))u.hash="client-appointment-"+appointment;
   e.preventDefault();
   if(box.open){const msg=blocked();if(msg){status(msg);return;}}
-  id=key;delete box.dataset.visit;frame.title="Client details";originLink=a;connected=contact||box.dataset.communications==="enabled";
+  id=key;delete box.dataset.visit;frame.title="Client details";if(!box.open)originLink=a;connected=contact||box.dataset.communications==="enabled";
   const context=a.closest?.("tr")?.querySelector("th[scope=row]")?.textContent;
   const label=a.dataset?.clientName||context||(!contact&&!requested&&!match?.[2]?a.textContent:"")||"Client";
   name.textContent=label.trim()||"Client";
   if(!box.open)box.showModal();
   show(section,contact?(u.searchParams.get("tab")||"call"):"email",contact||section==="activity"&&!match?.[2]?undefined:u);
   close.focus({preventScroll:true});
+ };
+ document.addEventListener("click",e=>{
+  if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey)return;
+  follow(e,e.target.closest?.("a[href]"));
  });
 })();
 `;

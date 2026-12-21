@@ -50,6 +50,8 @@ test("isolated 60-minute promo checkout creates the hold that the paid webhook c
   if(url.includes("/prices/"))return Response.json({id:url.split("/").at(-1),active:priceActive,livemode:true,currency:"usd",unit_amount:url.endsWith("Wvdq")?7500:15000,type:"one_time"});
   if(url.endsWith("/events")&&input.method==="POST"){holdCount++;record=JSON.parse(input.body);return Response.json(record);}
   if(url.endsWith("/checkout/sessions")&&input.method==="POST"){
+   assert.equal(input.body.get("payment_intent_data[setup_future_usage]"),"off_session");
+   assert.match(input.body.get("custom_text[submit][message]"),/securely save your card/);
    requestedCount++;
    if(rejectStripe)return Response.json({error:{code:"invalid_request"}},{status:400});
    assert.equal(input.headers["Stripe-Version"],"2025-02-24.acacia");

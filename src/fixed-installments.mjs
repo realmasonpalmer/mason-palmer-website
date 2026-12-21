@@ -63,7 +63,7 @@ export function assertPaidInstallment(session,payment,{plan,priceId,live,terms=T
 export function fixedScheduleParams({plan,priceId,customer,paymentMethod,start,sessionId,terms=TERMS_VERSION}){
  const p=installmentSpec(plan,terms);
  check(p&&id(priceId,"price_")&&id(customer,"cus_")&&id(paymentMethod,"pm_")
-   &&id(sessionId,"cs_")&&Number.isInteger(start)&&start>0,"invalid_schedule_input");
+   &&(id(sessionId,"cs_")||id(sessionId,"pi_"))&&Number.isInteger(start)&&start>0,"invalid_schedule_input");
  return {
   customer,start_date:String(start),end_behavior:"cancel",
   "default_settings[collection_method]":"charge_automatically",

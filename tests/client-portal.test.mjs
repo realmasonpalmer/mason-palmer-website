@@ -67,7 +67,7 @@ function fixture(t,{packaged=true}={}){
   return worker.fetch(new Request(origin+"/api/stripe/webhook",{method:"POST",body:raw,headers:{"stripe-signature":"t="+ts+",v1="+createHmac("sha256","whsec_fixture").update(ts+"."+raw).digest("hex")}}),env);};
  world.buy=async(pack="p6",cents=135000,id=attempt)=>{
   const r=await world.portal("topup",{email,pack,cents,attempt:id});assert.equal(r.status,200,r.raw);
-  const s=sessions.get(r.data.url.split("/").at(-1));Object.assign(s,{status:"complete",payment_status:"paid"});return s;};
+  const s=sessions.get(r.data.url.split("/").at(-1));assert.equal(s.raw["payment_intent_data[setup_future_usage]"],"off_session");Object.assign(s,{status:"complete",payment_status:"paid"});return s;};
  return world;
 }
 

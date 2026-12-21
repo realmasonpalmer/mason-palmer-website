@@ -100,7 +100,7 @@ test("a saved type stays in the appointment drawer and refreshes the calendar on
  const r=t.click(owner+"/admin/clients/ex?appointment="+id);
  const clone={action:"/admin/actions/appointment-checkout"}, form={cloneNode:()=>clone};
  const load=(mode)=>{
-  const selected={querySelector:sel=>sel==="[data-appointment-type-saved]"?(mode==="saved"?{}:null):form};
+  const selected={querySelector:sel=>sel==="[data-appointment-type-saved]"?(mode==="saved"?{}:null):sel==="[data-plan-checkout]"?null:form};
   t.frame.contentDocument={URL:t.frame.src,querySelector:()=>null,addEventListener(){},getElementById:key=>key==="admin-content"?{
     getBoundingClientRect:()=>({height:420}),querySelector:()=>mode==="review"?null:selected
   }:null};

@@ -48,6 +48,8 @@ test("a date past 30 days checks out once and an overlapping or out-of-range hol
       assert.equal(init.body.get("line_items[0][price]"),ids.single);
       assert.equal(init.body.get("payment_method_types[0]"),"card");
       assert.equal(init.body.has("metadata[note]"),false);
+      assert.equal(init.body.get("payment_intent_data[setup_future_usage]"),"off_session");
+      assert.match(init.body.get("custom_text[submit][message]"),/Your time is held for about 30 minutes\. Stripe will securely save your card\. It is only charged for future visits or plans you approve\.$/);
       assert.ok(+init.body.get("expires_at")>Date.now()/1000+1800);
       return Response.json({id:"cs_fake",url:"https://example.invalid"});
     }

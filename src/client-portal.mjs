@@ -7,6 +7,7 @@ import {serviceMinutes} from "./short-booking.mjs";
 import {NO_EXPIRY,TOPUP_FLOW,enableTopups,fulfillTopup,topupBookingId,topupId,topupPack,topupPacks,topupsForClient} from "./credit-topup.mjs";
 import {bookingPublishableKey,embeddedCheckoutReply,embeddedStripeVersion,makeEmbeddedCheckout} from "./embedded-booking-checkout.mjs";
 import {choosePackageLead,leadGateEnabled,linkBookingLead} from "./booking-lead-gate.mjs";
+import {saveBookingCard} from "./save-booking-card.mjs";
 import {referralCode} from "./practice-referrals.mjs";
 
 export const portalPath="/api/client-portal";
@@ -58,7 +59,7 @@ export async function clientPortal(req,env,u,{origin,parse,ready,checkout,stripe
     const priceId=config.priceIds[pack.price];
     if(!validPrice(await stripe("prices/"+priceId),pack.price,config))throw Error("topup_price_mismatch");
     const meta={flow:TOPUP_FLOW,topup:await topupId(client_id||buyer,a.attempt),...(client_id?{client_id}:{buyer}),sessions:String(pack.sessions),cents:String(pack.cents),...(referral?{referral}:{})};
-    const params={
+    const params=saveBookingCard({
       mode:"payment","payment_method_types[0]":"card",customer_creation:"always",...(email?{customer_email:email}:{}),
       ...(buyer&&!lead?{"phone_number_collection[enabled]":"true"}:{}),
       "line_items[0][price]":priceId,"line_items[0][quantity]":"1",
@@ -67,7 +68,7 @@ export async function clientPortal(req,env,u,{origin,parse,ready,checkout,stripe
       "custom_text[submit][message]":buyer?"Next, choose your first appointment, or come back to schedule whenever you’re ready. Use within six months of your first visit."
         :"Credits are ready to book right away. Use them within six months of your first visit with them.",
       success_url:origin+"/book/package/?credits={CHECKOUT_SESSION_ID}",cancel_url:origin+cancel,
-    };
+    });
     const session=await stripe("checkout/sessions",embed?makeEmbeddedCheckout(params):params,"POST","credit-topup:"+meta.topup+":"+pack.id+(embed?":embedded":""),embed?embeddedStripeVersion:undefined);
     if(lead)await linkBookingLead(db,lead,session.id).catch(()=>console.error("Package lead linking unavailable"));
     if(embed){
