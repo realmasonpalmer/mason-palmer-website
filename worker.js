@@ -583,12 +583,17 @@ async function recordSingleBooking(db, session, m, status, consent = null) {
       SELECT ?,b.purchase_id,b.id,-1 FROM practice_bookings b JOIN practice_payments p ON p.booking_id=b.id
       WHERE b.id=? AND b.purchase_id=? AND p.stripe_intent_id=?
       ON CONFLICT(purchase_id,event_id,delta) DO NOTHING`).bind(purchaseId+":first",booking,purchaseId,pi)]:[]),
-    ...(consent ? [db.prepare(`INSERT INTO practice_booking_sms_consent(booking_id,phone_e164,disclosure_version,consented_at)
+  ]);
+  if(!consent) return true;
+  // Text consent is optional. A problem saving it must never undo a paid booking.
+  try {
+    await db.batch([db.prepare(`INSERT INTO practice_booking_sms_consent(booking_id,phone_e164,disclosure_version,consented_at)
       SELECT b.id,?,?,? FROM practice_bookings b
       JOIN purchases p ON p.id=b.purchase_id JOIN practice_payments pp ON pp.booking_id=b.id
       WHERE b.id=? AND p.stripe_session_id=? AND pp.stripe_intent_id=?
-      ON CONFLICT(booking_id) DO NOTHING`).bind(consent.phone,consent.version,consent.at,booking,session.id,pi)] : []),
-  ]);
+      ON CONFLICT(booking_id) DO NOTHING`).bind(consent.phone,consent.version,consent.at,booking,session.id,pi)]);
+    return true;
+  } catch { console.error("Booking text consent write failed"); return false; }
 }
 
 async function recordConfirmation(db, booking, key, status, providerId = null) {
@@ -1211,15 +1216,16 @@ async function confirm(env, session, { notifyClient = true } = {}) {
   }
   // Stripe retries signed webhooks if persistence fails. The public success page
   // can still confirm the Calendar appointment during a database outage.
-  let ledgerError;
+  let ledgerError, consentSaved=true;
   if (notifyClient||packagePlan(m.plan)||invitePlan(m.plan)) {
-    try { await recordSingleBooking(env.PRACTICE_DB, session, m, "confirmed", consent); }
+    try { consentSaved=await recordSingleBooking(env.PRACTICE_DB, session, m, "confirmed", consent)!==false; }
     catch (e) { ledgerError = e; console.error("Practice ledger write failed"); }
     if(!ledgerError&&notifyClient&&referralsOn(env)&&referralCode(m.referral)){
       try{await recordReferral(env.PRACTICE_DB,m.referral,m.event);}
       catch{ledgerError=new Fail("referral_ledger_write_pending");console.error("Referral attribution pending");}
     }
-    if(notifyClient&&!ledgerError&&env.GOOGLE_BOOKING_INVITE_ORGANIZER &&
+    // The invite depends only on the verified Calendar event, not on the ledger.
+    if(notifyClient&&env.GOOGLE_BOOKING_INVITE_ORGANIZER &&
        m.createdAt >= Date.parse(env.GOOGLE_BOOKING_INVITES_SINCE||"")){
       await inviteBookingGuest(env,gcal,m.event,m.email,e=>e.extendedProperties?.private?.stripe===session.id &&
         e.extendedProperties.private.booking==="paid" && Date.parse(e.start.dateTime)===Date.parse(m.start));
@@ -1233,6 +1239,8 @@ async function confirm(env, session, { notifyClient = true } = {}) {
     }
     if(emailPending)throw new Fail("booking_confirmation_email_pending");
     if (ledgerError) throw new Fail("practice_ledger_write_pending");
+    // The booking is complete; only the webhook fails, so Stripe retries the consent.
+    if (notifyClient&&!consentSaved) throw new Fail("booking_text_consent_pending");
   }
   const intake = !notifyClient ? await intakeLink(env,m).catch(()=>null) : null;
   return { status: "confirmed", start: m.start, name: m.name, plan: m.plan, address: ADDRESS, ...(intake ? {intake} : {}) };
