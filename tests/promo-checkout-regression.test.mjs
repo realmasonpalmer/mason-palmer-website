@@ -13,7 +13,7 @@ test("isolated 60-minute promo checkout creates the hold that the paid webhook c
  const {default:worker,BookingLock}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
  const sql=new DatabaseSync(":memory:");
  t.after(()=>sql.close());
- for(const file of ["0001_practice.sql","0004_single_booking_admin.sql","0006_admin_scheduling.sql","0007_confirmation_copy.sql","0009_booking_sms_consent.sql","0015_admin_quick_booking.sql","0016_admin_manual_changes.sql","0026_comped_admin_visits.sql","0027_admin_visit_phone.sql"])
+ for(const file of ["0001_practice.sql","0004_single_booking_admin.sql","0006_admin_scheduling.sql","0007_confirmation_copy.sql","0009_booking_sms_consent.sql","0048_booking_sms_consent_phone_check.sql","0015_admin_quick_booking.sql","0016_admin_manual_changes.sql","0026_comped_admin_visits.sql","0027_admin_visit_phone.sql"])
    sql.exec(await readFile(new URL("../migrations/"+file,import.meta.url),"utf8"));
  const db={
    prepare:statement=>{const bind=(...params)=>({
@@ -135,6 +135,16 @@ test("isolated 60-minute promo checkout creates the hold that the paid webhook c
  const payment={...session,status:"complete",payment_status:"paid",payment_intent:"pi_fixture"};
  const message=JSON.stringify({livemode:true,type:"checkout.session.completed",data:{object:payment}});
  const mac=createHmac("sha256",env.STRIPE_WEBHOOK_SECRET).update(now+"."+message).digest("hex");
+ // A consent write failure must not lose the paid booking. Stripe retries only the consent.
+ const deliver=()=>worker.fetch(new Request(origin+"/api/stripe/webhook",{method:"POST",body:message,headers:{"stripe-signature":"t="+now+",v1="+mac}}),env);
+ sql.exec("CREATE TRIGGER fail_consent BEFORE INSERT ON practice_booking_sms_consent BEGIN SELECT RAISE(ABORT,'LIKE or GLOB pattern too complex'); END");
+ assert.equal((await deliver()).status,503);
+ assert.equal(sql.prepare("SELECT calendar_status FROM practice_bookings WHERE id=?").get(event)?.calendar_status,"confirmed");
+ session=payment;
+ const seen=await (await worker.fetch(new Request(origin+"/api/booking/confirm?session_id="+id),env)).json();
+ assert.equal(seen.status,"confirmed","the customer sees a confirmed booking");
+ assert.equal(sms.length,0,"no text without saved consent");
+ sql.exec("DROP TRIGGER fail_consent");
  for(let attempt=0;attempt<2;attempt++){
   const r=await worker.fetch(new Request("https://masonpalmer.co/api/stripe/webhook",{method:"POST",body:message,headers:{"stripe-signature":"t="+now+",v1="+mac}}),env);
   assert.equal(r.status,200);

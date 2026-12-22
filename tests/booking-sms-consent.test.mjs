@@ -61,7 +61,7 @@ test("the checkout entry point holds only explicit opt-in with a normalized numb
 
 test("empty migration does not backfill; paid ledger writes stable consent once",async()=>{
   const sql=new DatabaseSync(":memory:",{enableForeignKeyConstraints:true});
-  for (const migration of ["0001_practice.sql","0004_single_booking_admin.sql","0009_booking_sms_consent.sql"]) sql.exec(await read("migrations/"+migration));
+  for (const migration of ["0001_practice.sql","0004_single_booking_admin.sql","0009_booking_sms_consent.sql","0048_booking_sms_consent_phone_check.sql"]) sql.exec(await read("migrations/"+migration));
   const db={prepare:(statement)=>({bind:(...values)=>()=>sql.prepare(statement).run(...values)}),batch:async(queries)=>{
     sql.exec("BEGIN");
     try {for(const run of queries) run(); sql.exec("COMMIT");} catch(e){sql.exec("ROLLBACK");throw e;}
@@ -78,5 +78,17 @@ test("empty migration does not backfill; paid ledger writes stable consent once"
   await recordSingleBooking(db,session,metadata,"confirmed",consent);
   await recordSingleBooking(db,session,metadata,"confirmed",{...consent,phone:"+15035550124"});
   assert.deepEqual(rows().map(r=>({...r})),[{booking_id:event,phone_e164:consent.phone,disclosure_version:consent.version,consented_at:consent.at}]);
+  sql.close();
+});
+
+test("the consent table accepts only US numbers with patterns D1 can run",async()=>{
+  const sql=new DatabaseSync(":memory:",{enableForeignKeyConstraints:false});
+  for(const name of ["0009_booking_sms_consent.sql","0048_booking_sms_consent_phone_check.sql"])sql.exec(await read("migrations/"+name));
+  const {sql:schema}=sql.prepare("SELECT sql FROM sqlite_schema WHERE name='practice_booking_sms_consent'").get();
+  // D1 fails any statement whose LIKE or GLOB pattern is over 50 bytes; node:sqlite does not.
+  for(const [,pattern] of schema.matchAll(/(?:GLOB|LIKE)\s+'([^']*)'/gi))assert.ok(pattern.length<=50,pattern);
+  const add=phone=>sql.prepare("INSERT INTO practice_booking_sms_consent VALUES(?,?,?,?)").run(phone,phone,"booking-sms-v2","2026-12-10T10:00:00.000Z");
+  add("+15035550123");
+  for(const bad of ["+10035550123","+15031550123","+1503555012","+150355501234","+1503555012x","+25035550123","15035550123"])assert.throws(()=>add(bad),/CHECK/,bad);
   sql.close();
 });
