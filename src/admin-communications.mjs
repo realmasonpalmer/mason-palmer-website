@@ -103,7 +103,7 @@ export async function verifyTwilio(req,form,secret){
 }
 export async function communicationHistory(db,c,cap=40){
  const limit=Math.max(1,Math.min(100,Number(cap)||40));
- if(c.kind==="b2c"&&c.email&&c.phone)return all(db,`SELECT * FROM practice_communications WHERE kind='b2c' AND (contact_id=? OR contact_id IN (SELECT id FROM practice_checkout_leads WHERE lower(email)=lower(?) AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,'+',''),'(',''),')',''),' ',''),'-','') IN (?,?))) ORDER BY created_at DESC,id DESC LIMIT ?`,c.id,c.email,c.phone.slice(1),c.phone.slice(2),limit);
+ if(c.kind==="b2c"&&c.email&&c.phone)return all(db,`SELECT * FROM practice_communications WHERE kind='b2c' AND contact_id IN (SELECT ? UNION SELECT id FROM practice_checkout_leads WHERE lower(email)=lower(?) AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,'+',''),'(',''),')',''),' ',''),'-','') IN (?,?)) ORDER BY created_at DESC,id DESC LIMIT ?`,c.id,c.email,c.phone.slice(1),c.phone.slice(2),limit);
  if(c.kind==="client"&&c.phone&&c.email)return all(db,`SELECT * FROM practice_communications WHERE (kind='client' AND contact_id=?) OR (kind='b2c' AND contact_id IN (SELECT id FROM practice_checkout_leads WHERE lower(email)=lower(?) AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,'+',''),'(',''),')',''),' ',''),'-','') IN (?,?))) ORDER BY created_at DESC,id DESC LIMIT ?`,c.id,c.email,c.phone.slice(1),c.phone.slice(2),limit);
  return all(db,"SELECT * FROM practice_communications WHERE kind=? AND contact_id=? ORDER BY created_at DESC,id DESC LIMIT ?",c.kind,c.id,limit);
 }

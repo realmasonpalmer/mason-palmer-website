@@ -92,6 +92,8 @@ const dialog=()=>{
  d.addEventListener("cancel",ev=>{ev.preventDefault();exitDrawer();});
  d.addEventListener("close",()=>{
   if(d.open||!refreshBoardOnExit)return; // stay in the queue during handoff
+  refreshBoardOnExit=false;
+  if(window.crmBoard){void window.crmBoard.refresh();return;}
   try{sessionStorage.setItem(boardScrollKey,JSON.stringify([window.scrollX,window.scrollY,document.querySelector("[data-crm-lead-board]")?.scrollLeft||0]));}catch{}
   location.reload();
  });return d;

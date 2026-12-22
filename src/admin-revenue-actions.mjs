@@ -1,3 +1,4 @@
+import {defineRead} from "./db-reads.mjs";
 import {safeAdminPost} from "./admin-action-forms.mjs";
 import {dashboardDay} from "./admin-dashboard-data.mjs";
 
@@ -45,7 +46,9 @@ async function readActionRange(db,tables,start,end,includeIdentity=false){
  }
  return {total:Object.values(breakdown).reduce((a,b)=>a+b,0),breakdown,knownContacts,unattributed};
 }
-export async function readRevenueActions(db,now=Date.now()){
+const todayRead=defineRead("revenue-today",["practice_revenue_actions","practice_communications","practice_lead_touches","practice_lead_social_receipts","practice_confirmation_resends","practice_appointment_reminder_receipts"]);
+export const readRevenueActions=(db,now=Date.now())=>todayRead(db,()=>loadRevenueActions(db,now),{tag:dashboardDay(now).day});
+async function loadRevenueActions(db,now){
  const {day,start,end}=dashboardDay(now);
  const tables=new Set((await db.prepare(`SELECT name FROM sqlite_schema WHERE type='table' AND name IN
  ('practice_revenue_actions','practice_communications','practice_lead_touches','practice_lead_social_receipts','practice_confirmation_resends','practice_appointment_reminder_receipts')`).all()).results.map(r=>r.name));

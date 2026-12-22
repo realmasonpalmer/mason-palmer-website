@@ -55,6 +55,8 @@ import { leadsApi } from "./src/leads-api.mjs";
 import { contentPage } from "./src/job-records.mjs";
 import { leadLogApi } from "./src/lead-log.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
+import {boardUpdateScript} from "./src/board-update.mjs";
+import {trackEnv} from "./src/db-reads.mjs";
 import {allLeadsPage} from "./src/admin-all-leads.mjs";
 import {reschedulePicker,reschedulePickerCSS,reschedulePickerScript} from "./src/admin-reschedule-picker.mjs";
 import {leadPriorityPath,leadPriorityApi,leadPriorityScript,leadPriorityMarkup,leadPriorityDialogMarkup,leadPriorityStyles} from "./src/admin-lead-priority.mjs";
@@ -1707,7 +1709,7 @@ const routes = {
 const planSettleUrl="https://booking-lock.invalid/settle-plan";
 export class BookingLock {
   constructor(_state, env) {
-    this.env = env;
+    this.env = trackEnv(env);
     this.tail = Promise.resolve();
   }
   fetch(req) {
@@ -1835,7 +1837,7 @@ const dialDrawerScript = `
 `;
 function practiceHtml(body, status = 200, active = "", datePicker = "", extra = {}) {
   if(active.startsWith("leads-")&&(body.includes("data-archive-ref=")||body.includes("data-lead-move-ref=")))
-    extra={...extra,script:(extra.script||"")+"\n"+leadArchiveScript};
+    extra={...extra,script:(extra.script||"")+"\n"+leadArchiveScript+"\n"+boardUpdateScript};
   const leadBoardPattern=/<div class="pipe-board[^"]*"[^>]*\sdata-crm-lead-board(?=[\s=>])/;
   const leadBoard=active.startsWith("leads-")&&!extra.embedded&&leadBoardPattern.test(body);
   if(leadBoard){
@@ -3501,6 +3503,7 @@ async function adminPageVerified(req,env,ctx) {
 
 export default {
   async scheduled(event,env,ctx){
+    env=trackEnv(env);
     ctx.waitUntil(enableBookingTextRollout(env).catch(()=>console.error("Booking text activation could not be saved")));
     ctx.waitUntil(syncBusinessGmail(env).catch(()=>console.error("Gmail sync unavailable")));
     ctx.waitUntil(sendCampaigns(env));
@@ -3518,6 +3521,7 @@ export default {
     })().catch(()=>console.error("Promo confirmation retry unavailable")));
   },
   async fetch(req, env, ctx) {
+    env=trackEnv(env);
     const u = new URL(req.url);
     if(isVisitFeedbackPath(u.pathname))return visitFeedback(req,env,{origin:LIVE_ORIGIN,sendMail});
     if(u.origin===LIVE_ORIGIN&&u.pathname===unsubscribePath)return unsubscribe(req,env);

@@ -115,9 +115,9 @@ const mainAction=t=>t.kind==="record"?t.next||"View details":kanbanSocial(t)
  ? t.kind==="instagram"&&t.comments?.length&&["new","liked"].includes(t.stage)?"Review comments":t.draft||t.dmDraft?"Review DM":"View profile"
  : ["paid","won","client","booked"].includes(t.stage)?"Review booking":
  t.links?.some(l=>l.label==="Review coffee invite")?"Review coffee invite":t.title==="No task"?"View details":t.title||"View details";
-for(const card of document.querySelectorAll?.("[data-kanban-inline]")||[]){
+const prepareKanbanCards=()=>{for(const card of document.querySelectorAll?.("[data-kanban-inline]")||[]){
  const t=getCardTask(card),slot=card.querySelector("[data-kanban-actions]");
- if(t&&slot){
+ if(t&&slot&&!slot.firstChild){
   const action=makeButton(mainAction(t),null,"kanban-primary");action.dataset.kanbanNext="";slot.append(action);
   const phoneSlot=card.querySelector("[data-kanban-phone-slot]");
   if(phoneSlot&&/^\+1[2-9][0-9]{2}[2-9][0-9]{6}$/.test(t.phoneDial||"")){
@@ -129,7 +129,9 @@ for(const card of document.querySelectorAll?.("[data-kanban-inline]")||[]){
    phoneSlot.append(call);
   }
  }
-}
+}};
+prepareKanbanCards();
+if(typeof window!=="undefined")window.addEventListener?.("crm-board-updated",prepareKanbanCards);
 function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,pane,frame,note,action,contactLink,queueMode,fromList}){
  d.className="task-dialog lead-drawer kanban-details-dialog";
  d.setAttribute("aria-label",t.name||"Lead details");
