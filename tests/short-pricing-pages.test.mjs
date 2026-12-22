@@ -16,3 +16,8 @@ test("60-minute booking is on, and only 60-minute packages offer monthly payment
  assert.match(read("wrangler.jsonc"),/"PRACTICE_SHORT_BOOKING": "enabled"/);
  assert.match(read("public/book/index.html"),/p\.installments === 1 \|\| state\.minutes === 60/);
 });
+test("the booking page shows both session lengths together",()=>{
+ const book=read("public/book/index.html"),options=book.slice(book.indexOf('<div id="options"'),book.indexOf('id="entry-terms"'));
+ for(const text of ["90 minutes","60 minutes","$1,350","$2,400","$250","$950","$175"])assert.ok(options.includes(text),text);
+ assert.deepEqual([...options.matchAll(/data-minutes="60" data-option="(\w+)"/g)].map(m=>m[1]),["6","single"]);
+});

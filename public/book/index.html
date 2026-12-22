@@ -209,11 +209,8 @@ h1,h2,h3{font-family:var(--practice-display);font-weight:500;font-optical-sizing
 #options .offer:hover{box-shadow:0 0 0 1px var(--line)}#options .offer.lead:hover{background:#29251f;box-shadow:none}
 #options .go{appearance:none;border:0;width:100%;min-height:48px;font:inherit;font-weight:650;color:var(--ink);cursor:pointer}
 #options .go:focus-visible{outline:3px solid #80593c;outline-offset:4px}
-#option-lengths{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:0 0 14px;border-radius:980px;background:#e9dfd1}
-#option-lengths[hidden],.offers .offer[hidden]{display:none}.offers .offer[hidden]+.offer{grid-column:1/-1}
-#option-lengths button{appearance:none;border:0;border-radius:980px;min-height:46px;background:none;color:var(--ink);font:inherit;font-weight:600;cursor:pointer}
-#option-lengths button[aria-pressed=true]{background:#fff;box-shadow:0 1px 3px #29251f33}
-#option-lengths button:focus-visible{outline:3px solid #80593c;outline-offset:2px}
+.offers .offer[hidden]{display:none}.offers .offer[hidden]+.offer{grid-column:1/-1}
+#options .length-title{margin:0 0 12px}#options #offers-60{margin-top:34px}#options #offers-60 .offer:not(.lead){grid-column:1/-1}
 .offer .monthly{grid-column:1/-1;text-align:left}.offer .monthly[hidden]{display:none}
 #options .go:disabled{opacity:.6;cursor:wait}
 #details-heading{margin:0 0 14px}.with-options #options{margin-top:1rem}.with-details #entry-submit{width:100%;padding:19px 26px}.pair .field{scroll-margin:24px}
@@ -269,12 +266,19 @@ button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left
     <button type="submit" class="cta" id="entry-submit">Choose a time</button>
     </div>
     <div id="options" hidden>
-    <div id="option-lengths" role="group" aria-label="Session length" hidden><button type="button" data-minutes="90" aria-pressed="true">90 minutes</button><button type="button" data-minutes="60" aria-pressed="false">60 minutes</button></div>
+    <h2 class="length-title" id="title-90" hidden>90 minutes</h2>
     <fieldset class="offers"><legend class="visually-hidden">Choose your option</legend>
-      <div class="offer lead on-dark"><span class="badge">Recommended</span><b>6 sessions</b><strong class="price">$1,350</strong><small class="each">$225 per session</small><small class="save">Save $150</small><small class="monthly" hidden>or 3 monthly payments of $350 ($1,050 total)</small><button type="button" class="go" data-option="6" aria-label="Continue with 6 sessions">Continue</button></div>
+      <div class="offer lead on-dark"><span class="badge">Recommended</span><b>6 sessions</b><strong class="price">$1,350</strong><small class="each">$225 per session</small><small class="save">Save $150</small><button type="button" class="go" data-option="6" aria-label="Continue with 6 sessions">Continue</button></div>
       <div class="offer"><b>12 sessions</b><strong class="price">$2,400</strong><small class="each">$200 per session</small><small class="save ringed"><svg class="save-ring" viewBox="0 0 152 35" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path pathLength="100" d="M147 17C153 24 121 32 77 32C34 33 4 27 4 19C4 10 37 4 79 4C111 3 136 7 146 14M128 7C114 2 91 1 71 3"/></svg>Save $600</small><button type="button" class="go" data-option="12" aria-label="Continue with 12 sessions">Continue</button></div>
       <div class="offer"><b>1 session</b><strong class="price">$250</strong><small class="each">$250 per session</small><small></small><button type="button" class="go" data-option="single" aria-label="Choose a time for 1 session">Choose a time</button></div>
     </fieldset>
+    <div id="offers-60" hidden>
+    <h2 class="length-title">60 minutes</h2>
+    <fieldset class="offers"><legend class="visually-hidden">Choose a 60-minute option</legend>
+      <div class="offer lead on-dark"><span class="badge">Recommended</span><b>6 sessions</b><strong class="price">$950</strong><small class="each">About $158 per session</small><small class="save">Save $100</small><small class="monthly">or 3 monthly payments of $350 ($1,050 total)</small><button type="button" class="go" data-minutes="60" data-option="6" aria-label="Continue with 6 sessions of 60 minutes">Continue</button></div>
+      <div class="offer"><b>1 session</b><strong class="price">$175</strong><small class="each">$175 per session</small><small></small><button type="button" class="go" data-minutes="60" data-option="single" aria-label="Choose a time for one 60-minute session">Choose a time</button></div>
+    </fieldset>
+    </div>
     <div class="offers-note" id="entry-terms">Packages are valid for six months from your first visit; please change or cancel appointments at least 24 hours ahead. <a href="/massage-therapy-portland-oregon/#cancellation" target="_blank" rel="noopener">Booking policy</a></div>
     </div>
   </form>
@@ -467,7 +471,8 @@ const planMinutes=id=>id?.startsWith("short-")||id==="invite-60"?60:90;
 const chosenKey=id=>state.minutes===60?"short-"+id:id;
 const durationQuery=()=>state.minutes===60?"&minutes=60":"";
 state.minutes=90;
-function priceOffers(card,short){
+function showCounts(){
+  const short=state.minutes===60,card=kind=>$("#kinds [data-kind='"+kind+"']");
   card("single").querySelector(".price").textContent=short?"$175":"$250";
   card("6").querySelector(".price").textContent=short?"$950":"$1,350";
   card("single").querySelector(".each").textContent=short?"$175 per session":"$250 per session";
@@ -475,9 +480,6 @@ function priceOffers(card,short){
   card("6").querySelector(".save").textContent=short?"Save $100":"Save $150";
   card("6").querySelector(".monthly").hidden=!short;
   card("12").hidden=short;
-}
-function showCounts(){
-  priceOffers(kind=>$("#kinds [data-kind='"+kind+"']"),state.minutes===60);
   view("kinds");
 }
 
@@ -988,7 +990,7 @@ function showEntry(enabled,smsOptIn=false){
     $("#entry-intro").textContent=six?"6 × 60-minute massages · $950, or 3 monthly payments of $350":"60-minute massage · $175";
     if(six)$("#entry-submit").textContent="Next: Choose payment option";
     const back=$("#entry-pricing-back"),dest=new URL(location.href);
-    dest.searchParams.delete("plan");
+    dest.searchParams.delete("plan");dest.searchParams.delete("minutes");
     back.href=dest.pathname+dest.search;back.hidden=false;
   }
 }
@@ -998,16 +1000,9 @@ function showOptions(){
   $("#options").hidden=false;$("#entry-contact").classList.add("with-options");
   $("#entry-details").hidden=true;
   $("#entry-intro").hidden=true;$(".entry-visit").hidden=true;
-  if(state.shortAvailable){$("#option-lengths").hidden=false;chooseLength(q.get("minutes")==="60"?60:90);}
+  if(state.shortAvailable)$("#title-90").hidden=$("#offers-60").hidden=false;
   optionsShown=performance.now();
 }
-let optionMinutes=90;
-function chooseLength(minutes){
-  optionMinutes=minutes;
-  for(const b of $("#option-lengths").children)b.setAttribute("aria-pressed",String(Number(b.dataset.minutes)===minutes));
-  priceOffers(kind=>$('#options [data-option="'+kind+'"]').closest(".offer"),minutes===60);
-}
-$("#option-lengths").onclick=e=>{const b=e.target.closest("[data-minutes]");if(b)chooseLength(Number(b.dataset.minutes));};
 function showEntryDetails(){
   $("#entry-contact").classList.add("with-details");
   $("#details-heading").hidden=false;$("#entry-details").hidden=false;
@@ -1030,7 +1025,7 @@ $("#options").onclick=e=>{
   if(!button||entryBusy||!state.options)return;
   const option=button.dataset.option;
   if(!["6","12","single"].includes(option))return;
-  const short=optionMinutes===60;
+  const short=button.dataset.minutes==="60";
   try{if(short)sessionStorage.removeItem("booking-option-clicks");else sessionStorage.setItem("booking-option-clicks",JSON.stringify({plan:option,at:Date.now(),clicks:[[option,Math.min(86400,Math.round((performance.now()-optionsShown)/1000))]]}));}catch{}
   const next=new URL(location.href);
   next.searchParams.set("plan",option);
