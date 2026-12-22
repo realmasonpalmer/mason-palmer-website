@@ -54,6 +54,7 @@ import { instagramPage, instagramApi, addInstagramLeads } from "./src/instagram-
 import { leadsApi } from "./src/leads-api.mjs";
 import { contentPage } from "./src/job-records.mjs";
 import { leadLogApi } from "./src/lead-log.mjs";
+import { projectB2cEngagement } from "./src/admin-b2c-engagement.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
 import {allLeadsPage} from "./src/admin-all-leads.mjs";
 import {reschedulePicker,reschedulePickerCSS,reschedulePickerScript} from "./src/admin-reschedule-picker.mjs";
@@ -3143,6 +3144,7 @@ async function pipelinePage(req,env,u){
      try{await ensureCommunicationSchema(db);const sent=await coffeeStatuses(db);rows=rows.map(r=>({...r,coffee:sent.get(r.id)||""}));}catch{}
    }
    if(segment==="b2c")rows=groupConsumerLeads(rows).filter(row=>!row.activity.some(isInstagramLead)&&row.activity.some(isFacebookLead)===facebook);
+   if(segment==="b2c"&&!facebook)rows=await projectB2cEngagement(db,rows);
    const stageNames={new:"New",past:"Past clients",engaged:"Engaged",contacted:"Contacted",conversation:"In conversation",checkout:"Checkout started",paid:"Paid",won:"Won",closed:"Not moving forward"};
    const board=await leadArchiveBoard(req,db,rows,r=>({...r,kind:segment,source:label,stage:stageNames[r.stage],back:home}));
    rows=board.rows;

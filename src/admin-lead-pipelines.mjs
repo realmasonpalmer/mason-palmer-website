@@ -13,7 +13,7 @@ const STAGES={
 };
 // Concrete boards share the stage catalog with draft sequence triggers.
 export const pipelineStages = segment => segment==="b2b" ? STAGES.b2b
- : segment==="b2c" ? STAGES.b2c.filter(([key])=>key!=="engaged")
+ : segment==="b2c" ? [STAGES.b2c[0],STAGES.b2c[1],STAGES.b2c[3],STAGES.b2c[2],...STAGES.b2c.slice(4)]
  : segment==="facebook" ? STAGES.b2c : [];
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 export const segmentOf=x=>x==="b2b"?"b2b":"b2c";
@@ -30,7 +30,7 @@ export const INSTAGRAM_SOURCES=Object.freeze(["admin-instagram","admin-instagram
 // 0035 copied them); an Instagram-source record with no URL stays on B2C.
 export const isInstagramLead=row=>INSTAGRAM_SOURCES.includes(row.entry_cta)&&/instagram\.com\/[a-z0-9._]{1,30}\/?(?:\?|$)/i.test(String(row.instagram_url||""));
 export const facebookUrl=(view="kanban")=>"/admin/leads/facebook?view="+viewOf(view);
-// Paid and Engaged are derived (from checkout and from the lead source), never stored.
+// Paid and Engaged are derived (checkout, source or a B2C reply), never stored.
 const derived=stage=>stage==="paid"||stage==="engaged";
 export const ENGAGED_SOURCES=Object.freeze(["admin-facebook-engaged","admin-instagram-engaged"]);
 const allowed=(segment,stage)=>typeof stage==="string"&&!derived(stage)&&STAGES[segment]?.some(x=>x[0]===stage);
@@ -168,7 +168,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const coffee=row=>b2b&&communication?coffeeLink(row,e):"";
  const countLabel=row=>row.activity.length+" "+(row.activity.length===1?"activity":"activities");
  const history=row=>'<ol class="pipe-activity">'+row.activity.map(item=>'<li><strong>'+e(pretty.product(item)||"Undecided")+'</strong><span class="pipe-tag">'+e(item.status)+'</span><p>'+e(pretty.source(item))+' · '+e(pretty.activity?.(item)||item.created_at||"")+'</p><p>Appointment: '+e(pretty.time(item))+'</p>'+(clickTrail(item)?'<p>'+e(clickTrail(item))+'</p>':"")+'</li>').join("")+'</ol>'+comm(row);
- const task=row=>taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,facebook,socialId:facebook?(row.activity?.find(isFacebookLead)?.id||row.id):"",facebook_url:leadFacebookProfile(row),instagram_url:row.instagram_url,dm_draft:leadDmDraft(row),company:row.company,communication,coffeeSent:Boolean(row.coffee),history:row.activity?.slice(0,12).map(item=>[pretty.source(item),item.status,pretty.activity?.(item)||item.created_at].filter(Boolean).join(" · "))});
+ const task=row=>taskAttr({kind:segment,id:row.id,name:row.name,stage:row.stage,email:row.email,phone:row.phone,b2cReply:!facebook&&row.b2cReply,facebook,socialId:facebook?(row.activity?.find(isFacebookLead)?.id||row.id):"",facebook_url:leadFacebookProfile(row),instagram_url:row.instagram_url,dm_draft:leadDmDraft(row),company:row.company,communication,coffeeSent:Boolean(row.coffee),history:row.activity?.slice(0,12).map(item=>[pretty.source(item),item.status,pretty.activity?.(item)||item.created_at].filter(Boolean).join(" · "))});
  const card=row=>{
   const name=b2b&&row.company&&/^general business contact$/i.test(row.name||"")?row.company:row.name;
   const detail=b2b?(name===row.company?"General business contact":row.company):facebook?"Facebook lead":[pretty.product(row),row.status].filter(Boolean).join(" · ");
@@ -187,7 +187,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
     +'<tr class="pipe-activity-row" id="'+id+'" hidden><td colspan="'+titles.length+'">'+history(row)+'</td></tr>';
  };
  const list='<div class="table-scroll lead-table-wrap" tabindex="0" aria-label="'+noun+' lead list"><table><thead><tr>'+titles.map(t=>'<th scope="col">'+t+'</th>').join("")+'</tr></thead><tbody>'+(rows.length?rows.map(listRow).join(""):'<tr><td colspan="'+titles.length+'">No '+noun+' leads yet.</td></tr>')+'</tbody></table></div>';
- const board='<div class="pipe-board" data-crm-lead-board tabindex="0" aria-label="'+noun+' Kanban board">'+stages.map(([key,label])=>{
+ const board='<div class="pipe-board" data-crm-lead-board'+(!facebook&&!b2b?' data-b2c-engagement-board':"")+' tabindex="0" aria-label="'+noun+' Kanban board">'+stages.map(([key,label])=>{
    const column=rows.filter(r=>r.stage===key);
    return '<section class="pipe-lane" aria-label="'+e(label)+'"'+(derived(key)?"":' data-drop-stage="'+key+'"')+'><h2>'+e(label)+' <span class="pipe-count">'+column.length+'</span></h2>'+(column.length?column.map(card).join(""):'<p class="pipe-empty">No leads</p>')+'</section>';
  }).join("")+'</div>';
@@ -218,6 +218,7 @@ export const pipelineStyles=taskStyles+`.pipe-dm{margin:6px 0}.pipe-dm .ig-draft
 .pipe-tabs a{padding:.45rem .85rem;text-decoration:none;color:#292723;border-radius:6px;font-size:.9rem;font-weight:600}
 .pipe-tabs a[aria-current="page"]{background:#292723;color:white}
 .pipe-board{display:grid;grid-template-columns:repeat(5,minmax(202px,1fr));gap:.7rem;overflow:auto;padding:0 .15rem .9rem;align-items:start}
+.pipe-board[data-b2c-engagement-board]{grid-template-columns:repeat(7,minmax(202px,1fr))}
 @media(max-width:680px){
  .pipe-board{grid-template-columns:minmax(0,1fr)!important;overflow:visible;padding-inline:0}
  .pipe-board[data-crm-lead-board]{grid-template-columns:none!important;grid-auto-flow:column;grid-auto-columns:calc(100% - 20px);width:100%;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;align-items:stretch;scroll-snap-type:x proximity;scroll-margin-top:76px;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y}
