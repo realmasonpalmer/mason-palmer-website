@@ -131,11 +131,13 @@ const sources={
    FROM practice_gift_cards WHERE email_accepted_at IS NOT NULL AND provider_message_id IS NOT NULL`,
  practice_referral_invites:`SELECT provider_message_id AS id,'Referral invite' AS kind,'' AS subject,unixepoch(created_at)*1000 AS sent_at,5 AS priority
    FROM practice_referral_invites WHERE state='accepted' AND provider_message_id IS NOT NULL`,
+ practice_campaign_recipients:`SELECT r.provider_id AS id,'Campaign' AS kind,c.subject AS subject,r.sent_ms AS sent_at,6 AS priority
+   FROM practice_campaign_recipients r JOIN practice_campaigns c ON c.id=r.campaign_id WHERE r.state='sent' AND r.provider_id IS NOT NULL`,
 };
 
 async function trackingSources(db){
  const available=await query(db,`SELECT name FROM sqlite_schema WHERE type='table' AND name IN
-     ('practice_communications','email_attempts','practice_action_emails','practice_gift_cards','practice_referral_invites','practice_email_engagement')`);
+     ('practice_communications','email_attempts','practice_action_emails','practice_gift_cards','practice_referral_invites','practice_campaign_recipients','practice_email_engagement')`);
  const tables=new Set((available.results||[]).map(x=>x.name));
  const known=Object.entries(sources).filter(([key])=>tables.has(key)).map(([,value])=>value);
  return {tables,known};
