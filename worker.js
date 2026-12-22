@@ -19,6 +19,7 @@ import {revenueActionsPath,revenueActionsApi} from "./src/admin-revenue-actions.
 import { adminIntake, adminIntakePath, adminIntakeCss, adminIntakeScript } from "./src/admin-intake.mjs";
 import { enableBookingTextRollout, bookingTextReady, bookingSmsFields, readBookingText, saveBookingText, sendBookingText, sendPromoBookingText, sendManualBookingText, renderBookingText } from "./src/appointment-confirmation-sms.mjs";
 import {leadMagnetsPath,publicMagnetPrefix,leadMagnetsAdmin,leadMagnetPublic} from "./src/admin-lead-magnets.mjs";
+import {campaignsAdmin,campaignsPath,runCampaigns,unsubscribe,unsubscribePath} from "./src/admin-campaigns.mjs";
 import {emailTrackingConfigured,readEmailTracking,resendTrackingWebhook} from "./src/admin-email-tracking.mjs";
 import {renderEmailTracking,trackingViewCss} from "./src/admin-email-tracking-view.mjs";
 import {kanbanDashboardCss,kanbanDashboardMarkup,kanbanDashboardScript,kanbanDashboardPath,revenueActionsScript} from "./src/admin-kanban-dashboard.mjs";
@@ -394,9 +395,9 @@ const ownerCopySince = (env, stamp) => {
   return Number.isFinite(cutoff)&&Number.isFinite(stamp)&&stamp>=cutoff;
 };
 const CRM_REPLY_TO = /^hello\+c-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}@masonpalmer\.co$/;
-async function sendMail(env, idempotency, { to, subject, text, html, ics, ccOwner, replyTo }) {
+async function sendMail(env, idempotency, { to, subject, text, html, ics, ccOwner, replyTo, headers }) {
   if (!resendReady(env.RESEND_API_KEY)) throw new Fail("resend_key_not_configured");
-  const payload = { from: RESEND_SENDER, to: [to], reply_to: typeof replyTo==="string"&&CRM_REPLY_TO.test(replyTo) ? replyTo : SENDER, subject, text, ...(ccOwner===true && to.toLowerCase()!==SENDER ? {cc:[SENDER]} : {}), ...(html ? { html } : {}),
+  const payload = { from: RESEND_SENDER, to: [to], reply_to: typeof replyTo==="string"&&CRM_REPLY_TO.test(replyTo) ? replyTo : SENDER, subject, text, ...(ccOwner===true && to.toLowerCase()!==SENDER ? {cc:[SENDER]} : {}), ...(html ? { html } : {}), ...(headers ? { headers } : {}),
     ...(ics ? { attachments: [{ filename: "invite.ics", content: btoa(String.fromCharCode(...new TextEncoder().encode(ics))) }] } : {}) };
   let r;
   try {
@@ -1850,8 +1851,8 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const policy=extra.embedded?adminHeaders["Content-Security-Policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'"):adminHeaders["Content-Security-Policy"];
   const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(workspace||dialer||extra.leadTools||leadBoard?"; frame-src 'self'":"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":extra.voicemail?"; media-src 'self'":""}`}:{...adminHeaders,"Content-Security-Policy":policy};
 
-  const navigation=[["today","Calendar"],["clients","Clients"],["intake-form","Intake form"],["payments","Payments"],["leads","Leads"],["content","Content"],["referrals","Referrals"]].map(([key,label])=>
-    `<a href="${key==="leads"||key==="clients"||key==="intake-form"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}${key==="today"?' data-resume-calendar':""}>${label}</a>`).join("")+
+  const navigation=[["today","Calendar"],["clients","Clients"],["intake-form","Intake form"],["payments","Payments"],["leads","Leads"],["campaigns","Campaigns"],["content","Content"],["referrals","Referrals"]].map(([key,label])=>
+    `<a href="${key==="leads"||key==="campaigns"||key==="clients"||key==="intake-form"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}${key==="today"?' data-resume-calendar':""}>${label}</a>`).join("")+
     `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
      [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"],["email-tracking","Email tracking"],["lead-magnets","Lead Magnets"]].map(([part,label])=>
      `<a href="/admin/automations/${part}"${active==="automations-"+part?' aria-current="page"':''}>${label}</a>`).join("")}</details>`;
@@ -3245,9 +3246,11 @@ async function adminContact(req,env,u){
     return practiceHtml(body,200,c.kind==="client"?"clients":"leads-"+c.kind,"",{script:contactScript,css:css+(embedded&&u.searchParams.get("layout")==="full"?fullContactDrawerCss:""),voice,embedded,voicemail:true});
   }catch{return req.method==="POST"?reply({error:"Communication could not be verified. Check Activity before retrying."},503):practiceHtml("<h1>Communication is temporarily unavailable</h1>",503);}
 }
-async function adminPage(req,env) {
+const campaignMail=env=>resendReady(env.RESEND_API_KEY)?(key,message)=>sendMail(env,key,message):null;
+const sendCampaigns=env=>runCampaigns(env,{sendMail:campaignMail(env),origin:LIVE_ORIGIN}).catch(()=>console.error("Campaign sending unavailable"));
+async function adminPage(req,env,ctx) {
   if (new URL(req.url).origin !== LIVE_ORIGIN || !await adminIdentity(req,env)) return new Response("Admin access required",{status:403,headers:{"Cache-Control":"no-store"}});
-  const response=await adminPageVerified(req,env);
+  const response=await adminPageVerified(req,env,ctx);
   return communicationsOn(env)&&inboundVoiceReady(env)&&env.TWILIO_INBOUND_VOICE_MODE==="crm"?attachIncomingVoiceUi(req,response):response;
 }
 // Owner-only dashboard: read live Stripe/calendar state, never book or send.
@@ -3306,7 +3309,7 @@ async function bellLeadCards(req,env){
     consumers:leadCaptureReady(env)?await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env),true,1000):[],render:body=>body}));
 }
 
-async function adminPageVerified(req,env) {
+async function adminPageVerified(req,env,ctx) {
   const path = new URL(req.url).pathname;
   if(path==="/admin/calendar/rsvp-check")return adminCalendarRsvpCheck(req,env,{gcal,origin:LIVE_ORIGIN,render:(body,status)=>practiceHtml(body,status,"today")});
   if(path===kanbanDashboardPath)return readKanbanDashboard(req,env);
@@ -3443,6 +3446,10 @@ async function adminPageVerified(req,env) {
     }
     catch{return practiceHtml("<h1>Clients</h1><p>The directory is temporarily unavailable.</p>",503,"clients");}
   }
+  if(path===campaignsPath||path===campaignsPath+"/")return campaignsAdmin(req,env,{origin:LIVE_ORIGIN,sendMail:campaignMail(env),
+    render:(body,status,extra)=>practiceHtml(body,status,"campaigns","",extra),
+    // Keep sending after the page responds. The five-minute schedule finishes anything left.
+    dispatch:async()=>{const work=sendCampaigns(env);if(ctx?.waitUntil)ctx.waitUntil(work);else await work;}});
   if(path===leadMagnetsPath)return leadMagnetsAdmin(req,env,{origin:LIVE_ORIGIN,render:(body,status=200)=>practiceHtml(body,status,"automations-lead-magnets")});
   if(path==="/admin/automations/email-tracking"){
     if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"automations-email-tracking");
@@ -3496,6 +3503,7 @@ export default {
   async scheduled(event,env,ctx){
     ctx.waitUntil(enableBookingTextRollout(env).catch(()=>console.error("Booking text activation could not be saved")));
     ctx.waitUntil(syncBusinessGmail(env).catch(()=>console.error("Gmail sync unavailable")));
+    ctx.waitUntil(sendCampaigns(env));
     if(feedbackFollowupEnabled(env)&&env.BOOKING_LOCK&&Number.isSafeInteger(event?.scheduledTime))ctx.waitUntil((async()=>{
       const r=await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(new Request(feedbackFollowupInternal+"?at="+event.scheduledTime,{method:"POST"}));
       if(!r.ok)throw new Error("Visit feedback follow-up unavailable");
@@ -3512,6 +3520,7 @@ export default {
   async fetch(req, env, ctx) {
     const u = new URL(req.url);
     if(isVisitFeedbackPath(u.pathname))return visitFeedback(req,env,{origin:LIVE_ORIGIN,sendMail});
+    if(u.origin===LIVE_ORIGIN&&u.pathname===unsubscribePath)return unsubscribe(req,env);
     if(u.pathname===paidBookingThanksPath)return paidBookingThanks(req,env,LIVE_ORIGIN);
     if(["/intake","/intake/","/api/intake"].includes(u.pathname))return fullIntakePublic(req,env,{origin:LIVE_ORIGIN,phone:bookingPhone,loadContact});
     if(u.pathname===gmailPushPath)return gmailPush(req,env,syncBusinessGmail);
@@ -3563,7 +3572,7 @@ export default {
       }
       catch{return reply({error:"Callback temporarily unavailable."},503);}
     }
-    if (u.pathname === "/admin" || u.pathname.startsWith("/admin/")) return adminPage(req, env);
+    if (u.pathname === "/admin" || u.pathname.startsWith("/admin/")) return adminPage(req, env, ctx);
     if (!u.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
     const route = routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
