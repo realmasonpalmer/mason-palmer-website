@@ -131,7 +131,7 @@ function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
    if(scroll){[container.scrollLeft,container.scrollTop]=scroll;}
    if(typeof window.scrollTo==="function"&&Number.isFinite(page[0])&&Number.isFinite(page[1])&&(page[0]!==window.scrollX||page[1]!==window.scrollY))window.scrollTo(...page);
  };
- exitDrawer=()=>{if(pending){feedback.textContent="Finishing…";return;}restore();if(socialBoardNeedsRefresh)window.location.reload();};
+ exitDrawer=()=>{if(pending){feedback.textContent="Finishing…";return;}restore();if(socialBoardNeedsRefresh){socialBoardNeedsRefresh=false;if(window.crmBoard)void window.crmBoard.refresh();else window.location.reload();}};
  function renderDetails(){
   detail.replaceChildren();detail.append(el("summary","Details & history"));
   if(t.email||t.phone){const block=el("div");block.append(el("h3","Contact"));if(t.email)block.append(el("p",t.email));if(t.phone)block.append(el("p",t.phone));detail.append(block);}

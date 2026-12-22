@@ -1,4 +1,5 @@
 import {clickTrail,leadClicksPath} from "./lead-clicks.mjs";
+import {defineRead} from "./db-reads.mjs";
 import {ensureRevenueActions,stageRevenueReceipt} from "./admin-revenue-actions.mjs";
 import {leadMoveRef} from "./admin-lead-archive.mjs";
 import {approvedProfile,kanbanCard} from "./kanban-inline.mjs";
@@ -47,7 +48,10 @@ export async function addBusinessLead(db,id,data){
  const r=await db.prepare("INSERT INTO practice_business_leads(id,name,company,email,phone,facebook_url,instagram_url) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING").bind(id,data.name,data.company,data.email,data.phone,data.facebook_url||"",data.instagram_url||"").run();
  return Number(r.meta?.changes)===1;
 }
-export async function businessLeads(db,limit=150){
+const businessRead=defineRead("business-leads",["practice_business_leads","practice_business_lead_sources"]);
+const stagesRead={b2b:defineRead("stages-b2b",["practice_lead_pipeline_stages"]),b2c:defineRead("stages-b2c",["practice_lead_pipeline_stages"])};
+export const businessLeads=(db,limit=150)=>businessRead(db,()=>loadBusinessLeads(db,limit),{tag:String(limit)});
+async function loadBusinessLeads(db,limit){
  const r=await db.prepare("SELECT l.id,l.name,l.company,l.email,l.phone,l.facebook_url,l.instagram_url,l.created_at,COALESCE(NULLIF(s.company_website,''),s.source_url,'') AS website FROM practice_business_leads l LEFT JOIN practice_business_lead_sources s ON s.lead_id=l.id ORDER BY l.created_at DESC,l.id DESC LIMIT "+(Number(limit)||150)).bind().all();
  return r.results||[];
 }
@@ -60,7 +64,11 @@ function stageFor(segment,row,stored){
 export async function pipelineRows(db,segment,rows){
  if(rows.length===0)return [];
  const states=new Map();
- for(let offset=0;offset<rows.length;offset+=75){
+ // A board needs nearly every stage, so read the segment once and reuse it.
+ if(rows.length>75&&stagesRead[segment]){
+  const saved=await stagesRead[segment](db,async()=>(await db.prepare("SELECT lead_id,stage,revision,updated_at FROM practice_lead_pipeline_stages WHERE segment=?").bind(segment).all()).results||[]);
+  for(const x of saved)states.set(x.lead_id,x);
+ }else for(let offset=0;offset<rows.length;offset+=75){
    const ids=rows.slice(offset,offset+75).map(r=>r.id);
    const marks=ids.map(()=>"?").join(",");
    const {results=[]}=await db.prepare("SELECT lead_id,stage,revision,updated_at FROM practice_lead_pipeline_stages WHERE segment=? AND lead_id IN ("+marks+")").bind(segment,...ids).all();
@@ -247,9 +255,10 @@ export const pipelineScript=taskScript+`
 const finder=document.querySelector("[data-lead-finder]");
 if(finder){
  const q=finder.querySelector("[data-lead-query]"), stage=finder.querySelector("[data-lead-stage]"), count=finder.querySelector("[data-lead-results]");
- const items=Array.from(document.querySelectorAll("main [data-task]")).flatMap(el=>{
+ const readItems=()=>Array.from(document.querySelectorAll("main [data-task]")).flatMap(el=>{
   try{return [{el,info:JSON.parse(el.dataset.task)}];}catch{return [];}
  });
+ let items=readItems();
  const scope=document.querySelector('nav[aria-label="Lead type"] [aria-current="page"]')?.textContent.trim()||"All";
  const consolidated=document.querySelector("[data-consolidated-board]");
  const navKey="practice.leadFilters.v1."+scope+(consolidated?".grouped":"");
@@ -261,10 +270,11 @@ if(finder){
   }catch{}
  };
  const save=()=>{try{sessionStorage.setItem(navKey,JSON.stringify({query:q.value.slice(0,160),stage:stage.value}));}catch{}};
- const laneCounts=Array.from(document.querySelectorAll("main .pipe-board .pipe-lane")).flatMap(lane=>{
+ const readLanes=()=>Array.from(document.querySelectorAll("main .pipe-board .pipe-lane")).flatMap(lane=>{
   const badge=lane.querySelector(".pipe-count");
   return badge?[{badge,cards:Array.from(lane.querySelectorAll("[data-lead-card]"))}]:[];
  });
+ let laneCounts=readLanes();
  const filter=()=>{
   const query=q.value.trim().toLowerCase(), digits=query.replace(/\D/g,"");let shown=0;
   const closedView=Boolean(consolidated&&stage.value==="closed");
@@ -286,6 +296,7 @@ if(finder){
  const changed=()=>{save();filter();};
  q.addEventListener("input",changed);stage.addEventListener("change",changed);
  restore();filter();
+ if(typeof window!=="undefined")window.addEventListener?.("crm-board-updated",()=>{items=readItems();laneCounts=readLanes();filter();});
  if(typeof window!=="undefined")window.addEventListener?.("pageshow",ev=>{if(ev.persisted){restore();filter();}});
 }
 const leadList=document.querySelector(".table-scroll");

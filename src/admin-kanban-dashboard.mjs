@@ -448,7 +448,7 @@ export const revenueActionsScript=String.raw`
  document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refresh();});
  window.addEventListener("focus",()=>void refresh());
  window.addEventListener("crm-revenue-action",()=>void refresh());
- window.setInterval(()=>{if(!document.hidden)void refresh();},12000);
+ window.setInterval(()=>{if(!document.hidden)void refresh();},60000);
 })();
 `;
 

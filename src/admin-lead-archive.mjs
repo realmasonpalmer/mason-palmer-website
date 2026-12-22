@@ -1,3 +1,4 @@
+import {defineRead} from "./db-reads.mjs";
 import {safeAdminPost,signAdminForm,verifyAdminForm} from "./admin-action-forms.mjs";
 
 export const leadMoveRef=(kind,id,stage,revision=0)=>[kind,id,stage,revision].map(x=>encodeURIComponent(String(x??""))).join(":");
@@ -34,11 +35,15 @@ function form(proof,label,mode,reference){
  return '<form class="pipe-move lead-archive-form" method="post" action="'+leadArchivePath+'"'+drop+' data-archive-ref="'+e(reference)+'"><input type="hidden" name="proof" value="'+e(proof)+'"><input type="hidden" name="mode" value="'+mode+'"><button type="submit">'+label+'</button></form>';
 }
 
+const archiveRead=defineRead("lead-archive-keys",["practice_lead_archive"]);
 export async function leadArchiveBoard(req,db,rows,info){
  const keyed=await Promise.all(rows.map(async row=>{const fields=info(row);return {row,fields,key:await identity(fields)};}));
  const allKeys=[...new Set(keyed.map(item=>item.key).filter(Boolean))],archived=new Set();
  try{
-  for(let i=0;i<Math.max(1,allKeys.length);i+=70){
+  if(allKeys.length>70){
+   const saved=await archiveRead(db,async()=>((await db.prepare("SELECT archive_key FROM practice_lead_archive").bind().all()).results||[]).map(r=>r.archive_key));
+   for(const key of saved)archived.add(key);
+  }else for(let i=0;i<Math.max(1,allKeys.length);i+=70){
    const keys=allKeys.slice(i,i+70);
    const q="SELECT archive_key FROM practice_lead_archive "+(keys.length?"WHERE archive_key IN ("+keys.map(()=>"?").join(",")+")":"LIMIT 0");
    const {results=[]}=await db.prepare(q).bind(...keys).all();
@@ -137,6 +142,11 @@ export const leadArchiveScript=`
     return;
    }
    proof.value=fresh.value;
+   if(typeof window!=="undefined"&&window.crmBoard){
+    const problem=await window.crmBoard.submit(form);
+    if(problem)note.textContent=problem;
+    return;
+   }
    HTMLFormElement.prototype.submit.call(form);
    submitting=true;
   }catch{

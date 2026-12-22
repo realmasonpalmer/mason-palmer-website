@@ -1,3 +1,4 @@
+import {defineRead} from "./db-reads.mjs";
 import {readPromoFits,promoFitLevel} from "./promo-fit.mjs";
 import {clickTrail} from "./lead-clicks.mjs";
 import {archiveLeadLink,leadArchiveBoard,leadMoveRef} from "./admin-lead-archive.mjs";
@@ -135,11 +136,14 @@ const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt
 const visibleLeadFacts=values=>values.filter(value=>value&&!/^(?:undecided|details submitted)$/i.test(String(value).trim())).join(" · ");
 export const allUrl=(view="kanban")=>"/admin/leads"+(view==="list"?"?view=list":"");
 
+const instagramRead=defineRead("instagram-leads",["practice_instagram_leads"]);
+const bookingsRead=defineRead("client-booking-groups",["clients","practice_manual_visits","practice_bookings","practice_payments","purchases","practice_appointment_checkouts","practice_manual_visit_type_origin","practice_credit_topups"]);
+const fitsRead=defineRead("promo-fits",["practice_promo_fit","practice_manual_visits"]);
 async function loadAll(db,{consumers,pretty}){
  const b2b=await pipelineRows(db,"b2b",await businessLeads(db,1000));
  const b2c=groupConsumerLeads(await pipelineRows(db,"b2c",consumers)).filter(r=>!r.activity.some(isInstagramLead));
  await ensureInstagramTables(db);
- const {results:ig=[]}=await db.prepare("SELECT handle,display_name,niche,stage,warm,phone,email,dm_draft,followup_draft,reply_draft,their_reply,comment_1,comment_1_post,comment_2,comment_2_post,notes,created_at,updated_at,last_touch_at FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 1000").bind().all();
+ const ig=await instagramRead(db,async()=>(await db.prepare("SELECT handle,display_name,niche,stage,warm,phone,email,dm_draft,followup_draft,reply_draft,their_reply,comment_1,comment_1_post,comment_2,comment_2_post,notes,created_at,updated_at,last_touch_at FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 1000").bind().all()).results||[]);
  return [
   ...b2b.map(r=>({kind:"b2b",type:"B2B",id:r.id,revision:r.revision,name:r.name,detail:r.company,company:r.company,email:r.email,phone:r.phone,facebook_url:r.facebook_url,instagram_url:r.instagram_url,stage:r.stage,added:r.created_at,priorityAddedAt:r.created_at,priorityStageAt:r.stageUpdated})),
   ...b2c.map(r=>({kind:"b2c",type:r.activity.some(isFacebookLead)?"Facebook":r.activity.some(x=>String(x.entry_cta||"").startsWith("admin-instagram"))?"Instagram":"B2C",
@@ -169,13 +173,13 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
  const rawRows=await loadAll(db,{consumers,pretty});
  let rows=rawRows,bookingUnavailable=false,visualDuplicates=0;
  try{
-  const enriched=applyClientBookingGroups(rawRows,await readClientBookingGroups(db)),positions=await readBookedPositions(db);
+  const enriched=applyClientBookingGroups(rawRows,await bookingsRead(db,()=>readClientBookingGroups(db))),positions=await readBookedPositions(db);
   // Match before archiving so a hidden representative cannot be recreated as
   // a synthetic client card or reappear as a second social lead.
   const activeKeys=new Set(enriched.map(r=>r.kind+":"+r.id));
   rows=enriched.filter(r=>{if(r.visualDuplicateOf&&activeKeys.has(r.visualDuplicateOf)){visualDuplicates++;return false;}return true;}).map(r=>applyBookedPosition(r,positions));
  }catch{bookingUnavailable=true;}
- const fits=await readPromoFits(db);
+ const fits=new Map(await fitsRead(db,async()=>[...await readPromoFits(db)]));
  rows=rows.map(r=>fits.has(r.clientId)?{...r,detail:[r.detail,"Promo: "+promoFitLevel(fits.get(r.clientId))].filter(Boolean).join(" · ")}:r);
  const archived=await leadArchiveBoard(req,db,rows,r=>r.bookingGroup&&r.clientId?{...r,kind:"client",id:r.clientId,source:"Client",stage:ALL_BOARD_GROUPS.find(([key])=>key===allBoardGroup(r))?.[1]||label(r.stage),back:allUrl(view)}:{...r,source:r.type,stage:label(r.stage),back:allUrl(view)});
  const {archive}=archived;rows=archived.rows;

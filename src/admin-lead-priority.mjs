@@ -1,4 +1,5 @@
 // Owner-only priority feed and notification archives. No outreach or revenue credits.
+import {defineRead} from "./db-reads.mjs";
 import {readPracticeEvents} from "./practice-events.mjs";
 export const leadPriorityPath="/admin/api/lead-priorities";
 const DAY=86_400_000;
@@ -75,6 +76,10 @@ export async function readLeadPrioritySignals(db,now=Date.now()){
  return {asOf:now,signals:Array.from(merged.values()),archives:archives.filter(x=>x.kind!==SEEN.kind),seenAt};
 }
 
+// Every open admin tab polls this feed, so it is rebuilt only after a change.
+const feedRead=defineRead("notification-feed",["practice_communications","practice_lead_touches","practice_lead_social_receipts","practice_inbound_calls","practice_contact_sms_consent","practice_business_leads","practice_checkout_leads","practice_instagram_leads","practice_instagram_inbound_sms","clients",ARCHIVE_TABLE,
+ "purchases","practice_bookings","practice_payments","practice_manual_visits","practice_appointment_checkouts","practice_credit_topups","practice_gift_cards"]);
+
 // Install only below the existing adminIdentity guard in adminPageVerified.
 // loadCards supplies the All leads cards to pages that do not show the board.
 export async function leadPriorityApi(req,db,origin=new URL(req.url).origin,loadCards){
@@ -83,8 +88,8 @@ export async function leadPriorityApi(req,db,origin=new URL(req.url).origin,load
  if(req.method==="GET"){
   try{
    if(new URL(req.url).searchParams.has("cards"))return json({cards:loadCards?await loadCards():[]});
-   const now=Date.now(),[feed,events]=await Promise.all([readLeadPrioritySignals(db,now),readPracticeEvents(db,now).catch(()=>{console.error("Booking notifications unavailable");return null;})]);
-   return json({...feed,events:events||[],eventsUnavailable:events===null});
+   const now=Date.now(),[feed,events]=await feedRead(db,()=>Promise.all([readLeadPrioritySignals(db,now),readPracticeEvents(db,now).catch(()=>{console.error("Booking notifications unavailable");return null;})]),{keep:value=>value[1]!==null});
+   return json({...feed,asOf:now,events:events||[],eventsUnavailable:events===null});
   }
   catch{return json({error:"Priority feed unavailable"},503);}
  }
@@ -240,9 +245,14 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
  if(!bells.length||!modal)return;
  const status=modal.querySelector("[data-lead-priority-status]"), list=modal.querySelector("[data-lead-priority-items]"), more=modal.querySelector("[data-lead-priority-more]");
  const cardNodes=new Map(), cards=[];
- for(const node of board?board.querySelectorAll("[data-kanban-inline][data-task]"):[]){
-  try{const info=JSON.parse(node.dataset.task), key=info.kind+":"+info.id;if(!cardNodes.has(key)){cards.push(info);cardNodes.set(key,node);}}catch{}
+ function readBoard(){
+  if(!board)return;
+  cards.length=0;cardNodes.clear();
+  for(const node of board.querySelectorAll("[data-kanban-inline][data-task]")){
+   try{const info=JSON.parse(node.dataset.task), key=info.kind+":"+info.id;if(!cardNodes.has(key)){cards.push(info);cardNodes.set(key,node);}}catch{}
+  }
  }
+ readBoard();
  let pending=null, queue=[], shown=12, events=[], seenAt=0, newSince=0, view="activity", loaded=false, cardsReady=Boolean(board), newest=0, asOf=0;
  const tabs={activity:modal.querySelector("[data-lead-priority-tab-activity]"),followups:modal.querySelector("[data-lead-priority-tab-followups]")}, due=modal.querySelector("[data-lead-priority-due]"), toast=document.querySelector("[data-lead-priority-toast]");
  const isFollowUpButton=bell=>Boolean(bell.classList?.contains("lead-priority-mobile-button"));
@@ -420,6 +430,7 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
  document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});
  if(typeof window!=="undefined"){
   window.addEventListener("crm-revenue-action",refresh);
+  window.addEventListener("crm-board-updated",()=>{readBoard();refresh();});
   window.addEventListener("focus",refresh);
   window.setInterval(()=>{if(!document.hidden)refresh();},30000);
  }

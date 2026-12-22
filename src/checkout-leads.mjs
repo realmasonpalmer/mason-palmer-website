@@ -1,4 +1,6 @@
+import {defineRead} from "./db-reads.mjs";
 import {withLeadClicks} from "./lead-clicks.mjs";
+const leadsRead=defineRead("checkout-leads",["practice_checkout_leads","purchases","practice_bookings","practice_payments","practice_lead_clicks"]);
 export const leadCaptureReady=env=>env.PRACTICE_CHECKOUT_LEADS==="enabled"&&Boolean(env.PRACTICE_DB);
 export async function saveCheckoutLead(db,m){
  await db.prepare(`INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone)
@@ -7,7 +9,9 @@ export async function saveCheckoutLead(db,m){
 export async function attachCheckoutLead(db,id,session){
  await db.prepare("UPDATE practice_checkout_leads SET stripe_session_id=? WHERE id=? AND stripe_session_id IS NULL").bind(session,id).run();
 }
-export async function checkoutLeads(db,gate=false,allActivity=false,limit=150){
+export const checkoutLeads=(db,gate=false,allActivity=false,limit=150)=>
+ allActivity?leadsRead(db,()=>loadCheckoutLeads(db,gate,allActivity,limit),{tag:[Boolean(gate),limit].join()}):loadCheckoutLeads(db,gate,allActivity,limit);
+async function loadCheckoutLeads(db,gate,allActivity,limit){
  const {results=[]}=await db.prepare(`WITH latest AS (
  SELECT l.*,CASE WHEN p.stripe_session_id IS NOT NULL AND (payment.booking_id IS NOT NULL OR p.id LIKE 'topup:%') THEN 'Paid'
  WHEN l.stripe_session_id IS NOT NULL THEN 'Checkout created'
