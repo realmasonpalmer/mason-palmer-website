@@ -73,6 +73,8 @@ const css=`<style>${pipelineStyles}
 .rec-empty-action a{display:inline-block;padding:.5rem .85rem;border-radius:7px;background:#312821;color:#fff;border:none;text-decoration:none;font-weight:650}
 .rec-runs{margin:0;padding:0;list-style:none}.rec-run,.rec-run-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.65fr) minmax(0,1.6fr) minmax(0,1fr);align-items:start;gap:.55rem 1rem;padding:.8rem .65rem;border-bottom:1px solid #e3dacd;overflow-wrap:anywhere}
 .rec-run-head{font-weight:650;color:#4c4035;font-size:.85rem}.rec-run{font-size:.87rem}
+.rec-export{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap;margin:0 0 .7rem}.rec-export button{font-size:.82rem;padding:.4rem .7rem;margin:0}
+.rec-board .rec-card,.rec-board .rec-card .pipe-detail{cursor:auto;user-select:text;-webkit-user-select:text}
 .rec-run-time{display:block;color:#625951;margin-top:.15rem}.rec-run-outcome{white-space:pre-wrap}
 .rec-run summary{cursor:pointer;font-weight:650}.rec-run dl{margin:.5rem 0 0}.rec-run dt{font-weight:650;margin-top:.45rem}.rec-run dd{margin:0;white-space:pre-wrap}
 @media(max-width:760px){.rec-run-head{display:none}.rec-run{grid-template-columns:minmax(0,1fr) minmax(0,38%);gap:.45rem .75rem}.rec-run-outcome,.rec-run details{grid-column:1/-1}}</style>`;
@@ -114,10 +116,10 @@ function jobLog(rows){
 // so match loosely instead of dropping everything not exactly right into the first column.
 const ALIASES={"READY":"READY TO FILM","APPROVED":"READY TO FILM","TO FILM":"READY TO FILM","REVISION":"NEEDS REVISION","NEEDS REVISIONS":"NEEDS REVISION","REVISE":"NEEDS REVISION","REVISIONS":"NEEDS REVISION","FILMING":"FILMED","SHOT":"FILMED","POSTED":"PUBLISHED","LIVE":"PUBLISHED"};
 const BOARDS={
- script:{label:"Script",field:"status",stages:SCRIPT_STAGES,title:r=>r.title||r.video_title||r.key,detail:r=>r.spoken_hook,lead:[["Spoken hook","spoken_hook"],["On-screen hook","on_screen_hook"]],hide:["title","video_title","spoken_hook","on_screen_hook","status","published_url"],url:"published_url",next:{"DRAFT":"Review script","NEEDS REVISION":"Review script","READY TO FILM":"Open script to film","FILMED":"Add posted link","PUBLISHED":"Open script","ARCHIVED":"Open script"},empty:"No scripts",help:"Drag a card, or choose a status and select Move."},
- hook:{label:"Hook",field:"status",stages:[["NEW","New"],["SHORTLISTED","Shortlisted"],["USED","Used in a script"],["REJECTED","Rejected"]],title:r=>r.adapted_hook||r.original_on_screen_hook||r.original_spoken_hook||r.key,detail:r=>[r.creator,r.platform,r.total_score&&"score "+r.total_score].filter(Boolean).join(" · "),lead:[["Adapted hook","adapted_hook"],["Original on-screen hook","original_on_screen_hook"],["Original spoken hook","original_spoken_hook"]],hide:["adapted_hook","original_on_screen_hook","original_spoken_hook","status","source_url"],url:"source_url",urlLabel:"Source video",next:"Review hook",empty:"No hooks",help:"Drag a hook to change its status."},
- video:{label:"Video",field:"qualification_status",stages:[["ROUTE A","Route A"],["ROUTE B","Route B"],["ROUTE C","Route C"],["REJECTED","Rejected"]],title:r=>r.video_title||r.key,detail:r=>[r.creator_handle,r.views&&Number(r.views).toLocaleString("en-US")+" views",r.outlier_ratio&&r.outlier_ratio+"x median"].filter(Boolean).join(" · "),lead:[["Title","video_title"],["Rejection reason","rejection_reason"]],hide:["video_title","qualification_status","direct_video_url"],url:"direct_video_url",urlLabel:"Open video",next:"Review video",empty:"No videos",help:"Drag a video to change its route."},
- creator:{label:"Creator",field:"priority",stages:[["HIGH","High priority"],["MEDIUM","Medium priority"],["LOW","Low priority"],["ARCHIVED","Archived"]],title:r=>r.creator_name||r.handle||r.key,detail:r=>[r.handle,r.niche].filter(Boolean).join(" · "),lead:[["Notes","notes"]],hide:["creator_name","priority","profile_url","notes"],url:"profile_url",urlLabel:"Open profile",next:"Review creator",empty:"No creators",help:"Drag a creator to change their priority."}
+ script:{label:"Script",field:"status",stages:SCRIPT_STAGES,title:r=>r.title||r.video_title||r.key,detail:r=>r.spoken_hook,lead:[["Spoken hook","spoken_hook"],["On-screen hook","on_screen_hook"]],hide:["title","video_title","spoken_hook","on_screen_hook","status","published_url"],url:"published_url",next:{"DRAFT":"Review script","NEEDS REVISION":"Review script","READY TO FILM":"Open script to film","FILMED":"Add posted link","PUBLISHED":"Open script","ARCHIVED":"Open script"},empty:"No scripts",help:"Drag a card by its ⠿ handle, or open it to choose a status and select Move."},
+ hook:{label:"Hook",field:"status",stages:[["NEW","New"],["SHORTLISTED","Shortlisted"],["USED","Used in a script"],["REJECTED","Rejected"]],title:r=>r.adapted_hook||r.original_on_screen_hook||r.original_spoken_hook||r.key,detail:r=>[r.creator,r.platform,r.total_score&&"score "+r.total_score].filter(Boolean).join(" · "),lead:[["Adapted hook","adapted_hook"],["Original on-screen hook","original_on_screen_hook"],["Original spoken hook","original_spoken_hook"]],hide:["adapted_hook","original_on_screen_hook","original_spoken_hook","status","source_url"],url:"source_url",urlLabel:"Source video",next:"Review hook",empty:"No hooks",help:"Drag a hook by its ⠿ handle to change its status."},
+ video:{label:"Video",field:"qualification_status",stages:[["ROUTE A","Route A"],["ROUTE B","Route B"],["ROUTE C","Route C"],["REJECTED","Rejected"]],title:r=>r.video_title||r.key,detail:r=>[r.creator_handle,r.views&&Number(r.views).toLocaleString("en-US")+" views",r.outlier_ratio&&r.outlier_ratio+"x median"].filter(Boolean).join(" · "),lead:[["Title","video_title"],["Rejection reason","rejection_reason"]],hide:["video_title","qualification_status","direct_video_url"],url:"direct_video_url",urlLabel:"Open video",next:"Review video",empty:"No videos",help:"Drag a video by its ⠿ handle to change its route."},
+ creator:{label:"Creator",field:"priority",stages:[["HIGH","High priority"],["MEDIUM","Medium priority"],["LOW","Low priority"],["ARCHIVED","Archived"]],title:r=>r.creator_name||r.handle||r.key,detail:r=>[r.handle,r.niche].filter(Boolean).join(" · "),lead:[["Notes","notes"]],hide:["creator_name","priority","profile_url","notes"],url:"profile_url",urlLabel:"Open profile",next:"Review creator",empty:"No creators",help:"Drag a creator by its ⠿ handle to change their priority."}
 };
 const stageOf=(r,cfg=BOARDS.script)=>{
  const raw=String(r[cfg.field]??"").toUpperCase().replace(/[_\-\s]+/g," ").trim();
@@ -126,7 +128,7 @@ const stageOf=(r,cfg=BOARDS.script)=>{
  return hit?hit[0]:cfg.stages[0][0];
 };
 const DRAWER_METADATA=["script_id","source_hook_id","revision_note","quality_score","created_date"];
-const SCRIPT_FIELDS=["script","script_text","full_script","script_body","spoken_script","revised_script","draft_script","script_draft"];
+const SCRIPT_FIELDS=["script","script_text","full_script","full_spoken_script","script_body","spoken_script","revised_script","draft_script","script_draft"];
 const HOOK_FIELDS=[
  ["Original spoken hook","original_spoken_hook"],["Original on-screen hook","original_on_screen_hook"],
  ["Original hook","original_hook"],
@@ -145,6 +147,24 @@ async function linkedContent(db,kind,keys){
  }
  return found;
 }
+const httpsUrl=value=>typeof value==="string"&&/^https:\/\/[^\s]+$/.test(value.trim())?value.trim():"";
+export function youtubeId(value){
+ try{
+  const u=new URL(value),host=u.hostname.replace(/^(www|m)\./,"");
+  if(u.protocol!=="https:")return "";
+  const id=host==="youtu.be"?u.pathname.slice(1):host==="youtube.com"?u.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]+)\/?$/)?.[1]||u.searchParams.get("v"):"";
+  return /^[\w-]{11}$/.test(id||"")?id:"";
+ }catch{return "";}
+}
+// The clip a card was adapted from. Scripts reach it through their saved hook.
+function sourceClip(r,type,sources){
+ const from=type==="script"?sources.hooks.get(linkKey(r.source_hook_id))||r:r;
+ const url=type==="creator"?"":httpsUrl(from.source_url)||httpsUrl(from.direct_video_url);
+ if(!url)return null;
+ const id=youtubeId(url),views=Number(from.views);
+ return {url,embed:id?"https://www.youtube-nocookie.com/embed/"+id:"",
+  facts:[from.creator||from.creator_handle,views>0&&views.toLocaleString("en-US")+" views",from.outlier_ratio&&String(from.outlier_ratio).replace(/x$/i,"")+"x the creator’s median"].filter(Boolean).join(" · ")};
+}
 function drawerSections(r,type,cfg,sources){
  const used=new Set(["key","created_at","updated_at",...DRAWER_METADATA,...cfg.hide]);
  const top=[];
@@ -157,14 +177,15 @@ function drawerSections(r,type,cfg,sources){
  const originalScript=sources.scripts.get(linkKey(r.script_id));
  if(scriptField&&type==="script"){add("Script",scriptField);used.add(scriptField);}
  for(const [name,key] of cfg.lead)add(name,key);
+ const sourceHook=sources.hooks.get(linkKey(r.source_hook_id));
  if(type==="script"){
-  add("Original script","original_script");used.add("original_script");
+  if(sourceHook)add("Original script","original_script",sourceHook);
+  add("Original script","original_script");used.add("original_script");used.add("source_url");
  }
  if(originalScript&&r.script_id!==r.key){
   const key=savedField(originalScript,["original_script",...SCRIPT_FIELDS]);
   if(key)add("Original script",key,originalScript);
  }
- const sourceHook=sources.hooks.get(linkKey(r.source_hook_id));
  for(const [name,key] of HOOK_FIELDS){
   if(type!=="creator"){
    if(savedText(r,key))add(name,key);
@@ -172,6 +193,7 @@ function drawerSections(r,type,cfg,sources){
    used.add(key);
   }
  }
+ if(type==="script"&&sourceHook)add("Original visual opening","visual_opening",sourceHook);
  const extras=Object.entries(r).filter(([k,v])=>!used.has(k)&&v!=="").map(([k,v])=>[label(k),v]);
  return [...top,...extras].map(([k,v])=>[k,String(v??"")]).filter(([,v])=>v);
 }
@@ -183,10 +205,12 @@ async function recordCard(req,r,type,sources){
  const sections=drawerSections(r,type,cfg,sources);
  const link=/^https:\/\/[^\s]+$/.test(r[cfg.url]||"")?r[cfg.url]:"";
  const next=typeof cfg.next==="string"?cfg.next:cfg.next[stage];
- const task={kind:"record",record:type,id:r.key,name:cfg.title(r),detail:cfg.detail(r)||"",stage,next,url:link,urlLabel:cfg.urlLabel||"",sections};
+ const task={kind:"record",record:type,id:r.key,name:cfg.title(r),detail:cfg.detail(r)||"",stage,next,url:link,urlLabel:cfg.urlLabel||"",source:sourceClip(r,type,sources),sections};
  const linkForm=type==="script"&&["FILMED","PUBLISHED"].includes(stage)?`<form method="post" action="/admin/content" class="rec-link" data-script-link>${hidden}<label>Posted video link<input type="url" name="published_url" value="${e(r.published_url||"")}" placeholder="https://"></label><button>Save link</button></form>`:"";
+ const original=type==="script"?sources.hooks.get(linkKey(r.source_hook_id))||r:r;
+ const originalForm=type==="script"||type==="hook"?`<form method="post" action="/admin/content" class="rec-original" data-original-form>${hidden}<label>Original spoken hook<textarea name="original_spoken_hook" rows="2" maxlength="1000">${e(savedText(original,"original_spoken_hook"))}</textarea></label><label>Original script<textarea name="original_script" rows="6" maxlength="8000">${e(savedText(original,"original_script"))}</textarea></label><button>Save original</button></form>`:"";
  const move=`<details><summary>Move to…</summary><form method="post" action="/admin/content" class="pipe-move">${hidden}<label><span class="pipe-sr">${e(cfg.field.replace(/_/g," "))} for ${e(cfg.title(r))}</span><select name="stage">${cfg.stages.map(([k,l])=>`<option value="${k}"${k===stage?" selected":""}>${l}</option>`).join("")}</select></label><button>Move</button></form></details>`;
- return `<article class="pipe-card rec-card" data-lead-card data-kanban-inline data-task="${e(JSON.stringify(task))}" draggable="true">${kanbanCard({key:type+"-"+r.key,name:cfg.title(r),detail:cfg.detail(r)||"",content:move+linkForm})}</article>`;
+ return `<article class="pipe-card rec-card" data-lead-card data-kanban-inline data-task="${e(JSON.stringify(task))}">${kanbanCard({key:type+"-"+r.key,name:cfg.title(r),detail:cfg.detail(r)||"",content:move+linkForm+originalForm,selectable:true})}</article>`;
 }
 export async function contentPage(req,env,origin,render){
  const db=env.PRACTICE_DB;
@@ -194,15 +218,26 @@ export async function contentPage(req,env,origin,render){
  await ensureRecordTables(db);
  const u=new URL(req.url);
  if(req.method==="POST"){
-  if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>8000)return render("<h1>Content</h1><p>Form not available.</p>",403);
+  if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>60000)return render("<h1>Content</h1><p>Form not available.</p>",403);
   const f=new URLSearchParams(await req.text());
   const p=await verifyAdminForm(req,f.get("proof"),"record-script");
   const type=BOARDS[p?.rec]?p.rec:"script",cfg=BOARDS[type];
   const stage=f.get("stage"),link=f.get("published_url");
+  const back=()=>new Response(null,{status:303,headers:{Location:"/admin/content"+(type==="script"?"":"?tab="+TABS.find(t=>t[2]===type)[0]),"Cache-Control":"no-store"}});
+  if(p&&["script","hook"].includes(type)&&f.has("original_script")){
+   const spoken=(f.get("original_spoken_hook")||"").trim(),script=f.get("original_script").trim();
+   if(spoken.length>1000||script.length>8000)return render('<h1>Content</h1><p>That text is too long. Keep the script under 8,000 characters. <a href="/admin/content">Reload</a>.</p>',400);
+   // The original belongs to the source hook, so every script made from it shows the same text.
+   const row=(await linkedContent(db,type,[p.key])).get(p.key);
+   const hookKey=type==="script"?linkKey(row?.source_hook_id):"";
+   const linked=hookKey&&(await linkedContent(db,"hook",[hookKey])).has(hookKey);
+   await save(db,linked?"hook":type,{key:linked?hookKey:p.key,fields:{original_spoken_hook:spoken,original_script:script}});
+   return back();
+  }
   const fields=stage!==null&&cfg.stages.some(([k])=>k===stage)?{[cfg.field]:stage}:type==="script"&&link!==null&&(link===""||/^https:\/\/[^\s]{1,500}$/.test(link))?{published_url:link}:null;
   if(!p||!fields)return render('<h1>Content</h1><p>This form expired or was incomplete. <a href="/admin/content">Reload</a>.</p>',403);
   await save(db,type,{key:p.key,fields});
-  return new Response(null,{status:303,headers:{Location:"/admin/content"+(type==="script"?"":"?tab="+TABS.find(t=>t[2]===type)[0]),"Cache-Control":"no-store"}});
+  return back();
  }
  if(!["GET","HEAD"].includes(req.method))return render("<h1>Method not allowed</h1>",405);
  const tab=TABS.find(([k])=>k===u.searchParams.get("tab"))||TABS[0];
@@ -225,7 +260,7 @@ export async function contentPage(req,env,origin,render){
   const cards=await Promise.all(column.map(r=>recordCard(req,r,type,sources)));
   return `<section class="pipe-lane" aria-label="${e(name)}" data-drop-stage="${e(key)}"><h2>${e(name)} <span class="pipe-count">${column.length}</span></h2>${cards.join("")||`<p class="pipe-empty">${e(cfg.empty)}</p>`}</section>`;
  }));
- return render(`${head}<p class="pipe-help">${e(cfg.help)}</p><div class="pipe-board rec-board" style="grid-template-columns:repeat(${cfg.stages.length},minmax(230px,1fr))" tabindex="0" aria-label="${e(cfg.label)} board">${lanes.join("")}</div>`,200,{script:pipelineScript});
+ return render(`${head}<p class="pipe-help">${e(cfg.help)}</p>${rows.length?`<div class="rec-export"><button type="button" data-records-export="copy">Copy all</button><button type="button" data-records-export="csv" data-file="${e(tab[0])}">Download CSV</button></div>`:""}<div class="pipe-board rec-board" style="grid-template-columns:repeat(${cfg.stages.length},minmax(230px,1fr))" tabindex="0" aria-label="${e(cfg.label)} board">${lanes.join("")}</div>`,200,{script:pipelineScript,youtube:true});
 }
 export async function messagesPage(req,env,render){
  const db=env.PRACTICE_DB;

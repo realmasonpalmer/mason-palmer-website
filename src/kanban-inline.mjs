@@ -1,9 +1,13 @@
 import {socialDrawerCss,socialDrawerScript} from "./social-lead-drawer.mjs";
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 
-export function kanbanCard({key,name,detail="",content=""}){
+export function kanbanCard({key,name,detail="",content="",selectable=false}){
  const id="card-"+encodeURIComponent(String(key));
- return '<h3 class="kanban-card-heading"><button type="button" class="kanban-card-toggle" data-kanban-toggle aria-haspopup="dialog" data-card-key="'+esc(id)+'"><span>'+esc(name)+'</span><span class="kanban-chevron" aria-hidden="true">›</span></button><span class="kanban-phone-slot" data-kanban-phone-slot></span></h3>'+
+ // Text inside a button or a draggable card can't be selected, so content cards
+ // keep their title outside the button and move by a separate handle.
+ const heading=selectable?'<h3 class="kanban-card-heading"><span class="kanban-grip" data-drag-grip draggable="true" title="Drag to move" aria-hidden="true">⠿</span><span class="kanban-card-title">'+esc(name)+'</span><button type="button" class="kanban-card-toggle kanban-card-open" data-kanban-toggle aria-haspopup="dialog" aria-label="Open '+esc(name)+'" data-card-key="'+esc(id)+'"><span class="kanban-chevron" aria-hidden="true">›</span></button></h3>':
+ '<h3 class="kanban-card-heading"><button type="button" class="kanban-card-toggle" data-kanban-toggle aria-haspopup="dialog" data-card-key="'+esc(id)+'"><span>'+esc(name)+'</span><span class="kanban-chevron" aria-hidden="true">›</span></button><span class="kanban-phone-slot" data-kanban-phone-slot></span></h3>';
+ return heading+
  (detail?'<p class="pipe-detail">'+esc(detail)+'</p>':"")+
  '<div class="kanban-action-slot" data-kanban-actions></div><template data-kanban-content>'+content+'</template>';
 }
@@ -26,6 +30,18 @@ ${socialDrawerCss}
 .kanban-action-slot .kanban-primary{margin:.45rem 0 0}
 .pipe-card .kanban-card-heading{display:flex;align-items:flex-start;gap:4px}
 .kanban-card-heading .kanban-card-toggle{flex:1;min-width:0;width:auto}
+.kanban-card-title{flex:1;min-width:0;font-weight:700;cursor:text}
+.pipe-card .kanban-card-heading .kanban-card-open{flex:none;width:32px;justify-content:center;align-items:flex-start}
+.kanban-grip{flex:none;width:22px;min-height:26px;color:#8a7763;cursor:grab;user-select:none;-webkit-user-select:none}
+.kanban-grip:active{cursor:grabbing}
+.pipe-card button{user-select:none;-webkit-user-select:none}
+.kanban-source-video{height:min(58vh,560px);aspect-ratio:9/16;max-width:100%;margin:.4rem auto .7rem;border-radius:10px;overflow:hidden;background:#292723}
+.kanban-source-video iframe{width:100%;height:100%;border:0;display:block}
+.kanban-drawer-layout .comment-pair:has(>.kanban-copy-text){padding:.7rem .9rem .8rem;margin:.6rem 0}.kanban-drawer-layout .comment-pair:has(>.kanban-copy-text) h3{margin:0}
+.kanban-lead-details section.kanban-original{padding:.8rem 1rem 1rem;margin:.6rem 0 1rem;border:1px solid #ded5c9;border-radius:12px}
+.kanban-source-link{overflow-wrap:anywhere;font-size:.88rem}
+.kanban-copy-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:.3rem 0 .5rem;line-height:1.5;user-select:text;-webkit-user-select:text}
+.rec-original label{display:block;margin:.55rem 0}.rec-original textarea{display:block;width:100%;box-sizing:border-box;font:inherit}
 .kanban-phone-slot:empty{display:none}
 .kanban-phone-slot{flex:none}
 .kanban-phone-slot .kanban-phone{display:flex;align-items:center;justify-content:center;width:30px;height:34px;border-radius:6px;background:transparent;color:#158046;text-decoration:none;line-height:1}
@@ -130,6 +146,28 @@ for(const card of document.querySelectorAll?.("[data-kanban-inline]")||[]){
   }
  }
 }
+// Plain text and CSV versions of saved content, including the clip it came from.
+const recordFields=t=>[["Title",t.name],["Status",t.stage],["Original clip URL",t.source?.url||""],["Original clip",t.source?.facts||""],...(t.sections||[])];
+const recordText=t=>recordFields(t).filter(([,v])=>v).map(([k,v])=>k+": "+v).join("\n\n");
+function recordsCsv(list){
+ const rows=list.map(recordFields),cols=[...new Set(rows.flatMap(r=>r.map(([k])=>k)))];
+ // Scraped text that starts like a formula must stay text in a spreadsheet.
+ const cell=v=>'"'+String(v??"").replace(/^[=+@\t\r-]/,"'$&").replace(/"/g,'""')+'"';
+ return [cols,...rows.map(r=>{const m=new Map(r);return cols.map(c=>m.get(c));})].map(r=>r.map(cell).join(",")).join("\r\n");
+}
+function copyRecordText(value,button,node){
+ const label=button.dataset.label||(button.dataset.label=button.textContent);
+ const done=ok=>{button.textContent=ok?"Copied":"Copy failed";setTimeout(()=>{button.textContent=label;},1500);};
+ const fallback=()=>{if(!node)return false;try{const s=getSelection();s.removeAllRanges();s.selectAllChildren(node);return document.execCommand("copy");}catch{return false;}};
+ let r;try{r=navigator.clipboard?.writeText(value);}catch{}
+ if(r)r.then(()=>done(true),()=>done(fallback()));else done(fallback());
+}
+for(const button of document.querySelectorAll?.("[data-records-export]")||[])button.onclick=()=>{
+ const list=[...document.querySelectorAll(".rec-board [data-task]")].map(getCardTask).filter(Boolean);
+ if(button.dataset.recordsExport==="copy"){copyRecordText(list.map(recordText).join("\n\n----------\n\n"),button);return;}
+ const a=el("a"),url=URL.createObjectURL(new Blob(["\ufeff"+recordsCsv(list)],{type:"text/csv"}));
+ a.href=url;a.download="content-"+button.dataset.file+".csv";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
 function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFrame,pane,frame,note,action,contactLink,queueMode,fromList}){
  d.className="task-dialog lead-drawer kanban-details-dialog";
  d.setAttribute("aria-label",t.name||"Lead details");
@@ -140,22 +178,42 @@ function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFr
  if(t.kind==="record"){
   const layout=el("div","","kanban-drawer-layout"),right=el("div","","kanban-lead-details");
   right.append(bar);if(t.detail)right.append(el("p",t.detail,"task-why"));
-  const copyBox=(title,value)=>{
-   const part=el("section","","comment-pair");part.append(el("h3",title));
-   const ta=el("textarea");ta.rows=Math.min(12,Math.max(2,Math.ceil(value.length/50)));ta.value=value;ta.readOnly=true;ta.setAttribute("aria-label",title);
-   const row=el("div","","task-links"),copy=el("button","Copy","primary");copy.type="button";
-   copy.onclick=()=>{
-    const done=ok=>{copy.textContent=ok?"Copied":"Copy manually";setTimeout(()=>{copy.textContent="Copy";},1500);};
-    const fallback=()=>{ta.focus();ta.select();try{return document.execCommand("copy");}catch{return false;}};
-    let r;try{r=navigator.clipboard?.writeText(value);}catch{}
-    if(r)r.then(()=>done(true),()=>done(fallback()));else done(fallback());
-   };
-   row.append(copy);part.append(ta,row);right.append(part);
+  const all=makeButton("Copy everything",()=>copyRecordText(recordText(t),all),"kanban-quiet");right.append(all);
+  const copyBox=(title,value,into)=>{
+   const part=el("section","","comment-pair"),text=el("div",value,"kanban-copy-text"),row=el("div","","task-links");
+   const copy=makeButton("Copy",()=>copyRecordText(value,copy,text),"primary");copy.setAttribute("aria-label","Copy "+title.toLowerCase());
+   row.append(copy);part.append(el("h3",title),text,row);into.append(part);
   };
-  if(t.url){const a=el("a",t.urlLabel||(t.record==="script"?"Open posted video":"Open"),"kanban-primary");a.href=t.url;a.target="_blank";a.rel="noopener noreferrer";right.append(a);}
-  for(const [title,value] of t.sections||[])copyBox(title,value);
-  if(!(t.sections||[]).length)right.append(el("p","Nothing else saved.","task-why"));
-  const forms=card.querySelector("[data-kanban-content]")?.content.cloneNode(true);
+  const forms=card.querySelector("[data-kanban-content]")?.content.cloneNode(true),originalForm=forms?.querySelector("[data-original-form]");
+  const sections=t.sections||[],isOriginal=([title])=>title.startsWith("Original ");
+  const originals=sections.filter(isOriginal);
+  if(t.source||originals.length||originalForm){
+   const clip=el("section","","kanban-original");clip.append(el("h2","Original clip"));
+   if(t.source?.embed?.startsWith("https://www.youtube-nocookie.com/embed/")){
+    const wrap=el("div","","kanban-source-video"),video=el("iframe");
+    // YouTube refuses to play embeds that hide which site they are on.
+    video.referrerPolicy="strict-origin-when-cross-origin";video.title="Original video";video.allowFullscreen=true;
+    video.setAttribute("allow","encrypted-media; picture-in-picture; fullscreen");video.src=t.source.embed;
+    wrap.append(video);clip.append(wrap);d.addEventListener("close",()=>wrap.remove(),{once:true});
+   }
+   if(t.source){
+    if(t.source.facts)clip.append(el("p",t.source.facts,"task-why"));
+    const a=el("a",t.source.url,"kanban-source-link");a.href=t.source.url;a.target="_blank";a.rel="noopener noreferrer";clip.append(a);
+   }else clip.append(el("p","No source video saved.","task-why"));
+   for(const [title,value] of originals)copyBox(title,value,clip);
+   if(originalForm){
+    const missing=["Original spoken hook","Original script"].filter(title=>!originals.some(([k])=>k===title));
+    const edit=el("details");edit.append(el("summary",missing.length?"Add "+missing.join(" and ").toLowerCase():"Edit original text"));
+    if(t.source)edit.append(el("p","On YouTube, open the description and choose Show transcript, then paste it here.","task-why"));
+    edit.append(originalForm);clip.append(edit);
+   }
+   right.append(clip);
+  }
+  if(t.url&&t.url!==t.source?.url){const a=el("a",t.urlLabel||(t.record==="script"?"Open posted video":"Open"),"kanban-primary");a.href=t.url;a.target="_blank";a.rel="noopener noreferrer";right.append(a);}
+  const mine=sections.filter(x=>!isOriginal(x));
+  if(mine.length&&t.record==="script")right.append(el("h2","Your version"));
+  for(const [title,value] of mine)copyBox(title,value,right);
+  if(!sections.length&&!t.source)right.append(el("p","Nothing else saved.","task-why"));
   if(forms){const more=el("section");more.append(el("h2","Move or update"),forms);right.append(more);}
   layout.append(right);d.append(layout);
   const toggle=card.querySelector("[data-kanban-toggle]");

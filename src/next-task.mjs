@@ -125,6 +125,8 @@ document.addEventListener("click",ev=>{
  const action=inKanban&&ev.target.closest("[data-kanban-next]");
  const cardToggle=inKanban&&ev.target.closest("[data-kanban-toggle]");
  if(!card||(!contactLink&&!cardToggle&&!action&&!ev.target.closest("[data-task-open]")&&ev.target.closest("a,button,select,input,textarea,label,form,summary,[data-pipe-expand],details[open]")))return;
+ // Dragging across card text to select it ends in a click. Keep the selection instead of opening the drawer.
+ if(inKanban&&!contactLink&&!cardToggle&&!action){const picked=typeof getSelection==="function"?getSelection():null;if(picked&&!picked.isCollapsed&&picked.containsNode(card,true))return;}
  if(contactLink&&(ev.metaKey||ev.ctrlKey||ev.altKey||ev.shiftKey||ev.button!==0))return;
  let t;try{t=JSON.parse(card.dataset.task);}catch{return;}
  if(contactLink&&!t.tools)return;

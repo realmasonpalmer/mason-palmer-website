@@ -337,7 +337,7 @@ const hideBin=()=>{bin.hidden=true;bin.removeAttribute("data-over");};
 bin.addEventListener("dragover",ev=>{if(!card||!canArchive(card))return;ev.preventDefault();ev.dataTransfer.dropEffect="move";bin.dataset.over="yes";});
 bin.addEventListener("dragleave",()=>bin.removeAttribute("data-over"));
 bin.addEventListener("drop",ev=>{if(!card||!canArchive(card))return;ev.preventDefault();archiveCard(card);card=null;hideBin();clear();});
-board.addEventListener("dragstart",ev=>{card=ev.target.closest("article[data-lead-card][draggable=true]");if(card){ev.dataTransfer.setData("text/plain","lead");ev.dataTransfer.effectAllowed="move";if(canArchive(card))bin.hidden=false;}});
+board.addEventListener("dragstart",ev=>{card=ev.target.closest?.("article[data-lead-card][draggable=true]")||ev.target.closest?.("[data-drag-grip]")?.closest("article[data-lead-card]")||null;if(card){if(ev.target!==card)ev.dataTransfer.setDragImage?.(card,16,16);ev.dataTransfer.setData("text/plain","lead");ev.dataTransfer.effectAllowed="move";if(canArchive(card))bin.hidden=false;}});
 board.addEventListener("dragend",()=>{card=null;clear();hideBin();});
 board.addEventListener("dragover",ev=>{const lane=ev.target.closest("[data-drop-stage]")||ev.target.closest("[data-drop-stages]");if(!card||!lane)return;clear();if(!allowsStage(stageSource(card),dropTarget(card,lane))){ev.dataTransfer.dropEffect="none";return;}ev.preventDefault();lane.dataset.over="yes";ev.dataTransfer.dropEffect="move";});
 board.addEventListener("drop",ev=>{const lane=ev.target.closest("[data-drop-stage]")||ev.target.closest("[data-drop-stages]");if(!card||!lane)return;const target=dropTarget(card,lane);if(!target)return;ev.preventDefault();moveCard(card,target);card=null;clear();});

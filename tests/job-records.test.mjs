@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {leadsApi} from "../src/leads-api.mjs";
-import {contentPage,messagesPage} from "../src/job-records.mjs";
+import {contentPage,messagesPage,youtubeId} from "../src/job-records.mjs";
 const origin="https://masonpalmer.co",key="a".repeat(64);
 function d1(){
  const sql=new DatabaseSync(":memory:");
@@ -132,4 +132,37 @@ test("content drawer hides metadata without deleting it and resolves exact saved
  const stored=(await api("/api/leads?segment=records&kind=script&key=S-DRAWER")).items[0];
  assert.equal(stored.script_id,"S-SOURCE");assert.equal(stored.source_hook_id,"H-SOURCE");
  assert.equal(stored.revision_note,"Hidden QA");assert.equal(stored.quality_score,84);assert.equal(stored.created_date,"2026-12-13");
+});
+
+const decode=s=>s.replace(/&(?:quot|amp|lt|gt|#39);/g,x=>({"&quot;":'"',"&amp;":"&","&lt;":"<","&gt;":">","&#39;":"'"}[x]));
+const tasks=html=>[...html.matchAll(/data-task="([^"]+)"/g)].map(([,attr])=>JSON.parse(decode(attr)));
+test("script cards show the original clip saved on their hook and stay selectable",async()=>{
+ const put=(kind,items)=>api("/api/leads",{segment:"records",kind,action:"upsert",items});
+ await put("hook",[{key:"H-CLIP",source_url:"https://www.youtube.com/shorts/abcDEF12345",creator:"@maker",views:124000,outlier_ratio:"8.2",visual_opening:"Spine overlay"}]);
+ await put("script",[{key:"S-CLIP",title:"Clip script",source_hook_id:"H-CLIP",full_script:"Mine"},{key:"S-NOCLIP",title:"No clip"}]);
+ const html=await page(""),all=tasks(html),clip=all.find(t=>t.id==="S-CLIP");
+ assert.deepEqual(clip.source,{url:"https://www.youtube.com/shorts/abcDEF12345",embed:"https://www.youtube-nocookie.com/embed/abcDEF12345",facts:"@maker · 124,000 views · 8.2x the creator’s median"});
+ assert.deepEqual(clip.sections.find(([k])=>k==="Original visual opening"),["Original visual opening","Spine overlay"]);
+ assert.equal(all.find(t=>t.id==="S-NOCLIP").source,null);
+ assert.doesNotMatch(html,/<article[^>]*draggable/);assert.match(html,/data-drag-grip draggable="true"/);
+ assert.match(html,/data-records-export="copy"/);
+ assert.equal(tasks(await page("?tab=hooks")).find(t=>t.id==="H-CLIP").source.embed,clip.source.embed);
+});
+test("saving the original text from a script stores it on the source hook",async()=>{
+ const card=(await page("")).split("<article").find(x=>x.includes("Clip script"));
+ const proof=decode(card.match(/name="proof" value="([^"]+)"/)[1]);
+ const post=body=>contentPage(new Request(origin+"/admin/content",{method:"POST",headers,body:new URLSearchParams({proof,...body})}),env,origin,render);
+ assert.equal((await post({original_spoken_hook:"First line",original_script:"Whole <i>transcript</i>"})).status,303);
+ const hook=(await api("/api/leads?segment=records&kind=hook&key=H-CLIP")).items[0];
+ assert.equal(hook.original_script,"Whole <i>transcript</i>");assert.equal(hook.creator,"@maker");
+ const html=await page(""),clip=tasks(html).find(t=>t.id==="S-CLIP");
+ assert.equal(clip.sections.find(([k])=>k==="Original script")[1],"Whole <i>transcript</i>");
+ assert.equal(clip.sections.find(([k])=>k==="Original spoken hook")[1],"First line");
+ assert.doesNotMatch(html,/<i>transcript/);
+ assert.equal((await post({original_spoken_hook:"",original_script:"x".repeat(8001)})).status,400);
+ assert.equal((await post({proof:"bad",original_spoken_hook:"",original_script:"x"})).status,403);
+});
+test("only real YouTube links become embeds",()=>{
+ for(const u of ["https://youtu.be/abcDEF12345","https://m.youtube.com/watch?v=abcDEF12345&t=3","https://www.youtube.com/shorts/abcDEF12345?feature=share"])assert.equal(youtubeId(u),"abcDEF12345");
+ for(const u of ["http://youtu.be/abcDEF12345","https://youtube.com.evil.test/shorts/abcDEF12345","https://youtu.be/../x","nope",null])assert.equal(youtubeId(u),"");
 });
