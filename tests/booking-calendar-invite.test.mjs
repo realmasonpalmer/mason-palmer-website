@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {inviteBookingGuest} from "../src/booking-calendar-invite.mjs";
+import {approvedBookingGuest,inviteBookingGuest} from "../src/booking-calendar-invite.mjs";
 
 const env={GOOGLE_BOOKING_INVITE_ORGANIZER:"organizer@example.test"};
 const id="d".repeat(32);
@@ -38,4 +38,19 @@ test("no invite for hold, prior guest, unverified identity, or past appointment"
      assert.equal(await inviteBookingGuest(env,gcal,id,"client@example.test",check,now),false);
      assert.equal(writes,0);
   }
+});
+test("a client the owner added by hand is recognized without a second invitation",async()=>{
+  let event={...base(),attendees:[{email:"Client@example.test",responseStatus:"accepted"}]}, writes=0;
+  const gcal=async(_env,path,method,body)=>{
+    if(!method)return event;
+    assert.equal(path,"/"+id+"?sendUpdates=none");
+    assert.equal(body.attendees,undefined,"the client's reply is kept");
+    writes++;
+    return event={...event,...body};
+  };
+  assert.equal(await inviteBookingGuest(env,gcal,id,"client@example.test",matches,0),true);
+  assert.equal(event.attendees[0].responseStatus,"accepted");
+  assert.equal(approvedBookingGuest(event),true);
+  assert.equal(await inviteBookingGuest(env,gcal,id,"client@example.test",matches,0),true);
+  assert.equal(writes,1);
 });
