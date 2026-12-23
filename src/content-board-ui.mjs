@@ -1,36 +1,46 @@
 // Styles and drawer script for the filtered Content board. The script runs beside
 // the shared Kanban script and takes over only cards that carry board data.
 export const contentBoardCss=`
-.cb-top{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:center;margin:0 0 .7rem}
-.cb-pills{display:flex;flex-wrap:wrap;gap:.35rem}.cb-pills a{display:inline-flex;align-items:center;min-height:40px;padding:.3rem .8rem;border:1px solid #d6cbbc;border-radius:999px;background:#fffdf8;color:#292723;text-decoration:none;font-size:.9rem;font-weight:600}
-.cb-pills a[aria-current]{background:#292723;border-color:#292723;color:#fff}.cb-area a{min-height:34px;font-size:.82rem}.cb-tabs{flex-direction:column;align-items:flex-start;gap:.45rem}
-.cb-filters{display:flex;flex-wrap:wrap;gap:.6rem;align-items:end;margin:0 0 .6rem}.cb-filters label,.cb-settings label{display:grid;gap:.2rem;font-size:.82rem;font-weight:650}
-.cb-filters :is(select,input,button),.cb-settings :is(select,button){font:inherit;min-height:42px;padding:.35rem .6rem;border:1px solid #cabcab;border-radius:7px;background:#fffdf8;color:inherit;max-width:100%}
-.cb-filters details>div{display:flex;flex-wrap:wrap;gap:.6rem;padding:.5rem 0}.cb-filters summary{cursor:pointer;min-height:42px;padding:.6rem .3rem;font-weight:650}
-.cb-active,.cb-missing,.cb-global{font-size:.9rem;margin:.2rem 0 .8rem}
-.cb-settings{display:grid;gap:.7rem;justify-items:start;max-width:30rem;margin:0 0 1.5rem}.cb-settings h2,.cb-settings p{margin:0}
-main .cb-film{padding:.8rem;margin:0 0 1rem}.cb-film h2{margin:0 0 .5rem;font-size:1.05rem}
-.cb-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:.6rem}
-.cb-strip .cb-card{border:1px solid #d6cbbc;border-radius:8px;background:#fffdf8;padding:.72rem;cursor:pointer;overflow-wrap:anywhere}
-.cb-card .kanban-card-heading .kanban-card-open{min-height:26px}.cb-filters button{align-self:end}
-.cb-opening{font-size:.86rem;margin:.25rem 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.cb-meta{font-size:.78rem;color:#625951;margin:.25rem 0 0}
-main .cb-coverage{padding:.9rem;margin:0 0 1rem}.cb-coverage>h2,.cb-coverage>p{margin:0 0 .3rem}.cb-coverage>details{border-top:1px solid #ded7ca}.cb-coverage>details>summary{cursor:pointer;padding:.7rem 0;min-height:44px}.cb-coverage summary span{color:#625951;font-size:.85rem}
-.cb-slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,190px),1fr));gap:.6rem;padding:0 0 .9rem}
-.cb-slot{border:1px solid #d6cbbc;border-radius:8px;background:#fffdf8;padding:.7rem;font-size:.84rem}.cb-slot[data-state=empty]{border-style:dashed}.cb-slot h3{margin:0;font-size:.95rem}.cb-slot p{margin:.3rem 0}.cb-slot dl{margin:.3rem 0 .5rem}.cb-slot dl div{display:flex;justify-content:space-between;gap:.5rem}.cb-slot dt{color:#625951}.cb-slot dd{margin:0;text-align:right}.cb-slot a{display:inline-block;padding:.3rem .4rem .3rem 0}
-.cb-state{display:inline-block;padding:.1rem .5rem;border-radius:9px;background:#eee8de;font-weight:650;font-size:.78rem}.cb-state[data-state=approved]{background:#f3e2b8}.cb-state[data-state=filmed]{background:#d9e6cd}
+.cb-page{max-width:1200px}.cb-page h1{margin:0 0 .6rem}
+.cb-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.9rem 1.5rem;margin:0 0 2rem}
+.cb-nav{display:flex;gap:1.6rem;align-items:center}.cb-nav>a,.cb-nav>details>summary{display:flex;align-items:center;min-height:44px;color:#625951;text-decoration:none;font-weight:600;border-bottom:2px solid transparent;cursor:pointer}
+.cb-nav>a[aria-current],.cb-nav summary[data-on]{color:#292723;border-color:#292723}
+.cb-pop{position:relative}.cb-pop>summary{list-style:none;white-space:nowrap}.cb-pop>summary::-webkit-details-marker{display:none}.cb-pop>summary::after{content:"";width:.4rem;height:.4rem;margin:-.2rem 0 0 .55rem;border:solid;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);flex:none}
+.cb-menu{position:absolute;z-index:20;top:calc(100% + .4rem);right:0;min-width:11rem;padding:.5rem;background:#fffdf8;border:1px solid #ded5c9;border-radius:14px;box-shadow:0 12px 32px #2f261d2b}
+.cb-menu>a{display:flex;align-items:center;min-height:44px;padding:0 .8rem;border-radius:8px;color:#292723;text-decoration:none}.cb-menu>a:hover,.cb-menu>a[aria-current]{background:#f3ede3}
+.cb-filter>summary{display:flex;align-items:center;min-height:44px;padding:0 1.1rem;border:1px solid #d6cbbc;border-radius:999px;background:#fffdf8;font-weight:600;cursor:pointer;max-width:100%}
+form.cb-menu{width:min(21rem,calc(100vw - 32px));padding:1.1rem;display:grid;gap:.9rem}
+form.cb-menu label,.cb-settings label{display:grid;gap:.3rem;font-size:.88rem;font-weight:600}form.cb-menu details{display:grid;gap:.9rem}form.cb-menu details>label{margin-top:.8rem}form.cb-menu summary{cursor:pointer;min-height:36px;padding:.4rem 0;color:#625951}
+form.cb-menu :is(select,input),.cb-settings :is(select,button){font:inherit;font-size:16px;min-height:46px;width:100%;padding:.4rem .7rem;border:1px solid #cabcab;border-radius:9px;background:#fff;color:inherit}
+.cb-primary,.pipe-card .cb-primary{display:flex;align-items:center;justify-content:center;min-height:50px;padding:.5rem 1.6rem;border:0;border-radius:10px;background:#292723;color:#fff;font:inherit;font-weight:650;cursor:pointer}
+.cb-actions{display:flex;align-items:center;gap:1.2rem}.cb-actions .cb-primary{flex:1}
+.cb-settings{display:grid;gap:.9rem;justify-items:start;max-width:30rem;margin:0 0 2rem}.cb-settings h2,.cb-settings p{margin:0}
+.cb-quiet,.cb-quiet a{color:#625951}.cb-quiet{margin:1.8rem 0 0;font-size:.92rem}.cb-quiet a{display:inline-block;padding:.6rem 0}
+.cb-toast:empty{display:none}.cb-rows .cb-meta,.cb-page .pipe-board .cb-meta{margin-top:-.35rem}.cb-page .pipe-board .cb-meta{padding-left:26px}
+.cb-hero{max-width:44rem;padding:clamp(1.4rem,4vw,2.4rem);background:#fffdf8;border:1px solid #ded5c9;border-radius:18px}.cb-hero>p{margin:0}
+.cb-eyebrow{color:#765137;font-size:.92rem;font-weight:650}
+.cb-hero .cb-card{cursor:pointer;overflow-wrap:anywhere}.cb-hero .cb-card h3{margin:.5rem 0 0;font-size:clamp(1.5rem,4.5vw,2rem);line-height:1.2}.cb-hero .cb-opening{margin:.9rem 0 0;font-size:1.12rem;line-height:1.5;-webkit-line-clamp:4}.cb-hero .cb-meta{margin:.9rem 0 0;font-size:.95rem}.cb-hero .cb-card .cb-primary{width:auto;min-width:12rem;margin:1.6rem 0 0;text-align:center}
+.cb-later{margin:2.2rem 0 .3rem;font-size:1.05rem}.cb-rows{max-width:44rem}.cb-rows .cb-card{padding:1rem .2rem;border-bottom:1px solid #ded5c9;cursor:pointer;overflow-wrap:anywhere}.cb-rows h3{margin:0;font-size:1.02rem}.cb-rows .cb-opening{display:none}
+.cb-opening{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:.3rem 0 0;font-size:.88rem}.cb-meta{font-size:.84rem;color:#625951;margin:.35rem 0 0}
+.cb-page .rec-board{gap:1rem}.cb-page .pipe-board .pipe-card{padding:.9rem;margin-bottom:.7rem}.cb-page .rec-export{margin:1.4rem 0 0}.cb-page .rec-export button{border:0;background:none;padding:.5rem 1rem .5rem 0;color:#625951;font:inherit;font-size:.9rem;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.cb-tabs{display:grid;grid-template-columns:repeat(3,1fr);max-width:44rem;margin:0 0 1.4rem;border-bottom:1px solid #ded5c9}.cb-tabs a{padding:.6rem .2rem .8rem;color:#625951;text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-1px}.cb-tabs a[aria-current]{color:#292723;border-color:#292723}.cb-tabs b{display:block;font-size:1.1rem}.cb-tabs span{font-size:.84rem}
+main .cb-lessons{max-width:44rem;padding:0;margin:0 0 1.6rem;border:0;background:none}.cb-lessons h2{margin:1.4rem 0 .3rem;font-size:1.1rem}
+.cb-lessons>details{border-bottom:1px solid #ded5c9}.cb-lessons>details>summary{display:flex;justify-content:space-between;gap:1rem;align-items:center;min-height:60px;cursor:pointer;list-style:none;font-size:1.05rem}.cb-lessons>details>summary::-webkit-details-marker{display:none}.cb-lessons summary span{color:#625951;font-size:.92rem}
+.cb-lessons ul{list-style:none;margin:0 0 1rem;padding:0 1rem;background:#fffdf8;border-radius:12px}.cb-lessons li{display:flex;align-items:center;gap:1rem}.cb-lessons li+li{border-top:1px solid #eee8de}.cb-lessons li>a:first-child{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:1rem;min-height:62px;color:inherit;text-decoration:none}.cb-lessons li b{font-weight:600}.cb-lessons small{display:block;color:#625951;font-size:.84rem}.cb-hooks{flex:none;padding:.7rem 0;color:#625951;font-size:.84rem}
+.cb-state{flex:none;font-size:.86rem;color:#726a5f}.cb-state[data-state=approved]{color:#855a14;font-weight:650}.cb-state[data-state=filmed]{color:#3d6b2c;font-weight:650}
+@media(max-width:680px){.cb-bar{margin-bottom:1.5rem}.cb-nav{width:100%;justify-content:space-between;gap:.8rem}.cb-filter{width:100%}.cb-filter>summary{justify-content:space-between}.cb-filter .cb-menu{left:0;right:auto;width:100%}.cb-hero .cb-card .cb-primary{width:100%}.cb-page .pipe-lane:not(:has(.pipe-card)){display:none}}
 .cb-drawer{display:flex;flex-direction:column;height:100%;box-sizing:border-box}.cb-drawer .task-bar{padding:.3rem 1rem;flex:none}.cb-scroll{flex:1;min-height:0;overflow:auto;padding:0 1rem 1.2rem;overscroll-behavior:contain}
 .cb-scroll h2{font-size:1.1rem;margin:1rem 0 .4rem}.cb-scroll h3{margin:.7rem 0 .1rem;font-size:.85rem}.cb-scroll .cb-value{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:.92rem}.cb-none{color:#726a5f;font-style:italic}
 .cb-scroll label{display:block;margin:.6rem 0;font-size:.85rem;font-weight:650}.cb-scroll :is(input:not([type=checkbox]),select,textarea){display:block;width:100%;box-sizing:border-box;font:inherit;font-size:16px;font-weight:400;padding:.5rem;border:1px solid #cabcab;border-radius:8px;background:#fffdf8;color:inherit}.cb-scroll textarea{line-height:1.5;resize:vertical}
 .cb-scroll label.cb-check{display:flex;gap:.5rem;align-items:center;min-height:40px}.cb-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 .7rem}
 .cb-scroll details>summary{cursor:pointer;font-weight:650;min-height:40px;padding:.5rem 0}
 .cb-foot{flex:none;border-top:1px solid #ded5c9;background:#fffdf8;padding:.5rem 1rem calc(.6rem + env(safe-area-inset-bottom))}.cb-foot .cb-row{display:flex;gap:.4rem}.cb-foot .cb-row>*{flex:1;margin:0;min-height:46px;font:inherit;font-size:.88rem;font-weight:650;padding:.3rem}
-.cb-foot .cb-row+.cb-row{margin-top:.4rem}.cb-foot select{border:1px solid #695a48;border-radius:7px;background:#fffdf8;color:inherit;min-width:0}
+.cb-foot [hidden]{display:none}.cb-tools{display:grid;gap:.2rem;justify-items:start}.cb-tools button{min-height:44px;padding:0;border:0;background:none;color:#654530;font:inherit;font-weight:600;cursor:pointer}.cb-scroll>details{border-top:1px solid #ded5c9;margin:0}.cb-scroll>details>summary{min-height:54px;padding:.95rem 0;box-sizing:border-box}.cb-scroll textarea.cb-words{font-size:1.1rem;line-height:1.6;field-sizing:content;min-height:9rem}.cb-foot select{border:1px solid #695a48;border-radius:7px;background:#fffdf8;color:inherit;min-width:0}
 .cb-foot [role=status]{margin:0 0 .4rem;font-size:.88rem;min-height:1.3em}.cb-foot [data-tone=bad]{color:#8a2b18;font-weight:650}.cb-foot button:disabled{opacity:.5;cursor:default}
 .cb-conflict{border:1px solid #a4492f;border-radius:8px;padding:.6rem;margin:0 0 .5rem;background:#fff4ee;font-size:.9rem}
 .cb-prompter{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border:0;padding:0;background:#111;color:#fff}.cb-prompter[open]{display:flex;flex-direction:column}
 .cb-prompter-text{flex:1;overflow:auto;padding:35vh 7vw 70vh;font-size:clamp(2rem,7vw,4.2rem);line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere}.cb-prompter-bar{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;padding:.7rem 1rem calc(.7rem + env(safe-area-inset-bottom));background:#222}.cb-prompter-bar button{min-height:46px;padding:.4rem 1rem;font:inherit;border:1px solid #777;border-radius:8px;background:#333;color:#fff}.cb-prompter-bar label{display:flex;gap:.5rem;align-items:center;flex:1;min-width:9rem}.cb-prompter-bar input{flex:1;min-width:0}
-@media(max-width:680px){.cb-pills{flex-wrap:nowrap;overflow-x:auto;max-width:100%}
-.cb-pills{scrollbar-width:none}.cb-pills a{white-space:nowrap;min-height:44px;flex:none}.cb-top{gap:.5rem}.cb-filters>label{flex:1}.cb-scroll{padding-inline:.85rem}.cb-foot{padding-inline:.85rem}}
+@media(max-width:680px){.cb-scroll{padding-inline:1.1rem}.cb-foot{padding-inline:1.1rem}}
 `;
 
 export const contentBoardScript=String.raw`
@@ -42,7 +52,9 @@ const el=(tag,txt,cls)=>{const x=document.createElement(tag);if(txt)x.textConten
 const btn=(label,run,cls)=>{const b=el("button",label,cls);b.type="button";b.onclick=run;return b;};
 const readTask=c=>{try{return JSON.parse(c.dataset.task);}catch{return null;}};
 const pad=n=>String(n).padStart(2,"0");
-for(const select of root.querySelectorAll("[data-cb-filters] select"))select.addEventListener("change",()=>select.form.requestSubmit());
+// Menus close on a tap outside or Escape.
+document.addEventListener("click",ev=>{for(const x of root.querySelectorAll(".cb-pop[open]"))if(!x.contains(ev.target))x.open=false;});
+document.addEventListener("keydown",ev=>{if(ev.key==="Escape")for(const x of root.querySelectorAll(".cb-pop[open]")){x.open=false;x.querySelector("summary").focus();}});
 
 let changed=false,exitNow=null,guard=()=>false,unsaved=()=>false;
 // The same record can sit in Film today and in its column. Keep every copy current.
@@ -164,37 +176,39 @@ window.contentDrawer=function(first,firstCard,opener,d,setExit){
   const sync=task=>{Object.assign(b,task.board);Object.assign(t,task,{board:b});putTask(task);};
 
   // ---- original
-  const clip=el("section","","cb-original");clip.append(el("h2","Original clip"));
+  const clip=el("details","","cb-original");clip.append(el("summary","Original clip"));clip.open=t.record!=="script";
   let frame=null;
   if(t.source?.embed?.startsWith("https://www.youtube-nocookie.com/embed/")){
    const wrap=el("div","","kanban-source-video");frame=el("iframe");
    frame.referrerPolicy="strict-origin-when-cross-origin";frame.title="Original video";frame.allowFullscreen=true;
-   frame.setAttribute("allow","autoplay; encrypted-media; picture-in-picture; fullscreen");frame.src=t.source.embed;wrap.append(frame);clip.append(wrap);
+   frame.setAttribute("allow","autoplay; encrypted-media; picture-in-picture; fullscreen");if(clip.open)frame.src=t.source.embed;clip.addEventListener("toggle",()=>{if(clip.open&&!frame.src)frame.src=t.source.embed;});wrap.append(frame);clip.append(wrap);
    d.addEventListener("close",()=>wrap.remove(),{once:true});
   }
   if(t.source?.trusted){const a=el("a",frame?"Not playing? Open the original":"Open the original","kanban-source-link");a.href=t.source.url;a.target="_blank";a.rel="noopener noreferrer";clip.append(a);}
   else clip.append(el("p",t.source?"The saved link isn’t a known video site, so it isn’t opened: "+t.source.url:"Original clip unavailable.","cb-none"));
-  const value=(into,name,v)=>{into.append(el("h3",name),el("p",v||"Unavailable",v?"cb-value":"cb-none"));};
+  const value=(into,name,v)=>{if(v)into.append(el("h3",name),el("p",v,"cb-value"));};
   value(clip,"Reported numbers",t.source?.facts);
   for(const [name,v] of b.original){
    if(name==="Full original script"){if(v){const x=el("details");x.append(el("summary",name),el("p",v,"cb-value"));clip.append(x);}}
    else value(clip,name,v);
   }
   if(b.links.length)clip.append(el("p","Linked source: "+b.links.join(" · "),"task-why"));
-  scroll.append(clip);
 
   // ---- mine
   if(b.fields.length){
-   const own=el("section");own.append(el("h2",t.record==="script"?"Your version":"Your adaptation"));
+   // What you read on camera stays open. The rest of the writing is one tap away.
+   const own=el("div"),rest=el("details"),main=["spoken_hook","script","adapted_hook"];rest.append(el("summary","Setup, hooks and caption"));
    for(const [name,label] of b.fields){
     const short=["title","runtime"].includes(name),x=el(short?"input":"textarea");
-    if(!short)x.rows=name==="script"?12:name==="caption"?4:2;
-    x.maxLength=8000;x.value=b.mine[name];inputs[name]=x;base[name]=x.value;own.append(field(label,x));
+    if(!short)x.rows=name==="script"?10:name==="caption"?4:2;
+    if(name==="script")x.className="cb-words";
+    x.maxLength=8000;x.value=b.mine[name];inputs[name]=x;base[name]=x.value;(main.includes(name)&&!(name==="spoken_hook"&&b.mine.spoken_hook&&b.mine.script.startsWith(b.mine.spoken_hook))?own:rest).append(field(label,x));
    }
-   scroll.append(own);
+   scroll.append(own);if(rest.children.length>1)scroll.append(rest);
   }
+  scroll.append(clip);
   const place=el("details");place.open=Boolean(b.map.invalid);
-  place.append(el("summary","Program and lesson: "+(b.place||"Unassigned")+(b.badge&&b.badge!=="Unassigned"?" ("+b.badge+")":"")));
+  place.append(el("summary","Lesson: "+(b.place||"Unassigned")+(b.badge&&b.badge!=="Unassigned"?" ("+b.badge+")":"")));
   if(b.map.invalid)place.append(el("p","The saved lesson details don’t agree: "+b.map.invalid+". They count for nothing until fixed.","cb-none"));
   if(b.map.classification_reason)value(place,"Why it was filed here",b.map.classification_reason);
   map=mapper({...b.map},t.record==="hook"?"hook":t.record==="video"?"source":"");mapBase=map.value();place.append(map.box);
@@ -204,14 +218,15 @@ window.contentDrawer=function(first,firstCard,opener,d,setExit){
    place.append(field("Finished client video",url),l,el("p","This only marks the lesson ready on your board. It doesn’t give any client access.","task-why"));
   }
   scroll.append(place);
-  if(b.extra.length){const x=el("details");x.append(el("summary","Other saved details"));for(const [k,v] of b.extra)value(x,k,v);scroll.append(x);}
-  if(t.url&&t.record==="script"){const a=el("a","Open posted video");a.href=t.url;a.target="_blank";a.rel="noopener noreferrer";scroll.append(a);}
+  const more=el("details"),tools=el("div","","cb-tools");more.append(el("summary","More"),tools);
+  for(const [k,v] of b.extra)value(more,k,v);
+  if(t.url&&t.record==="script"){const a=el("a","Open posted video");a.href=t.url;a.target="_blank";a.rel="noopener noreferrer";more.append(a);}
   const forms=card?.querySelector("[data-kanban-content]")?.content.cloneNode(true);
   if(forms){
    forms.querySelector("form.pipe-move")?.closest("details")?.remove();
    if(forms.querySelector("form")){
     const x=el("details");x.append(el("summary","Edit original text or posted link"),forms);
-    x.addEventListener("submit",ev=>{if(dirty()){ev.preventDefault();say("Save your edits first.",true);}else guard=unsaved=()=>false;});scroll.append(x);
+    x.addEventListener("submit",ev=>{if(dirty()){ev.preventDefault();say("Save your edits first.",true);}else guard=unsaved=()=>false;});more.append(x);
    }
   }
 
@@ -230,7 +245,7 @@ window.contentDrawer=function(first,firstCard,opener,d,setExit){
    return dirty()&&!window.confirm("Close without saving your edits?");
   };
   const buttons=[];
-  const refresh=()=>{save.disabled=busy||!dirty();for(const x of buttons)x.disabled=busy;};
+  const refresh=()=>{const d=dirty();save.disabled=busy||!d;save.hidden=!d;if(calm)calm.hidden=d;for(const x of buttons)x.disabled=busy;};
   async function commit(extra={},withEdits=true){
    if(busy)return null;
    const sent=withEdits?edits():{},values=Object.fromEntries(Object.entries(inputs).map(([k,x])=>[k,x.value])),sentMap=map.value(),sentClient=client&&client();
@@ -255,39 +270,37 @@ window.contentDrawer=function(first,firstCard,opener,d,setExit){
    if(mineText())row.append(c);
    box.append(el("p","Reload to see the latest version. Copy your edit first if you want to keep it."),row);status.after(box);
   }
-  const save=btn("Save",()=>commit(),"primary");
+  // Two buttons at most: the safe one on the left becomes Save once something is edited.
+  let calm=null;
+  const save=btn("Save",()=>commit());
   const stage=picker(b.stages,t.stage);stage.setAttribute("aria-label","Stage");
   stage.onchange=()=>commit({stage:stage.value},false);buttons.push(stage);
-  const row1=el("div","","cb-row"),row2=el("div","","cb-row");
-  const watch=btn("Watch original",()=>{
-   if(frame){scroll.scrollTo({top:0});if(!frame.src.includes("autoplay"))frame.src=t.source.embed+"?autoplay=1&playsinline=1";frame.focus();}
-   else window.open(t.source.url,"_blank","noopener,noreferrer");
-  });
-  watch.disabled=!frame&&!t.source?.trusted;
-  row1.append(watch);
+  const row=el("div","","cb-row");
+  scroll.prepend(field("Stage",stage));
+  const again=btn(t.record==="script"?"Make another version":"Make a script from this",()=>{if(dirty()&&!window.confirm("Leave without saving your edits?"))return;draft(t,card);},t.record==="script"?"":"primary");buttons.push(again);
   if(t.record==="script"){
-   const c=btn("Copy script",()=>inputs.script.value.trim()?copy(inputs.script.value.trim(),c):say("There’s no script text to copy yet.",true));
-   row1.append(c);
+   const words=()=>inputs.script.value.trim(),none=()=>say("There’s no script text yet.",true);
+   calm=btn("Teleprompter",()=>words()?prompter(words()):none());row.append(calm,save);
    if(!["FILMED","PUBLISHED","ARCHIVED"].includes(t.stage)){
-    const film=btn("Filmed & next",async()=>{
+    const film=btn("Filmed, next",async()=>{
      const before=t.stage,task=await commit({stage:"FILMED"});if(!task)return;
      const following=nextCard(card,t.id),undo={task,before,card};
      if(following)show(readTask(following),following,undo);else show(task,card,undo);
     },"primary");
-    buttons.push(film);row1.append(film);
+    buttons.push(film);row.append(film);
    }
-   const pinRow=el("p");const pin=btn(b.pinned?"Unpin from Film today":"Pin to Film today",async()=>{if(await commit({pinned:b.pinned?"0":"1"},false))pin.textContent=b.pinned?"Unpin from Film today":"Pin to Film today";});
-   buttons.push(pin);pinRow.append(btn("Teleprompter",()=>inputs.script.value.trim()?prompter(inputs.script.value.trim()):say("There’s no script text yet.",true)),pin);
-   scroll.querySelector(".cb-original").after(pinRow);
-  }
-  const again=btn("Repackage",()=>{if(dirty()&&!window.confirm("Leave without saving your edits?"))return;draft(t,card);});buttons.push(again);
-  row2.append(stage,again,save);foot.append(row1,row2);
+   const c=btn("Copy script",()=>words()?copy(words(),c):none());
+   const pin=btn(b.pinned?"Unpin from Film":"Pin to Film",async()=>{if(await commit({pinned:b.pinned?"0":"1"},false))pin.textContent=b.pinned?"Unpin from Film":"Pin to Film";});
+   buttons.push(pin);tools.append(c,pin,again);
+  }else row.append(save,again);
+  scroll.append(more);if(!tools.children.length)tools.remove();if(more.children.length<2)more.remove();
+  foot.append(row);
   scroll.addEventListener("input",ev=>{delete ev.target.dataset.userTyped;if(status.textContent==="Saved")say("");refresh();});
   scroll.addEventListener("change",refresh);
   refresh();
   if(typeof message==="string")say(message);
   else if(message){
-   const box=el("span","Marked “"+message.task.name+"” filmed. "+(message.task.id===t.id?"Nothing else is ready to film. ":""));
+   const box=el("span","Marked “"+message.task.name+"” filmed. "+(message.task.id===t.id?"That’s the last one on this screen. ":""));
    const u=btn("Undo",async()=>{
     u.disabled=true;const target=message.task;
     const r=await send(target,{op:"save",revision:target.board.revision,stage:message.before});

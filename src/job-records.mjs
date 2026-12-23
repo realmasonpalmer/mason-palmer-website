@@ -7,7 +7,7 @@ import {pipelineStyles,pipelineScript,typeTabs,facebookUrl} from "./admin-lead-p
 import {kanbanCard} from "./kanban-inline.mjs";
 import {ensureRecordTables,pageRecords,publicRow,decodeCursor,writeRecord,splitJobFields} from "./job-record-store.mjs";
 import {CURRICULUM_FIELDS,normalizeCurriculum,curriculumConfig} from "./content-curriculum.mjs";
-import {contentBoardOn,boardGet,boardPost,boardReturn,boardNote,boardNoteCss} from "./content-board.mjs";
+import {contentBoardOn,boardGet,boardPost,boardReturn,boardNote,boardNoteCss,boardNav} from "./content-board.mjs";
 export {ensureRecordTables};
 
 export const KINDS=Object.freeze(["script","hook","video","creator","performance","run","brief","config","outreach","engaged","volume","ig_source"]);
@@ -276,12 +276,12 @@ export async function contentPage(req,env,origin,render){
  }
  const tab=TABS.find(([k])=>k===u.searchParams.get("tab"))||TABS[0];
  const nav=`<div class="pipe-toolbar"><nav class="pipe-tabs" aria-label="Content section">${TABS.map(([k,l])=>`<a ${k===tab[0]?'aria-current="page" ':""}href="/admin/content?tab=${k}">${l}</a>`).join("")}</nav></div>`;
- const head=`${css}<h1>Content</h1>${nav}`;
+ const head=boardOn?`${css}${boardNoteCss}<h1>Content</h1><div class="cb-bar">${boardNav(tab[0],TABS)}</div>`:`${css}<h1>Content</h1>${nav}`;
  const type=tab[0]==="scripts"?"script":tab[2];
  const cfg=BOARDS[type];
  if(!cfg){
   const rows=await load(db,tab[2]);
-  return render(head+(boardOn?boardNoteCss+await boardNote(req,db,tab[0],rows):"")+(type==="performance"?resultsPage(rows):type==="run"?jobLog(rows):table(rows,tab[1],"Nothing saved yet.")),200);
+  return render(head+(boardOn?await boardNote(req,db,tab[0],rows):"")+(type==="performance"?resultsPage(rows):type==="run"?jobLog(rows):table(rows,tab[1],"Nothing saved yet.")),200);
  }
  const rows=await load(db,type);
  const [hooks,scripts]=await Promise.all([
@@ -294,7 +294,7 @@ export async function contentPage(req,env,origin,render){
   const cards=await Promise.all(column.map(r=>recordCard(req,r,type,sources)));
   return `<section class="pipe-lane" aria-label="${e(name)}" data-drop-stage="${e(key)}"><h2>${e(name)} <span class="pipe-count">${column.length}</span></h2>${cards.join("")||`<p class="pipe-empty">${e(cfg.empty)}</p>`}</section>`;
  }));
- return render(`${head}${boardOn?boardNoteCss+await boardNote(req,db,tab[0],rows):""}<p class="pipe-help">${e(cfg.help)}</p>${rows.length?`<div class="rec-export"><button type="button" data-records-export="copy">Copy all</button><button type="button" data-records-export="csv" data-file="${e(tab[0])}">Download CSV</button></div>`:""}<div class="pipe-board rec-board" style="grid-template-columns:repeat(${cfg.stages.length},minmax(230px,1fr))" tabindex="0" aria-label="${e(cfg.label)} board">${lanes.join("")}</div>`,200,{script:pipelineScript,youtube:true});
+ return render(`${head}${boardOn?await boardNote(req,db,tab[0],rows):""}<p class="pipe-help">${e(cfg.help)}</p>${rows.length?`<div class="rec-export"><button type="button" data-records-export="copy">Copy all</button><button type="button" data-records-export="csv" data-file="${e(tab[0])}">Download CSV</button></div>`:""}<div class="pipe-board rec-board" style="grid-template-columns:repeat(${cfg.stages.length},minmax(230px,1fr))" tabindex="0" aria-label="${e(cfg.label)} board">${lanes.join("")}</div>`,200,{script:pipelineScript,youtube:true});
 }
 export async function messagesPage(req,env,render){
  const db=env.PRACTICE_DB;

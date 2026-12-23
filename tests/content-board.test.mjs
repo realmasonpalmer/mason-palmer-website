@@ -134,7 +134,7 @@ test("job classification is off by default and respects backfill, locks and owne
 
 test("programs filter before paging and unlabelled cards stay visible in All",async()=>{
  const x=setup(),n=RECORDS.script.length;
- assert.equal(ids(await x.page()).length,n);
+ assert.equal(ids(await x.page("?tab=scripts")).length,n);
  assert.deepEqual(ids(await x.page("?tab=scripts&program=lower_back")),["S-1","S-2","S-3","S-4"]);
  assert.deepEqual(ids(await x.page("?tab=scripts&program=neck_shoulders&area=neck")),["S-6"]);
  assert.deepEqual(ids(await x.page("?tab=scripts&program=neck_shoulders&area=shoulder")),["S-5"]);
@@ -144,25 +144,34 @@ test("programs filter before paging and unlabelled cards stay visible in All",as
  assert.deepEqual(ids(await x.page("?tab=scripts&program=all&role=social_short")),["S-3"]);
  assert.deepEqual(ids(await x.page("?tab=scripts&program=all&status=PUBLISHED")),["N01-1"]);
  assert.deepEqual(ids(await x.page("?tab=scripts&program=all&q=functional+strength")),["S-4"]);
- assert.deepEqual(ids(await x.page("?tab=scripts&program=nonsense&week=99")),ids(await x.page()));
- const film=html=>tasks(html.slice(0,html.indexOf('class="pipe-board'))).map(t=>t.id);
- assert.deepEqual(film(await x.page("?tab=scripts&program=lower_back")),["S-1","S-2","S-4"]);
- const none=await x.page("?tab=scripts&program=neck_shoulders");assert.match(none,/Nothing here is ready to film/);assert.deepEqual(film(none),["S-6"]);
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=nonsense&week=99")),ids(await x.page("?tab=scripts")));
+ const film=async q=>tasks(await x.page(q)).map(t=>t.id);
+ assert.deepEqual(await film("?tab=scripts&program=lower_back&view=film"),["S-1","S-2","S-4","S-3"]);
+ const none=await x.page("?tab=scripts&program=neck_shoulders&view=film");assert.match(none,/Nothing is ready to film\. This draft is closest/);assert.deepEqual(tasks(none).map(t=>t.id),["S-6"]);
+ assert.match(await x.page("?tab=scripts&program=all&q=zzzz&view=film"),/No ready or draft scripts match/);
 });
 
-test("pillars and sub-pillars are visible tabs that filter every view",async()=>{
- const x=setup(),nav=(html,name)=>[...(html.split('aria-label="'+name+'">')[1]?.split("</nav>")[0]||"").matchAll(/<a href="([^"]+)"( aria-current="true")?>([^<]+)/g)].map(([,href,on,label])=>({href:decode(href),on:Boolean(on),label}));
- for(const q of ["?tab=scripts&program=all","?tab=scripts&program=lower_back&view=coverage","?tab=scripts&program=all&view=film","?tab=hooks&program=all","?tab=videos&program=all"]){
-  const html=await x.page(q);assert.deepEqual(nav(html,"Pillar").map(a=>a.label),["All pillars","Listen","Lengthen","Strengthen"],q);assert.equal(nav(html,"Sub-pillar").length,0);
+test("one short menu and one filter button on every screen",async()=>{
+ const x=setup();
+ for(const [q,on] of [["","Film"],["?tab=scripts","Scripts"],["?tab=scripts&view=coverage","Lessons"],["?tab=hooks","Hooks"],["?tab=videos","Videos"]]){
+  const html=await x.page(q),nav=html.split('class="cb-nav"')[1].split("</nav>")[0];
+  assert.deepEqual([...nav.split("<details")[0].matchAll(/<a [^>]*>([^<]+)</g)].map(m=>m[1]),["Film","Scripts","Lessons"]);
+  assert.equal(nav.match(/(?:<a aria-current="page"[^>]*|<summary data-on="yes")>([^<]+)/)[1],on,q);
+  assert.equal((html.match(/class="cb-pop cb-filter"/g)||[]).length,1);assert.doesNotMatch(html,/cb-pills/);
  }
- const start=await x.page("?tab=scripts&program=lower_back&week=1"),listen=nav(start,"Pillar")[1],strong=nav(start,"Pillar")[3];
- assert.match(listen.href,/week=1/);assert.doesNotMatch(strong.href,/week=/);
- const html=await x.page(listen.href.split("content")[1]),subs=nav(html,"Sub-pillar");
- assert.deepEqual(subs.map(a=>a.label),["All Listen","Somatic awareness","Body scan","Breathwork","Self assessment","Anatomy"]);assert.ok(nav(html,"Pillar")[1].on);
- assert.deepEqual(ids(await x.page("?tab=scripts&program=lower_back&pillar=strengthen")),["S-4"]);
- const only=await x.page("?tab=scripts&program=lower_back&sub=mobility");
- assert.deepEqual(ids(only),["S-3"]);assert.ok(nav(only,"Pillar")[2].on);assert.ok(nav(only,"Sub-pillar").find(a=>a.label==="Mobility").on);
- assert.match(only,/<input type="hidden" name="sub" value="mobility">/);
+ for(const q of ["?tab=creators","?tab=results","?tab=runs","?tab=brief","?tab=settings"]){const html=await x.page(q);assert.match(html,/class="cb-nav"/);assert.doesNotMatch(html,/cb-filter" name/);}
+ assert.equal((await x.page("")).match(/<button type="button" class="kanban-card-toggle cb-primary"/g).length,1,"Film has one main action");
+});
+
+test("the filter offers pillars and sub-pillars together, and lessons group by them",async()=>{
+ const x=setup();
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=lower_back&focus=strengthen")),["S-4"]);
+ const only=await x.page("?tab=scripts&program=lower_back&focus=mobility&week=1");
+ assert.deepEqual(ids(only),["S-3"]);assert.match(only,/<\/span>Lower Back · Mobility<\/summary>/);assert.match(only,/<option value="mobility" selected>/);
+ const html=await x.page("?tab=scripts&program=lower_back&view=coverage&pillar=listen");
+ assert.deepEqual([...html.matchAll(/<a (aria-current="true" )?href="[^"]+"><b>(\w+)<\/b> <span>([^<]+)/g)].map(m=>[Boolean(m[1]),m[2],m[3]]),[[true,"Listen","0 of 20 filmed"],[false,"Lengthen","0 of 20 filmed"],[false,"Strengthen","0 of 12 filmed"]]);
+ const lessons=html.split('class="cb-lessons"')[1];
+ assert.deepEqual([...lessons.matchAll(/<summary><b>([^<]+)/g)].map(m=>m[1]),["Somatic awareness","Body scan","Breathwork","Self assessment","Anatomy"]);
 });
 
 test("the last view is remembered, an explicit address wins, and looking never writes",async()=>{
@@ -170,24 +179,24 @@ test("the last view is remembered, an explicit address wins, and looking never w
  const r=await x.get("?tab=scripts&program=lower_back&week=2"),cookie=r.headers.get("Set-Cookie");
  assert.match(cookie,/HttpOnly/);assert.match(cookie,/Secure/);assert.match(cookie,/Path=\/admin\/content/);
  const Cookie=cookie.split(";")[0];
- assert.deepEqual(ids(await x.page("",{Cookie})),["S-2"]);
+ assert.deepEqual(tasks(await x.page("",{Cookie})).map(t=>t.id),["S-2"]);
  assert.deepEqual(ids(await x.page("?tab=scripts",{Cookie})),["S-2"]);
  assert.equal(ids(await x.page("?tab=scripts&program=all",{Cookie})).length,RECORDS.script.length);
  assert.match(await x.page("?tab=scripts",{Cookie}),/href="\/admin\/content\?tab=hooks&amp;program=lower_back&amp;week=2"/);
  assert.equal((await x.get("",{Cookie:"content_view=%E0%A4%A"})).status,200);
  for(const q of ["?tab=scripts&view=coverage","?tab=scripts&view=film","?tab=videos","?tab=creators","?tab=results","?tab=runs","?tab=brief","?tab=settings"])assert.equal((await x.get(q)).status,200,q);
  assert.equal(x.dump(),before);
- for(const q of ["?tab=creators","?tab=runs","?tab=results"])assert.match(await x.page(q),/Global/);
+ assert.match(await x.page("?tab=runs"),/href="\/admin\/content\?tab=scripts&amp;view=film"/);
  const proof=decode((await x.page("?tab=scripts&program=lower_back&week=2")).match(/name="proof" value="([^"]+)"/)[1]);
  const back=await x.post({proof,published_url:""},{},"?tab=scripts&program=lower_back&week=2");
  assert.equal(back.headers.get("Location"),"/admin/content?tab=scripts&program=lower_back&week=2");
 });
 
 test("coverage lists every week, and an approved short leaves its lesson empty",async()=>{
- const x=setup(),html=await x.page("?tab=scripts&program=all&view=coverage");
+ const x=setup(),html=(await Promise.all(["listen","lengthen","strengthen"].map(k=>x.page("?tab=scripts&program=all&view=coverage&pillar="+k)))).join("");
  assert.equal((html.match(/data-slot="/g)||[]).length,104);
  for(const [slot,state] of [["B06-mobility","empty"],["B01-somatic_awareness","approved"],["N02-somatic_awareness","filmed"],["N03-self_assessment","draft"],["N12-stability","empty"]])assert.match(html,new RegExp('data-slot="'+slot+'" data-state="'+state+'"'));
- assert.match(html,/1 of 52 client lessons filmed · 0 client-ready/);
+ assert.match(html,/1 of 40 filmed/);
 });
 
 test("drawer data keeps linked sources, aliases and unknown fields, and escapes everything",async()=>{
@@ -274,7 +283,7 @@ test("turning the flag off restores the old board on the same records",async()=>
  const x=setup();await x.save(await x.task("script","S-1"),{f_caption:"Edited in the new view"});
  for(const flag of [undefined,"disabled","true"]){
   const html=await (await x.get("?tab=scripts&program=lower_back",{},{...x.env,PRACTICE_CONTENT_CURRICULUM:flag})).text();
-  assert.doesNotMatch(html,/data-content-board|cb-film|Global/);
+  assert.doesNotMatch(html,/data-content-board|cb-nav|cb-hero/);
   const all=tasks(html);assert.equal(all.length,RECORDS.script.length);assert.ok(all.every(t=>!t.board));
   assert.ok(all.find(t=>t.id==="S-1").sections.some(([,v])=>v==="Edited in the new view"));
   assert.match(html,/action="\/admin\/content" class="pipe-move"/);
