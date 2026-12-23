@@ -3,9 +3,11 @@
 ## Turn it on or off
 
 The new view shows only when the Worker variable `PRACTICE_CONTENT_CURRICULUM`
-is exactly `enabled`. It is not set anywhere yet, so the old board is what renders.
-Set it to anything else, or remove it, and the old board returns on the same records
-and routes. There is no migration to undo.
+is exactly `enabled`. `wrangler.jsonc` sets it to `enabled`, so it turns on at the next deploy.
+
+To turn it off right away, change the variable in the Cloudflare dashboard. Also change it in
+`wrangler.jsonc`, or the next deploy turns the view back on. The old board returns on the same
+records and routes. There is no migration to undo.
 
 The storage changes below (safe merging, paging, job checks) apply with the view off too.
 
