@@ -24,6 +24,11 @@ function readState(params,tab,stages=[]){
   pillar:pick("pillar",Object.keys(PILLARS)),sub:pick("sub",SUB_PILLARS),role:pick("role",ASSET_ROLES),status:pick("status",stages.map(([k])=>k)),
   q:(params.get("q")||"").trim().slice(0,100),view:tab==="scripts"?pick("view",VIEWS)||"board":"board"};
  s.area=s.program==="neck_shoulders"?pick("area",["neck","shoulder"]):"";
+ // The filter form offers pillars and sub-pillars as one choice.
+ const focus=params.get("focus");
+ if(PILLARS[focus]){s.pillar=focus;s.sub="";}else if(SUB_PILLARS.includes(focus)){s.pillar=pillarOf(focus);s.sub=focus;}
+ if(s.sub)s.pillar=pillarOf(s.sub);
+ if(s.pillar&&s.week&&!PILLARS[s.pillar].weeks.includes(Number(s.week)))s.week="";
  return s;
 }
 function stateUrl(s,change={}){
@@ -32,7 +37,7 @@ function stateUrl(s,change={}){
  if(next.show)p.set("show",next.show);
  return "/admin/content?"+p;
 }
-const hasState=params=>STATE_KEYS.some(k=>params.has(k));
+const hasState=params=>["focus",...STATE_KEYS].some(k=>k!=="view"&&params.has(k));
 const cookieParams=req=>{
  const raw=(req.headers.get("Cookie")||"").split(/;\s*/).find(x=>x.startsWith(COOKIE+"="))?.slice(COOKIE.length+1)||"";
  try{return new URLSearchParams(decodeURIComponent(raw));}catch{return new URLSearchParams();}
@@ -40,7 +45,7 @@ const cookieParams=req=>{
 // After a plain form save, go back to the same filtered view.
 export function boardReturn(u){
  const tab=u.searchParams.get("tab");
- if(!hasState(u.searchParams)||!FILTERED[tab])return "";
+ if(!hasState(u.searchParams)&&!u.searchParams.has("view")||!FILTERED[tab])return "";
  const p=new URLSearchParams();
  for(const k of ["tab",...STATE_KEYS,"show"])if(u.searchParams.get(k))p.set(k,u.searchParams.get(k).slice(0,100));
  return "/admin/content?"+p;
@@ -79,7 +84,7 @@ function runtimeText(v){
  return !s?"":/^\d+(\.\d+)?$/.test(s)?s+" sec":s;
 }
 const badge=m=>m.classification_state==="universal"?"Universal":m.classification_state==="review"?"Needs review":m.classification_state==="proposed"?"Proposed":m.classification_state==="confirmed"?"":m.program_id?"Not confirmed":"Unassigned";
-const placeText=m=>[m.lesson_id||(m.week_number?"Week "+m.week_number:""),m.sub_pillar?humanize(m.sub_pillar):m.pillar?PILLARS[m.pillar].label:""].filter(Boolean).join(" · ")||(PROGRAMS[m.program_id]?.label||"");
+const placeText=m=>[m.week_number?"Week "+m.week_number:"",m.sub_pillar?humanize(m.sub_pillar):m.pillar?PILLARS[m.pillar].label:""].filter(Boolean).join(" · ")||(PROGRAMS[m.program_id]?.label||"");
 
 async function boardTask(req,r,raw,type,sources,kit){
  const cfg=kit.BOARDS[type],stage=kit.stageOf(r,cfg),m=readCurriculum(r);
@@ -133,55 +138,55 @@ async function oneTask(req,db,row,type,kit){
 }
 async function card(req,row,type,sources,kit,here,{film=false}={}){
  const {raw,...r}=row,t=await boardTask(req,r,raw,type,sources,kit),b=t.board;
- const opening=type==="script"?b.mine.spoken_hook||b.mine.script.split("\n")[0]:type==="hook"?b.original[2][1]:t.source?.facts||"";
- const meta=[...(type==="script"?[runtimeText(b.mine.runtime)||"Runtime unavailable"]:[]),b.place].filter(Boolean).join(" · ");
+ const opening=film?b.mine.spoken_hook||b.mine.script.split("\n")[0]:type==="video"?t.source?.facts||"":"";
+ const meta=[type==="script"?runtimeText(b.mine.runtime):"",b.place].filter(Boolean).join(" · "),review=b.badge==="Needs review";
  const forms=kit.cardForms(r,type,sources,b.proof,here);
- return `<article class="pipe-card rec-card cb-card" data-lead-card data-kanban-inline${film?" data-film":""} data-task="${e(JSON.stringify(t))}"><h3 class="kanban-card-heading">${film?"":'<span class="kanban-grip" data-drag-grip draggable="true" title="Drag to move" aria-hidden="true">⠿</span>'}<span class="kanban-card-title">${e(t.name)}</span><button type="button" class="kanban-card-toggle kanban-card-open" data-kanban-toggle aria-haspopup="dialog" aria-label="Open ${e(t.name)}"><span class="kanban-chevron" aria-hidden="true">›</span></button></h3><p class="cb-opening">${e(opening.slice(0,180)||"No opening line yet")}</p><p class="cb-meta">${e(meta)}${b.pinned?' <span class="pipe-tag">Pinned</span>':""}${b.badge?` <span class="pipe-tag">${e(b.badge)}</span>`:""}</p><template data-kanban-content>${forms}</template></article>`;
+ const open=film==="next"?`<button type="button" class="kanban-card-toggle cb-primary" data-kanban-toggle aria-haspopup="dialog">Open script</button>`:"";
+ const arrow=open?"":`<button type="button" class="kanban-card-toggle kanban-card-open" data-kanban-toggle aria-haspopup="dialog" aria-label="Open ${e(t.name)}"><span class="kanban-chevron" aria-hidden="true">›</span></button>`;
+ return `<article class="pipe-card rec-card cb-card" data-lead-card data-kanban-inline${film?` data-film="${film}"`:""} data-task="${e(JSON.stringify(t))}"><h3 class="kanban-card-heading">${film?"":'<span class="kanban-grip" data-drag-grip draggable="true" title="Drag to move" aria-hidden="true">⠿</span>'}<span class="kanban-card-title">${e(t.name)}</span>${arrow}</h3>${opening?`<p class="cb-opening">${e(opening.slice(0,180))}</p>`:""}${meta||b.pinned||review?`<p class="cb-meta">${e(meta)}${b.pinned?' <span class="pipe-tag">Pinned</span>':""}${review?' <span class="pipe-tag">Needs review</span>':""}</p>`:""}${open}<template data-kanban-content>${forms}</template></article>`;
 }
 
 // ---------- page ----------
 const option=(v,l,on)=>`<option value="${e(v)}"${on?" selected":""}>${e(l)}</option>`;
 const select=(name,label,options,value,empty)=>`<label>${e(label)}<select name="${name}">${empty?option("",empty,!value):""}${options.map(([k,l])=>option(k,l,k===value)).join("")}</select></label>`;
-function toolbar(s,stages,kit){
- const link=(change,label,on)=>`<a href="${e(stateUrl(s,change))}"${on?' aria-current="true"':""}>${e(label)}</a>`;
- const programs=PROGRAM_CHOICES.map(([k,l])=>link({program:k,area:""},l,s.program===k)).join("");
- const area=s.program==="neck_shoulders"&&s.view!=="coverage"?`<nav class="cb-pills cb-area" aria-label="Body area">${[["","Both"],["neck","Neck"],["shoulder","Shoulder"]].map(([k,l])=>link({area:k},l,s.area===k)).join("")}</nav>`:"";
- const views=s.tab==="scripts"?`<nav class="cb-pills" aria-label="View">${[["board","Board"],["film","Film today"],["coverage","Coverage"]].map(([k,l])=>link({view:k},l,s.view===k)).join("")}</nav>`:"";
- // Pillar tabs, then that pillar's methods. A week outside the chosen pillar is dropped so a tap never lands on an empty mix.
- const pillar=s.pillar||pillarOf(s.sub),weekIn=k=>!k||PILLARS[k].weeks.includes(Number(s.week))?s.week:"";
- const pillars=`<nav class="cb-pills cb-pillars" aria-label="Pillar">${[["","All pillars"],...Object.entries(PILLARS).map(([k,p])=>[k,p.label])].map(([k,l])=>link({pillar:k,sub:"",week:weekIn(k)},l,pillar===k)).join("")}</nav>`;
- const subs=pillar?`<nav class="cb-pills cb-area" aria-label="Sub-pillar">${[["","All "+PILLARS[pillar].label],...PILLARS[pillar].subs.map(k=>[k,humanize(k)])].map(([k,l])=>link({pillar,sub:k,week:weekIn(pillar)},l,s.sub===k)).join("")}</nav>`:"";
- const weeks=(pillar?PILLARS[pillar].weeks:Array.from({length:12},(_,i)=>i+1)).map(w=>w-1).map(i=>[String(i+1),PROGRAMS[s.program]?`${lessonId(s.program,i+1)} · ${lessonTitle(s.program,i+1)}`:"Week "+(i+1)]);
- const keep=["tab","program","area","view","pillar","sub"].filter(k=>s[k]&&!(k==="view"&&s[k]==="board")).map(k=>`<input type="hidden" name="${k}" value="${e(s[k])}">`).join("");
- const more=["role","status","q"].filter(k=>s[k]);
- const names={week:s.week&&"Week "+s.week,area:s.area&&humanize(s.area),pillar:s.pillar&&PILLARS[s.pillar].label,sub:s.sub&&humanize(s.sub),role:s.role&&humanize(s.role),status:s.status&&stages.find(([k])=>k===s.status)?.[1],q:s.q&&"“"+s.q+"”"};
- const active=[...(s.program==="all"?[]:[["program",PROGRAM_CHOICES.find(([k])=>k===s.program)[1]]]),...Object.entries(names).filter(([,v])=>v)];
- return `<div class="cb-top"><nav class="cb-pills cb-programs" aria-label="Program">${programs}</nav>${area}${views}</div>
-<div class="cb-top cb-tabs">${pillars}${subs}</div>
-<form method="get" action="/admin/content" class="cb-filters" data-cb-filters>${keep}${select("week","Week",weeks,s.week,"All weeks")}<details${more.length?" open":""}><summary>More</summary><div>${select("role","Used as",ASSET_ROLES.map(k=>[k,humanize(k)]),s.role,"Any")}${select("status","Status",stages,s.status,"Any")}<label>Search<input type="search" name="q" value="${e(s.q)}" maxlength="100"></label><button>Apply</button></div></details></form>
-${active.length?`<p class="cb-active"><span>Showing: ${active.map(([,v])=>e(v)).join(", ")}</span> <a href="${e("/admin/content?"+new URLSearchParams({tab:s.tab,program:"all",...(s.view==="board"?{}:{view:s.view})}))}">Clear</a></p>`:""}`;
+// One menu for the whole section: the three jobs, then everything else behind More.
+export function boardNav(tab,tabs,s=null){
+ const at=(t,view)=>s?stateUrl(s,{tab:t,view:view||"",status:""}):"/admin/content?"+new URLSearchParams({tab:t,...(view?{view}:{})});
+ const on=tab==="scripts"?s?.view||"board":"",rest=tabs.filter(([k])=>k!=="scripts"),here=rest.find(([k])=>k===tab);
+ const main=[["film","Film"],["board","Scripts"],["coverage","Lessons"]].map(([k,l])=>`<a ${k===on?'aria-current="page" ':""}href="${e(at("scripts",k==="board"?"":k))}">${l}</a>`).join("");
+ return `<nav class="cb-nav" aria-label="Content section">${main}<details class="cb-pop" name="cb-pop"><summary${here?' data-on="yes"':""}>${e(here?here[1]:"More")}</summary><div class="cb-menu">${rest.map(([k,l])=>`<a ${k===tab?'aria-current="page" ':""}href="${e(FILTERED[k]?at(k):"/admin/content?tab="+k)}">${e(l)}</a>`).join("")}</div></details></nav>`;
+}
+// Every filter sits behind one button that says what is showing.
+function filterButton(s,stages){
+ const lessons=s.view==="coverage",focus=s.sub||s.pillar;
+ const names=[s.program==="all"?"All programs":PROGRAM_CHOICES.find(([k])=>k===s.program)[1],s.area&&humanize(s.area),!lessons&&(s.sub?humanize(s.sub):s.pillar&&PILLARS[s.pillar].label),!lessons&&s.week&&"Week "+s.week,!lessons&&s.role&&humanize(s.role),!lessons&&s.status&&stages.find(([k])=>k===s.status)?.[1],!lessons&&s.q&&"“"+s.q+"”"].filter(Boolean);
+ const weeks=Array.from({length:12},(_,i)=>[String(i+1),PROGRAMS[s.program]?`Week ${i+1}: ${lessonTitle(s.program,i+1)}`:"Week "+(i+1)]);
+ const pillars=`<label>Pillar<select name="focus">${option("","All pillars",!focus)}${Object.entries(PILLARS).map(([k,p])=>`<optgroup label="${e(p.label)}">${option(k,"All "+p.label,focus===k)}${p.subs.map(x=>option(x,humanize(x),focus===x)).join("")}</optgroup>`).join("")}</select></label>`;
+ const area=s.program==="neck_shoulders"?select("area","Body area",[["neck","Neck"],["shoulder","Shoulder"]],s.area,"Both"):"";
+ const rest=lessons?"":`${pillars}${select("week","Week",weeks,s.week,"All weeks")}<label>Search<input type="search" name="q" value="${e(s.q)}" maxlength="100"></label><details${s.area||s.role||s.status?" open":""}><summary>More filters</summary>${area}${select("role","Used as",ASSET_ROLES.map(k=>[k,humanize(k)]),s.role,"Any")}${s.view==="film"?"":select("status","Stage",stages,s.status,"Any")}</details>`;
+ const reset="/admin/content?"+new URLSearchParams({tab:s.tab,program:"all",...(s.view==="board"?{}:{view:s.view})});
+ return `<details class="cb-pop cb-filter" name="cb-pop"><summary><span class="pipe-sr">Filter: </span>${names.map(e).join(" · ")}</summary><form method="get" action="/admin/content" class="cb-menu"><input type="hidden" name="tab" value="${e(s.tab)}">${s.view==="board"?"":`<input type="hidden" name="view" value="${e(s.view)}">`}${select("program","Program",[["all","All programs"],...PROGRAM_CHOICES.slice(1)],s.program)}${rest}<div class="cb-actions"><button class="cb-primary">Show</button><a href="${e(reset)}">Reset</a></div></form></details>`;
 }
 const counts=(slots,program)=>{
  const mine=[...slots.values()].filter(x=>!PROGRAMS[program]||x.program_id===program);
  return {mine,filmed:mine.filter(x=>x.state==="filmed").length,ready:mine.filter(x=>x.clientReady).length,next:mine.filter(slotMissing).sort((a,b)=>a.week_number-b.week_number)[0]};
 };
-function missingLine(slots,s){
- const c=counts(slots,s.program);
- return `<p class="cb-missing"><b>${c.filmed} of ${c.mine.length}</b> client lessons filmed, <b>${c.ready}</b> client-ready.${c.next?` Next missing: ${e(c.next.lesson_id+" "+c.next.title+" · "+humanize(c.next.sub_pillar))}.`:""} <a href="${e(stateUrl(s,{view:"coverage",area:""}))}">See what’s missing</a></p>`;
-}
-const STATE_LABEL={empty:"Empty",draft:"Draft",approved:"Approved for filming",filmed:"Filmed"};
-function coveragePage(slots,s){
- const programs=PROGRAMS[s.program]?[s.program]:Object.keys(PROGRAMS);
- const note=["universal","unassigned"].includes(s.program)?'<p class="pipe-empty">Universal and unassigned cards don’t fill a lesson, so both programs are shown.</p>':"";
- const body=programs.map(program=>{
-  const all=[...slots.values()].filter(x=>x.program_id===program),c=counts(slots,program);
-  const weeks=Array.from({length:12},(_,i)=>i+1).filter(w=>(!s.week||w===Number(s.week))&&(!s.pillar||pillarForWeek(w)===s.pillar)&&(!s.sub||pillarForWeek(w)===pillarOf(s.sub)));
-  return `<section class="cb-coverage" aria-label="${e(PROGRAMS[program].label)} coverage"><h2>${e(PROGRAMS[program].label)}</h2><p>${c.filmed} of ${c.mine.length} client lessons filmed · ${c.ready} client-ready</p>${weeks.map(w=>{
-   const list=all.filter(x=>x.week_number===w&&(!s.sub||x.sub_pillar===s.sub)),missing=list.filter(slotMissing).length;
-   return `<details${s.week||w===c.next?.week_number?" open":""}><summary><b>${lessonId(program,w)} ${e(lessonTitle(program,w))}</b> <span>Week ${w} · ${PILLARS[pillarForWeek(w)].label} · ${missing?missing+" of "+list.length+" missing":"all filmed"}</span></summary><div class="cb-slots">${list.map(x=>`<article class="cb-slot" data-slot="${x.slot_id}" data-state="${x.state}"><h3>${e(humanize(x.sub_pillar))}</h3><p><span class="cb-state" data-state="${x.state}">${STATE_LABEL[x.state]}</span></p><dl><div><dt>Client video</dt><dd>${x.clientReady?"Client-ready":"Not ready"}</dd></div><div><dt>Marketing shorts</dt><dd>${x.shorts?x.shorts+" ("+x.shortsFilmed+" filmed)":"None"}</dd></div><div><dt>Source clips and hooks</dt><dd>${x.sources||"None"}</dd></div>${x.proposed?`<div><dt>Proposed, not counted</dt><dd>${x.proposed}</dd></div>`:""}</dl><a href="${e(stateUrl({tab:"scripts",program},{week:String(w),sub:x.sub_pillar}))}">See scripts<span class="pipe-sr"> for ${e(x.slot_id)}</span></a> <a href="${e(stateUrl({tab:"hooks",program},{week:String(w),sub:x.sub_pillar}))}">See hooks<span class="pipe-sr"> for ${e(x.slot_id)}</span></a></article>`).join("")}</div></details>`;
-  }).join("")}</section>`;
- }).join("");
- return `<p class="pipe-help">Only confirmed client lessons count. A marketing short never completes a lesson, and marking a script filmed never gives a client access.</p>${note}${body}`;
+const STATE_LABEL={empty:"Not started",draft:"Draft",approved:"Ready to film",filmed:"Filmed"};
+// Pillar tabs, then that pillar's sub-pillars, then its weeks.
+function lessonsPage(slots,s){
+ const programs=PROGRAMS[s.program]?[s.program]:Object.keys(PROGRAMS),mine=[...slots.values()].filter(x=>programs.includes(x.program_id));
+ const next=counts(slots,s.program).next,pillar=s.pillar||(s.week?pillarForWeek(Number(s.week)):next?next.pillar:"listen");
+ const done=list=>list.filter(x=>x.state==="filmed").length;
+ const tabs=`<nav class="cb-tabs" aria-label="Pillar">${Object.entries(PILLARS).map(([k,p])=>{const list=mine.filter(x=>x.pillar===k);return `<a ${k===pillar?'aria-current="true" ':""}href="${e(stateUrl(s,{pillar:k,sub:"",week:""}))}"><b>${e(p.label)}</b> <span>${done(list)} of ${list.length} filmed</span></a>`;}).join("")}</nav>`;
+ const note=["universal","unassigned"].includes(s.program)?'<p class="cb-quiet">Universal and unassigned cards don’t fill a lesson, so both programs are shown.</p>':"";
+ const week=x=>{
+  const extra=[x.shorts&&x.shorts+" short"+(x.shorts===1?"":"s"),x.proposed&&x.proposed+" suggested, not counted"].filter(Boolean).join(" · ");
+  return `<li data-slot="${x.slot_id}" data-state="${x.state}"><a href="${e(stateUrl({tab:"scripts",program:x.program_id},{week:String(x.week_number),sub:x.sub_pillar}))}"><span><b>${e(x.title||lessonTitle(x.program_id,x.week_number))}</b><small>Week ${x.week_number}${extra?" · "+extra:""}</small></span><span class="cb-state" data-state="${x.state}">${x.clientReady?"Client-ready":STATE_LABEL[x.state]}</span></a>${x.sources?`<a class="cb-hooks" href="${e(stateUrl({tab:"hooks",program:x.program_id},{week:String(x.week_number),sub:x.sub_pillar}))}">${x.sources} source${x.sources===1?"":"s"}</a>`:""}</li>`;
+ };
+ return tabs+note+programs.map(program=>`<section class="cb-lessons" aria-label="${e(PROGRAMS[program].label)} lessons">${programs.length>1?`<h2>${e(PROGRAMS[program].label)}</h2>`:""}${PILLARS[pillar].subs.map(sub=>{
+  const list=mine.filter(x=>x.program_id===program&&x.sub_pillar===sub).sort((a,b)=>a.week_number-b.week_number);
+  return `<details${sub===s.sub?" open":""}><summary><b>${e(humanize(sub))}</b><span>${done(list)} of ${list.length}</span></summary><ul>${list.map(week).join("")}</ul></details>`;
+ }).join("")}</section>`).join("")+'<p class="cb-quiet">Only confirmed client lessons count. Shorts never complete a lesson, and filming one never gives a client access.</p>';
 }
 export async function boardGet(req,db,render,kit){
  const u=new URL(req.url),wanted=u.searchParams.get("card");
@@ -189,8 +194,9 @@ export async function boardGet(req,db,render,kit){
   const at=wanted.indexOf(":"),type=wanted.slice(0,at),row=Object.values(FILTERED).includes(type)?await readRecord(db,type,wanted.slice(at+1)):null;
   return row?json(200,{ok:true,task:await oneTask(req,db,row,type,kit)}):json(404,{error:"missing"});
  }
- const saved=cookieParams(req),explicit=hasState(u.searchParams);
- const params=explicit?u.searchParams:saved;
+ // Filters are remembered; the screen is not. Opening Content always starts on Film.
+ const explicit=hasState(u.searchParams),params=explicit?u.searchParams:cookieParams(req);
+ if(!explicit)params.set("view",u.searchParams.get("view")||(u.searchParams.has("tab")?"board":"film"));
  const tab=u.searchParams.has("tab")?u.searchParams.get("tab"):"scripts";
  const name=kit.TABS.some(([k])=>k===tab)?tab:"scripts",type=FILTERED[name];
  if(!type)return null;
@@ -203,43 +209,43 @@ export async function boardGet(req,db,render,kit){
   const [hooks,videos]=s.view==="coverage"?await Promise.all([loadEvery(db,"hook"),loadEvery(db,"video")]):[[],[]];
   slots=coverage(rows.map(record=>({record,stage:stageOf(record)})),[...hooks,...videos]);
  }
- if(s.view==="coverage")main=coveragePage(slots,s);
+ if(s.view==="coverage")main=lessonsPage(slots,s);
  else{
   const clean=({raw,...r})=>r,inScope=rows.filter(r=>matches(clean(r),s,stageOf(r)));
   let picks=[],drafts=[];
-  if(slots){
+  if(s.view==="film"){
    const scope=s.status?rows.filter(r=>matches(clean(r),{...s,status:""},"")):inScope,at=(...st)=>scope.filter(r=>st.includes(stageOf(r))).map(record=>({record}));
-   picks=pickToFilm(at("READY TO FILM"),slots);
-   if(!picks.length)drafts=pickToFilm(at("DRAFT","NEEDS REVISION"),slots);
+   picks=pickToFilm(at("READY TO FILM"),slots,4);
+   if(!picks.length)drafts=pickToFilm(at("DRAFT","NEEDS REVISION"),slots,4);
   }
   const lanes=s.view==="film"?[]:cfg.stages.map(([key,label])=>{const all=inScope.filter(r=>stageOf(r)===key);return {key,label,all,shown:all.slice(0,show)};});
   const visible=[...new Set([...lanes.flatMap(l=>l.shown),...picks.map(p=>p.record),...drafts.map(p=>p.record)])];
   const sources=await linkedSources(db,visible.map(clean),type,kit);
   const cards=(list,opts)=>Promise.all(list.map(r=>card(req,r,type,sources,kit,here,opts)));
-  if(slots){
-   const strip=await cards((picks.length?picks:drafts).map(p=>p.record),{film:true});
-   main+=missingLine(slots,s)+`<section class="cb-film" aria-label="Film today"><h2>Film today</h2>${picks.length?"":`<p class="pipe-empty">Nothing here is ready to film.${drafts.length?" These drafts are closest.":""}</p>`}<div class="cb-strip"${picks.length?"":" data-drafts"}>${strip.join("")}</div></section>`;
+  if(s.view==="film"){
+   const [first,...later]=(picks.length?picks:drafts).map(p=>p.record),c=counts(slots,s.program),ready=inScope.filter(r=>stageOf(r)==="READY TO FILM").length;
+   const row=async(list,film)=>(await cards(list,{film})).join("");
+   main+=first?`<div class="cb-hero"${picks.length?"":" data-drafts"}><p class="cb-eyebrow">${picks.length?"Film next":"Nothing is ready to film. This draft is closest."}</p>${await row([first],"next")}</div>${later.length?`<h2 class="cb-later">${picks.length?"After that":"Other drafts"}</h2><div class="cb-rows">${await row(later,"later")}</div>`:""}`:`<div class="cb-hero"><p class="cb-eyebrow">Nothing to film</p><p>No ready or draft scripts match this filter.</p></div>`;
+   main+=`<p class="cb-quiet"><a href="${e(stateUrl(s,{view:"",status:""}))}">${ready>1?`See all ${ready} ready scripts`:"See all scripts"}</a> · <a href="${e(stateUrl(s,{view:"coverage",area:""}))}">${c.filmed} of ${c.mine.length} lessons filmed</a></p>`;
   }
   if(s.view!=="film"){
    const hidden=lanes.some(l=>l.shown.length<l.all.length);
    const exports=!inScope.length?"":hidden?`<p class="rec-export"><a href="${e(stateUrl(s,{show:"all"}))}">Show all ${inScope.length} to copy or download them</a></p>`:`<div class="rec-export"><button type="button" data-records-export="copy">Copy all</button><button type="button" data-records-export="csv" data-file="${e(s.tab)}">Download CSV</button></div>`;
-   const cols=await Promise.all(lanes.map(async l=>`<section class="pipe-lane" aria-label="${e(l.label)}" data-drop-stage="${e(l.key)}"><h2>${e(l.label)} <span class="pipe-count">${l.all.length}</span></h2>${(await cards(l.shown)).join("")||`<p class="pipe-empty">${e(cfg.empty)}</p>`}${l.shown.length<l.all.length?`<a href="${e(stateUrl(s,{show:String(show+LANE_SIZE)}))}">Show more</a>`:""}</section>`));
-   main+=`<p class="pipe-help">${e(cfg.help.replace(/ handle, or open it.*/," handle, or open it to choose a stage."))}</p>${exports}<div class="pipe-board rec-board" style="grid-template-columns:repeat(${cfg.stages.length},minmax(230px,1fr))" tabindex="0" aria-label="${e(cfg.label)} board">${cols.join("")}</div>`;
+   const cols=await Promise.all(lanes.map(async l=>`<section class="pipe-lane" aria-label="${e(l.label)}" data-drop-stage="${e(l.key)}"><h2>${e(l.label)} <span class="pipe-count">${l.all.length}</span></h2>${(await cards(l.shown)).join("")||'<p class="pipe-empty">None</p>'}${l.shown.length<l.all.length?`<a href="${e(stateUrl(s,{show:String(show+LANE_SIZE)}))}">Show more</a>`:""}</section>`));
+   main+=`<div class="pipe-board rec-board" style="grid-template-columns:repeat(${cfg.stages.length},minmax(230px,1fr))" tabindex="0" aria-label="${e(cfg.label)} board">${cols.join("")}</div>${exports}`;
   }
  }
- const nav=`<div class="pipe-toolbar"><nav class="pipe-tabs" aria-label="Content section">${kit.TABS.map(([k,l])=>`<a ${k===s.tab?'aria-current="page" ':""}href="${e(FILTERED[k]?stateUrl(s,{tab:k,status:"",view:""}):"/admin/content?tab="+k)}">${l}</a>`).join("")}</nav></div>`;
  const contract={programs:PROGRAMS,pillars:PILLARS,roles:ASSET_ROLES,states:CLASSIFICATION_STATES,target:{program:PROGRAMS[s.program]?s.program:"",week:s.week,sub:s.sub}};
- const page=render(`${kit.css}<style>${contentBoardCss}</style><h1>Content</h1>${nav}<div data-content-board="${e(JSON.stringify(contract))}">${toolbar(s,cfg.stages,kit)}${main}</div>`,200,{script:pipelineScript+"\n"+contentBoardScript,youtube:true});
+ const page=render(`${kit.css}<style>${contentBoardCss}</style><div class="cb-page" data-content-board="${e(JSON.stringify(contract))}"><h1>Content</h1><div class="cb-bar">${boardNav(s.tab,kit.TABS,s)}${filterButton(s,cfg.stages)}</div>${main}</div>`,200,{script:pipelineScript+"\n"+contentBoardScript,youtube:true});
  // Remembered in this owner's browser only. Looking around never writes a record or a job setting.
  if(explicit)page.headers.append("Set-Cookie",`${COOKIE}=${encodeURIComponent(new URL(stateUrl(s),"https://x").search.slice(1))}; Path=/admin/content; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax`);
  return page;
 }
 // Creators, results, logs, the brief and settings are not tied to a program.
 export async function boardNote(req,db,tab,rows){
- const note='<p class="cb-global"><span class="pipe-tag">Global</span> Covers every program. Filters from Scripts, Hooks and Videos don’t apply here.</p>';
- if(tab!=="settings")return note;
+ if(tab!=="settings")return "";
  const now=curriculumConfig(rows),has=k=>rows.some(r=>r.key===k),proof=await signAdminForm(req,{action:"curriculum-settings"});
- return `${note}<form method="post" action="/admin/content?tab=settings" class="cb-settings"><h2>Scheduled job controls</h2><p>These change what the content jobs do. Browsing the board never does.</p><input type="hidden" name="op" value="settings"><input type="hidden" name="proof" value="${e(proof)}">${Object.entries(CONFIG).map(([k,c])=>select(k,c.label,c.options,has(k)?now[k]:"",has(k)?"":"Not set")).join("")}<button>Save job controls</button></form>`;
+ return `<form method="post" action="/admin/content?tab=settings" class="cb-settings"><h2>Scheduled job controls</h2><p>These change what the content jobs do. Browsing the board never does.</p><input type="hidden" name="op" value="settings"><input type="hidden" name="proof" value="${e(proof)}">${Object.entries(CONFIG).map(([k,c])=>select(k,c.label,c.options,has(k)?now[k]:"",has(k)?"":"Not set")).join("")}<button>Save job controls</button></form>`;
 }
 export const boardNoteCss=`<style>${contentBoardCss}</style>`;
 
