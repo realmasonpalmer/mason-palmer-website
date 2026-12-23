@@ -8,7 +8,7 @@ const answer=(out,more={})=>Response.json({stop_reason:"end_turn",content:[{type
 function setup(t,reply=()=>answer(good),env={ANTHROPIC_API_KEY:"test-key"}){
  const db=fixtureDb(),calls=[];seed(db,RECORDS);
  t.mock.method(console,"error",()=>{});
- t.mock.method(globalThis,"fetch",async(url,init)=>{calls.push({url,init,body:JSON.parse(init.body)});return reply();});
+ t.mock.method(globalThis,"fetch",async(url,init)=>{if(!["follow","manual",undefined].includes(init.redirect))throw new TypeError("Invalid redirect value");calls.push({url,init,body:JSON.parse(init.body)});return reply();});
  const all={PRACTICE_DB:db,PRACTICE_CONTENT_CURRICULUM:"enabled",...env},render=(b,status=200)=>new Response(b,{status});
  const ask=(q,init={})=>contentPage(new Request(origin+"/admin/content"+q,{headers,...init}),all,origin,render);
  const task=async(kind,id)=>(await (await ask("?card="+kind+":"+id)).json()).task;

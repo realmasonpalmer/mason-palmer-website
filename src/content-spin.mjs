@@ -46,12 +46,13 @@ const fail=(status,message)=>({error:{status,message}});
 export async function spinScript(apiKey,input,fetcher=fetch){
  let r,data;
  try{
-  r=await fetcher("https://api.anthropic.com/v1/messages",{method:"POST",redirect:"error",signal:AbortSignal.timeout(180000),
+  // Workers refuse redirect:"error". "manual" never forwards the key either, and a redirect is not ok below.
+  r=await fetcher("https://api.anthropic.com/v1/messages",{method:"POST",redirect:"manual",signal:AbortSignal.timeout(180000),
    headers:{"x-api-key":apiKey,"anthropic-version":"2026-10-21","anthropic-beta":"server-side-fallback-2026-07-01","Content-Type":"application/json"},
    body:JSON.stringify({model:SPIN_MODEL,max_tokens:16000,fallbacks:"default",system:SYSTEM,messages:[{role:"user",content:spinPrompt(input)}],
     output_config:{effort:"medium",format:{type:"json_schema",schema:SCHEMA}}})});
   data=await r.json();
- }catch{return fail(502,"Claude didn’t answer. Nothing was created. Try again.");}
+ }catch(e){console.error("content spin no reply",r?.status||0,e?.name||"");return fail(502,"Claude didn’t answer. Nothing was created. Try again.");}
  if(!r.ok){
   // Only the kind of error is logged. Never the key, the prompt or the reply.
   console.error("content spin failed",r.status,data?.error?.type||"");
