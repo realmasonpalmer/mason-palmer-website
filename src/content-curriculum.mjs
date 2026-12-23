@@ -79,19 +79,17 @@ const stageRank={"DRAFT":1,"NEEDS REVISION":1,"READY TO FILM":2,"FILMED":3,"PUBL
 export const SLOT_STATES=Object.freeze(["empty","draft","approved","filmed"]);
 export const clientReady=r=>r.client_asset_reviewed===true&&typeof r.client_asset_url==="string"&&/^https:\/\/[^\s]+$/.test(r.client_asset_url.trim());
 // scripts: [{record,stage}]; sources: hook and video records.
-// Only confirmed assignments count. A marketing short never fills a client lesson.
+// Every confirmed script is a lesson, whatever asset_role a job or an older card gave it. Clips and hooks are only sources.
 export function coverage(scripts,sources=[]){
- const out=new Map(SLOTS.map(s=>[s.slot_id,{...s,state:"empty",clientReady:false,lessons:0,shorts:0,shortsFilmed:0,sources:0,proposed:0}]));
+ const out=new Map(SLOTS.map(s=>[s.slot_id,{...s,state:"empty",clientReady:false,lessons:0,sources:0,proposed:0}]));
  for(const {record,stage} of scripts){
   const m=readCurriculum(record),slot=out.get(m.slot_id),rank=stageRank[stage]||0;
   if(!slot||!rank)continue;
   if(m.classification_state==="proposed")slot.proposed++;
   if(m.classification_state!=="confirmed")continue;
-  if(m.asset_role==="client_lesson"){
-   slot.lessons++;
-   if(rank>SLOT_STATES.indexOf(slot.state))slot.state=SLOT_STATES[rank];
-   if(clientReady(record))slot.clientReady=true;
-  }else if(m.asset_role==="social_short"){slot.shorts++;if(rank===3)slot.shortsFilmed++;}
+  slot.lessons++;
+  if(rank>SLOT_STATES.indexOf(slot.state))slot.state=SLOT_STATES[rank];
+  if(clientReady(record))slot.clientReady=true;
  }
  for(const record of sources){
   const m=readCurriculum(record),slot=out.get(m.slot_id);
@@ -104,11 +102,11 @@ export function coverage(scripts,sources=[]){
 export const slotMissing=slot=>Boolean(slot)&&slot.state!=="filmed"&&!slot.clientReady;
 
 const num=x=>{const n=Number(x);return Number.isFinite(n)?n:0;};
-// Up to three cards: pinned, then the earliest missing client lesson, then quality,
+// Up to three cards: pinned, then the earliest missing lesson, then quality,
 // then the same setup as the card before so nothing has to be moved between takes.
 export function pickToFilm(cards,slots,count=3){
  const left=cards.map(c=>({...c,m:readCurriculum(c.record)})),picked=[],filled=new Set();
- const week=c=>c.m.classification_state==="confirmed"&&c.m.asset_role==="client_lesson"&&slotMissing(slots.get(c.m.slot_id))&&!filled.has(c.m.slot_id)?c.m.week_number:99;
+ const week=c=>c.m.classification_state==="confirmed"&&slotMissing(slots.get(c.m.slot_id))&&!filled.has(c.m.slot_id)?c.m.week_number:99;
  const setup=c=>String(c.record.setup||"").trim().toLowerCase();
  while(left.length&&picked.length<count){
   const last=picked.length?setup(picked.at(-1)):"";

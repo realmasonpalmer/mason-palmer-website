@@ -43,12 +43,12 @@ test("curriculum has 104 lessons: 52 a program, four of each method, 5/5/3 a wee
  assert.equal(PROGRAMS.neck_shoulders.titles[7],"Reach across your body");assert.equal(PROGRAMS.lower_back.titles[8],"A smoother landing");
 });
 
-test("only a confirmed client lesson fills a slot; shorts, proposals and reviewed media stay separate",()=>{
+test("any confirmed script fills its lesson; proposals, sources and reviewed media stay separate",()=>{
  const at={...normalizeCurriculum({slot_id:"B09-stability"}).fields};
  const rec=(role,state="confirmed",more={})=>({...at,asset_role:role,classification_state:state,...more});
  const slot=(scripts,sources)=>coverage(scripts,sources).get("B09-stability");
  let s=slot([{record:rec("social_short"),stage:"READY TO FILM"},{record:rec("social_short"),stage:"FILMED"}],[rec("hook"),rec("source"),rec("source","proposed")]);
- assert.equal(s.state,"empty");assert.equal(s.shorts,2);assert.equal(s.shortsFilmed,1);assert.equal(s.sources,2);assert.equal(s.proposed,1);
+ assert.equal(s.state,"filmed");assert.equal(s.lessons,2);assert.equal(slot([{record:{...at,classification_state:"confirmed"},stage:"READY TO FILM"}]).state,"approved");assert.equal(s.sources,2);assert.equal(s.proposed,1);
  assert.equal(slot([{record:rec("client_lesson","proposed"),stage:"FILMED"}]).state,"empty");
  for(const [stage,state] of [["DRAFT","draft"],["NEEDS REVISION","draft"],["READY TO FILM","approved"],["FILMED","filmed"],["PUBLISHED","filmed"],["ARCHIVED","empty"]])assert.equal(slot([{record:rec("client_lesson"),stage}]).state,state);
  assert.equal(slot([{record:rec("client_lesson"),stage:"FILMED"}]).clientReady,false);
@@ -146,30 +146,34 @@ test("programs filter before paging and unlabelled cards stay visible in All",as
  assert.deepEqual(ids(await x.page("?tab=scripts&program=all&q=functional+strength")),["S-4"]);
  assert.deepEqual(ids(await x.page("?tab=scripts&program=nonsense&week=99")),ids(await x.page("?tab=scripts")));
  const film=async q=>tasks(await x.page(q)).map(t=>t.id);
- assert.deepEqual(await film("?tab=scripts&program=lower_back&view=film"),["S-1","S-2","S-4","S-3"]);
+ assert.deepEqual(await film("?tab=scripts&program=lower_back&view=film"),["S-1","S-2","S-3","S-4"]);
  const none=await x.page("?tab=scripts&program=neck_shoulders&view=film");assert.match(none,/Nothing is ready to film\. This draft is closest/);assert.deepEqual(tasks(none).map(t=>t.id),["S-6"]);
- assert.match(await x.page("?tab=scripts&program=all&q=zzzz&view=film"),/No ready or draft scripts match/);
+ assert.match(await x.page("?tab=scripts&program=all&q=zzzz&view=film"),/No ready or draft scripts here/);
 });
 
-test("one short menu and one filter button on every screen",async()=>{
+test("one short menu and the same two quick choices on every screen",async()=>{
  const x=setup();
  for(const [q,on] of [["","Film"],["?tab=scripts","Scripts"],["?tab=scripts&view=coverage","Lessons"],["?tab=hooks","Hooks"],["?tab=videos","Videos"]]){
   const html=await x.page(q),nav=html.split('class="cb-nav"')[1].split("</nav>")[0];
   assert.deepEqual([...nav.split("<details")[0].matchAll(/<a [^>]*>([^<]+)</g)].map(m=>m[1]),["Film","Scripts","Lessons"]);
   assert.equal(nav.match(/(?:<a aria-current="page"[^>]*|<summary data-on="yes")>([^<]+)/)[1],on,q);
-  assert.equal((html.match(/class="cb-pop cb-filter"/g)||[]).length,1);assert.doesNotMatch(html,/cb-pills/);
+  const labels=name=>[...html.split('aria-label="'+name+'"')[1].split("</nav>")[0].matchAll(/<a [^>]*>(?:<b>)?([^<]+)/g)].map(m=>m[1]),all=on==="Lessons"?[]:["All"];
+  assert.deepEqual(labels("Program"),[...all,"Neck &amp; Shoulders","Lower Back",...(all.length?["Unassigned"]:[])],q);assert.deepEqual(labels("Sub-pillar"),[...all,"Listen","Lengthen","Strengthen"],q);
+  assert.doesNotMatch(html.split("data-task")[0],/<select/,"no dropdowns above the cards");
  }
- for(const q of ["?tab=creators","?tab=results","?tab=runs","?tab=brief","?tab=settings"]){const html=await x.page(q);assert.match(html,/class="cb-nav"/);assert.doesNotMatch(html,/cb-filter" name/);}
+ for(const q of ["?tab=creators","?tab=results","?tab=runs","?tab=brief","?tab=settings"]){const html=await x.page(q);assert.match(html,/class="cb-nav"/);assert.doesNotMatch(html,/cb-seg" aria/);}
  assert.equal((await x.page("")).match(/<button type="button" class="kanban-card-toggle cb-primary"/g).length,1,"Film has one main action");
 });
 
-test("the filter offers pillars and sub-pillars together, and lessons group by them",async()=>{
+test("pillar tabs filter cards, and lessons group by pillar then method",async()=>{
  const x=setup();
- assert.deepEqual(ids(await x.page("?tab=scripts&program=lower_back&focus=strengthen")),["S-4"]);
- const only=await x.page("?tab=scripts&program=lower_back&focus=mobility&week=1");
- assert.deepEqual(ids(only),["S-3"]);assert.match(only,/<\/span>Lower Back · Mobility<\/summary>/);assert.match(only,/<option value="mobility" selected>/);
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=lower_back&pillar=strengthen")),["S-4"]);
+ const only=await x.page("?tab=scripts&program=lower_back&sub=mobility&week=6");
+ assert.deepEqual(ids(only),["S-3"]);assert.match(only,/Showing Mobility, Week 6 <a href="\/admin\/content\?tab=scripts&amp;program=lower_back&amp;pillar=lengthen">Clear/);
+ assert.doesNotMatch(await x.page("?tab=scripts&program=unassigned"),/aria-label="Sub-pillar"/);
+ assert.deepEqual(ids(await x.page("?tab=hooks&program=all&q=nobody")),["H-2"]);
  const html=await x.page("?tab=scripts&program=lower_back&view=coverage&pillar=listen");
- assert.deepEqual([...html.matchAll(/<a (aria-current="true" )?href="[^"]+"><b>(\w+)<\/b> <span>([^<]+)/g)].map(m=>[Boolean(m[1]),m[2],m[3]]),[[true,"Listen","0 of 20 filmed"],[false,"Lengthen","0 of 20 filmed"],[false,"Strengthen","0 of 12 filmed"]]);
+ assert.deepEqual([...html.matchAll(/<a (aria-current="true" )?href="[^"]+"><b>(\w+)<\/b><span>([^<]+)/g)].map(m=>[Boolean(m[1]),m[2],m[3]]),[[true,"Listen","0 of 20 filmed"],[false,"Lengthen","0 of 20 filmed"],[false,"Strengthen","0 of 12 filmed"]]);
  const lessons=html.split('class="cb-lessons"')[1];
  assert.deepEqual([...lessons.matchAll(/<summary><b>([^<]+)/g)].map(m=>m[1]),["Somatic awareness","Body scan","Breathwork","Self assessment","Anatomy"]);
 });
@@ -179,10 +183,10 @@ test("the last view is remembered, an explicit address wins, and looking never w
  const r=await x.get("?tab=scripts&program=lower_back&week=2"),cookie=r.headers.get("Set-Cookie");
  assert.match(cookie,/HttpOnly/);assert.match(cookie,/Secure/);assert.match(cookie,/Path=\/admin\/content/);
  const Cookie=cookie.split(";")[0];
- assert.deepEqual(tasks(await x.page("",{Cookie})).map(t=>t.id),["S-2"]);
- assert.deepEqual(ids(await x.page("?tab=scripts",{Cookie})),["S-2"]);
+ assert.deepEqual(tasks(await x.page("",{Cookie})).map(t=>t.id),["S-1","S-2","S-3","S-4"]);
+ assert.deepEqual(ids(await x.page("?tab=scripts",{Cookie})),["S-1","S-2","S-3","S-4"]);
  assert.equal(ids(await x.page("?tab=scripts&program=all",{Cookie})).length,RECORDS.script.length);
- assert.match(await x.page("?tab=scripts",{Cookie}),/href="\/admin\/content\?tab=hooks&amp;program=lower_back&amp;week=2"/);
+ assert.match(await x.page("?tab=scripts",{Cookie}),/href="\/admin\/content\?tab=hooks&amp;program=lower_back"/);
  assert.equal((await x.get("",{Cookie:"content_view=%E0%A4%A"})).status,200);
  for(const q of ["?tab=scripts&view=coverage","?tab=scripts&view=film","?tab=videos","?tab=creators","?tab=results","?tab=runs","?tab=brief","?tab=settings"])assert.equal((await x.get(q)).status,200,q);
  assert.equal(x.dump(),before);
@@ -192,11 +196,11 @@ test("the last view is remembered, an explicit address wins, and looking never w
  assert.equal(back.headers.get("Location"),"/admin/content?tab=scripts&program=lower_back&week=2");
 });
 
-test("coverage lists every week, and an approved short leaves its lesson empty",async()=>{
- const x=setup(),html=(await Promise.all(["listen","lengthen","strengthen"].map(k=>x.page("?tab=scripts&program=all&view=coverage&pillar="+k)))).join("");
+test("coverage lists every week, and an approved short counts as its lesson",async()=>{
+ const x=setup(),html=(await Promise.all(["neck_shoulders","lower_back"].flatMap(p=>["listen","lengthen","strengthen"].map(k=>x.page("?tab=scripts&program="+p+"&view=coverage&pillar="+k))))).join("");
  assert.equal((html.match(/data-slot="/g)||[]).length,104);
- for(const [slot,state] of [["B06-mobility","empty"],["B01-somatic_awareness","approved"],["N02-somatic_awareness","filmed"],["N03-self_assessment","draft"],["N12-stability","empty"]])assert.match(html,new RegExp('data-slot="'+slot+'" data-state="'+state+'"'));
- assert.match(html,/1 of 40 filmed/);
+ for(const [slot,state] of [["B06-mobility","approved"],["B01-somatic_awareness","approved"],["N02-somatic_awareness","filmed"],["N03-self_assessment","draft"],["N12-stability","empty"]])assert.match(html,new RegExp('data-slot="'+slot+'" data-state="'+state+'"'));
+ assert.match(html,/1 of 20 filmed/);
 });
 
 test("drawer data keeps linked sources, aliases and unknown fields, and escapes everything",async()=>{
@@ -253,6 +257,19 @@ test("owner mapping is validated, locked, clearable, and never rewrites the cont
  await x.save(ready.task,{client_url:"",client_reviewed:"1"});assert.equal(x.saved("script","S").client_asset_reviewed,undefined);
  await x.save(await x.task("script","S"),{m_program:"",m_week:"",m_sub:"",m_role:"",m_state:"",m_lock:""});
  assert.deepEqual(x.saved("script","S"),{title:"T",content_pillar:"Myth busting"});
+});
+
+test("a pillar chosen by hand is saved in the fields jobs already use, and jobs cannot move it",async()=>{
+ const x=setup({script:[{key:"S",title:"T",status:"DRAFT"}]});
+ const r=await x.save(await x.task("script","S"),{m_program:"lower_back",m_pillar:"lengthen",m_week:"",m_sub:"",m_role:"social_short",m_state:"confirmed",m_lock:"1"});
+ assert.equal(r.code,200);
+ assert.deepEqual(x.saved("script","S"),{title:"T",status:"DRAFT",curriculum_version:1,program_id:"lower_back",pillar:"lengthen",asset_role:"social_short",classification_state:"confirmed",mapping_locked:true});
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=lower_back&pillar=lengthen")),["S"]);
+ assert.equal((await x.save(r.task,{m_program:"lower_back",m_pillar:"listen",m_week:"",m_sub:"yoga",m_role:"",m_state:"confirmed",m_lock:"1"})).code,400);
+ await x.put("config",[{key:"curriculum_mode",value:"live"},{key:"curriculum_backfill",value:"on"}]);
+ const job=await x.put("script",[{key:"S",status:"READY TO FILM",script:"From the job",pillar:"listen",sub_pillar:"body_scan",program_id:"neck_shoulders"}]);
+ assert.equal(job.code,200);assert.equal(x.saved("script","S").script,"From the job");assert.equal(x.saved("script","S").status,"READY TO FILM");
+ assert.equal(x.saved("script","S").pillar,"lengthen");assert.equal(x.saved("script","S").program_id,"lower_back");
 });
 
 test("repackage makes one linked draft however often it is sent and leaves the source alone",async()=>{
