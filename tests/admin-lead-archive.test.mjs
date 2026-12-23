@@ -175,3 +175,55 @@ test("a drag can move a lead after sign-in refresh without replacing an interven
  assert.match(await html(get(route)),/Drag fixture/);
  assert.doesNotMatch(await html(get(archive)),/Drag fixture/);
 });
+
+test("B2C Kanban projects genuine inbound replies into one Engaged card, with manual moves and protected lanes intact", async t=>{
+ const {sql,db,get,stage,checkout}=fixture(t);
+ const {ensureCommunicationSchema}=await import("../src/admin-communications.mjs");
+ const {clientPhoneTable}=await import("../src/admin-client-phone.mjs");
+ await ensureCommunicationSchema(db);
+ sql.exec(clientPhoneTable);
+ const reply="a".repeat(32), duplicate="b".repeat(32), sent="c".repeat(32), stop="d".repeat(32), closed="e".repeat(32), paid="f".repeat(32), check="1".repeat(32), clientLead="2".repeat(32), noReply="3".repeat(32), facebook="4".repeat(32), optedOut="5".repeat(32);
+ const entry=(id,name,phone,cta="book",email=name.toLowerCase().replaceAll(" ","")+"@example.test")=>checkout(id,name,email,phone,cta);
+ entry(reply,"One Respondent","5035550110");entry(duplicate,"Duplicate Respondent","+15035550110","book","onerespondent@example.test");
+ entry(sent,"Only Sent","+15035550111");entry(stop,"Only Stop","+15035550112");entry(closed,"Closed Reply","+15035550113");
+ entry(paid,"Paid Reply","+15035550114");entry(check,"Checkout Reply","+15035550115");
+ entry(clientLead,"Imported Reply","+15035550116");entry(noReply,"Imported Silent","+15035550117");entry(facebook,"Facebook Reply","+15035550118","admin-facebook");
+ entry(optedOut,"Revoked Reply","+15035550119");
+ const mark=sql.prepare("INSERT INTO practice_lead_pipeline_stages(segment,lead_id,stage,revision,updated_at) VALUES('b2c',?,?,1,'2020-01-01 00:00:00')");
+ for(const id of [reply,sent,stop,closed,paid,check,clientLead,facebook,optedOut])mark.run(id,id===closed?"closed":id===check?"checkout":"contacted");
+ sql.prepare("UPDATE practice_checkout_leads SET stripe_session_id=? WHERE id=?").run("cs_fixture",paid);
+ sql.exec("INSERT INTO clients(id,email,name) VALUES('paid-client','paidreply@example.test','Paid Reply');INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES('purchase','paid-client','cs_fixture','single',1);INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) VALUES('booking','paid-client','purchase','2030-01-02','confirmed');INSERT INTO practice_payments(stripe_intent_id,booking_id,amount_cents,currency,paid_at) VALUES('pi','booking',25000,'usd','2030-01-01');");
+ for(const [id,email,phone] of [["imported-a","importedreply@example.test","+15035550116"],["imported-b","importedsilent@example.test","+15035550117"]]){
+  sql.prepare("INSERT INTO clients(id,email,name) VALUES(?,?,?)").run(id,email,id);
+  sql.prepare("INSERT INTO practice_client_phones(client_id,phone,revision) VALUES(?,?,1)").run(id,phone);
+  sql.prepare("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES(?,?,?,'legacy-90',1)").run("legacy-90:"+id,id,"legacy-import:legacy-90:"+id);
+ }
+ const received=Date.now()-4000, comm=sql.prepare("INSERT INTO practice_communications(id,kind,contact_id,channel,destination,body,status,created_at) VALUES(?,?,?,?,?,?,?,?)");
+ const msg=(id,contact,kind="b2c",channel="sms",body="Yes, I can come in.",status="received")=>comm.run(id,kind,contact,channel,"",body,status,received);
+ msg("inbound-reply",duplicate);msg("gmail-reply","imported-a","client","email");
+ msg("outbound-delivery",sent,"b2c","sms","Checking in","delivered");
+ msg("auto-booking-confirm",sent,"b2c","email","Automatic reminder","received");msg("inbound-stop",stop,"b2c","sms","STOP");
+ for(const id of [closed,paid,check,facebook,optedOut])msg("inbound-"+id,id);
+ sql.exec("INSERT INTO practice_contact_sms_consent(phone,evidence,consented_at,revoked_at) VALUES('+15035550119','Twilio opt-out',0,1000)");
+ const path="/admin/leads?segment=b2c&view=kanban";
+ const board=await html(get(path));
+ assert.match(board,/aria-label="Contacted"[\s\S]*?aria-label="Engaged"[\s\S]*?aria-label="Checkout started"/);
+ const lane=(page,name)=>page.match(new RegExp('<section class="pipe-lane" aria-label="'+name+'"[^>]*>[\\s\\S]*?</section>'))?.[0]||"";
+ const engaged=lane(board,"Engaged");
+ assert.match(engaged,/Respondent/);assert.match(engaged,/Imported Reply/);
+ assert.equal((engaged.match(/data-lead-card/g)||[]).length,2);
+ assert.match(engaged,/Review conversation/);assert.doesNotMatch(engaged,/free 30 minute massage/);
+ for(const name of ["Only Sent","Only Stop","Closed Reply","Paid Reply","Checkout Reply","Imported Silent","Facebook Reply","Revoked Reply"])assert.doesNotMatch(engaged,new RegExp(name));
+ assert.match(lane(board,"Paid"),/Paid Reply/);assert.match(lane(board,"Checkout started"),/Checkout Reply/);assert.match(lane(board,"Not moving forward"),/Closed Reply/);
+ assert.equal(sql.prepare("SELECT stage FROM practice_lead_pipeline_stages WHERE lead_id=?").get(reply).stage,"contacted");
+ assert.equal(sql.prepare("SELECT SUM(amount_cents) AS cents FROM practice_payments").get().cents,25000);
+ const list=await html(get("/admin/leads?segment=b2c&view=list"));
+ assert.match(list,/Review conversation/); // Same derived stage and filter in both views.
+ assert.match(await html(get("/admin/leads/facebook?view=kanban")),/Facebook Reply/);
+ assert.doesNotMatch(lane(await html(get("/admin/leads/facebook?view=kanban")),"Engaged"),/Facebook Reply/);
+ const card=engaged.match(/<article[^>]*>[\s\S]*?<\/article>/g).find(v=>v.includes("Respondent"));
+ const proof=card.match(/name="proof" value="([^"]+)"/)[1];
+ assert.equal((await stage(path,proof,"contacted")).status,303);
+ assert.doesNotMatch(lane(await html(get(path)),"Engaged"),/Respondent/);
+ assert.match(lane(await html(get(path)),"Contacted"),/Respondent/);
+});
