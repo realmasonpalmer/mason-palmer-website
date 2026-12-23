@@ -28,3 +28,24 @@ sql.prepare("UPDATE practice_manual_visits SET state='released' WHERE id='a'").r
 assert.equal((await legacyCreditsForClient(db,entry.id))[0].remaining,2);
 assert.equal((await legacyClientAdmin(new Request('https://example.com/admin/clients/import',{method:'POST',body:new URLSearchParams({})}),db,{origin:'https://example.com',normalizePhone:s=>s,render:(body,status)=>status})),403);
 console.log('Legacy import, replay, duplicate protection, debit/release, no payments and origin guard passed.');
+
+// Exercise an existing deployed 90-only view, then submit the actual signed import form.
+const oldView=sql.prepare("SELECT sql FROM sqlite_schema WHERE name='practice_quick_book_packages'").get().sql.replace("p.plan IN ('legacy-90','legacy-60')","p.plan='legacy-90'");
+sql.exec("DROP VIEW practice_quick_book_packages;"+oldView);
+const origin='https://example.com',headers={"Cf-Access-Jwt-Assertion":"fixture-session","Origin":origin},render=(body,status)=>({body,status}),options={origin,normalizePhone:s=>s,render};
+const form=await legacyClientAdmin(new Request(origin+'/admin/clients/import',{headers}),db,options);
+assert.equal(form.status,200);assert.match(form.body,/name="minutes".*?value="90".*?value="60"/);
+const proof=form.body.match(/name="proof" value="([^"]+)"/)[1];
+const body={proof,first:"Short",last:"Client",email:"short@example.invalid",phone:"+15035550155",credits:"2",minutes:"60"};
+const submit=fields=>legacyClientAdmin(new Request(origin+'/admin/clients/import',{method:'POST',headers,body:new URLSearchParams(fields)}),db,options);
+const invalid=await submit({...body,minutes:"45"});assert.equal(invalid.status,400);
+const added=await submit(body);assert.equal(added.status,200);assert.match(added.body,/2 remaining 60-minute package credits/);
+const fresh=sql.prepare("SELECT * FROM purchases WHERE plan='legacy-60'").get();assert.equal(fresh.sessions,2);
+assert.equal((await submit(body)).status,200);
+assert.equal((await submit({...body,minutes:"90"})).status,409);
+assert.equal(sql.prepare("SELECT count(*) n FROM purchases WHERE client_id=?").get(fresh.client_id).n,1);
+assert.equal((await legacyCreditsForClient(db,fresh.client_id))[0].plan,"legacy-60");
+assert.equal((await legacyCreditsForClient(db,entry.id))[0].remaining,2);
+assert.equal(sql.prepare("SELECT remaining FROM practice_quick_book_packages WHERE id=?").get(fresh.id).remaining,2);
+assert.equal(sql.prepare("SELECT count(*) n FROM practice_payments").get().n,0);
+console.log("60-minute signed import, old view upgrade, 90-minute compatibility and replay protection passed.");

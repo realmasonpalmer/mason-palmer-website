@@ -33,7 +33,7 @@ async function creditPackages(db,env,client,now){
   const today=pacificDate(now);
   const {results=[]}=await db.prepare(`SELECT booking_id,plan,remaining,expires_on FROM practice_self_book_packages
     WHERE client_id=? AND remaining>0 AND expires_on>? ORDER BY expires_on LIMIT 8`).bind(client.id,today).all();
-  const legacy=(await legacyRecoveryPackages(db,client.email)).map(p=>({...p,plan:"legacy-90",expires_on:NO_EXPIRY}));
+  const legacy=(await legacyRecoveryPackages(db,client.email)).map(p=>({...p,expires_on:NO_EXPIRY}));
   const topups=(await topupsForClient(db,client.id)).filter(p=>p.state==="active"&&p.remaining>0&&p.expires_on>today)
     .map(p=>({...p,booking_id:topupBookingId(p.id)}));
   // Spend whatever expires first.

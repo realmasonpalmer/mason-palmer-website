@@ -2000,6 +2000,7 @@ const quickPurchaseSelect=env=>{
 async function quickClientPanel(req,env,slot,q,durations,custom=false){
   const quickDurationSelect='<p><label>Session <select name="durationMinutes">'+
     (durations.includes(90)?'<option value="90">90-minute massage</option>':'')+
+    (durations.includes(60)?'<option value="60">60-minute imported credit</option>':'')+
     (durations.includes(30)?'<option value="30">Complimentary 30-minute massage</option>':'')+'</select></label></p>';
   const [clients,leads]=q?await Promise.all([
     findQuickClients(env.PRACTICE_DB,q),findQuickLeads(env.PRACTICE_DB,q)
@@ -2120,7 +2121,7 @@ async function quickAction(req,env,scope,f,a){
   if(scope==="quick-client"){
     if(!checkSlot(t,[],now,30*60000))return ownerFailure("That appointment time is no longer available.",409);
     const occupied=await adminOccupied(env,t-LENGTH-BUFFER,t+LENGTH+BUFFER);
-    const durations=[90,30].filter(n=>checkSlot(t,occupied,now,n*60000));
+    const durations=[90,60,30].filter(n=>checkSlot(t,occupied,now,n*60000));
     if(!durations.length)return ownerFailure("That appointment time is no longer available.",409);
     return quickClientPanel(req,env,slot,clean(f.get("q"),100),durations,custom);
   }
@@ -2144,9 +2145,9 @@ async function quickAction(req,env,scope,f,a){
   }
   if(scope==="quick-review"){
     const rawDuration=f.get("durationMinutes")??"90";
-    if(!["30","90"].includes(rawDuration))return ownerFailure("Choose a valid session duration.",400);
+    if(!["30","60","90"].includes(rawDuration))return ownerFailure("Choose a valid session duration.",400);
     const durationMinutes=Number(rawDuration),comped=durationMinutes===30;
-    if(comped&&f.get("plan"))return ownerFailure("Complimentary 30-minute visits cannot include a purchase.",400);
+    if(durationMinutes!==90&&f.get("plan"))return ownerFailure("This session type cannot include a purchase.",400);
     if(!checkSlot(t,await adminOccupied(env,t-LENGTH-BUFFER,t+LENGTH+BUFFER),now,durationMinutes*60000))return ownerFailure("That time was taken. Choose another.",409);
     const leadId=f.get("leadId"),clientId=f.get("clientId");
     if(leadId&&(clientId||f.get("name")||f.get("email")||f.get("plan")))
@@ -2167,20 +2168,20 @@ async function quickAction(req,env,scope,f,a){
         '</p><p>This holds the appointment and opens Stripe for the customer to enter a card. It does not charge a saved card.</p>'+
         ownerForm("quick-pay",proof,'<button>Prepare Stripe checkout</button>'),200,"today");
     }
-    const packages=comped?[]:await quickPackages(db,client.id,slot);
+    const packages=comped?[]:await quickPackages(db,client.id,slot,durationMinutes);
+    if(durationMinutes===60&&!packages.length)return ownerFailure("No imported 60-minute credit is available for this client.",400);
     const op=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");
     const proof=await signAdminForm(req,{action:"quick-confirm",operationId:op,slot,clientId:client.id||null,name:client.name,email:client.email,
       reviewedName:client.name,reviewedEmail:client.email,durationMinutes,custom,phone:phone||null,packages:packages.slice(0,20).map(p=>({id:p.id,remaining:p.remaining}))});
     const choice=packages.slice(0,20).map((p,i)=>'<p><label><input type="radio" name="package" value="'+esc(p.id)+'"'+(i?"":" checked")+
-      '> Use a '+esc(p.sessions)+'-session package credit · '+esc(p.remaining)+' → '+esc(p.remaining-1)+' available <small>'+(p.plan==='legacy-90'?'(imported credit)':p.expires_on===NO_EXPIRY?'(expires 6 months after first use)':'(expires '+esc(p.expires_on)+')')+'</small></label></p>').join("");
-    return practiceHtml('<h1>Review appointment</h1>'+(lead&&!client.id?'<p>This lead is not a client yet. Confirming will start a booking without taking a payment or using a package credit.</p>':'')+'<p><strong>'+esc(client.name)+'</strong> · '+esc(client.email)+(phone?' · '+esc(phone):'')+'<br>'+esc(adminWhen(slot))+(comped?' · Complimentary 30 minutes':' · 90 minutes')+'</p>'+
-      ownerForm("quick-confirm",proof,(comped?'<input type="hidden" name="package" value="none">':'<fieldset><legend>How to reserve it</legend>'+choice+'<p><label><input type="radio" name="package" value="none"'+
-      (packages.length?"":" checked")+'> Book without a package credit</label></p></fieldset>')+'<p>No card will be charged. A confirmation email will be sent to '+esc(client.email)+
+      '> Use a '+esc(p.sessions)+'-session package credit · '+esc(p.remaining)+' → '+esc(p.remaining-1)+' available <small>'+(['legacy-90','legacy-60'].includes(p.plan)?'(imported '+serviceMinutes(p.plan)+'-minute credit)':p.expires_on===NO_EXPIRY?'(expires 6 months after first use)':'(expires '+esc(p.expires_on)+')')+'</small></label></p>').join("");
+    return practiceHtml('<h1>Review appointment</h1>'+(lead&&!client.id?'<p>This lead is not a client yet. Confirming will start a booking without taking a payment or using a package credit.</p>':'')+'<p><strong>'+esc(client.name)+'</strong> · '+esc(client.email)+(phone?' · '+esc(phone):'')+'<br>'+esc(adminWhen(slot))+(comped?' · Complimentary 30 minutes':' · '+durationMinutes+' minutes')+'</p>'+
+      ownerForm("quick-confirm",proof,(comped?'<input type="hidden" name="package" value="none">':'<fieldset><legend>How to reserve it</legend>'+choice+(durationMinutes===60?'':'<p><label><input type="radio" name="package" value="none"'+(packages.length?"":" checked")+'> Book without a package credit</label></p>')+'</fieldset>')+'<p>No card will be charged. A confirmation email will be sent to '+esc(client.email)+
       ' after the Calendar appointment is verified.</p><button>Book and send confirmation</button> <a href="/admin#quick-booking">Cancel</a>'),200,"today");
   }
   const durationMinutes=a.durationMinutes??90,comped=durationMinutes===30;
   const picked=f.get("package"),p=a.packages?.find(x=>x.id===picked);
-  if(!(durationMinutes===60?scope==="quick-retry"&&shortPackageId(picked):[30,90].includes(durationMinutes))||(comped&&picked!=="none"))return ownerFailure("Complimentary 30-minute visits cannot use a package or payment.",400);
+  if(!(durationMinutes===60?shortPackageId(picked)&&(scope==="quick-retry"||picked.startsWith("legacy-60:")):[30,90].includes(durationMinutes)&&!shortPackageId(picked))||(comped&&picked!=="none"))return ownerFailure("Complimentary 30-minute visits cannot use a package or payment.",400);
   if(picked!=="none"&&!p)return ownerFailure("Choose a package shown in the review or book without a package.",400);
   const guardedBusy=(e,from,to)=>adminOccupied(e,from,to,a.operationId);
   const attempt=()=>confirmQuickBooking({
@@ -3019,7 +3020,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
       <td data-label="Intake">${submitted?`<a href="${intakeHref(base,x.id,from)}" aria-label="View intake for ${esc(profileTime(x.starts_at))}">View intake</a>`:esc(intakeStatus)}</td>
       ${demo?"":`<td data-label="Actions">${rowActions.get(x.id)||"—"}${checkoutForms.get(x.id)||""}</td>`}</tr>`;
   };
-  const paidPackages=prepaid.length?profileSection("Prepaid packages",`<ul>${prepaid.map(p=>`<li>${p.plan==="legacy-90"?"Imported 90-minute package":esc(PLANS[p.plan]?.name||topupName(p.plan)||p.plan)} · ${esc(p.remaining)} credits after recorded reservations${p.plan==="legacy-90"?" · Legacy credits; expiration not recorded":p.paid_at?" · Bought in the client portal "+esc(profileTime(p.paid_at))+(p.state==="active"?"":" · Paused: refunded or disputed in Stripe"):" · First appointment: "+esc(profileTime(p.starts_at))+(p.cancelled_at?" (canceled; review credits)":"")}</li>`).join("")}</ul><p class="muted">Confirm usage and any refunds before redeeming subsequent sessions.</p>`):"";
+  const paidPackages=prepaid.length?profileSection("Prepaid packages",`<ul>${prepaid.map(p=>`<li>${["legacy-90","legacy-60"].includes(p.plan)?"Imported "+serviceMinutes(p.plan)+"-minute package":esc(PLANS[p.plan]?.name||topupName(p.plan)||p.plan)} · ${esc(p.remaining)} credits after recorded reservations${["legacy-90","legacy-60"].includes(p.plan)?" · Legacy credits; expiration not recorded":p.paid_at?" · Bought in the client portal "+esc(profileTime(p.paid_at))+(p.state==="active"?"":" · Paused: refunded or disputed in Stripe"):" · First appointment: "+esc(profileTime(p.starts_at))+(p.cancelled_at?" (canceled; review credits)":"")}</li>`).join("")}</ul><p class="muted">Confirm usage and any refunds before redeeming subsequent sessions.</p>`):"";
   const summary=nextIntake?.schema_version===1
     ? `<dl class="intake-list">${intakeV1.map(([key,,labels],i)=>`<dt>${["Visit type","Stated goal","Pressure preference"][i]}</dt><dd>${esc(Object.hasOwn(labels,nextIntake[key])?labels[nextIntake[key]]:"No answer provided")}</dd>`).join("")}</dl>`:"";
   const records=tab==="intake"?[...intakeByBooking.values()].sort((a,b)=>recordedMs(b.submitted_at)-recordedMs(a.submitted_at)).slice(0,100):[];
