@@ -65,3 +65,15 @@ test("bell inlines safely on pages with no board",()=>{
  assert.doesNotMatch(leadPriorityScript,/<\/script/i);
  vm.runInNewContext(leadPriorityScript,{document:{querySelectorAll:()=>[],querySelector:()=>null,getElementById:()=>null}});
 });
+
+test("notification duration follows the same effective length as the calendar, including legacy credits",async()=>{
+ const {db,d1,add}=practice(),start="2027-01-18T19:00:00Z";
+ add("practice_manual_visits","legacy","c1",start,"legacy-60:fixture","confirmed",ago(1),90,null);
+ add("practice_manual_visits","topup","c1",start,"topup60:fixture","confirmed",ago(2),90,null);
+ add("practice_manual_visits","long","c1",start,"legacy-90:fixture","confirmed",ago(3),90,null);
+ assert.deepEqual((await readPracticeEvents(d1,now)).map(x=>x.text),["booked a 60-minute massage","booked a 60-minute massage","booked a 90-minute massage"]);
+ db.exec("ALTER TABLE practice_manual_visits ADD COLUMN appointment_duration_override INTEGER; ALTER TABLE practice_manual_visits ADD COLUMN invite_cash_terms TEXT");
+ db.prepare("INSERT INTO practice_manual_visits VALUES(?,?,?,?,?,?,?,?,?,?)").run("override","c1",start,null,"confirmed",ago(4),90,null,60,null);
+ db.prepare("INSERT INTO practice_manual_visits VALUES(?,?,?,?,?,?,?,?,?,?)").run("cash","c1",start,null,"confirmed",ago(5),90,null,null,"60:7500");
+ assert.deepEqual((await readPracticeEvents(d1,now)).map(x=>x.text),["booked a 60-minute massage","booked a 60-minute massage","booked a 90-minute massage","booked a 60-minute massage","booked a 60-minute massage"]);
+});

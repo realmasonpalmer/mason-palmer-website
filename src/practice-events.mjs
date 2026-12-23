@@ -1,5 +1,6 @@
 // New bookings and purchases for the notification bell. Reads saved records only;
 // never calls Stripe, sends anything, or changes a booking.
+import {manualVisitMinutes} from "./invite-cash.mjs";
 const DAY=86_400_000,LIMIT=40;
 const clean=value=>String(value||"").replace(/\s+/g," ").trim().slice(0,100);
 const money=cents=>"$"+(cents/100).toLocaleString("en-US",{minimumFractionDigits:cents%100?2:0,maximumFractionDigits:2});
@@ -41,11 +42,15 @@ export async function readPracticeEvents(db,now=Date.now()){
   const cols=await columns("practice_manual_visits");
   const paid=has("practice_appointment_checkouts")?"EXISTS(SELECT 1 FROM practice_appointment_checkouts x WHERE x.visit_id=v.id AND x.status='paid')":"0";
   await read(`SELECT v.id,v.client_id,c.name,v.starts_at,v.package_id,unixepoch(v.booked_at) AS at,${paid} AS paid,
-   ${cols.has("duration_minutes")?"v.duration_minutes":"90"} AS minutes,${cols.has("cancelled_at")?"v.cancelled_at IS NOT NULL OR ":""}v.state='released' AS cancelled
+   ${cols.has("duration_minutes")?"v.duration_minutes":"90"} AS duration_minutes,
+   ${cols.has("invite_cash_terms")?"v.invite_cash_terms":"NULL"} AS invite_cash_terms,
+   ${cols.has("appointment_duration_override")?"v.appointment_duration_override":"NULL"} AS appointment_duration_override,${cols.has("cancelled_at")?"v.cancelled_at IS NOT NULL OR ":""}v.state='released' AS cancelled
    FROM practice_manual_visits v JOIN clients c ON c.id=v.client_id
-   WHERE v.state IN ('confirmed','released') AND unixepoch(v.booked_at) BETWEEN ? AND ? ORDER BY at DESC LIMIT ?`,r=>({type:"booking",
-    text:"booked a "+(r.minutes===30&&!r.package_id&&!r.paid?"free ":"")+r.minutes+"-minute massage",
-    detail:[visit(r.starts_at),r.package_id?"package visit":"",r.cancelled?"later canceled":""],tab:"appointments"}));
+   WHERE v.state IN ('confirmed','released') AND unixepoch(v.booked_at) BETWEEN ? AND ? ORDER BY at DESC LIMIT ?`,r=>{
+    const minutes=manualVisitMinutes(r);
+    return {type:"booking",text:"booked a "+(minutes===30&&!r.package_id&&!r.paid?"free ":"")+minutes+"-minute massage",
+     detail:[visit(r.starts_at),r.package_id?"package visit":"",r.cancelled?"later canceled":""],tab:"appointments"};
+   });
  }
  if(has("clients","practice_appointment_checkouts"))
   await read(`SELECT x.visit_id AS id,x.client_id,c.name,x.starts_at,x.amount_cents,unixepoch(x.paid_at) AS at
