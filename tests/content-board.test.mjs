@@ -1,0 +1,291 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {leadsApi} from "../src/leads-api.mjs";
+import {contentPage} from "../src/job-records.mjs";
+import {writeRecord,readRecord,revisionOf} from "../src/job-record-store.mjs";
+import {SLOTS,PROGRAMS,PILLARS,normalizeCurriculum,coverage,pickToFilm,readCurriculum} from "../src/content-curriculum.mjs";
+import {trustedMedia} from "../src/content-board.mjs";
+import {contentBoardScript} from "../src/content-board-ui.mjs";
+import {fixtureDb,seed,ownerWorker,origin,RECORDS} from "./fixtures/content-board.mjs";
+
+const key="a".repeat(64),headers={"Cf-Access-Jwt-Assertion":"x.y.z",Origin:origin};
+const decode=s=>s.replace(/&(?:quot|amp|lt|gt|#39);/g,x=>({"&quot;":'"',"&amp;":"&","&lt;":"<","&gt;":">","&#39;":"'"}[x]));
+const tasks=html=>[...html.matchAll(/data-task="([^"]+)"/g)].map(([,x])=>JSON.parse(decode(x)));
+const board=html=>html.slice(html.indexOf('class="pipe-board'));
+const ids=html=>tasks(board(html)).map(t=>t.id).sort();
+function setup(records=RECORDS,flag="enabled"){
+ const db=fixtureDb();seed(db,records);
+ const env={PRACTICE_DB:db,PRACTICE_LEADS_TOKEN:key,PRACTICE_CONTENT_CURRICULUM:flag};
+ const render=(body,status=200)=>new Response(body,{status});
+ const get=(q="",more={},as=env)=>contentPage(new Request(origin+"/admin/content"+q,{headers:{...headers,...more}}),as,origin,render);
+ const post=(body,more={},q="")=>contentPage(new Request(origin+"/admin/content"+q,{method:"POST",headers:{...headers,...more},body:new URLSearchParams(body)}),env,origin,render);
+ const api=async(path,body)=>{const r=await leadsApi(new Request(origin+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+key,...(body?{"Content-Type":"application/json"}:{})},body:body&&JSON.stringify(body)}),env,origin);return {code:r.status,...await r.json()};};
+ const put=(kind,items)=>api("/api/leads",{segment:"records",kind,action:"upsert",items});
+ const task=async(kind,id)=>(await (await get("?card="+encodeURIComponent(kind+":"+id))).json()).task;
+ const save=async(t,body)=>{const r=await post({op:"save",proof:t.board.proof,revision:t.board.revision,...body});return {code:r.status,...await r.json()};};
+ const dump=()=>JSON.stringify(db.sql.prepare("SELECT * FROM practice_job_records ORDER BY kind,key").all());
+ const saved=(kind,id)=>JSON.parse(db.sql.prepare("SELECT data FROM practice_job_records WHERE kind=? AND key=?").get(kind,id).data);
+ return {db,env,get,post,api,put,task,save,dump,saved,page:async(q,more)=>(await get(q,more)).text()};
+}
+
+test("curriculum has 104 lessons: 52 a program, four of each method, 5/5/3 a week",()=>{
+ assert.equal(SLOTS.length,104);assert.equal(new Set(SLOTS.map(s=>s.slot_id)).size,104);
+ for(const program of Object.keys(PROGRAMS)){
+  const mine=SLOTS.filter(s=>s.program_id===program);assert.equal(mine.length,52);
+  for(const [pillar,p] of Object.entries(PILLARS))for(const sub of p.subs)assert.deepEqual(mine.filter(s=>s.sub_pillar===sub).map(s=>s.week_number),p.weeks,pillar);
+  assert.deepEqual(Array.from({length:12},(_,i)=>mine.filter(s=>s.week_number===i+1).length),[5,5,5,5,5,5,5,5,3,3,3,3]);
+ }
+ for(const s of SLOTS)assert.deepEqual(normalizeCurriculum({slot_id:s.slot_id}).fields,{slot_id:s.slot_id,program_id:s.program_id,pillar:s.pillar,sub_pillar:s.sub_pillar,lesson_id:s.lesson_id,week_number:s.week_number,curriculum_version:1});
+ assert.ok(normalizeCurriculum({slot_id:"N01-stability"}).error);
+ assert.equal(normalizeCurriculum({slot_id:"B09-stability"}).fields.pillar,"strengthen");
+ for(const bad of [{slot_id:"N01-1"},{program_id:"hips"},{sub_pillar:"yoga",week_number:2},{pillar:"listen",sub_pillar:"yoga"},{week_number:"3"},{week_number:13},{lesson_id:"B02",program_id:"neck_shoulders"},{curriculum_version:2},{mapping_locked:"yes"},{asset_role:"ad"}])assert.ok(normalizeCurriculum(bad).error,JSON.stringify(bad));
+ assert.deepEqual(normalizeCurriculum({program_id:"lower_back",classification_state:"proposed"}).fields,{program_id:"lower_back",classification_state:"proposed",curriculum_version:1});
+ assert.equal(PROGRAMS.neck_shoulders.titles[7],"Reach across your body");assert.equal(PROGRAMS.lower_back.titles[8],"A smoother landing");
+});
+
+test("only a confirmed client lesson fills a slot; shorts, proposals and reviewed media stay separate",()=>{
+ const at={...normalizeCurriculum({slot_id:"B09-stability"}).fields};
+ const rec=(role,state="confirmed",more={})=>({...at,asset_role:role,classification_state:state,...more});
+ const slot=(scripts,sources)=>coverage(scripts,sources).get("B09-stability");
+ let s=slot([{record:rec("social_short"),stage:"READY TO FILM"},{record:rec("social_short"),stage:"FILMED"}],[rec("hook"),rec("source"),rec("source","proposed")]);
+ assert.equal(s.state,"empty");assert.equal(s.shorts,2);assert.equal(s.shortsFilmed,1);assert.equal(s.sources,2);assert.equal(s.proposed,1);
+ assert.equal(slot([{record:rec("client_lesson","proposed"),stage:"FILMED"}]).state,"empty");
+ for(const [stage,state] of [["DRAFT","draft"],["NEEDS REVISION","draft"],["READY TO FILM","approved"],["FILMED","filmed"],["PUBLISHED","filmed"],["ARCHIVED","empty"]])assert.equal(slot([{record:rec("client_lesson"),stage}]).state,state);
+ assert.equal(slot([{record:rec("client_lesson"),stage:"FILMED"}]).clientReady,false);
+ for(const more of [{client_asset_url:"",client_asset_reviewed:true},{client_asset_url:"https://x.test/v"},{client_asset_url:" ",client_asset_reviewed:true}])assert.equal(slot([{record:rec("client_lesson","confirmed",more),stage:"FILMED"}]).clientReady,false);
+ assert.equal(slot([{record:rec("client_lesson","confirmed",{client_asset_url:"https://x.test/v",client_asset_reviewed:true}),stage:"FILMED"}]).clientReady,true);
+ assert.equal(readCurriculum({slot_id:"N01-stability",classification_state:"confirmed"}).classification_state,"review");
+});
+
+test("Film today: pinned, then earliest missing lesson, then quality, then the same setup",()=>{
+ const c=(id,slot,more={})=>({record:{id,...(slot?normalizeCurriculum({slot_id:slot,asset_role:"client_lesson",classification_state:"confirmed"}).fields:{}),...more}});
+ const pick=list=>pickToFilm(list,coverage([])).map(x=>x.record.id);
+ assert.deepEqual(pick([c("late","B09-stability",{quality_score:99}),c("early","B01-anatomy",{quality_score:10}),c("short","",{quality_score:100}),c("pin","",{film_pinned:true})]),["pin","early","late"]);
+ assert.deepEqual(pick([c("a","",{quality_score:90,setup:"Chair"}),c("b","",{quality_score:80,setup:"Bed"}),c("c","",{quality_score:80,setup:"chair"})]),["a","c","b"]);
+ assert.deepEqual(pick([c("one","B01-anatomy",{quality_score:9}),c("again","B01-anatomy",{quality_score:8}),c("next","B02-anatomy")]),["one","next","again"]);
+});
+
+test("records past 2,000 page fully, keep offsets working and stay reachable by key",async()=>{
+ const x=setup({}),put=x.db.sql.prepare("INSERT INTO practice_job_records(kind,key,data,created_at) VALUES('hook',?,?,?)");
+ x.db.sql.exec("BEGIN");for(let i=0;i<2305;i++)put.run("H-"+String(i).padStart(5,"0"),JSON.stringify({n:i,status:i%5?"NEW":"USED"}),"2026-01-01 00:00:"+String(Math.floor(i/50)).padStart(2,"0"));x.db.sql.exec("COMMIT");
+ const url="/api/leads?segment=records&kind=hook&limit=500",first=await x.api(url);
+ assert.equal(first.total,2305);assert.equal(first.items.length,500);
+ const seen=first.items.map(r=>r.key);let next=first.next_cursor;
+ await x.put("hook",[{key:"H-NEW",n:1}]);
+ while(next){const p=await x.api(url+"&cursor="+next);seen.push(...p.items.map(r=>r.key));next=p.next_cursor;}
+ assert.equal(seen.length,2305);assert.equal(new Set(seen).size,2305);assert.ok(!seen.includes("H-NEW"));
+ assert.equal((await x.api(url+"&offset=2300")).items.length,6);
+ assert.equal((await x.api("/api/leads?segment=records&kind=hook&key=H-00000")).items[0].n,0);
+ assert.equal((await x.api(url+"&status=USED")).total,461);
+ assert.equal((await x.api(url+"&cursor=nope")).code,400);
+ const html=await x.page("?tab=hooks&program=all");
+ assert.match(html,/Show all 2306 to copy/);assert.equal(ids(html).length,120);assert.equal((html.match(/class="pipe-count">(\d+)/g)||[]).map(s=>Number(s.split(">")[1])).reduce((a,b)=>a+b),2306);
+ assert.equal(ids(await x.page("?tab=hooks&program=all&q=H-0&show=all")).length,2305);
+});
+
+test("overlapping status and tagging writes both survive",async()=>{
+ const x=setup();
+ await x.put("config",[{key:"curriculum_mode",value:"live"},{key:"curriculum_backfill",value:"on"}]);
+ await Promise.all([x.put("hook",[{key:"H-3",status:"USED"}]),x.put("hook",[{key:"H-3",program_id:"lower_back",classification_state:"proposed"}]),x.put("hook",[{key:"H-3",note:"third"}])]);
+ const h=x.saved("hook","H-3");
+ assert.equal(h.status,"USED");assert.equal(h.program_id,"lower_back");assert.equal(h.note,"third");assert.equal(h.adapted_hook,"Old hook, no labels");
+});
+
+test("a write that lands between the check and the save is a conflict, not a loss",async()=>{
+ const x=setup(),row=await readRecord(x.db,"script","S-1"),revision=await revisionOf(row.raw);
+ const real=x.db.prepare;let once=true;
+ const racing={...x.db,prepare:q=>{if(once&&q.startsWith("UPDATE")){once=false;x.db.sql.prepare("UPDATE practice_job_records SET data=json_set(data,'$.status','FILMED') WHERE key='S-1'").run();}return real(q);}};
+ const done=await writeRecord(racing,"script","S-1",{caption:"mine"},{revision});
+ assert.equal(done.conflict,true);assert.equal(done.current.status,"FILMED");assert.notEqual(x.saved("script","S-1").caption,"mine");
+ const stale=await x.put("script",[{key:"S-1",status:"DRAFT",if_revision:revision},{key:"S-6",status:"DRAFT"}]);
+ assert.equal(stale.code,409);assert.deepEqual(stale.conflicts,["S-1"]);assert.equal(stale.saved,1);assert.equal(x.saved("script","S-1").status,"FILMED");
+ const fresh=(await x.api("/api/leads?segment=records&kind=script&key=S-1")).items[0];
+ assert.equal((await x.put("script",[{...fresh,status:"PUBLISHED",if_revision:fresh.record_revision}])).code,200);
+ assert.equal(x.saved("script","S-1").record_revision,undefined);assert.equal(x.saved("script","S-1").if_revision,undefined);
+ assert.equal((await x.put("script",[{key:"S-1",title:"dup",if_revision:"new"}])).code,409);
+ assert.equal((await x.put("script",[{key:"S-1",if_revision:"zzz"}])).code,400);
+});
+
+test("job classification is off by default and respects backfill, locks and owner-only fields",async()=>{
+ const x=setup(),tag={program_id:"lower_back",sub_pillar:"yoga",week_number:5,classification_state:"proposed"};
+ let r=await x.put("video",[{key:"V-9",video_title:"New",...tag}]);
+ assert.equal(r.code,200);assert.equal(r.saved,1);assert.ok(r.skipped[0].fields.includes("program_id"));assert.deepEqual(x.saved("video","V-9"),{video_title:"New"});
+ r=await x.put("video",[{key:"V-10",...tag}]);assert.equal(r.saved,0);assert.equal((await x.api("/api/leads?segment=records&kind=video&key=V-10")).total,0);
+ await x.put("config",[{key:"curriculum_mode",value:"shadow"}]);
+ assert.equal((await x.put("video",[{key:"V-10",...tag}])).saved,0);
+ await x.put("config",[{key:"curriculum_mode",value:"live"}]);
+ assert.equal((await x.put("video",[{key:"V-10",...tag}])).skipped,undefined);
+ assert.equal(x.saved("video","V-10").slot_id,"B05-yoga");assert.equal(x.saved("video","V-10").pillar,"lengthen");
+ // Moving to another method never leaves the old slot behind.
+ await x.put("video",[{key:"V-10",program_id:"lower_back",sub_pillar:"mobility"}]);
+ assert.equal(x.saved("video","V-10").slot_id,undefined);assert.equal(x.saved("video","V-10").sub_pillar,"mobility");
+ // Older record, backfill off: the rest of the update still saves.
+ r=await x.put("video",[{key:"V-9",views:5,...tag}]);
+ assert.equal(x.saved("video","V-9").views,5);assert.equal(x.saved("video","V-9").program_id,undefined);assert.ok(r.skipped[0].fields.includes("slot_id"));
+ await x.put("config",[{key:"curriculum_backfill",value:"on"}]);
+ await x.put("video",[{key:"V-9",...tag}]);assert.equal(x.saved("video","V-9").slot_id,"B05-yoga");
+ await writeRecord(x.db,"video","V-9",{mapping_locked:true});
+ r=await x.put("video",[{key:"V-9",views:6,mapping_locked:false,program_id:"neck_shoulders"}]);
+ const v=x.saved("video","V-9");assert.equal(v.views,6);assert.equal(v.mapping_locked,true);assert.equal(v.program_id,"lower_back");assert.deepEqual(r.skipped[0].fields.sort(),["mapping_locked","program_id"]);
+ assert.equal((await x.put("video",[{key:"V-11",slot_id:"N01-stability"}])).code,400);
+ r=await x.put("script",[{key:"S-1",client_asset_url:"https://x.test",client_asset_reviewed:true,film_pinned:true}]);
+ assert.equal(r.saved,0);assert.equal(x.saved("script","S-1").client_asset_reviewed,undefined);
+});
+
+test("programs filter before paging and unlabelled cards stay visible in All",async()=>{
+ const x=setup(),n=RECORDS.script.length;
+ assert.equal(ids(await x.page()).length,n);
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=lower_back")),["S-1","S-2","S-3","S-4"]);
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=neck_shoulders&area=neck")),["S-6"]);
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=neck_shoulders&area=shoulder")),["S-5"]);
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=unassigned")),["N01-1","S-7"]);
+ assert.deepEqual(ids(await x.page("?tab=hooks&program=universal")),["H-2"]);
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=lower_back&week=6")),["S-3"]);
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=all&role=social_short")),["S-3"]);
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=all&status=PUBLISHED")),["N01-1"]);
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=all&q=functional+strength")),["S-4"]);
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=nonsense&week=99")),ids(await x.page()));
+ const film=html=>tasks(html.slice(0,html.indexOf('class="pipe-board'))).map(t=>t.id);
+ assert.deepEqual(film(await x.page("?tab=scripts&program=lower_back")),["S-1","S-2","S-4"]);
+ const none=await x.page("?tab=scripts&program=neck_shoulders");assert.match(none,/Nothing here is ready to film/);assert.deepEqual(film(none),["S-6"]);
+});
+
+test("pillars and sub-pillars are visible tabs that filter every view",async()=>{
+ const x=setup(),nav=(html,name)=>[...(html.split('aria-label="'+name+'">')[1]?.split("</nav>")[0]||"").matchAll(/<a href="([^"]+)"( aria-current="true")?>([^<]+)/g)].map(([,href,on,label])=>({href:decode(href),on:Boolean(on),label}));
+ for(const q of ["?tab=scripts&program=all","?tab=scripts&program=lower_back&view=coverage","?tab=scripts&program=all&view=film","?tab=hooks&program=all","?tab=videos&program=all"]){
+  const html=await x.page(q);assert.deepEqual(nav(html,"Pillar").map(a=>a.label),["All pillars","Listen","Lengthen","Strengthen"],q);assert.equal(nav(html,"Sub-pillar").length,0);
+ }
+ const start=await x.page("?tab=scripts&program=lower_back&week=1"),listen=nav(start,"Pillar")[1],strong=nav(start,"Pillar")[3];
+ assert.match(listen.href,/week=1/);assert.doesNotMatch(strong.href,/week=/);
+ const html=await x.page(listen.href.split("content")[1]),subs=nav(html,"Sub-pillar");
+ assert.deepEqual(subs.map(a=>a.label),["All Listen","Somatic awareness","Body scan","Breathwork","Self assessment","Anatomy"]);assert.ok(nav(html,"Pillar")[1].on);
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=lower_back&pillar=strengthen")),["S-4"]);
+ const only=await x.page("?tab=scripts&program=lower_back&sub=mobility");
+ assert.deepEqual(ids(only),["S-3"]);assert.ok(nav(only,"Pillar")[2].on);assert.ok(nav(only,"Sub-pillar").find(a=>a.label==="Mobility").on);
+ assert.match(only,/<input type="hidden" name="sub" value="mobility">/);
+});
+
+test("the last view is remembered, an explicit address wins, and looking never writes",async()=>{
+ const x=setup(),before=x.dump();
+ const r=await x.get("?tab=scripts&program=lower_back&week=2"),cookie=r.headers.get("Set-Cookie");
+ assert.match(cookie,/HttpOnly/);assert.match(cookie,/Secure/);assert.match(cookie,/Path=\/admin\/content/);
+ const Cookie=cookie.split(";")[0];
+ assert.deepEqual(ids(await x.page("",{Cookie})),["S-2"]);
+ assert.deepEqual(ids(await x.page("?tab=scripts",{Cookie})),["S-2"]);
+ assert.equal(ids(await x.page("?tab=scripts&program=all",{Cookie})).length,RECORDS.script.length);
+ assert.match(await x.page("?tab=scripts",{Cookie}),/href="\/admin\/content\?tab=hooks&amp;program=lower_back&amp;week=2"/);
+ assert.equal((await x.get("",{Cookie:"content_view=%E0%A4%A"})).status,200);
+ for(const q of ["?tab=scripts&view=coverage","?tab=scripts&view=film","?tab=videos","?tab=creators","?tab=results","?tab=runs","?tab=brief","?tab=settings"])assert.equal((await x.get(q)).status,200,q);
+ assert.equal(x.dump(),before);
+ for(const q of ["?tab=creators","?tab=runs","?tab=results"])assert.match(await x.page(q),/Global/);
+ const proof=decode((await x.page("?tab=scripts&program=lower_back&week=2")).match(/name="proof" value="([^"]+)"/)[1]);
+ const back=await x.post({proof,published_url:""},{},"?tab=scripts&program=lower_back&week=2");
+ assert.equal(back.headers.get("Location"),"/admin/content?tab=scripts&program=lower_back&week=2");
+});
+
+test("coverage lists every week, and an approved short leaves its lesson empty",async()=>{
+ const x=setup(),html=await x.page("?tab=scripts&program=all&view=coverage");
+ assert.equal((html.match(/data-slot="/g)||[]).length,104);
+ for(const [slot,state] of [["B06-mobility","empty"],["B01-somatic_awareness","approved"],["N02-somatic_awareness","filmed"],["N03-self_assessment","draft"],["N12-stability","empty"]])assert.match(html,new RegExp('data-slot="'+slot+'" data-state="'+state+'"'));
+ assert.match(html,/1 of 52 client lessons filmed · 0 client-ready/);
+});
+
+test("drawer data keeps linked sources, aliases and unknown fields, and escapes everything",async()=>{
+ const x=setup(),html=await x.page("?tab=scripts&program=all"),all=tasks(board(html)),of=id=>all.find(t=>t.id===id);
+ const original=Object.fromEntries(of("S-1").board.original);
+ assert.equal(original["Visual opening"],"Feet on the floor, camera at knee height");assert.equal(original["Spoken line check"],"Watched first 7 seconds");
+ assert.deepEqual(of("S-1").board.links,["Hook H-1","Video V-1"]);
+ assert.equal(of("S-2").board.mine.script.split("\n").length,2);assert.equal(of("S-2").board.mine.runtime,"40 seconds");
+ assert.equal(of("S-7").stage,"NEEDS REVISION");assert.equal(of("S-7").source,null);assert.equal(of("S-7").board.badge,"Unassigned");
+ assert.deepEqual(of("N01-1").board.extra,[["Custom note","unknown field stays"]]);
+ assert.doesNotMatch(html,/<img src=x/);
+ assert.equal(tasks(await x.page("?tab=hooks&program=universal")).find(t=>t.id==="H-2").source.trusted,false);
+ assert.ok(tasks(await x.page("?tab=scripts&program=neck_shoulders")).length);
+ for(const u of ["https://www.youtube.com/watch?v=x","https://m.tiktok.com/x"])assert.equal(trustedMedia(u),true);
+ for(const u of ["http://youtube.com/x","https://youtube.com.evil.test/x","https://a@youtube.com/x","javascript:alert(1)","",null])assert.equal(trustedMedia(u),false);
+ assert.doesNotThrow(()=>new Function(contentBoardScript));assert.doesNotMatch(contentBoardScript,/innerHTML/);
+});
+
+test("saving keeps alias fields and types, detects stale edits and accepts a repeated retry",async()=>{
+ const x=setup(),t=await x.task("script","S-2");
+ let r=await x.save(t,{f_script:"New words\r\nline two",f_caption:"Cap"});
+ assert.equal(r.code,200);assert.equal(r.task.board.mine.script,"New words\nline two");
+ assert.equal(x.saved("script","S-2").script_text,"New words\nline two");assert.equal(x.saved("script","S-2").script,undefined);
+ assert.equal((await x.save(t,{f_script:"New words\nline two",f_caption:"Cap"})).code,200,"same words again after a lost reply");
+ r=await x.save(t,{f_script:"Something else"});
+ assert.equal(r.code,409);assert.equal(r.task.board.mine.caption,"Cap");assert.equal(x.saved("script","S-2").script_text,"New words\nline two");
+ const s=await x.task("script","S-1");await x.save(s,{f_runtime:"45"});assert.strictEqual(x.saved("script","S-1").runtime,45);
+ assert.equal((await x.save(await x.task("script","S-1"),{f_script:"x".repeat(8001)})).code,400);
+ assert.equal((await x.save(await x.task("script","S-1"),{f_script:"é".repeat(8000)})).code,200);
+ assert.equal((await x.save(await x.task("script","S-1"),{stage:"LOWER BACK"})).code,400);
+ assert.equal((await x.post({op:"save",proof:"bad",stage:"FILMED"})).status,403);
+ assert.equal((await x.post({op:"save",proof:s.board.proof,revision:s.board.revision,stage:"FILMED"},{Origin:"https://evil.test"})).status,403);
+ assert.equal((await x.post({op:"save",proof:s.board.proof,revision:s.board.revision,stage:"FILMED"},{"Sec-Fetch-Site":"cross-site"})).status,403);
+});
+
+test("filmed changes one card, undo is version-safe, and neither publishes",async()=>{
+ const x=setup(),t=await x.task("script","S-1"),others=()=>JSON.stringify(JSON.parse(x.dump()).filter(r=>r.key!=="S-1")),before=others();
+ const film=await x.save(t,{stage:"FILMED"});
+ assert.equal(film.task.stage,"FILMED");assert.equal(others(),before);assert.equal(x.saved("script","S-1").published_url,undefined);
+ assert.equal((await x.save(film.task,{stage:"READY TO FILM"})).task.stage,"READY TO FILM");
+ const again=await x.save(await x.task("script","S-1"),{stage:"FILMED"});
+ await x.put("script",[{key:"S-1",caption:"job edit"}]);
+ assert.equal((await x.save(again.task,{stage:"READY TO FILM"})).code,409);
+});
+
+test("owner mapping is validated, locked, clearable, and never rewrites the content pillar",async()=>{
+ const x=setup({script:[{key:"S",title:"T",content_pillar:"Myth busting"}]}),map={m_program:"neck_shoulders",m_week:"1",m_sub:"body_scan",m_role:"client_lesson",m_state:"confirmed",m_lock:"1"};
+ assert.equal((await x.save(await x.task("script","S"),{...map,m_sub:"stability"})).code,400);
+ const r=await x.save(await x.task("script","S"),map);
+ assert.equal(r.code,200);assert.equal(x.saved("script","S").slot_id,"N01-body_scan");assert.equal(x.saved("script","S").mapping_locked,true);assert.equal(x.saved("script","S").content_pillar,"Myth busting");
+ assert.equal((await x.save(r.task,{client_url:"http://x",client_reviewed:"1"})).code,400);
+ const ready=await x.save(r.task,{client_url:"https://x.test/v",client_reviewed:"1"});
+ assert.equal(x.saved("script","S").client_asset_reviewed,true);
+ await x.save(ready.task,{client_url:"",client_reviewed:"1"});assert.equal(x.saved("script","S").client_asset_reviewed,undefined);
+ await x.save(await x.task("script","S"),{m_program:"",m_week:"",m_sub:"",m_role:"",m_state:"",m_lock:""});
+ assert.deepEqual(x.saved("script","S"),{title:"T",content_pillar:"Myth busting"});
+});
+
+test("repackage makes one linked draft however often it is sent and leaves the source alone",async()=>{
+ const x=setup(),t=await x.task("hook","H-1"),before=JSON.stringify(x.saved("hook","H-1")),draft_id=crypto.randomUUID();
+ const body={op:"repackage",proof:t.board.proof,draft_id,title:"Mine",opening:"My own line",pattern:"Habit, then change",m_program:"lower_back",m_week:"3",m_sub:"body_scan",m_role:"social_short",m_state:"confirmed",m_lock:"1"};
+ const all=await Promise.all([x.post(body),x.post(body),x.post(body)]);
+ assert.deepEqual(all.map(r=>r.status),[200,200,200]);
+ const made=JSON.parse(x.dump()).filter(r=>r.key.startsWith("REPACK-"));assert.equal(made.length,1);
+ const s=JSON.parse(made[0].data);
+ assert.equal(s.status,"DRAFT");assert.equal(s.source_hook_id,"H-1");assert.equal(s.slot_id,"B03-body_scan");assert.equal(s.repackaged_from,"hook:H-1");
+ assert.doesNotMatch(made[0].data,/standing up wrong|Stop doing this/);assert.equal(JSON.stringify(x.saved("hook","H-1")),before);
+ assert.equal((await x.post({...body,draft_id:"nope"})).status,400);assert.equal((await x.post({...body,draft_id:crypto.randomUUID(),opening:""})).status,400);
+ const v=await x.task("video","V-1"),r=await (await x.post({op:"repackage",proof:v.board.proof,draft_id:crypto.randomUUID(),title:"From video",opening:"Line"})).json();
+ assert.match(r.task.source.embed,/aqz-KE-bpKQ/);assert.equal(r.task.board.badge,"Unassigned");
+});
+
+test("job controls save only when the owner submits them",async()=>{
+ const x=setup(),html=await x.page("?tab=settings"),proof=decode(html.match(/name="op" value="settings"><input type="hidden" name="proof" value="([^"]+)"/)[1]);
+ assert.match(html,/Not set/);
+ assert.equal((await x.post({op:"settings",proof,curriculum_mode:"off",curriculum_focus:"lower_back",curriculum_week_b:"99",curriculum_backfill:""})).status,303);
+ assert.equal(x.saved("config","curriculum_mode").value,"off");assert.equal(x.saved("config","curriculum_focus").value,"lower_back");
+ assert.deepEqual(JSON.parse(x.dump()).filter(r=>r.kind==="config").map(r=>r.key),["curriculum_focus","curriculum_mode","max_videos"]);
+ assert.equal((await x.post({op:"settings",proof:"bad",curriculum_mode:"live"})).status,403);
+ assert.equal(x.saved("config","curriculum_mode").value,"off");
+});
+
+test("turning the flag off restores the old board on the same records",async()=>{
+ const x=setup();await x.save(await x.task("script","S-1"),{f_caption:"Edited in the new view"});
+ for(const flag of [undefined,"disabled","true"]){
+  const html=await (await x.get("?tab=scripts&program=lower_back",{},{...x.env,PRACTICE_CONTENT_CURRICULUM:flag})).text();
+  assert.doesNotMatch(html,/data-content-board|cb-film|Global/);
+  const all=tasks(html);assert.equal(all.length,RECORDS.script.length);assert.ok(all.every(t=>!t.board));
+  assert.ok(all.find(t=>t.id==="S-1").sections.some(([,v])=>v==="Edited in the new view"));
+  assert.match(html,/action="\/admin\/content" class="pipe-move"/);
+ }
+});
+
+test("the real Worker keeps the board and its data owner-only",async t=>{
+ const {worker,token,claim,env,fetch:stub}=await ownerWorker();t.mock.method(globalThis,"fetch",stub);
+ const x=setup(),all={...env,...x.env},ask=(q,jwt)=>worker.fetch(new Request(origin+"/admin/content"+q,{headers:jwt?{"Cf-Access-Jwt-Assertion":jwt}:{}}),all,{waitUntil(){}});
+ for(const q of ["","?card=script:S-1","?tab=scripts&view=coverage"])for(const jwt of [null,"a.b.c",claim({email:"client@example.test"}),claim({exp:1})])assert.equal((await ask(q,jwt)).status,403);
+ const ok=await ask("?tab=scripts&program=all",token);
+ assert.equal(ok.status,200);assert.match(ok.headers.get("Content-Security-Policy"),/frame-src 'self' https:\/\/www\.youtube-nocookie\.com/);assert.match(ok.headers.get("Set-Cookie"),/content_view=/);
+ assert.equal((await (await ask("?card=script:S-1",token)).json()).ok,true);
+});
