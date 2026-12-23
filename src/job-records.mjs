@@ -244,7 +244,7 @@ export async function contentPage(req,env,origin,render){
  const boardOn=contentBoardOn(env);
  const kit={TABS,BOARDS,SCRIPT_FIELDS,css,stageOf,savedText,savedField,linkKey,linkedContent,sourceClip,drawerSections,cardForms,label};
  if(boardOn&&req.method==="POST"){
-  const handled=await boardPost(req,db,origin,kit);
+  const handled=await boardPost(req,db,origin,kit,env);
   if(handled)return handled;
  }
  if(req.method==="POST"){
