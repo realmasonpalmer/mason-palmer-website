@@ -3,6 +3,7 @@ import {dispatchVisitFeedback, feedbackFollowupEnabled, feedbackFollowupInternal
 import { isVisitFeedbackPath, visitFeedback } from "./src/public-visit-feedback.mjs";
 import {adminCalendarRsvpCheck} from "./src/admin-calendar-rsvp-check.mjs";
 import { approvedBookingGuest, inviteBookingGuest } from "./src/booking-calendar-invite.mjs";
+import {inviteCatchupUrl,catchUpCalendarInvites} from "./src/calendar-invite-catchup.mjs";
 import {paidBookingIntakeCookie,paidBookingThanks,paidBookingThanksPath} from "./src/paid-booking-intake.mjs";
 import {bookingEmailCopyId,saveBookingEmailCopy,readBookingEmailCopy} from "./src/booking-email-preview.mjs";
 import {bookingPublishableKey, embeddedBookingKeyFor, makeEmbeddedCheckout, embeddedCheckoutReply, embeddedStripeVersion} from "./src/embedded-booking-checkout.mjs";
@@ -74,7 +75,7 @@ import {leadGateEnabled,entryOption,parseBookingNames,parseBookingLead,insertBoo
 import {leadCaptureReady,saveCheckoutLead,attachCheckoutLead,checkoutLeads} from "./src/checkout-leads.mjs";
 import { quickDialogMarkup, quickDialogScript } from "./src/admin-quick-dialog.mjs";
 import {installmentPlan,installmentCheckout,installmentDisclosure,ensureInstallmentSchedule,TERMS_VERSION,NEW_TERMS,TWELVE_TERMS,STRIPE_SCHEDULE_API_VERSION} from "./src/fixed-installments.mjs";
-import {quickBookingEnabled,quickRange,loadQuickCalendarRange,quickBookingCalendar,quickBookingCalendarCss,findQuickClients,prepareQuickClient,quickPackages,manualBlockedWindows,confirmQuickBooking,quickChangesEnabled,loadManualVisit,manualChangesForAdmin,canMoveManualVisit,changeManualVisit} from "./src/admin-quick-booking.mjs";
+import {quickBookingEnabled,quickRange,loadQuickCalendarRange,quickBookingCalendar,quickBookingCalendarCss,findQuickClients,prepareQuickClient,quickPackages,manualBlockedWindows,confirmQuickBooking,quickChangesEnabled,loadManualVisit,manualEventMatches,manualChangesForAdmin,canMoveManualVisit,changeManualVisit} from "./src/admin-quick-booking.mjs";
 import { intakeReady, createIntakeToken, verifyIntakeToken, saveIntake } from "./src/booking-intake.mjs";
 import { actionEmailSettings, dispatchActionEmail, reconcileRefundEmail } from "./src/admin-action-emails.mjs";
 import { ownerForm, confirmForm, safeAdminPost, signAdminForm, usdToCents, verifyAdminForm } from "./src/admin-action-forms.mjs";
@@ -1720,7 +1721,9 @@ export class BookingLock {
   }
   fetch(req) {
     const u = new URL(req.url);
-    const route = req.method==="POST"&&req.url===retryPromoEmailUrl ? async()=>{await retryPromoConfirmations(this.env);return new Response(null,{status:204});}
+    const route = req.method==="POST"&&req.url===inviteCatchupUrl
+      ? async()=>{await catchUpCalendarInvites(this.env,{gcal,matchesManual:(event,visit)=>manualEventMatches(event,visit,LENGTH)});return new Response(null,{status:204});}
+      : req.method==="POST"&&req.url===retryPromoEmailUrl ? async()=>{await retryPromoConfirmations(this.env);return new Response(null,{status:204});}
       : req.method==="POST"&&u.origin===remindersInternalOrigin&&u.pathname===remindersInternalPath
       ? async()=>{await runAppointmentReminders(this.env,Number(u.searchParams.get("at")),{
         describe:visit=>{const manual=visit.kind==="manual",minutes=manual?manualVisitMinutes(visit):serviceMinutes(visit.plan);return bookingAppointment(minutes,{complimentary:manual&&minutes===30});},
@@ -3521,6 +3524,10 @@ export default {
       const r=await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(new Request(remindersInternalUrl+"?at="+event.scheduledTime,{method:"POST"}));
       if(!r.ok)throw new Error("Appointment reminders unavailable");
     })().catch(()=>console.error("Appointment reminders unavailable")));
+    if(env.GOOGLE_BOOKING_INVITE_ORGANIZER&&env.BOOKING_LOCK)ctx.waitUntil((async()=>{
+      const r=await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(new Request(inviteCatchupUrl,{method:"POST"}));
+      if(!r.ok)throw new Error("Calendar invite catch-up unavailable");
+    })().catch(()=>console.error("Calendar invite catch-up unavailable")));
     if(promoEnabled(env)&&env.BOOKING_LOCK)ctx.waitUntil((async()=>{
       const r=await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(new Request(retryPromoEmailUrl,{method:"POST"}));
       if(!r.ok)throw new Error("Promo confirmation retry unavailable");

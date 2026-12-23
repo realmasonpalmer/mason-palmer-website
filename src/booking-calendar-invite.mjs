@@ -12,10 +12,14 @@ export async function inviteBookingGuest(env, gcal, id, email, matches, now = Da
     const event = await gcal(env, path);
     if (!event || event.status !== "confirmed" || !matches(event) || !(Date.parse(event.start?.dateTime) > now)) return false;
     if (approvedBookingGuest(event)) return emailOf(event.attendees[0].email) === emailOf(email);
-    if (event.attendees?.length || event.attendeesOmitted || !event.etag) return false;
-    const saved = await gcal(env, path+"?sendUpdates=all", "PATCH", {
+    if (event.attendeesOmitted || !event.etag) return false;
+    // The owner may have added this same client by hand. Mark that guest as ours so
+    // reschedules and cancellations keep working, without inviting them again.
+    const byHand = event.attendees?.length === 1 && emailOf(event.attendees[0].email) === emailOf(email);
+    if (event.attendees?.length && !byHand) return false;
+    const saved = await gcal(env, path+"?sendUpdates="+(byHand ? "none" : "all"), "PATCH", {
       description: "Massage appointment with Mason Palmer.",
-      attendees: [{ email: emailOf(email) }],
+      ...(byHand ? {} : { attendees: [{ email: emailOf(email) }] }),
       guestsCanInviteOthers: false,
       guestsCanModify: false,
       guestsCanSeeOtherGuests: false,
