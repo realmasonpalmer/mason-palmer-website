@@ -175,6 +175,10 @@ function presentLeadDrawer(t,card,opener,{d,x,bar,openContact,channelUrl,closeFr
  const quickCall=Boolean((contactLink?.classList?.contains("kanban-phone")||contactLink?.classList?.contains("kanban-priority-contact"))&&t.tools);
  if(kanbanSocial(t)&&!quickCall){presentSocialDrawer(t,card,opener,{d,x,bar,fromList});return;}
 
+ // The filtered content board supplies its own drawer. Older boards never set t.board.
+ if(t.kind==="record"&&t.board&&typeof window!=="undefined"&&window.contentDrawer){
+  window.contentDrawer(t,card,opener,d,run=>{exitDrawer=run;});return;
+ }
  if(t.kind==="record"){
   const layout=el("div","","kanban-drawer-layout"),right=el("div","","kanban-lead-details");
   right.append(bar);if(t.detail)right.append(el("p",t.detail,"task-why"));

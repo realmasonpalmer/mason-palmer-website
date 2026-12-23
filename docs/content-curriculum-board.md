@@ -1,0 +1,66 @@
+# Content board: programs, weeks and lesson coverage
+
+## Turn it on or off
+
+The new view shows only when the Worker variable `PRACTICE_CONTENT_CURRICULUM`
+is exactly `enabled`. It is not set anywhere yet, so the old board is what renders.
+Set it to anything else, or remove it, and the old board returns on the same records
+and routes. There is no migration to undo.
+
+The storage changes below (safe merging, paging, job checks) apply with the view off too.
+
+Try it locally with invented records:
+`node tests/fixtures/serve-content-board.mjs`
+(old board on port 18791, new board on 18792).
+
+## Contract for scheduled jobs (`segment=records`)
+
+Rules live in `src/content-curriculum.mjs`. Existing calls keep working unchanged.
+
+**Reading**
+- `total` is now the true count, and `offset` and `key` reach every row. Lists still return at most 500.
+- Each response has `next_cursor`. Send it back as `cursor=` until it is null. This stays
+  stable while new records arrive; `offset` can shift.
+- Each item has `record_revision`. It is never stored if sent back.
+
+**Writing**
+- Upserts merge at commit time. Send only the fields you mean to change.
+- Optional per item: `if_revision`. Pass the `record_revision` you read to save only if nothing
+  changed, or `"new"` to save only if the key does not exist. Any mismatch returns 409 with
+  `conflicts` (keys). Other items in the call are still saved, and `saved` counts them.
+- An upsert without `if_revision` can still overwrite a status or text, as before. **Jobs that set
+  `status` or rewrite script text should always send `if_revision`.**
+- `skipped` lists fields that were not saved, by key. Treat it as a report, not an error.
+
+**Curriculum fields**
+- `curriculum_version`, `program_id`, `pillar`, `sub_pillar`, `lesson_id`, `week_number`, `slot_id`,
+  `asset_role`, `classification_state`, `classification_reason`, `mapping_locked`.
+- The server fills in what the values imply (pillar, lesson, slot, version). Contradictions return
+  400 `Invalid curriculum fields` with `reasons`, and nothing in that call is saved.
+- Send all placement fields together. A new placement replaces the old one as a unit.
+- `mapping_locked: true` records keep all their curriculum fields. Other fields still save.
+- `client_asset_url`, `client_asset_reviewed` and `film_pinned` are owner-only. Jobs cannot set them.
+
+**Controls** (`kind=config`, field `value`)
+
+| Key | Values | If missing |
+| --- | --- | --- |
+| `curriculum_mode` | `off`, `shadow`, `live` | Curriculum fields are not saved |
+| `curriculum_backfill` | `off`, `on` | Older unclassified records are not tagged |
+| `curriculum_focus` | `balanced`, `neck_shoulders`, `lower_back` | `balanced` |
+| `curriculum_week_n`, `curriculum_week_b` | `1` to `12` | `1` |
+
+The server enforces mode and backfill. "Backfill" means adding curriculum fields to a record that
+exists without them, however new it is, so a job should send them when it first creates the record.
+Focus and weeks are for the jobs to read.
+
+## What counts
+
+A slot fills only from a script with `classification_state: confirmed`, `asset_role: client_lesson`
+and that `slot_id`. Shorts, sources and proposals are counted separately. Client-ready also needs a
+video link the owner ticked as reviewed. Nothing here gives a client access to anything.
+
+The Neck and Shoulder chips search a card's own words, because the contract has no body-area field.
+A card that mentions both appears under both.
+
+A hook links to its video through `source_video_id` or `video_id`.

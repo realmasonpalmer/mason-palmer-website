@@ -1,0 +1,333 @@
+// Styles and drawer script for the filtered Content board. The script runs beside
+// the shared Kanban script and takes over only cards that carry board data.
+export const contentBoardCss=`
+.cb-top{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:center;margin:0 0 .7rem}
+.cb-pills{display:flex;flex-wrap:wrap;gap:.35rem}.cb-pills a{display:inline-flex;align-items:center;min-height:40px;padding:.3rem .8rem;border:1px solid #d6cbbc;border-radius:999px;background:#fffdf8;color:#292723;text-decoration:none;font-size:.9rem;font-weight:600}
+.cb-pills a[aria-current]{background:#292723;border-color:#292723;color:#fff}.cb-area a{min-height:34px;font-size:.82rem}
+.cb-filters{display:flex;flex-wrap:wrap;gap:.6rem;align-items:end;margin:0 0 .6rem}.cb-filters label,.cb-settings label{display:grid;gap:.2rem;font-size:.82rem;font-weight:650}
+.cb-filters :is(select,input,button),.cb-settings :is(select,button){font:inherit;min-height:42px;padding:.35rem .6rem;border:1px solid #cabcab;border-radius:7px;background:#fffdf8;color:inherit;max-width:100%}
+.cb-filters details>div{display:flex;flex-wrap:wrap;gap:.6rem;padding:.5rem 0}.cb-filters summary{cursor:pointer;min-height:42px;padding:.6rem .3rem;font-weight:650}
+.cb-active,.cb-missing,.cb-global{font-size:.9rem;margin:.2rem 0 .8rem}
+.cb-settings{display:grid;gap:.7rem;justify-items:start;max-width:30rem;margin:0 0 1.5rem}.cb-settings h2,.cb-settings p{margin:0}
+main .cb-film{padding:.8rem;margin:0 0 1rem}.cb-film h2{margin:0 0 .5rem;font-size:1.05rem}
+.cb-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:.6rem}
+.cb-strip .cb-card{border:1px solid #d6cbbc;border-radius:8px;background:#fffdf8;padding:.72rem;cursor:pointer;overflow-wrap:anywhere}
+.cb-card .kanban-card-heading .kanban-card-open{min-height:26px}.cb-filters button{align-self:end}
+.cb-opening{font-size:.86rem;margin:.25rem 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.cb-meta{font-size:.78rem;color:#625951;margin:.25rem 0 0}
+main .cb-coverage{padding:.9rem;margin:0 0 1rem}.cb-coverage>h2,.cb-coverage>p{margin:0 0 .3rem}.cb-coverage>details{border-top:1px solid #ded7ca}.cb-coverage>details>summary{cursor:pointer;padding:.7rem 0;min-height:44px}.cb-coverage summary span{color:#625951;font-size:.85rem}
+.cb-slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,190px),1fr));gap:.6rem;padding:0 0 .9rem}
+.cb-slot{border:1px solid #d6cbbc;border-radius:8px;background:#fffdf8;padding:.7rem;font-size:.84rem}.cb-slot[data-state=empty]{border-style:dashed}.cb-slot h3{margin:0;font-size:.95rem}.cb-slot p{margin:.3rem 0}.cb-slot dl{margin:.3rem 0 .5rem}.cb-slot dl div{display:flex;justify-content:space-between;gap:.5rem}.cb-slot dt{color:#625951}.cb-slot dd{margin:0;text-align:right}.cb-slot a{display:inline-block;padding:.3rem .4rem .3rem 0}
+.cb-state{display:inline-block;padding:.1rem .5rem;border-radius:9px;background:#eee8de;font-weight:650;font-size:.78rem}.cb-state[data-state=approved]{background:#f3e2b8}.cb-state[data-state=filmed]{background:#d9e6cd}
+.cb-drawer{display:flex;flex-direction:column;height:100%;box-sizing:border-box}.cb-drawer .task-bar{padding:.3rem 1rem;flex:none}.cb-scroll{flex:1;min-height:0;overflow:auto;padding:0 1rem 1.2rem;overscroll-behavior:contain}
+.cb-scroll h2{font-size:1.1rem;margin:1rem 0 .4rem}.cb-scroll h3{margin:.7rem 0 .1rem;font-size:.85rem}.cb-scroll .cb-value{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:.92rem}.cb-none{color:#726a5f;font-style:italic}
+.cb-scroll label{display:block;margin:.6rem 0;font-size:.85rem;font-weight:650}.cb-scroll :is(input:not([type=checkbox]),select,textarea){display:block;width:100%;box-sizing:border-box;font:inherit;font-size:16px;font-weight:400;padding:.5rem;border:1px solid #cabcab;border-radius:8px;background:#fffdf8;color:inherit}.cb-scroll textarea{line-height:1.5;resize:vertical}
+.cb-scroll label.cb-check{display:flex;gap:.5rem;align-items:center;min-height:40px}.cb-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 .7rem}
+.cb-scroll details>summary{cursor:pointer;font-weight:650;min-height:40px;padding:.5rem 0}
+.cb-foot{flex:none;border-top:1px solid #ded5c9;background:#fffdf8;padding:.5rem 1rem calc(.6rem + env(safe-area-inset-bottom))}.cb-foot .cb-row{display:flex;gap:.4rem}.cb-foot .cb-row>*{flex:1;margin:0;min-height:46px;font:inherit;font-size:.88rem;font-weight:650;padding:.3rem}
+.cb-foot .cb-row+.cb-row{margin-top:.4rem}.cb-foot select{border:1px solid #695a48;border-radius:7px;background:#fffdf8;color:inherit;min-width:0}
+.cb-foot [role=status]{margin:0 0 .4rem;font-size:.88rem;min-height:1.3em}.cb-foot [data-tone=bad]{color:#8a2b18;font-weight:650}.cb-foot button:disabled{opacity:.5;cursor:default}
+.cb-conflict{border:1px solid #a4492f;border-radius:8px;padding:.6rem;margin:0 0 .5rem;background:#fff4ee;font-size:.9rem}
+.cb-prompter{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border:0;padding:0;background:#111;color:#fff}.cb-prompter[open]{display:flex;flex-direction:column}
+.cb-prompter-text{flex:1;overflow:auto;padding:35vh 7vw 70vh;font-size:clamp(2rem,7vw,4.2rem);line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere}.cb-prompter-bar{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;padding:.7rem 1rem calc(.7rem + env(safe-area-inset-bottom));background:#222}.cb-prompter-bar button{min-height:46px;padding:.4rem 1rem;font:inherit;border:1px solid #777;border-radius:8px;background:#333;color:#fff}.cb-prompter-bar label{display:flex;gap:.5rem;align-items:center;flex:1;min-width:9rem}.cb-prompter-bar input{flex:1;min-width:0}
+@media(max-width:680px){.cb-pills{flex-wrap:nowrap;overflow-x:auto;max-width:100%}
+.cb-pills{scrollbar-width:none}.cb-pills a{white-space:nowrap;min-height:44px;flex:none}.cb-top{gap:.5rem}.cb-filters>label{flex:1}.cb-scroll{padding-inline:.85rem}.cb-foot{padding-inline:.85rem}}
+`;
+
+export const contentBoardScript=String.raw`
+(()=>{
+const root=document.querySelector("[data-content-board]");if(!root)return;
+const C=JSON.parse(root.dataset.contentBoard),ADDRESS="/admin/content";
+const human=x=>{const s=String(x||"").replace(/_/g," ");return s.charAt(0).toUpperCase()+s.slice(1);};
+const el=(tag,txt,cls)=>{const x=document.createElement(tag);if(txt)x.textContent=txt;if(cls)x.className=cls;return x;};
+const btn=(label,run,cls)=>{const b=el("button",label,cls);b.type="button";b.onclick=run;return b;};
+const readTask=c=>{try{return JSON.parse(c.dataset.task);}catch{return null;}};
+const pad=n=>String(n).padStart(2,"0");
+for(const select of root.querySelectorAll("[data-cb-filters] select"))select.addEventListener("change",()=>select.form.requestSubmit());
+
+let changed=false,exitNow=null,guard=()=>false,unsaved=()=>false;
+// The same record can sit in Film today and in its column. Keep every copy current.
+const putTask=task=>{changed=true;for(const c of root.querySelectorAll("[data-task]")){const x=readTask(c);if(x?.record===task.record&&x.id===task.id)c.dataset.task=JSON.stringify(task);}};
+// Resolves to {ok,task} or {error,message,task}. Anything unclear counts as not saved.
+async function send(t,body,again=true){
+ let r,data;
+ try{
+  r=await fetch(ADDRESS,{method:"POST",redirect:"error",headers:{"Content-Type":"application/x-www-form-urlencoded",Accept:"application/json"},body:new URLSearchParams({...body,proof:t.board.proof})});
+  data=await r.json();
+ }catch{return {error:"network",message:"Not saved. Check your connection and retry."};}
+ // Signed forms last ten minutes. Get a new one but keep the original revision, so a stale edit is still caught.
+ if(r.status===403&&data?.error==="expired"&&again){
+  const fresh=await getCard(t.record,t.id);
+  if(fresh){t.board.proof=fresh.board.proof;return send(t,body,false);}
+ }
+ return r.ok&&data?.ok===true&&data.task?data:{error:data?.error||"failed",message:data?.message||"Not saved. Try again.",task:data?.task};
+}
+async function getCard(record,id){
+ try{const r=await fetch(ADDRESS+"?"+new URLSearchParams({card:record+":"+id}),{redirect:"error"});const x=await r.json();return r.ok&&x.ok?x.task:null;}catch{return null;}
+}
+async function copy(value,button){
+ const label=button.dataset.label||(button.dataset.label=button.textContent);let ok=false;
+ try{await navigator.clipboard.writeText(value);ok=true;}catch{
+  const ta=el("textarea");ta.value=value;(button.closest("dialog")||document.body).append(ta);ta.select();try{ok=document.execCommand("copy");}catch{}ta.remove();
+ }
+ button.textContent=ok?"Copied":"Copy failed";setTimeout(()=>{button.textContent=label;},1500);
+}
+const toast=el("p","","cb-toast");toast.setAttribute("role","status");root.prepend(toast);
+
+// Dragging a card uses the same checked save as the drawer.
+document.addEventListener("submit",async ev=>{
+ const form=ev.target,card=form.closest?.("[data-task]");
+ if(!form.matches?.("form.pipe-move")||!card)return;
+ const t=readTask(card);if(!t?.board)return;
+ ev.preventDefault();toast.textContent="Saving…";
+ const r=await send(t,{op:"save",revision:t.board.revision,stage:form.querySelector("select").value});
+ if(r.ok){location.reload();return;}
+ toast.textContent=r.error==="conflict"?"This card changed since the page loaded. Reload the page, then move it again.":r.message;form.remove();
+});
+
+function prompter(value){
+ const p=el("dialog","","cb-prompter"),words=el("div",value,"cb-prompter-text"),bar=el("div","","cb-prompter-bar");
+ p.dataset.outsideClose="off";p.setAttribute("aria-label","Teleprompter");words.tabIndex=0;
+ let on=false,last=0,at=0;
+ const speed=el("input");speed.type="range";speed.min="10";speed.max="200";speed.value="55";
+ const label=el("label","Speed ");label.append(speed);
+ const play=btn("Start",()=>{on=!on;play.textContent=on?"Pause":"Start";last=0;at=words.scrollTop;if(on)requestAnimationFrame(step);});
+ function step(now){
+  if(!on||!p.open)return;
+  if(last){
+   // A hand scroll moves the starting point instead of fighting it.
+   if(Math.abs(words.scrollTop-at)>3)at=words.scrollTop;
+   at+=(now-last)/1000*Number(speed.value);words.scrollTop=at;
+  }
+  last=now;
+  if(words.scrollTop+words.clientHeight>=words.scrollHeight-1){on=false;play.textContent="Start";return;}
+  requestAnimationFrame(step);
+ }
+ const restart=btn("Restart",()=>{at=0;words.scrollTop=0;});
+ bar.append(play,restart,label,btn("Close",()=>p.close()));p.append(words,bar);document.body.append(p);
+ p.addEventListener("close",()=>{on=false;p.remove();});
+ p.addEventListener("keydown",ev=>{if(ev.key===" "&&ev.target===words){ev.preventDefault();play.click();}});
+ p.showModal();play.focus();
+}
+const field=(label,node)=>{const l=el("label",label);l.append(node);return l;};
+const picker=(options,value,empty)=>{const s=el("select");if(empty!==undefined)s.append(new Option(empty,""));for(const [v,l] of options)s.append(new Option(l,v));s.value=value||"";return s;};
+// Program, week and method choices. Only pairs the curriculum allows can be picked.
+function mapper(map,roleDefault){
+ const box=el("div"),grid=el("div","","cb-grid"),pillarNote=el("p","","task-why");
+ const program=picker(Object.entries(C.programs).map(([k,p])=>[k,p.label]),map.program_id,"Unassigned");
+ const week=picker([],"","No week"),sub=picker(Object.values(C.pillars).flatMap(p=>p.subs.map(x=>[x,human(x)])),map.sub_pillar,"No method");
+ const role=picker(C.roles.map(x=>[x,human(x)]),map.asset_role||roleDefault,"Not set");
+ const state=picker(C.states.map(x=>[x,human(x)]),map.classification_state,"Not classified");
+ const lock=el("input");lock.type="checkbox";lock.checked=map.locked;
+ const weeks=()=>{
+  const keep=week.value||String(map.week_number||""),p=C.programs[program.value],pillar=Object.values(C.pillars).find(x=>x.subs.includes(sub.value));
+  week.replaceChildren(new Option("No week",""));
+  for(let i=1;i<=12;i++)if(!pillar||pillar.weeks.includes(i))week.append(new Option(p?p.code+pad(i)+" · "+p.titles[i-1]:"Week "+i,String(i)));
+  week.value=[...week.options].some(o=>o.value===keep)?keep:"";
+  pillarNote.textContent=pillar?"Pillar: "+pillar.label:"";
+ };
+ weeks();
+ for(const x of [program,week,sub])x.addEventListener("change",()=>{map.week_number="";weeks();if(program.value&&!["confirmed"].includes(state.value)){state.value="confirmed";lock.checked=true;}});
+ const check=el("label","","cb-check");check.append(lock,"Lock so jobs can’t change it");
+ grid.append(field("Program",program),field("Method",sub),field("Week",week),field("Used as",role));
+ box.append(grid,pillarNote,field("Classification",state),check);
+ return {box,value:()=>({m_program:program.value,m_week:week.value,m_sub:sub.value,m_role:role.value,m_state:state.value,m_lock:lock.checked?"1":""}),
+  title:()=>C.programs[program.value]&&week.value?C.programs[program.value].titles[Number(week.value)-1]:"",program,week,sub,role,state,lock};
+}
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+
+function nextCard(current,id){
+ const all=[...root.querySelectorAll("[data-film]"),...root.querySelectorAll('.pipe-lane[data-drop-stage="READY TO FILM"] [data-task]')];
+ return all.find(c=>{const t=readTask(c);return c!==current&&t&&t.id!==id&&t.stage==="READY TO FILM";})||null;
+}
+window.contentDrawer=function(first,firstCard,opener,d,setExit){
+ d.className="task-dialog lead-drawer kanban-details-dialog";
+ const leave=()=>{
+  if(guard())return;
+  guard=unsaved=()=>false;d.close();d.replaceChildren();opener?.focus?.({preventScroll:true});
+  if(changed)location.reload();
+ };
+ exitNow=leave;setExit(leave);
+ show(first,firstCard);
+ if(!d.open)d.showModal();
+ d.querySelector("[data-cb-close]")?.focus();
+
+ function shell(title){
+  const wrap=el("div","","cb-drawer"),bar=el("div","","task-bar"),scroll=el("div","","cb-scroll"),foot=el("div","","cb-foot"),status=el("p");
+  const x=btn("×",()=>exitNow());x.setAttribute("aria-label","Close");x.dataset.cbClose="";
+  bar.append(el("strong",title),x);status.setAttribute("role","status");foot.append(status);wrap.append(bar,scroll,foot);
+  d.setAttribute("aria-label",title);d.replaceChildren(wrap);
+  return {scroll,foot,status,say:(msg,bad)=>{status.replaceChildren(msg||"");status.dataset.tone=bad?"bad":"";}};
+ }
+ function show(t,card,message){
+  const b=t.board,{scroll,foot,status,say}=shell(t.name||"Card");
+  let busy=false,base={},inputs={},map=null,mapBase=null,client=null,clientBase=null;
+  const sync=task=>{Object.assign(b,task.board);Object.assign(t,task,{board:b});putTask(task);};
+
+  // ---- original
+  const clip=el("section","","cb-original");clip.append(el("h2","Original clip"));
+  let frame=null;
+  if(t.source?.embed?.startsWith("https://www.youtube-nocookie.com/embed/")){
+   const wrap=el("div","","kanban-source-video");frame=el("iframe");
+   frame.referrerPolicy="strict-origin-when-cross-origin";frame.title="Original video";frame.allowFullscreen=true;
+   frame.setAttribute("allow","autoplay; encrypted-media; picture-in-picture; fullscreen");frame.src=t.source.embed;wrap.append(frame);clip.append(wrap);
+   d.addEventListener("close",()=>wrap.remove(),{once:true});
+  }
+  if(t.source?.trusted){const a=el("a",frame?"Not playing? Open the original":"Open the original","kanban-source-link");a.href=t.source.url;a.target="_blank";a.rel="noopener noreferrer";clip.append(a);}
+  else clip.append(el("p",t.source?"The saved link isn’t a known video site, so it isn’t opened: "+t.source.url:"Original clip unavailable.","cb-none"));
+  const value=(into,name,v)=>{into.append(el("h3",name),el("p",v||"Unavailable",v?"cb-value":"cb-none"));};
+  value(clip,"Reported numbers",t.source?.facts);
+  for(const [name,v] of b.original){
+   if(name==="Full original script"){if(v){const x=el("details");x.append(el("summary",name),el("p",v,"cb-value"));clip.append(x);}}
+   else value(clip,name,v);
+  }
+  if(b.links.length)clip.append(el("p","Linked source: "+b.links.join(" · "),"task-why"));
+  scroll.append(clip);
+
+  // ---- mine
+  if(b.fields.length){
+   const own=el("section");own.append(el("h2",t.record==="script"?"Your version":"Your adaptation"));
+   for(const [name,label] of b.fields){
+    const short=["title","runtime"].includes(name),x=el(short?"input":"textarea");
+    if(!short)x.rows=name==="script"?12:name==="caption"?4:2;
+    x.maxLength=8000;x.value=b.mine[name];inputs[name]=x;base[name]=x.value;own.append(field(label,x));
+   }
+   scroll.append(own);
+  }
+  const place=el("details");place.open=Boolean(b.map.invalid);
+  place.append(el("summary","Program and lesson: "+(b.place||"Unassigned")+(b.badge&&b.badge!=="Unassigned"?" ("+b.badge+")":"")));
+  if(b.map.invalid)place.append(el("p","The saved lesson details don’t agree: "+b.map.invalid+". They count for nothing until fixed.","cb-none"));
+  if(b.map.classification_reason)value(place,"Why it was filed here",b.map.classification_reason);
+  map=mapper({...b.map},t.record==="hook"?"hook":t.record==="video"?"source":"");mapBase=map.value();place.append(map.box);
+  if(t.record==="script"&&b.map.asset_role==="client_lesson"){
+   const url=el("input"),ok=el("input"),l=el("label","","cb-check");url.type="url";url.placeholder="https://";url.value=b.client.url;ok.type="checkbox";ok.checked=b.client.reviewed;
+   l.append(ok,"I reviewed this video for clients");client=()=>({client_url:url.value.trim(),client_reviewed:ok.checked?"1":""});clientBase=client();
+   place.append(field("Finished client video",url),l,el("p","This only marks the lesson ready on your board. It doesn’t give any client access.","task-why"));
+  }
+  scroll.append(place);
+  if(b.extra.length){const x=el("details");x.append(el("summary","Other saved details"));for(const [k,v] of b.extra)value(x,k,v);scroll.append(x);}
+  if(t.url&&t.record==="script"){const a=el("a","Open posted video");a.href=t.url;a.target="_blank";a.rel="noopener noreferrer";scroll.append(a);}
+  const forms=card?.querySelector("[data-kanban-content]")?.content.cloneNode(true);
+  if(forms){
+   forms.querySelector("form.pipe-move")?.closest("details")?.remove();
+   if(forms.querySelector("form")){
+    const x=el("details");x.append(el("summary","Edit original text or posted link"),forms);
+    x.addEventListener("submit",ev=>{if(dirty()){ev.preventDefault();say("Save your edits first.",true);}else guard=unsaved=()=>false;});scroll.append(x);
+   }
+  }
+
+  // ---- saving
+  const edits=()=>{
+   const out={};
+   for(const [k,x] of Object.entries(inputs))if(x.value!==base[k])out["f_"+k]=x.value;
+   if(!same(map.value(),mapBase))Object.assign(out,map.value());
+   if(client&&!same(client(),clientBase))Object.assign(out,client());
+   return out;
+  };
+  const dirty=()=>Object.keys(edits()).length>0;
+  unsaved=dirty;
+  guard=()=>{
+   if(busy){say("Wait for the save to finish.",true);return true;}
+   return dirty()&&!window.confirm("Close without saving your edits?");
+  };
+  const buttons=[];
+  const refresh=()=>{save.disabled=busy||!dirty();for(const x of buttons)x.disabled=busy;};
+  async function commit(extra={},withEdits=true){
+   if(busy)return null;
+   const sent=withEdits?edits():{},values=Object.fromEntries(Object.entries(inputs).map(([k,x])=>[k,x.value])),sentMap=map.value(),sentClient=client&&client();
+   busy=true;refresh();say("Saving…");foot.querySelector(".cb-conflict")?.remove();
+   const r=await send(t,{op:"save",revision:b.revision,...sent,...extra});
+   busy=false;
+   if(r.ok){
+    for(const k of Object.keys(values))if("f_"+k in sent)base[k]=values[k];
+    if("m_state" in sent)mapBase=sentMap;if("client_url" in sent)clientBase=sentClient;
+    sync(r.task);save.textContent="Save";stage.value=t.stage;say("Saved");refresh();return r.task;
+   }
+   stage.value=t.stage;
+   if(r.error==="conflict")conflict(r.task);else{say(r.message,true);if(withEdits)save.textContent="Retry";}
+   refresh();return null;
+  }
+  function conflict(latest){
+   say("Not saved. This card changed after you opened it.",true);
+   const box=el("div","","cb-conflict"),row=el("div","","cb-row");
+   const mineText=()=>Object.entries(inputs).filter(([k,x])=>x.value!==base[k]).map(([k,x])=>human(k)+":\n"+x.value).join("\n\n");
+   const c=btn("Copy my edit",()=>copy(mineText(),c));
+   row.append(btn("Reload card",async()=>{const fresh=latest||await getCard(t.record,t.id);if(!fresh){say("Couldn’t reload. Try again.",true);return;}putTask(fresh);show(fresh,card,"Showing the latest saved version.");}));
+   if(mineText())row.append(c);
+   box.append(el("p","Reload to see the latest version. Copy your edit first if you want to keep it."),row);status.after(box);
+  }
+  const save=btn("Save",()=>commit(),"primary");
+  const stage=picker(b.stages,t.stage);stage.setAttribute("aria-label","Stage");
+  stage.onchange=()=>commit({stage:stage.value},false);buttons.push(stage);
+  const row1=el("div","","cb-row"),row2=el("div","","cb-row");
+  const watch=btn("Watch original",()=>{
+   if(frame){scroll.scrollTo({top:0});if(!frame.src.includes("autoplay"))frame.src=t.source.embed+"?autoplay=1&playsinline=1";frame.focus();}
+   else window.open(t.source.url,"_blank","noopener,noreferrer");
+  });
+  watch.disabled=!frame&&!t.source?.trusted;
+  row1.append(watch);
+  if(t.record==="script"){
+   const c=btn("Copy script",()=>inputs.script.value.trim()?copy(inputs.script.value.trim(),c):say("There’s no script text to copy yet.",true));
+   row1.append(c);
+   if(!["FILMED","PUBLISHED","ARCHIVED"].includes(t.stage)){
+    const film=btn("Filmed & next",async()=>{
+     const before=t.stage,task=await commit({stage:"FILMED"});if(!task)return;
+     const following=nextCard(card,t.id),undo={task,before,card};
+     if(following)show(readTask(following),following,undo);else show(task,card,undo);
+    },"primary");
+    buttons.push(film);row1.append(film);
+   }
+   const pinRow=el("p");const pin=btn(b.pinned?"Unpin from Film today":"Pin to Film today",async()=>{if(await commit({pinned:b.pinned?"0":"1"},false))pin.textContent=b.pinned?"Unpin from Film today":"Pin to Film today";});
+   buttons.push(pin);pinRow.append(btn("Teleprompter",()=>inputs.script.value.trim()?prompter(inputs.script.value.trim()):say("There’s no script text yet.",true)),pin);
+   scroll.querySelector(".cb-original").after(pinRow);
+  }
+  const again=btn("Repackage",()=>{if(dirty()&&!window.confirm("Leave without saving your edits?"))return;draft(t,card);});buttons.push(again);
+  row2.append(stage,again,save);foot.append(row1,row2);
+  scroll.addEventListener("input",ev=>{delete ev.target.dataset.userTyped;if(status.textContent==="Saved")say("");refresh();});
+  scroll.addEventListener("change",refresh);
+  refresh();
+  if(typeof message==="string")say(message);
+  else if(message){
+   const box=el("span","Marked “"+message.task.name+"” filmed. "+(message.task.id===t.id?"Nothing else is ready to film. ":""));
+   const u=btn("Undo",async()=>{
+    u.disabled=true;const target=message.task;
+    const r=await send(target,{op:"save",revision:target.board.revision,stage:message.before});
+    if(r.ok){putTask(r.task);if(dirty()){say("Undone.");return;}show(r.task,message.card,"Undone.");}
+    else say(r.error==="conflict"?"Not undone. That card changed since.":r.message,true);
+   });
+   status.replaceChildren(box,u);
+  }
+ }
+
+ // ---- a new draft from this source. Nothing is saved until Create draft.
+ function draft(t,card){
+  const {scroll,foot,say}=shell("New draft from “"+t.name+"”"),id=crypto.randomUUID();
+  const m=mapper({program_id:C.target.program,week_number:C.target.week,sub_pillar:C.target.sub,asset_role:"social_short",classification_state:C.target.program?"confirmed":"",locked:Boolean(C.target.program)},"social_short");
+  const starter=()=>m.title()?"Here’s something small to try: "+m.title().charAt(0).toLowerCase()+m.title().slice(1)+".":"";
+  const input=(name,value,rows)=>{const x=el(rows?"textarea":"input");if(rows)x.rows=rows;x.maxLength=2000;x.value=value||"";x.name=name;return x;};
+  const title=input("title",m.title()),pattern=input("pattern",t.board.pattern,2),opening=input("opening",starter(),2),onScreen=input("on_screen",""),note=input("note","",2);
+  let auto=opening.value,autoTitle=title.value,busy=false,made=false;
+  const preview=el("p","","cb-value"),about=el("section");
+  const paint=()=>{preview.textContent=[title.value||"Untitled",m.program.value?C.programs[m.program.value].label+(m.week.value?" · "+C.programs[m.program.value].code+pad(m.week.value):"")+(m.sub.value?" · "+human(m.sub.value):""):"Unassigned","Opening: "+(opening.value||"not written yet")].join("\n");};
+  about.append(el("h2","How it will look"),preview);
+  scroll.append(el("p","Based on the pattern, not the words. No claims are copied from the source. Nothing is saved yet.","task-why"),m.box,field("Title",title),field("Hook pattern to reuse",pattern),field("Your opening line",opening),field("On-screen hook",onScreen),field("How this differs from the source",note),about);
+  scroll.addEventListener("change",()=>{
+   if(opening.value===auto)opening.value=auto=starter();
+   if(title.value===autoTitle)title.value=autoTitle=m.title();paint();
+  });
+  scroll.addEventListener("input",ev=>{delete ev.target.dataset.userTyped;paint();});paint();
+  const touched=()=>opening.value!==auto||title.value!==autoTitle||onScreen.value||note.value||pattern.value!==(t.board.pattern||"");
+  unsaved=()=>!made&&Boolean(touched());
+  guard=()=>{if(busy){say("Wait for the save to finish.",true);return true;}return !made&&Boolean(touched())&&!window.confirm("Close without creating this draft?");};
+  const row=el("div","","cb-row"),create=btn("Create draft",async()=>{
+   if(busy)return;busy=true;create.disabled=true;say("Saving…");
+   const r=await send(t,{op:"repackage",draft_id:id,title:title.value,pattern:pattern.value,opening:opening.value,on_screen:onScreen.value,note:note.value,...m.value()});
+   busy=false;create.disabled=false;
+   if(!r.ok){say(r.message,true);create.textContent="Retry";return;}
+   made=true;changed=true;show(r.task,null,"Draft created. The source is unchanged.");
+  },"primary");
+  row.append(btn("Back",()=>{if(!guard())show(t,card);}),create);foot.append(row);
+ }
+};
+window.addEventListener("beforeunload",ev=>{if(unsaved())ev.preventDefault();});
+})();
+`;

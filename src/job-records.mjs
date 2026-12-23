@@ -5,17 +5,16 @@
 import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
 import {pipelineStyles,pipelineScript,typeTabs,facebookUrl} from "./admin-lead-pipelines.mjs";
 import {kanbanCard} from "./kanban-inline.mjs";
+import {ensureRecordTables,pageRecords,publicRow,decodeCursor,writeRecord,splitJobFields} from "./job-record-store.mjs";
+import {CURRICULUM_FIELDS,normalizeCurriculum,curriculumConfig} from "./content-curriculum.mjs";
+import {contentBoardOn,boardGet,boardPost,boardReturn,boardNote,boardNoteCss} from "./content-board.mjs";
+export {ensureRecordTables};
 
 export const KINDS=Object.freeze(["script","hook","video","creator","performance","run","brief","config","outreach","engaged","volume","ig_source"]);
 export const SCRIPT_STAGES=[["DRAFT","Draft"],["NEEDS REVISION","Needs revision"],["READY TO FILM","Ready to film"],["FILMED","Filmed"],["PUBLISHED","Published"],["ARCHIVED","Archived"]];
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const json=(status,body)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
 
-const ready=new WeakMap();
-export async function ensureRecordTables(db){
- if(!ready.has(db))ready.set(db,db.batch([db.prepare("CREATE TABLE IF NOT EXISTS practice_job_records (kind TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(kind,key))")]).catch(err=>{ready.delete(db);throw err;}));
- return ready.get(db);
-}
 async function load(db,kind){
  const {results=[]}=await db.prepare("SELECT key,data,created_at,updated_at FROM practice_job_records WHERE kind=? ORDER BY created_at DESC,key DESC LIMIT 2000").bind(kind).all();
  return results.map(r=>({...JSON.parse(r.data),key:r.key,created_at:r.created_at,updated_at:r.updated_at}));
@@ -23,7 +22,9 @@ async function load(db,kind){
 // Returns {key,fields} or null. Field names are lowercase_with_underscores.
 function parseItem(x){
  if(!x||typeof x!=="object"||Array.isArray(x))return null;
- const {key,created_at,updated_at,...fields}=x;
+ // record_revision is ours; a job that sends back what it read must not store it.
+ const {key,created_at,updated_at,record_revision,if_revision,...fields}=x;
+ if(if_revision!==undefined&&!/^(?:new|[a-f0-9]{24})$/.test(if_revision))return null;
  if(typeof key!=="string"||!key.trim()||key.length>200)return null;
  const entries=Object.entries(fields);
  if(entries.length>60)return null;
@@ -31,24 +32,19 @@ function parseItem(x){
   if(!/^[a-z0-9_]{1,60}$/.test(name))return null;
   if(!["string","number","boolean"].includes(typeof v)||String(v).length>8000)return null;
  }
- return {key:key.trim(),fields};
+ return {key:key.trim(),fields,revision:if_revision};
 }
 // New fields merge over old ones, so a job can update just a status.
-async function save(db,kind,{key,fields}){
- const {results=[]}=await db.prepare("SELECT data FROM practice_job_records WHERE kind=? AND key=?").bind(kind,key).all();
- const data=JSON.stringify({...(results[0]?JSON.parse(results[0].data):{}),...fields});
- await db.prepare("INSERT INTO practice_job_records(kind,key,data) VALUES(?,?,?) ON CONFLICT(kind,key) DO UPDATE SET data=excluded.data,updated_at=CURRENT_TIMESTAMP").bind(kind,key,data).run();
-}
+const save=(db,kind,{key,fields})=>writeRecord(db,kind,key,fields);
 export async function recordsList(db,params){
  const kind=params.get("kind");
  if(!KINDS.includes(kind))return json(400,{error:"kind must be one of "+KINDS.join(", ")});
+ const cursor=params.get("cursor")?decodeCursor(params.get("cursor")):null;
+ if(params.get("cursor")&&!cursor)return json(400,{error:"Unknown cursor"});
  await ensureRecordTables(db);
- const status=params.get("status"),key=params.get("key");
- const limit=Math.min(500,Math.max(1,Number(params.get("limit"))||100)),offset=Math.max(0,Math.floor(Number(params.get("offset"))||0));
- let items=await load(db,kind);
- if(status)items=items.filter(x=>x.status===status);
- if(key)items=items.filter(x=>x.key===key);
- return json(200,{items:items.slice(offset,offset+limit),total:items.length});
+ const limit=Math.min(500,Math.max(1,Math.floor(Number(params.get("limit"))||100))),offset=Math.max(0,Math.floor(Number(params.get("offset"))||0));
+ const page=await pageRecords(db,kind,{key:params.get("key"),status:params.get("status"),limit,offset,cursor});
+ return json(200,{items:await Promise.all(page.rows.map(publicRow)),total:page.total,next_cursor:page.next});
 }
 export async function recordsUpsert(db,{kind,action,items}){
  if(!KINDS.includes(kind))return json(400,{error:"kind must be one of "+KINDS.join(", ")});
@@ -56,9 +52,32 @@ export async function recordsUpsert(db,{kind,action,items}){
  const parsed=items.map(parseItem);
  const bad=parsed.flatMap((x,i)=>x?[]:[i+1]);
  if(bad.length)return json(400,{error:"Invalid fields",rows:bad});
+ const tagged=x=>CURRICULUM_FIELDS.some(k=>k in x.fields);
+ const wrong=[];
+ for(const [i,x] of parsed.entries())if(tagged(x)){
+  const {fields,error}=normalizeCurriculum(x.fields);
+  if(error)wrong.push({row:i+1,error});else x.fields={...Object.fromEntries(Object.entries(x.fields).filter(([k])=>!CURRICULUM_FIELDS.includes(k))),...fields};
+ }
+ if(wrong.length)return json(400,{error:"Invalid curriculum fields",rows:wrong.map(x=>x.row),reasons:wrong});
  await ensureRecordTables(db);
- for(const item of parsed)await save(db,kind,item);
- return json(200,{ok:true,saved:parsed.length});
+ // New classification fields save only after the owner turns them on in Settings.
+ let config=null;
+ if(parsed.some(tagged)){
+  const keys=["curriculum_mode","curriculum_backfill"];
+  const {results=[]}=await db.prepare("SELECT key,data FROM practice_job_records WHERE kind='config' AND key IN (?,?)").bind(...keys).all();
+  config=curriculumConfig(results.map(r=>({...JSON.parse(r.data),key:r.key})));
+ }
+ let saved=0;const conflicts=[],skipped=[];
+ for(const item of parsed){
+  const {kept,dropped}=splitJobFields(item.fields,config?.curriculum_mode==="live");
+  if(dropped.length&&!Object.keys(kept).length){skipped.push({key:item.key,fields:dropped});continue;}
+  const done=await writeRecord(db,kind,item.key,kept,{revision:item.revision,job:true,backfill:config?.curriculum_backfill==="on"});
+  if(!done.ok){conflicts.push(item.key);continue;}
+  saved++;
+  const refused=[...dropped,...CURRICULUM_FIELDS.filter(k=>k in kept&&done.data[k]!==kept[k])];
+  if(refused.length)skipped.push({key:item.key,fields:refused});
+ }
+ return json(conflicts.length?409:200,{ok:!conflicts.length,saved,...(conflicts.length?{error:"Changed since it was read",conflicts}:{}),...(skipped.length?{skipped}:{})});
 }
 
 // ---------- owner pages ----------
@@ -197,33 +216,44 @@ function drawerSections(r,type,cfg,sources){
  const extras=Object.entries(r).filter(([k,v])=>!used.has(k)&&v!=="").map(([k,v])=>[label(k),v]);
  return [...top,...extras].map(([k,v])=>[k,String(v??"")]).filter(([,v])=>v);
 }
+// The signed no-script forms on a card. The filtered board adds its own address so a save returns to the same view.
+function cardForms(r,type,sources,proof,action="/admin/content",extra=""){
+ const cfg=BOARDS[type],stage=stageOf(r,cfg);
+ const hidden=`<input type="hidden" name="proof" value="${e(proof)}">${extra}`;
+ const linkForm=type==="script"&&["FILMED","PUBLISHED"].includes(stage)?`<form method="post" action="${e(action)}" class="rec-link" data-script-link>${hidden}<label>Posted video link<input type="url" name="published_url" value="${e(r.published_url||"")}" placeholder="https://"></label><button>Save link</button></form>`:"";
+ const original=type==="script"?sources.hooks.get(linkKey(r.source_hook_id))||r:r;
+ const originalForm=type==="script"||type==="hook"?`<form method="post" action="${e(action)}" class="rec-original" data-original-form>${hidden}<label>Original spoken hook<textarea name="original_spoken_hook" rows="2" maxlength="1000">${e(savedText(original,"original_spoken_hook"))}</textarea></label><label>Original script<textarea name="original_script" rows="6" maxlength="8000">${e(savedText(original,"original_script"))}</textarea></label><button>Save original</button></form>`:"";
+ const move=`<details><summary>Move to…</summary><form method="post" action="${e(action)}" class="pipe-move">${hidden}<label><span class="pipe-sr">${e(cfg.field.replace(/_/g," "))} for ${e(cfg.title(r))}</span><select name="stage">${cfg.stages.map(([k,l])=>`<option value="${k}"${k===stage?" selected":""}>${l}</option>`).join("")}</select></label><button>Move</button></form></details>`;
+ return move+linkForm+originalForm;
+}
 async function recordCard(req,r,type,sources){
  const cfg=BOARDS[type];
  const proof=await signAdminForm(req,{action:"record-script",key:r.key,rec:type});
- const hidden=`<input type="hidden" name="proof" value="${e(proof)}">`;
  const stage=stageOf(r,cfg);
  const sections=drawerSections(r,type,cfg,sources);
  const link=/^https:\/\/[^\s]+$/.test(r[cfg.url]||"")?r[cfg.url]:"";
  const next=typeof cfg.next==="string"?cfg.next:cfg.next[stage];
  const task={kind:"record",record:type,id:r.key,name:cfg.title(r),detail:cfg.detail(r)||"",stage,next,url:link,urlLabel:cfg.urlLabel||"",source:sourceClip(r,type,sources),sections};
- const linkForm=type==="script"&&["FILMED","PUBLISHED"].includes(stage)?`<form method="post" action="/admin/content" class="rec-link" data-script-link>${hidden}<label>Posted video link<input type="url" name="published_url" value="${e(r.published_url||"")}" placeholder="https://"></label><button>Save link</button></form>`:"";
- const original=type==="script"?sources.hooks.get(linkKey(r.source_hook_id))||r:r;
- const originalForm=type==="script"||type==="hook"?`<form method="post" action="/admin/content" class="rec-original" data-original-form>${hidden}<label>Original spoken hook<textarea name="original_spoken_hook" rows="2" maxlength="1000">${e(savedText(original,"original_spoken_hook"))}</textarea></label><label>Original script<textarea name="original_script" rows="6" maxlength="8000">${e(savedText(original,"original_script"))}</textarea></label><button>Save original</button></form>`:"";
- const move=`<details><summary>Move to…</summary><form method="post" action="/admin/content" class="pipe-move">${hidden}<label><span class="pipe-sr">${e(cfg.field.replace(/_/g," "))} for ${e(cfg.title(r))}</span><select name="stage">${cfg.stages.map(([k,l])=>`<option value="${k}"${k===stage?" selected":""}>${l}</option>`).join("")}</select></label><button>Move</button></form></details>`;
- return `<article class="pipe-card rec-card" data-lead-card data-kanban-inline data-task="${e(JSON.stringify(task))}">${kanbanCard({key:type+"-"+r.key,name:cfg.title(r),detail:cfg.detail(r)||"",content:move+linkForm+originalForm,selectable:true})}</article>`;
+ return `<article class="pipe-card rec-card" data-lead-card data-kanban-inline data-task="${e(JSON.stringify(task))}">${kanbanCard({key:type+"-"+r.key,name:cfg.title(r),detail:cfg.detail(r)||"",content:cardForms(r,type,sources,proof),selectable:true})}</article>`;
 }
 export async function contentPage(req,env,origin,render){
  const db=env.PRACTICE_DB;
  if(!db)return render("<h1>Content</h1><p>Temporarily unavailable.</p>",503);
  await ensureRecordTables(db);
  const u=new URL(req.url);
+ const boardOn=contentBoardOn(env);
+ const kit={TABS,BOARDS,SCRIPT_FIELDS,css,stageOf,savedText,savedField,linkKey,linkedContent,sourceClip,drawerSections,cardForms,label};
+ if(boardOn&&req.method==="POST"){
+  const handled=await boardPost(req,db,origin,kit);
+  if(handled)return handled;
+ }
  if(req.method==="POST"){
   if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>60000)return render("<h1>Content</h1><p>Form not available.</p>",403);
   const f=new URLSearchParams(await req.text());
   const p=await verifyAdminForm(req,f.get("proof"),"record-script");
   const type=BOARDS[p?.rec]?p.rec:"script",cfg=BOARDS[type];
   const stage=f.get("stage"),link=f.get("published_url");
-  const back=()=>new Response(null,{status:303,headers:{Location:"/admin/content"+(type==="script"?"":"?tab="+TABS.find(t=>t[2]===type)[0]),"Cache-Control":"no-store"}});
+  const back=()=>new Response(null,{status:303,headers:{Location:boardOn&&boardReturn(u)||"/admin/content"+(type==="script"?"":"?tab="+TABS.find(t=>t[2]===type)[0]),"Cache-Control":"no-store"}});
   if(p&&["script","hook"].includes(type)&&f.has("original_script")){
    const spoken=(f.get("original_spoken_hook")||"").trim(),script=f.get("original_script").trim();
    if(spoken.length>1000||script.length>8000)return render('<h1>Content</h1><p>That text is too long. Keep the script under 8,000 characters. <a href="/admin/content">Reload</a>.</p>',400);
@@ -240,6 +270,10 @@ export async function contentPage(req,env,origin,render){
   return back();
  }
  if(!["GET","HEAD"].includes(req.method))return render("<h1>Method not allowed</h1>",405);
+ if(boardOn){
+  const page=await boardGet(req,db,render,kit);
+  if(page)return page;
+ }
  const tab=TABS.find(([k])=>k===u.searchParams.get("tab"))||TABS[0];
  const nav=`<div class="pipe-toolbar"><nav class="pipe-tabs" aria-label="Content section">${TABS.map(([k,l])=>`<a ${k===tab[0]?'aria-current="page" ':""}href="/admin/content?tab=${k}">${l}</a>`).join("")}</nav></div>`;
  const head=`${css}<h1>Content</h1>${nav}`;
@@ -247,7 +281,7 @@ export async function contentPage(req,env,origin,render){
  const cfg=BOARDS[type];
  if(!cfg){
   const rows=await load(db,tab[2]);
-  return render(head+(type==="performance"?resultsPage(rows):type==="run"?jobLog(rows):table(rows,tab[1],"Nothing saved yet.")),200);
+  return render(head+(boardOn?boardNoteCss+await boardNote(req,db,tab[0],rows):"")+(type==="performance"?resultsPage(rows):type==="run"?jobLog(rows):table(rows,tab[1],"Nothing saved yet.")),200);
  }
  const rows=await load(db,type);
  const [hooks,scripts]=await Promise.all([
@@ -260,7 +294,7 @@ export async function contentPage(req,env,origin,render){
   const cards=await Promise.all(column.map(r=>recordCard(req,r,type,sources)));
   return `<section class="pipe-lane" aria-label="${e(name)}" data-drop-stage="${e(key)}"><h2>${e(name)} <span class="pipe-count">${column.length}</span></h2>${cards.join("")||`<p class="pipe-empty">${e(cfg.empty)}</p>`}</section>`;
  }));
- return render(`${head}<p class="pipe-help">${e(cfg.help)}</p>${rows.length?`<div class="rec-export"><button type="button" data-records-export="copy">Copy all</button><button type="button" data-records-export="csv" data-file="${e(tab[0])}">Download CSV</button></div>`:""}<div class="pipe-board rec-board" style="grid-template-columns:repeat(${cfg.stages.length},minmax(230px,1fr))" tabindex="0" aria-label="${e(cfg.label)} board">${lanes.join("")}</div>`,200,{script:pipelineScript,youtube:true});
+ return render(`${head}${boardOn?boardNoteCss+await boardNote(req,db,tab[0],rows):""}<p class="pipe-help">${e(cfg.help)}</p>${rows.length?`<div class="rec-export"><button type="button" data-records-export="copy">Copy all</button><button type="button" data-records-export="csv" data-file="${e(tab[0])}">Download CSV</button></div>`:""}<div class="pipe-board rec-board" style="grid-template-columns:repeat(${cfg.stages.length},minmax(230px,1fr))" tabindex="0" aria-label="${e(cfg.label)} board">${lanes.join("")}</div>`,200,{script:pipelineScript,youtube:true});
 }
 export async function messagesPage(req,env,render){
  const db=env.PRACTICE_DB;
