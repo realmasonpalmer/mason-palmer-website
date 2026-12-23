@@ -2,7 +2,11 @@
 
 The existing booking event gets one guest, the confirmed client's booking email.
 Resend and Twilio remain independent. Tentative holds, internal blocks and
-historical appointments aren't invited. Calendar reschedules and cancellations
+past appointments aren't invited. Every five minutes a catch-up invites clients of
+any upcoming confirmed appointment that was missed, including ones booked before
+the cutoff. It retries hourly, up to 12 times, and records finished appointments in
+`practice_calendar_invites` so a guest the owner removes isn't invited again.
+A client the owner added by hand is recognized rather than invited twice. Calendar reschedules and cancellations
 notify the guest on the same event for app-owned, single-guest invitations.
 
 ## Enable only after Google authorization and acceptance testing

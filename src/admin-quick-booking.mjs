@@ -451,6 +451,7 @@ export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,b
 
 export const quickChangesEnabled=env=>quickBookingEnabled(env)&&env.PRACTICE_QUICK_CHANGES==="enabled";
 export const loadManualVisit=loadVisit;
+export const manualEventMatches=(event,visit,length)=>matchesEvent(event,visit,canonical(visit.starts_at),visitLength(visit,length));
 const loadManualChange=(db,id)=>db.prepare("SELECT * FROM practice_manual_schedule_actions WHERE id=?").bind(id).first();
 export async function manualChangesForAdmin(db,from){
   const {results=[]}=await db.prepare(`SELECT id,visit_id,kind,state,mail_state,target_start FROM practice_manual_schedule_actions
