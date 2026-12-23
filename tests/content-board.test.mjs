@@ -150,6 +150,21 @@ test("programs filter before paging and unlabelled cards stay visible in All",as
  const none=await x.page("?tab=scripts&program=neck_shoulders");assert.match(none,/Nothing here is ready to film/);assert.deepEqual(film(none),["S-6"]);
 });
 
+test("pillars and sub-pillars are visible tabs that filter every view",async()=>{
+ const x=setup(),nav=(html,name)=>[...(html.split('aria-label="'+name+'">')[1]?.split("</nav>")[0]||"").matchAll(/<a href="([^"]+)"( aria-current="true")?>([^<]+)/g)].map(([,href,on,label])=>({href:decode(href),on:Boolean(on),label}));
+ for(const q of ["?tab=scripts&program=all","?tab=scripts&program=lower_back&view=coverage","?tab=scripts&program=all&view=film","?tab=hooks&program=all","?tab=videos&program=all"]){
+  const html=await x.page(q);assert.deepEqual(nav(html,"Pillar").map(a=>a.label),["All pillars","Listen","Lengthen","Strengthen"],q);assert.equal(nav(html,"Sub-pillar").length,0);
+ }
+ const start=await x.page("?tab=scripts&program=lower_back&week=1"),listen=nav(start,"Pillar")[1],strong=nav(start,"Pillar")[3];
+ assert.match(listen.href,/week=1/);assert.doesNotMatch(strong.href,/week=/);
+ const html=await x.page(listen.href.split("content")[1]),subs=nav(html,"Sub-pillar");
+ assert.deepEqual(subs.map(a=>a.label),["All Listen","Somatic awareness","Body scan","Breathwork","Self assessment","Anatomy"]);assert.ok(nav(html,"Pillar")[1].on);
+ assert.deepEqual(ids(await x.page("?tab=scripts&program=lower_back&pillar=strengthen")),["S-4"]);
+ const only=await x.page("?tab=scripts&program=lower_back&sub=mobility");
+ assert.deepEqual(ids(only),["S-3"]);assert.ok(nav(only,"Pillar")[2].on);assert.ok(nav(only,"Sub-pillar").find(a=>a.label==="Mobility").on);
+ assert.match(only,/<input type="hidden" name="sub" value="mobility">/);
+});
+
 test("the last view is remembered, an explicit address wins, and looking never writes",async()=>{
  const x=setup(),before=x.dump();
  const r=await x.get("?tab=scripts&program=lower_back&week=2"),cookie=r.headers.get("Set-Cookie");

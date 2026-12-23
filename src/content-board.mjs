@@ -147,13 +147,18 @@ function toolbar(s,stages,kit){
  const programs=PROGRAM_CHOICES.map(([k,l])=>link({program:k,area:""},l,s.program===k)).join("");
  const area=s.program==="neck_shoulders"&&s.view!=="coverage"?`<nav class="cb-pills cb-area" aria-label="Body area">${[["","Both"],["neck","Neck"],["shoulder","Shoulder"]].map(([k,l])=>link({area:k},l,s.area===k)).join("")}</nav>`:"";
  const views=s.tab==="scripts"?`<nav class="cb-pills" aria-label="View">${[["board","Board"],["film","Film today"],["coverage","Coverage"]].map(([k,l])=>link({view:k},l,s.view===k)).join("")}</nav>`:"";
- const weeks=Array.from({length:12},(_,i)=>[String(i+1),PROGRAMS[s.program]?`${lessonId(s.program,i+1)} · ${lessonTitle(s.program,i+1)}`:"Week "+(i+1)]);
- const keep=["tab","program","area","view"].filter(k=>s[k]&&!(k==="view"&&s[k]==="board")).map(k=>`<input type="hidden" name="${k}" value="${e(s[k])}">`).join("");
- const more=["pillar","sub","role","status","q"].filter(k=>s[k]);
+ // Pillar tabs, then that pillar's methods. A week outside the chosen pillar is dropped so a tap never lands on an empty mix.
+ const pillar=s.pillar||pillarOf(s.sub),weekIn=k=>!k||PILLARS[k].weeks.includes(Number(s.week))?s.week:"";
+ const pillars=`<nav class="cb-pills cb-pillars" aria-label="Pillar">${[["","All pillars"],...Object.entries(PILLARS).map(([k,p])=>[k,p.label])].map(([k,l])=>link({pillar:k,sub:"",week:weekIn(k)},l,pillar===k)).join("")}</nav>`;
+ const subs=pillar?`<nav class="cb-pills cb-area" aria-label="Sub-pillar">${[["","All "+PILLARS[pillar].label],...PILLARS[pillar].subs.map(k=>[k,humanize(k)])].map(([k,l])=>link({pillar,sub:k,week:weekIn(pillar)},l,s.sub===k)).join("")}</nav>`:"";
+ const weeks=(pillar?PILLARS[pillar].weeks:Array.from({length:12},(_,i)=>i+1)).map(w=>w-1).map(i=>[String(i+1),PROGRAMS[s.program]?`${lessonId(s.program,i+1)} · ${lessonTitle(s.program,i+1)}`:"Week "+(i+1)]);
+ const keep=["tab","program","area","view","pillar","sub"].filter(k=>s[k]&&!(k==="view"&&s[k]==="board")).map(k=>`<input type="hidden" name="${k}" value="${e(s[k])}">`).join("");
+ const more=["role","status","q"].filter(k=>s[k]);
  const names={week:s.week&&"Week "+s.week,area:s.area&&humanize(s.area),pillar:s.pillar&&PILLARS[s.pillar].label,sub:s.sub&&humanize(s.sub),role:s.role&&humanize(s.role),status:s.status&&stages.find(([k])=>k===s.status)?.[1],q:s.q&&"“"+s.q+"”"};
  const active=[...(s.program==="all"?[]:[["program",PROGRAM_CHOICES.find(([k])=>k===s.program)[1]]]),...Object.entries(names).filter(([,v])=>v)];
  return `<div class="cb-top"><nav class="cb-pills cb-programs" aria-label="Program">${programs}</nav>${area}${views}</div>
-<form method="get" action="/admin/content" class="cb-filters" data-cb-filters>${keep}${select("week","Week",weeks,s.week,"All weeks")}<details${more.length?" open":""}><summary>More</summary><div>${select("pillar","Pillar",Object.entries(PILLARS).map(([k,p])=>[k,p.label]),s.pillar,"Any")}${select("sub","Method",SUB_PILLARS.map(k=>[k,humanize(k)]),s.sub,"Any")}${select("role","Used as",ASSET_ROLES.map(k=>[k,humanize(k)]),s.role,"Any")}${select("status","Status",stages,s.status,"Any")}<label>Search<input type="search" name="q" value="${e(s.q)}" maxlength="100"></label><button>Apply</button></div></details></form>
+<div class="cb-top cb-tabs">${pillars}${subs}</div>
+<form method="get" action="/admin/content" class="cb-filters" data-cb-filters>${keep}${select("week","Week",weeks,s.week,"All weeks")}<details${more.length?" open":""}><summary>More</summary><div>${select("role","Used as",ASSET_ROLES.map(k=>[k,humanize(k)]),s.role,"Any")}${select("status","Status",stages,s.status,"Any")}<label>Search<input type="search" name="q" value="${e(s.q)}" maxlength="100"></label><button>Apply</button></div></details></form>
 ${active.length?`<p class="cb-active"><span>Showing: ${active.map(([,v])=>e(v)).join(", ")}</span> <a href="${e("/admin/content?"+new URLSearchParams({tab:s.tab,program:"all",...(s.view==="board"?{}:{view:s.view})}))}">Clear</a></p>`:""}`;
 }
 const counts=(slots,program)=>{

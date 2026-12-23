@@ -3,7 +3,7 @@
 export const contentBoardCss=`
 .cb-top{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:center;margin:0 0 .7rem}
 .cb-pills{display:flex;flex-wrap:wrap;gap:.35rem}.cb-pills a{display:inline-flex;align-items:center;min-height:40px;padding:.3rem .8rem;border:1px solid #d6cbbc;border-radius:999px;background:#fffdf8;color:#292723;text-decoration:none;font-size:.9rem;font-weight:600}
-.cb-pills a[aria-current]{background:#292723;border-color:#292723;color:#fff}.cb-area a{min-height:34px;font-size:.82rem}
+.cb-pills a[aria-current]{background:#292723;border-color:#292723;color:#fff}.cb-area a{min-height:34px;font-size:.82rem}.cb-tabs{flex-direction:column;align-items:flex-start;gap:.45rem}
 .cb-filters{display:flex;flex-wrap:wrap;gap:.6rem;align-items:end;margin:0 0 .6rem}.cb-filters label,.cb-settings label{display:grid;gap:.2rem;font-size:.82rem;font-weight:650}
 .cb-filters :is(select,input,button),.cb-settings :is(select,button){font:inherit;min-height:42px;padding:.35rem .6rem;border:1px solid #cabcab;border-radius:7px;background:#fffdf8;color:inherit;max-width:100%}
 .cb-filters details>div{display:flex;flex-wrap:wrap;gap:.6rem;padding:.5rem 0}.cb-filters summary{cursor:pointer;min-height:42px;padding:.6rem .3rem;font-weight:650}
@@ -114,7 +114,7 @@ const picker=(options,value,empty)=>{const s=el("select");if(empty!==undefined)s
 function mapper(map,roleDefault){
  const box=el("div"),grid=el("div","","cb-grid"),pillarNote=el("p","","task-why");
  const program=picker(Object.entries(C.programs).map(([k,p])=>[k,p.label]),map.program_id,"Unassigned");
- const week=picker([],"","No week"),sub=picker(Object.values(C.pillars).flatMap(p=>p.subs.map(x=>[x,human(x)])),map.sub_pillar,"No method");
+ const week=picker([],"","No week"),sub=picker(Object.values(C.pillars).flatMap(p=>p.subs.map(x=>[x,human(x)])),map.sub_pillar,"No sub-pillar");
  const role=picker(C.roles.map(x=>[x,human(x)]),map.asset_role||roleDefault,"Not set");
  const state=picker(C.states.map(x=>[x,human(x)]),map.classification_state,"Not classified");
  const lock=el("input");lock.type="checkbox";lock.checked=map.locked;
@@ -128,7 +128,7 @@ function mapper(map,roleDefault){
  weeks();
  for(const x of [program,week,sub])x.addEventListener("change",()=>{map.week_number="";weeks();if(program.value&&!["confirmed"].includes(state.value)){state.value="confirmed";lock.checked=true;}});
  const check=el("label","","cb-check");check.append(lock,"Lock so jobs can’t change it");
- grid.append(field("Program",program),field("Method",sub),field("Week",week),field("Used as",role));
+ grid.append(field("Program",program),field("Sub-pillar",sub),field("Week",week),field("Used as",role));
  box.append(grid,pillarNote,field("Classification",state),check);
  return {box,value:()=>({m_program:program.value,m_week:week.value,m_sub:sub.value,m_role:role.value,m_state:state.value,m_lock:lock.checked?"1":""}),
   title:()=>C.programs[program.value]&&week.value?C.programs[program.value].titles[Number(week.value)-1]:"",program,week,sub,role,state,lock};
