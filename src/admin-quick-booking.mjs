@@ -319,12 +319,12 @@ export async function prepareQuickClient(db,{clientId,name,email}){
   if(!proposed)return null;
   return await db.prepare("SELECT id,name,email FROM clients WHERE email=?").bind(proposed.email).first()||proposed;
 }
-export async function quickPackages(db,clientId,start){
+export async function quickPackages(db,clientId,start,minutes=90){
   if(!ID.test(clientId||"")||!Number.isFinite(canonical(start)))return [];
   const {results=[]}=await db.prepare(`SELECT id,plan,sessions,remaining,expires_on FROM practice_quick_book_packages
     WHERE client_id=? AND remaining>0 AND first_visit<? AND date(?)<expires_on ORDER BY expires_on,id`).bind(clientId,start,start).all();
-  // Admin booking holds 90 minutes; 60-minute credits are booked from the client's package page.
-  return results.filter(p=>!shortPackageId(p.id));
+  // Keep existing paid 60-minute packages on the portal; expose imported 60-minute credits to staff.
+  return results.filter(p=>minutes===60?p.plan==="legacy-60"&&shortPackageId(p.id):!shortPackageId(p.id));
 }
 export async function quickPendingTimes(db,from,to){
   const {results=[]}=await db.prepare(`SELECT starts_at FROM practice_manual_visits
@@ -372,7 +372,7 @@ export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,b
     assert(slotOk(t,await busyTimes(env,t-length-buffer,t+length+buffer),now),"slot_changed");
     // Recheck package and time within the serialized booking lock; a DB trigger protects the credit as well.
     if(selectedPackage){
-      const packages=await packagesForSlot(db,client.id,slot);
+      const packages=await packagesForSlot(db,client.id,slot,minutes);
       assert(packages.some(p=>p.id===selectedPackage&&p.remaining===creditsBefore),"package_changed");
     }
     try{
@@ -383,7 +383,7 @@ export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,b
         :(minutes===30||phone)
         ?db.prepare(`INSERT INTO practice_manual_visits(id,client_id,starts_at,package_id,credits_before,created_at,duration_minutes,phone_e164)
           SELECT ?,c.id,?,?,?,?,?,? FROM clients c WHERE c.email=? AND c.name=? ON CONFLICT(id) DO NOTHING`)
-          .bind(operationId,slot,selectedPackage||null,selectedPackage?creditsBefore:null,new Date(now).toISOString(),minutes,phone,client.email,client.name)
+          .bind(operationId,slot,selectedPackage||null,selectedPackage?creditsBefore:null,new Date(now).toISOString(),shortPackageId(selectedPackage)?90:minutes,phone,client.email,client.name)
         :db.prepare(`INSERT INTO practice_manual_visits(id,client_id,starts_at,package_id,credits_before,created_at)
           SELECT ?,c.id,?,?,?,? FROM clients c WHERE c.email=? AND c.name=?
           ON CONFLICT(id) DO NOTHING`).bind(operationId,slot,selectedPackage||null,selectedPackage?creditsBefore:null,new Date(now).toISOString(),client.email,client.name);

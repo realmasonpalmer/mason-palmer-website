@@ -14,7 +14,7 @@ function fixture(){
  for(const n of ["0001_practice.sql","0004_single_booking_admin.sql","0005_admin_refunds.sql","0006_admin_scheduling.sql","0015_admin_quick_booking.sql","0016_admin_manual_changes.sql","0023_six_month_package_expiry.sql","0026_comped_admin_visits.sql","0027_admin_visit_phone.sql"])sql.exec(readFileSync(new URL("../migrations/"+n,import.meta.url),"utf8"));
  const ins=sql.prepare("INSERT INTO clients(id,name,email) VALUES(?,?,?)");for(const c of clients)ins.run(...c);
  sql.exec("INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES ('p3','alpha','cs_fixture','3-full',3); INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) VALUES ('first','alpha','p3','2026-12-07T17:00:00.000Z','confirmed'); INSERT INTO practice_payments(stripe_intent_id,booking_id,amount_cents,currency,paid_at) VALUES ('pi_fixture','first',72000,'usd','2026-12-07T15:00:00.000Z'); INSERT INTO session_ledger(id,purchase_id,event_id,delta) VALUES ('first-credit','p3','first',-1);");
- const db={prepare(q){return {bind(...v){return {first:()=>sql.prepare(q).get(...v)??null,all:()=>({results:sql.prepare(q).all(...v)}),run:()=>sql.prepare(q).run(...v)}}}},
+ const db={prepare(q){const statement=(...v)=>({first:()=>sql.prepare(q).get(...v)??null,all:()=>({results:sql.prepare(q).all(...v)}),run:()=>sql.prepare(q).run(...v)});return {...statement(),bind:statement}},
  batch(q){sql.exec("BEGIN");try{const out=q.map(x=>x.run());sql.exec("COMMIT");return out}catch(e){sql.exec("ROLLBACK");throw e;}}};
  const map=new Map(),calendar=[],mail=[];
  const opts={db,env:{PRACTICE_DB:db}, length:ninety,buffer,now:base,
@@ -112,7 +112,7 @@ test("owner Worker route requires access and signed review before writing",async
      if(i.method==="DELETE"){assert.equal(i.headers["If-Match"],'"calendar-v2"');event=null;return new Response(null,{status:204});}
      return event&&u.endsWith("/"+event.id)?Response.json(event):new Response(null,{status:404});
    }
-   if(u==="https://api.resend.com/emails"){lastMail=JSON.parse(i.body);assert.ok(["jordan@example.test","no-phone@example.test"].includes(lastMail.to[0]));sent++;return Response.json({id:"mock-receipt"});}
+   if(u==="https://api.resend.com/emails"){lastMail=JSON.parse(i.body);assert.ok(["jordan@example.test","no-phone@example.test","short-legacy@example.test"].includes(lastMail.to[0]));sent++;return Response.json({id:"mock-receipt"});}
    if(u.includes("api.stripe.com/v1/prices"))return Response.json({active:true,livemode:true,currency:"usd",unit_amount:25000,type:"one_time"});
    if(u.endsWith("/v1/checkout/sessions")&&i.method==="POST"){
      assert.match(i.headers["Idempotency-Key"],/^admin-checkout-[a-f0-9]{32}$/);
@@ -292,6 +292,20 @@ test("owner Worker route requires access and signed review before writing",async
  assert.equal(event.end.dateTime,"2026-12-16T02:30:00.000Z");
  assert.equal(sql.prepare("SELECT starts_at FROM practice_bookings WHERE id=?").get(paidId).starts_at,target);
  assert.equal(sql.prepare("SELECT amount_cents FROM practice_payments WHERE booking_id=?").get(paidId).amount_cents,7500);
+ // Import and redeem one credit through the real signed staff form.
+ const {saveLegacyClient}=await import("../src/admin-legacy-credits.mjs");
+ const legacyClient="73ce1d54-f73e-4895-9dbd-20cbea2f0763",legacyId="legacy-60:"+legacyClient;
+ await saveLegacyClient(db,{id:legacyClient,first:"Short",last:"Legacy",email:"short-legacy@example.test",phone:"+15035550222",minutes:60,credits:1});
+ const legacyStart="2026-12-21T18:00:00.000Z";
+ const staffReview=await post("quick-review",{clientId:legacyClient,durationMinutes:"60",proof:await signed({action:"quick-review",slot:legacyStart})});
+ assert.equal(staffReview.status,200);const legacyPage=await staffReview.text();assert.match(legacyPage,/60 minutes/);assert.match(legacyPage,/imported 60-minute credit/);assert.doesNotMatch(legacyPage,/value="none"/);
+ const legacyProof=legacyPage.match(/name="proof" value="([^"]+)"/)[1];
+ assert.equal((await post("quick-confirm",{proof:legacyProof,package:"none"})).status,400);
+ const legacyConfirm=await post("quick-confirm",{proof:legacyProof,package:legacyId});assert.equal(legacyConfirm.status,200,await legacyConfirm.clone().text());
+ assert.equal(Date.parse(event.end.dateTime)-Date.parse(event.start.dateTime),3600000);
+ assert.equal(sql.prepare("SELECT remaining FROM practice_quick_book_packages WHERE id=?").get(legacyId).remaining,0);
+ assert.equal(checkoutCalls,1);
+
 });
 const changeId="a".repeat(32), cancelId="b".repeat(32);
 const contact={reviewedName:"Jordan Sample",reviewedEmail:"jordan@example.test"};
@@ -395,4 +409,22 @@ test("package expiry caps month-end days and trigger enforces the extended perio
  ins.run("extended","2027-02-27T17:00:00.000Z",2);
  assert.throws(()=>ins.run("expired","2027-02-28T17:00:00.000Z",1),/quick_booking_package_changed/);
  assert.equal(f.sql.prepare("SELECT count(*) AS n FROM session_ledger WHERE purchase_id='p3'").get().n,2);
+});
+
+test("staff can reserve a 60-minute imported credit with or without a phone",async()=>{
+ const {saveLegacyClient}=await import("../src/admin-legacy-credits.mjs");
+ const {manualVisitMinutes}=await import("../src/invite-cash.mjs");
+ for(const phone of [null,"+15035550222"]){
+ const {sql,db,opts,map,mail}=fixture(),clientId="73ce1d54-f73e-4895-9dbd-20cbea2f0763",pkg="legacy-60:"+clientId;
+ await saveLegacyClient(db,{id:clientId,first:"Test",last:"Legacy",email:"short@example.test",phone:"+15035550222",credits:2,minutes:60});
+ assert.deepEqual(await quickPackages(db,clientId,start,90),[]);
+ assert.equal((await quickPackages(db,clientId,start,60))[0].remaining,2);
+ opts.eventFactory=v=>({id:v.id,status:"confirmed",start:{dateTime:v.starts_at},end:{dateTime:new Date(Date.parse(v.starts_at)+3600000).toISOString()},extendedProperties:{private:{manualBooking:v.id}}});
+ const request={operationId:id,clientId,slot:start,reviewedName:"Test Legacy",reviewedEmail:"short@example.test",selectedPackage:pkg,creditsBefore:2,durationMinutes:60,phone};
+ const visit=await confirmQuickBooking(opts,request);assert.equal(visit.state,"confirmed");assert.equal(manualVisitMinutes(visit),60);
+ assert.equal((await quickPackages(db,clientId,second,60))[0].remaining,1);
+ assert.equal((await confirmQuickBooking(opts,request)).state,"confirmed");
+ assert.equal(map.size,1);assert.equal(mail.length,1);
+ assert.equal(sql.prepare("SELECT count(*) n FROM practice_payments").get().n,1);
+ }
 });

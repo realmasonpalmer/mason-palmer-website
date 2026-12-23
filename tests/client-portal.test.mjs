@@ -236,3 +236,16 @@ test("options and contact details share one page, and checkout needs a saved lea
  assert.match(html,/entryId=submittedId;[\s\S]+?if\(buyingPackage\(\)\)return beginBooking\(\);/);
  assert.match(file("book/package/buy/buy.js"),/if\(!buyer\.lead&&!params\.has\("direct"\)\)location\.replace\("\/book\//);
 });
+
+test("imported 60-minute credit appears correctly in portal and books a one-hour visit without payment",async t=>{
+ const w=fixture(t),id="73ce1d54-f73e-4895-9dbd-20cbea2f0763",email="short-legacy@example.invalid";
+ await saveLegacyClient(w.db,{id,first:"Short",last:"Legacy",email,phone:"+15035550199",credits:2,minutes:60});
+ const portal=await w.portal("open",{email});assert.equal(portal.status,200,portal.raw);
+ const [pkg]=portal.data.packages;assert.equal(pkg.minutes,60);assert.equal(pkg.remaining,2);assert.equal(pkg.expires,null);
+ const view=await w.visit({proof:pkg.proof,action:"view"});assert.equal(view.data.durationMinutes,60);assert.ok(view.data.slots.includes(slot));
+ const booked=await w.visit({proof:pkg.proof,action:"book",slot,operation:attempt});assert.equal(booked.status,200,JSON.stringify(booked.data));assert.equal(booked.data.remaining,1);
+ const [event]=w.events.values();assert.equal(Date.parse(event.end.dateTime)-Date.parse(event.start.dateTime),3600000);
+ assert.equal((await w.visit({proof:pkg.proof,action:"book",slot,operation:attempt})).data.remaining,1);
+ assert.equal(w.sql.prepare("SELECT count(*) n FROM session_ledger WHERE purchase_id=?").get("legacy-60:"+id).n,1);
+ assert.equal(w.sessions.size,0);
+});
