@@ -58,8 +58,11 @@ Focus and weeks are for the jobs to read.
 
 ## What counts
 
-A slot fills only from a script with `classification_state: confirmed`, `asset_role: client_lesson`
-and that `slot_id`. Shorts, sources and proposals are counted separately. Client-ready also needs a
+On screen the order is Program, Sub-pillar (Listen, Lengthen, Strengthen), Method. The saved fields are still
+`program_id`, `pillar` and `sub_pillar`, so jobs need no change.
+
+A slot fills from any script with `classification_state: confirmed`, whatever its `asset_role`,
+and that `slot_id`. Sources and proposals are counted separately. Client-ready also needs a
 video link the owner ticked as reviewed. Nothing here gives a client access to anything.
 
 The Neck and Shoulder chips search a card's own words, because the contract has no body-area field.
