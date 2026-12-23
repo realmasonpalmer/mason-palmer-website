@@ -69,3 +69,12 @@ The Neck and Shoulder chips search a card's own words, because the contract has 
 A card that mentions both appears under both.
 
 A hook links to its video through `source_video_id` or `video_id`.
+
+## Spin up with AI
+
+The box at the bottom of every card asks Claude for a near twin of the original, changed by the owner's idea, and saves it as a new `DRAFT` script with a `SPIN-` key. The source card is never changed.
+
+- Needs an `ANTHROPIC_API_KEY` secret on the Worker. Without it the button says so and nothing else changes.
+- Claude gets the saved transcript, hooks, beats and visual notes. It does not watch the clip.
+- One request per click. A retry after a dropped connection returns the card already made.
+- Scheduled jobs are not involved. They see the result as an ordinary draft script.

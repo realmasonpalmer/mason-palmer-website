@@ -7,6 +7,7 @@ import {pipelineScript} from "./admin-lead-pipelines.mjs";
 import {loadEvery,readRecord,revisionOf,writeRecord} from "./job-record-store.mjs";
 import {PROGRAMS,PILLARS,SUB_PILLARS,ASSET_ROLES,CLASSIFICATION_STATES,CURRICULUM_FIELDS,OWNER_FIELDS,PLACEMENT_FIELDS,CONFIG,
  humanize,pillarOf,pillarForWeek,lessonId,lessonTitle,normalizeCurriculum,readCurriculum,programBucket,coverage,slotMissing,pickToFilm,configField,curriculumConfig} from "./content-curriculum.mjs";
+import {spinScript,IDEA_LIMIT} from "./content-spin.mjs";
 import {contentBoardCss,contentBoardScript} from "./content-board-ui.mjs";
 
 export const contentBoardOn=env=>env.PRACTICE_CONTENT_CURRICULUM==="enabled";
@@ -264,7 +265,7 @@ function mappingPatch(f){
  patch.mapping_locked=get("m_lock")==="1"?true:null;
  return {patch};
 }
-export async function boardPost(req,db,origin,kit){
+export async function boardPost(req,db,origin,kit,env={}){
  if(!safeAdminPost(req,origin)||Number(req.headers.get("Content-Length")||0)>400000)return null;
  const f=new URLSearchParams(await req.clone().text()),op=f.get("op");
  if(!op)return null;
@@ -285,6 +286,7 @@ export async function boardPost(req,db,origin,kit){
  if(!row)return json(404,{error:"missing",message:"This card no longer exists."});
  const reply=async(record,kind=type)=>json(200,{ok:true,task:await oneTask(req,db,record,kind,kit)});
  if(op==="repackage")return repackage(f,db,row,type,kit,reply);
+ if(op==="spin")return spin(f,db,row,type,kit,reply,await oneTask(req,db,row,type,kit),env);
  if(op!=="save")return json(400,{error:"invalid",message:"Unknown action."});
  const patch={},cfg=kit.BOARDS[type];
  for(const [name,label,keys] of mineFields(type,kit))if(f.has("f_"+name)){
@@ -311,6 +313,8 @@ export async function boardPost(req,db,origin,kit){
  if(done.ok||(now&&contained(patch,now)))return reply(now);
  return json(409,{error:"conflict",...(now?{task:await oneTask(req,db,now,type,kit)}:{})});
 }
+// A new card points back at what it came from, so its original clip still shows.
+const linksTo=(source,type,kit)=>type==="hook"?{source_hook_id:source.key}:type==="video"?{source_video_id:source.key,source_url:text(source.direct_video_url)}:{source_hook_id:kit.linkKey(source.source_hook_id),script_id:source.key};
 async function repackage(f,db,source,type,kit,reply){
  const id=f.get("draft_id")||"";
  if(!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))return json(400,{error:"invalid",message:"Start the draft again."});
@@ -321,11 +325,33 @@ async function repackage(f,db,source,type,kit,reply){
  const m=f.get("m_program")?mappingPatch(f):{patch:{}};
  if(m.error)return json(400,{error:"invalid",message:m.error+"."});
  const from=type+":"+source.key;
- const links=type==="hook"?{source_hook_id:source.key}:type==="video"?{source_video_id:source.key,source_url:text(source.direct_video_url)}:{source_hook_id:kit.linkKey(source.source_hook_id),script_id:source.key};
+ const links=linksTo(source,type,kit);
  const fields=Object.fromEntries(Object.entries({...words,...links,...m.patch,status:"DRAFT",repackaged_from:from}).filter(([,v])=>v!==null&&v!==""));
  // The draft's key comes from the form it was started in, so a second tap or a retry finds the first draft.
  const key="REPACK-"+id,done=await writeRecord(db,"script",key,fields,{revision:"new"});
  const row=await readRecord(db,"script",key);
  if(!done.ok&&row?.repackaged_from!==from)return json(409,{error:"invalid",message:"Start the draft again."});
  return reply(row,"script");
+}
+
+async function spin(f,db,source,type,kit,reply,task,env){
+ const id=f.get("draft_id")||"",idea=(f.get("idea")||"").replace(/\r\n/g,"\n").trim(),from=type+":"+source.key;
+ if(!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))return json(400,{error:"invalid",message:"Start again from the card."});
+ if(idea.length>IDEA_LIMIT)return json(400,{error:"invalid",message:"Keep your idea under 2,000 characters."});
+ // A retry after a lost reply finds the finished card instead of paying for another.
+ const key="SPIN-"+id,made=await readRecord(db,"script",key);
+ if(made)return made.repackaged_from===from?reply(made,"script"):json(409,{error:"invalid",message:"Start again from the card."});
+ if(!env.ANTHROPIC_API_KEY)return json(503,{error:"setup",message:"AI isn’t connected yet. Add ANTHROPIC_API_KEY as a secret in Cloudflare."});
+ const b=task.board,original=[...b.original.filter(([k,v])=>v&&k!=="Creator"&&k!=="Spoken line check"),...(b.pattern?[["Hook pattern",b.pattern]]:[]),...(type==="script"?[]:[["Title",task.name]])];
+ const current=type==="script"?b.fields.map(([k,l])=>[l,b.mine[k]]).filter(([,v])=>v):[];
+ if(!idea&&!b.original.some(([k,v])=>v&&["Full original script","Spoken line","Beats"].includes(k))&&!b.mine.script)return json(400,{error:"invalid",message:"Nothing was saved about what this video says. Describe your idea and try again."});
+ const {fields,error}=await spinScript(env.ANTHROPIC_API_KEY,{original,current,idea});
+ if(error)return json(error.status,{error:"ai",message:error.message});
+ // Filed where the owner already filed the source, or where the owner is looking now.
+ const at=readCurriculum(source),sorted=at.classification_state==="confirmed"&&at.program_id;
+ const place=sorted?Object.fromEntries(CURRICULUM_FIELDS.filter(k=>k!=="classification_reason"&&at[k]!==undefined).map(k=>[k,at[k]])):mappingPatch(f).patch||{};
+ const filed=sorted||place.program_id?{...place,asset_role:"client_lesson",mapping_locked:true}:{};
+ const record=Object.fromEntries(Object.entries({...fields,...linksTo(source,type,kit),...filed,...(idea?{spin_idea:idea}:{}),status:"DRAFT",repackaged_from:from}).filter(([,v])=>v!==null&&v!==""));
+ await writeRecord(db,"script",key,record,{revision:"new"});
+ return reply(await readRecord(db,"script",key),"script");
 }
