@@ -4,7 +4,7 @@ import {PROGRAMS,PILLARS,normalizeCurriculum,readCurriculum,pillarForWeek,lesson
 
 // How often a client gets each thing.
 export const RHYTHM=Object.freeze([
- {id:"lesson",label:"Lesson",often:"1 a week"},
+ {id:"lesson",label:"Lesson",often:"1 a week for the first 5 weeks, then every 2 to 4 weeks"},
  {id:"practice",label:"Movement practice",often:"A little each day, repeated as needed"},
  {id:"checkin",label:"Personal check-in",often:"Every Sunday, in the portal"},
  {id:"session",label:"Massage and movement session",often:"Every other week"},
@@ -12,17 +12,18 @@ export const RHYTHM=Object.freeze([
 ]);
 export const hasSession=week=>week%2===1;
 export const hasAssessment=week=>week%4===0;
+// A lesson number is stored as week_number. It is a place in the course, not the week it opens.
 export const ROLES=Object.freeze({lesson:"Lesson",practice:"Movement practice",extra:"Extra"});
 // These teach something once. They are not a routine to repeat through the week.
 const LESSON_ONLY=["anatomy","self_assessment"];
 export const WEEKS=Object.freeze(Object.keys(PROGRAMS).flatMap(program=>Array.from({length:12},(_,i)=>Object.freeze({
  id:lessonId(program,i+1),program,week:i+1,pillar:pillarForWeek(i+1),title:lessonTitle(program,i+1)}))));
-export const WEEK_TEXT=Object.freeze({title:["Title",120],overview:["What this week is about",1200],practice:["How to practice",1200],checkin:["Check-in message",600],assessment:["Progress assessment",1200]});
+export const WEEK_TEXT=Object.freeze({title:["Title",120],overview:["What this lesson is about",1200],practice:["How to practice",1200],checkin:["Check-in message",600],assessment:["Progress assessment",1200]});
 
 // Program, week and method as one unit. Returns {place} or {error}.
 export function placeOf(program_id,week_number,sub_pillar){
  const {fields,error}=normalizeCurriculum({program_id,week_number:Number(week_number),sub_pillar});
- if(error||!fields.slot_id)return {error:error||"Choose a program, week and method"};
+ if(error||!fields.slot_id)return {error:error||"Choose a program, lesson and method"};
  const {program_id:p,pillar,sub_pillar:s,week_number:w,lesson_id,slot_id}=fields;
  return {place:{program_id:p,pillar,sub_pillar:s,week_number:w,lesson_id,slot_id}};
 }
@@ -55,7 +56,7 @@ export function filmNext(items,cards,{focus="",program="",count=Infinity}={}){
   const rank=s=>[got(p,s)?1:0,s===taken?1:0,order[cardFor(p,w.week,s,role)?.stage]??3,got(p,s)];
   const sub=options.map((s,i)=>[s,[...rank(s),i]]).sort((a,b)=>{const at=a[1].findIndex((v,i)=>v!==b[1][i]);return at<0?0:a[1][at]-b[1][at];})[0][0];
   const first=!got(p,sub);
-  push(p,w,role,sub,`Week ${w.week} has no ${role==="lesson"?"lesson":"movement practice"} yet${first?`, and ${PILLARS[w.pillar].label} has no ${humanize(sub).toLowerCase()} video`:""}.`);
+  push(p,w,role,sub,`Lesson ${w.week} has no ${role==="lesson"?"lesson video":"movement practice"} yet${first?`, and ${PILLARS[w.pillar].label} has no ${humanize(sub).toLowerCase()} video`:""}.`);
   add(p,sub);
  }
  for(const p of programs)for(const pillar of Object.values(PILLARS))for(const sub of pillar.subs)if(!got(p,sub)){
@@ -66,7 +67,7 @@ export function filmNext(items,cards,{focus="",program="",count=Infinity}={}){
  for(const n of [2,3])for(const w of WEEKS.filter(w=>programs.includes(w.program))){
   if(items.filter(x=>video(x)&&x.lesson_id===w.id&&x.role==="practice").length>=n)continue;
   const sub=PILLARS[w.pillar].subs.filter(s=>!LESSON_ONLY.includes(s)).sort((a,b)=>got(w.program,a)-got(w.program,b))[0];
-  push(w.program,w,"practice",sub,`Week ${w.week} could use another movement, so clients repeat less.`);add(w.program,sub);
+  push(w.program,w,"practice",sub,`Lesson ${w.week} could use another movement, so clients repeat less.`);add(w.program,sub);
  }
  return out.slice(0,count);
 }

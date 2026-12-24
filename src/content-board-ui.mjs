@@ -140,12 +140,12 @@ function mapper(map,roleDefault){
   const p=C.programs[program.value],at=all[pillar];
   rest.hidden=!p;grid.hidden=!at;for(const b of buttons)b.setAttribute("aria-pressed",String(b.dataset.pillar===pillar));
   fill(sub,(at?.subs||[]).map(x=>[x,human(x)]),"Choose a method",s);
-  fill(week,(at?.weeks||[]).map(i=>[String(i),"Week "+i+(p?": "+p.titles[i-1]:"")]),"Choose a week",w);
+  fill(week,(at?.weeks||[]).map(i=>[String(i),"Lesson "+i+(p?": "+p.titles[i-1]:"")]),"Choose a lesson",w);
  };
  const change=()=>{touched=true;pending.hidden=true;paint();box.dispatchEvent(new Event("change",{bubbles:true}));};
  paint(map.sub_pillar||"",String(map.week_number||""));
  for(const x of [program,sub,week])x.addEventListener("change",()=>{touched=true;pending.hidden=true;paint();});
- grid.append(field("Method",sub),field("Week",week));
+ grid.append(field("Method",sub),field("Lesson",week));
  rest.append(el("p","Sub-pillar","cb-label"),seg,grid);
  pending.hidden=!(map.program_id&&["","proposed","review"].includes(map.classification_state||""))||Boolean(map.invalid);
  pending.append("Suggested by a job. ",btn("Looks right",change));
@@ -318,7 +318,7 @@ window.contentDrawer=function(first,firstCard,opener,d,setExit){
     busy=scroll.inert=true;refresh();say("Adding your video…");let failed="",item=null;
     try{item=(await window.coursePost({op:"youtube",id:crypto.randomUUID(),url:link,card:t.id})).item;}catch(err){failed=err.message;}
     busy=scroll.inert=false;refresh();if(failed){say(failed,true);return;}
-    const words=item?.where?"Added to "+item.where+". Publish that week in Course when it’s ready.":"Added. It’s going into your Course portal.",fresh=await getCard(t.record,t.id);changed=true;if(fresh){putTask(fresh);show(fresh,card,words);}else say(words);
+    const words=item?.where?"Added to "+item.where+". Publish that lesson in Course when it’s ready.":"Added. It’s going into your Course portal.",fresh=await getCard(t.record,t.id);changed=true;if(fresh){putTask(fresh);show(fresh,card,words);}else say(words);
    };
    const pick=el("input"),up=btn("Upload a file instead",()=>{if(dirty()){say("Save your edits first.",true);return;}pick.click();},"cb-plain");pick.type="file";pick.accept="video/*";pick.hidden=true;buttons.push(up);
    pick.onchange=async()=>{

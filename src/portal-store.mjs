@@ -17,6 +17,7 @@ const TABLES=[
  "CREATE TABLE IF NOT EXISTS practice_portal_plans (client_id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL, set_on TEXT NOT NULL, at_ms INTEGER NOT NULL)",
  "CREATE TABLE IF NOT EXISTS practice_portal_checkins (client_id TEXT NOT NULL, sunday TEXT NOT NULL, answers TEXT NOT NULL, at_ms INTEGER NOT NULL, PRIMARY KEY(client_id,sunday))",
  "CREATE TABLE IF NOT EXISTS practice_portal_handled (client_id TEXT NOT NULL, key TEXT NOT NULL, at_ms INTEGER NOT NULL, PRIMARY KEY(client_id,key))",
+ "CREATE TABLE IF NOT EXISTS practice_portal_away (client_id TEXT PRIMARY KEY NOT NULL, days INTEGER NOT NULL)",
 ];
 export async function ensurePortalTables(db){
  if(!ready.has(db))ready.set(db,db.batch(TABLES.map(t=>db.prepare(t))).catch(err=>{ready.delete(db);throw err;}));
@@ -30,9 +31,9 @@ const newKey=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Arr
 export const cleanEmail=x=>String(x||"").trim().toLowerCase();
 export const isEmail=x=>x.length<=254&&/^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/.test(x);
 
-export const listClients=async db=>(await rows(db.prepare("SELECT * FROM practice_portal_clients ORDER BY created_ms DESC"))).map(client);
-export const readClient=async(db,id)=>client(await db.prepare("SELECT * FROM practice_portal_clients WHERE id=?").bind(id).first());
-export const clientByEmail=async(db,email)=>client(await db.prepare("SELECT * FROM practice_portal_clients WHERE email=?").bind(email).first());
+export const listClients=async db=>(await rows(db.prepare("SELECT c.*,COALESCE((SELECT days FROM practice_portal_away w WHERE w.client_id=c.id),0) AS days_away FROM practice_portal_clients c ORDER BY created_ms DESC"))).map(client);
+export const readClient=async(db,id)=>client(await db.prepare("SELECT c.*,COALESCE((SELECT days FROM practice_portal_away w WHERE w.client_id=c.id),0) AS days_away FROM practice_portal_clients c WHERE id=?").bind(id).first());
+export const clientByEmail=async(db,email)=>client(await db.prepare("SELECT c.*,COALESCE((SELECT days FROM practice_portal_away w WHERE w.client_id=c.id),0) AS days_away FROM practice_portal_clients c WHERE email=?").bind(email).first());
 export const log=(db,subject,action,detail,now)=>db.prepare("INSERT INTO practice_portal_log(at_ms,subject,action,detail) VALUES(?,?,?,?)").bind(now,subject,action,detail?JSON.stringify(detail):"");
 export const readLog=async(db,subject,limit=10)=>(await rows(db.prepare("SELECT id,at_ms,action,detail FROM practice_portal_log WHERE subject=? ORDER BY id DESC LIMIT ?").bind(subject,limit))).map(r=>({...r,detail:r.detail?JSON.parse(r.detail):null}));
 
@@ -51,6 +52,8 @@ export async function saveClient(db,id,x,now){
   log(db,id,old?"changed":"added",Object.fromEntries(changed.map(k=>[k,seen(k)])),now)];
  // A new address means a new inbox, so everything sent to or opened from the old one stops working.
  if(old&&changed.includes("email"))todo.push(db.prepare("DELETE FROM practice_portal_keys WHERE client_id=?").bind(id));
+ // Pause days belong to the old start date.
+ if(old&&changed.includes("starts_on"))todo.push(db.prepare("DELETE FROM practice_portal_away WHERE client_id=?").bind(id));
  await db.batch(todo);
  return {client:await readClient(db,id)};
 }
@@ -69,6 +72,8 @@ export async function resumeClient(db,c,{shift,now}){
  const from=was?localDay(was.at,c.time_zone):"",days=from?Math.round((Date.parse(localDay(now,c.time_zone))-Date.parse(from))/86400000):0;
  const moved=shift&&days>0?shiftAfter(c,from,days):c;
  await db.batch([db.prepare("UPDATE practice_portal_clients SET stage=?,dates=?,ends_on=?,updated_ms=? WHERE id=?").bind(stage,JSON.stringify(moved.dates),moved.ends_on,now,c.id),
+  // Counted so their program week waits for them too.
+  ...(moved!==c?[db.prepare("INSERT INTO practice_portal_away(client_id,days) VALUES(?,?) ON CONFLICT(client_id) DO UPDATE SET days=days+excluded.days").bind(c.id,days)]:[]),
   log(db,c.id,"changed",{stage:["paused",stage],...(moved!==c?{dates:[JSON.stringify(c.dates),JSON.stringify(moved.dates)],ends_on:[c.ends_on,moved.ends_on]}:{})},now)]);
  return {client:await readClient(db,c.id),days:moved!==c?days:0};
 }
@@ -123,7 +128,7 @@ export async function spendLink(db,key,now){
 }
 export async function sessionClient(db,key,now){
  if(!KEY.test(key||""))return null;
- return client(await db.prepare("SELECT c.* FROM practice_portal_keys k JOIN practice_portal_clients c ON c.id=k.client_id WHERE k.hash=? AND k.kind='session' AND k.expires_ms>? AND c.stage<>?").bind(await hashOf(key),now,REMOVED).first());
+ return client(await db.prepare("SELECT c.*,COALESCE((SELECT days FROM practice_portal_away w WHERE w.client_id=c.id),0) AS days_away FROM practice_portal_keys k JOIN practice_portal_clients c ON c.id=k.client_id WHERE k.hash=? AND k.kind='session' AND k.expires_ms>? AND c.stage<>?").bind(await hashOf(key),now,REMOVED).first());
 }
 // True while a bucket is under its cap for this period.
 export async function underLimit(db,bucket,cap,period,now){

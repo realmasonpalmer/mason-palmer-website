@@ -7,7 +7,7 @@ import {portalTick} from "../src/portal-nudge.mjs";
 import {suggest,checkinDue} from "../src/portal-coach.mjs";
 import {ITEM} from "../src/course-media.mjs";
 import {placeOf} from "../src/course-plan.mjs";
-import {scheduleFrom,trialEnd} from "../src/portal-rules.mjs";
+import {scheduleFrom,trialEnd,accessFor,RELEASE,addDays} from "../src/portal-rules.mjs";
 import {recordsList} from "../src/job-records.mjs";
 import {fixtureDb,seed,origin} from "./fixtures/content-board.mjs";
 const admin={"Cf-Access-Jwt-Assertion":"x.y.z",Origin:origin},uuid=()=>crypto.randomUUID(),START="2026-12-28"; // A Monday
@@ -19,7 +19,7 @@ async function setup(t,now=at(START)){
  x.act=async body=>{const {proof}=JSON.parse(await x.owner("?proof=1")),r=await coursePage(new Request(origin+"/admin/course",{method:"POST",headers:admin,body:new URLSearchParams({proof,...body})}),env,ctx,origin,null,{sendMail,now:x.now});return {code:r.status,...await r.json()};};
  x.go=async(path,cookie,body)=>{const r=await programPortal(new Request(origin+path,{...(body?{method:"POST",body:new URLSearchParams(body)}:{}),headers:{Origin:origin,...(cookie?{Cookie:cookie}:{})}}),env,ctx,{origin,sendMail,now:x.now});while(waits.length)await waits.shift();return r;};
  x.text=async(p,c)=>(await x.go(p,c)).text();
- x.put=(week,title,more={})=>{const id=uuid();db.sql.prepare("INSERT INTO practice_job_records(kind,key,data) VALUES(?,?,?)").run(ITEM,id,JSON.stringify({media:"video",youtube:"aqz-KE-bpKQ",state:"placed",title,role:"practice",...placeOf(more.program||"neck_shoulders",week,"breathwork").place}));return id;};
+ x.put=(week,title,more={})=>{const id=uuid();db.sql.prepare("INSERT INTO practice_job_records(kind,key,data) VALUES(?,?,?)").run(ITEM,id,JSON.stringify({media:"video",youtube:"aqz-KE-bpKQ",state:"placed",title,role:"practice",...placeOf(more.program||"neck_shoulders",week,more.sub||"breathwork").place}));return id;};
  x.add=async(email="alex@example.test",more={})=>{const id=uuid(),r=await x.act({op:"client-save",id,name:"Alex Doe",email,program_id:"neck_shoulders",stage:"trial",starts_on:START,ends_on:trialEnd(START),time_zone:"America/Los_Angeles",dates:JSON.stringify(scheduleFrom(START)),...more});assert.equal(r.code,200,r.message);return id;};
  x.signIn=async email=>{await x.go("/portal/","",{op:"link",email});const key=/#([\w-]{43})/.exec(mail.at(-1).text)[1];return (await x.go("/portal/","",{op:"enter",key})).headers.get("Set-Cookie").split(";")[0];};
  x.marks=()=>db.sql.prepare("SELECT client_id,mark FROM practice_portal_marks WHERE mark LIKE 'did:%' ORDER BY mark").all();
@@ -44,11 +44,11 @@ test("Mason sets one client's plan, and only that client gets it",async t=>{
  for(const items of [[{id:x.late,amount:"",times:1}],[{id:x.other,amount:"",times:1}],[{id:x.a,amount:"",times:3}],[{id:x.a,amount:"",times:1},{id:x.a,amount:"",times:1}],[{id:x.a,amount:"y".repeat(61),times:1}]])assert.equal((await x.plan(id,items)).code,400);
  assert.equal((await x.act({op:"client-plan",id,plan:"{",handled:"",mail:"1"})).code,400);
  assert.equal((await x.act({op:"client-plan",id,plan:JSON.stringify({items:[{id:x.a,amount:"5 <slow> breaths",times:2}],note:"Go easy <b>today</b>"}),handled:"",mail:"1"})).code,200);
- const h=await x.text("/portal/",c);assert.match(h,/5 &lt;slow&gt; breaths/);assert.match(h,/Go easy &lt;b&gt;today/);assert.match(h,/Morning/);assert.match(h,/0 of 2 done/);assert.match(h,/More this week[\s\S]*Shoulder drops/);
+ const h=await x.text("/portal/",c);assert.match(h,/5 &lt;slow&gt; breaths/);assert.match(h,/Go easy &lt;b&gt;today/);assert.match(h,/Morning/);assert.match(h,/0 of 2 done/);assert.match(h,/More from this lesson[\s\S]*Shoulder drops/);
  await x.go("/portal/",c,{op:"did",id:x.a,slot:"2",on:"1"});assert.match(await x.text("/portal/",c),/✓ Evening/);
  const other=await x.text("/portal/",b);assert.doesNotMatch(other,/Go easy|Morning/);
  assert.match((await x.act({op:"client-log",id})).log[0].text,/Daily plan changed/);
- // Hiding the week's video falls back to the week instead of leaving a dead row.
+ // Hiding the week's video falls back to the program instead of leaving a dead row.
  await x.act({op:"remove",id:x.a});assert.doesNotMatch(await x.text("/portal/",c),/Slow breath/);assert.match(await x.text("/portal/",c),/Shoulder drops/);
  await x.act({op:"client-pause",id});assert.equal((await x.plan(id,[])).code,409);
 });
@@ -94,4 +94,29 @@ test("scheduled jobs and the preview can't reach plans or answers",async t=>{
  const h=await x.owner("?view=client&as=w2");assert.match(h,/Your weekly check-in|Today’s practice/);
  const press=/href="(\/admin\/course\?[^"]*did=did[^"]*)"/.exec(h)[1].replaceAll("&amp;","&").split("#")[0];assert.match(await x.owner(press.slice("/admin/course".length)),/✓ Done today/);
  assert.equal(x.marks().length,0);assert.equal(x.db.sql.prepare("SELECT count(*) n FROM practice_portal_checkins").get().n,0);
+});
+
+test("twelve lessons open across 24 weeks, and the same movements follow for everyone",async t=>{
+ assert.deepEqual(RELEASE,[1,2,3,4,5,7,9,11,13,15,17,21]);
+ const client={stage:"continuing",starts_on:START,ends_on:"",dates:scheduleFrom(START),time_zone:"America/Los_Angeles"},on=week=>accessFor(client,at(addDays(START,(week-1)*7)));
+ assert.deepEqual([1,4,5,6,7,8,12,16,20,21,24,30].map(w=>[on(w).current,on(w).programWeek]),[[1,1],[4,4],[5,5],[5,6],[6,7],[6,8],[8,12],[10,16],[11,20],[12,21],[12,24],[12,24]]);
+ assert.deepEqual([1,5,9,13,17,21].map(w=>on(w).focus),["Listen","Lengthen","Lengthen","Strengthen","Build capacity","Independence and maintenance"]);assert.equal(on(25).over,true);
+ const x=await setup(t),six=x.put(6,"Sixth move",{sub:"mobility"}),five=x.put(5,"Fifth move",{sub:"mobility"});for(const w of ["N05","N06"])await x.act({op:"publish",id:w});
+ await x.add("alex@example.test",{stage:"continuing",ends_on:""});await x.add("bo@example.test",{name:"Bo",stage:"continuing",ends_on:""});
+ for(const email of ["alex@example.test","bo@example.test"]){
+  x.now=at("2027-02-01");const c=await x.signIn(email),practice=async()=>(await x.text("/portal/",c)).split('id="movements"')[1];
+  assert.match(await practice(),/Fifth move/);assert.doesNotMatch(await practice(),/Sixth move/);
+  x.now=at("2027-02-02");assert.equal((await x.go("/portal/?item="+six,c)).status,404);
+  x.now=at("2027-02-08");let h=await x.text("/portal/",c);assert.match(h,/Week 7 of 24/);
+  x.now=at("2027-02-07");h=await x.text("/portal/",c);assert.match(h,/Week 6 of 24/);assert.match(h,/Your current lesson/);assert.match(h,/Fifth move/);assert.match(h,/Lesson 6[\s\S]*Opens Monday, February 8/);
+  x.now=at("2027-02-08");assert.match(await practice(),/Sixth move/);
+ }
+ assert.ok(five);
+});
+test("days given back after a pause don't move someone's program week, until their start date changes",async t=>{
+ const x=await setup(t),id=await x.add("alex@example.test",{stage:"continuing",ends_on:""}),c=await x.signIn("alex@example.test");
+ x.now=at("2027-01-05");await x.act({op:"client-pause",id});x.now=at("2027-01-19");assert.equal((await x.act({op:"client-resume",id,shift:"1"})).days,14);
+ assert.match(await x.text("/portal/",c),/Week 2 of 24/);
+ await x.add("alex@example.test",{id,stage:"continuing",ends_on:"",starts_on:"2027-01-11",dates:JSON.stringify(scheduleFrom("2027-01-11"))});assert.match(await x.text("/portal/",c),/Week 2 of 24/);
+ assert.equal(x.db.sql.prepare("SELECT count(*) n FROM practice_portal_away").get().n,0);
 });

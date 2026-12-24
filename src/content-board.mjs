@@ -86,7 +86,7 @@ function runtimeText(v){
  return !s?"":/^\d+(\.\d+)?$/.test(s)?s+" sec":s;
 }
 const badge=m=>m.classification_state==="universal"?"Universal":m.classification_state==="review"?"Needs review":m.classification_state==="proposed"?"Proposed":m.classification_state==="confirmed"?"":m.program_id?"Not confirmed":"Unassigned";
-const placeText=m=>[m.week_number?"Week "+m.week_number:"",m.sub_pillar?humanize(m.sub_pillar):m.pillar?PILLARS[m.pillar].label:""].filter(Boolean).join(" · ")||(PROGRAMS[m.program_id]?.label||"");
+const placeText=m=>[m.week_number?"Lesson "+m.week_number:"",m.sub_pillar?humanize(m.sub_pillar):m.pillar?PILLARS[m.pillar].label:""].filter(Boolean).join(" · ")||(PROGRAMS[m.program_id]?.label||"");
 
 async function boardTask(req,r,raw,type,sources,kit){
  const cfg=kit.BOARDS[type],stage=kit.stageOf(r,cfg),m=readCurriculum(r);
@@ -171,7 +171,7 @@ const methodPick=s=>`<nav class="cb-methods" aria-label="Method">${[["","All met
 const pillarList=Object.entries(PILLARS).map(([k,p])=>[k,p.label]);
 // Only a link from a lesson, or a search, narrows further. It always says so and clears in one tap.
 function narrowed(s,stages){
- const names=[s.area&&humanize(s.area),s.week&&"Week "+s.week,s.role&&humanize(s.role),s.status&&stages.find(([k])=>k===s.status)?.[1],s.q&&"“"+s.q+"”"].filter(Boolean);
+ const names=[s.area&&humanize(s.area),s.week&&"Lesson "+s.week,s.role&&humanize(s.role),s.status&&stages.find(([k])=>k===s.status)?.[1],s.q&&"“"+s.q+"”"].filter(Boolean);
  if(s.program==="universal")names.unshift("Works for both programs");
  return names.length?`<p class="cb-narrowed">Showing ${names.map(e).join(", ")} <a href="${e(stateUrl(base(s),s.program==="universal"?{program:"all"}:{}))}">Clear</a></p>`:"";
 }
@@ -189,7 +189,7 @@ function lessonsPage(slots,s){
  const tabs=pillarTabs(s,pillar,pillarList,k=>{const list=mine.filter(x=>x.pillar===k);return `<span>${done(list)} of ${list.length} filmed</span>`;});
  const week=x=>{
   const extra=x.proposed?x.proposed+" suggested, not counted":"";
-  return `<li data-slot="${x.slot_id}" data-state="${x.state}"><a href="${e(stateUrl({tab:"scripts",program:x.program_id},{week:String(x.week_number),sub:x.sub_pillar}))}"><span><b>${e(x.title||lessonTitle(x.program_id,x.week_number))}</b><small>Week ${x.week_number}${extra?" · "+extra:""}</small></span><span class="cb-state" data-state="${x.state}">${x.clientReady?"Client-ready":STATE_LABEL[x.state]}</span></a>${x.sources?`<a class="cb-hooks" href="${e(stateUrl({tab:"hooks",program:x.program_id},{week:String(x.week_number),sub:x.sub_pillar}))}">${x.sources} source${x.sources===1?"":"s"}</a>`:""}</li>`;
+  return `<li data-slot="${x.slot_id}" data-state="${x.state}"><a href="${e(stateUrl({tab:"scripts",program:x.program_id},{week:String(x.week_number),sub:x.sub_pillar}))}"><span><b>${e(x.title||lessonTitle(x.program_id,x.week_number))}</b><small>Lesson ${x.week_number}${extra?" · "+extra:""}</small></span><span class="cb-state" data-state="${x.state}">${x.clientReady?"Client-ready":STATE_LABEL[x.state]}</span></a>${x.sources?`<a class="cb-hooks" href="${e(stateUrl({tab:"hooks",program:x.program_id},{week:String(x.week_number),sub:x.sub_pillar}))}">${x.sources} source${x.sources===1?"":"s"}</a>`:""}</li>`;
  };
  return `${tabs}<section class="cb-lessons" aria-label="${e(PROGRAMS[program].label)} lessons">${PILLARS[pillar].subs.map(sub=>{
   const list=mine.filter(x=>x.sub_pillar===sub).sort((a,b)=>a.week_number-b.week_number);

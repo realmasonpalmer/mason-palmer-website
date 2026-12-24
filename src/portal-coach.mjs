@@ -2,7 +2,7 @@
 // Pure rules. Nothing here stores, sends or decides a change to anyone's plan.
 // Answers are taps on purpose. Anything personal goes to Mason by email, not into this database.
 import {weekMovements} from "./course-plan.mjs";
-import {addDays,niceDay,localDay} from "./portal-rules.mjs";
+import {addDays,niceDay,localDay,programWeek,PROGRAM_WEEKS} from "./portal-rules.mjs";
 
 export const CHECKIN=Object.freeze([
  {id:"feel",ask:"How did your practice feel this week?",options:{easy:"Too easy",right:"About right",hard:"Too much"}},
@@ -10,19 +10,19 @@ export const CHECKIN=Object.freeze([
  {id:"block",ask:"What got in the way?",options:{none:"Nothing",time:"Time",forgot:"I forgot",unsure:"I wasn’t sure how",sore:"Something didn’t feel good"}},
  {id:"talk",ask:"Would you like Mason to get in touch?",options:{no:"Not this week",yes:"Yes, please"}},
 ]);
-export const PLAN_MOST=6,AMOUNT_MOST=60,NOTE_MOST=400,MISSED_DAYS=2,REASSESS_WEEKS=4,FULL_WEEKS=24,VISIT_DAYS=14;
+export const PLAN_MOST=6,AMOUNT_MOST=60,NOTE_MOST=400,MISSED_DAYS=2,REASSESS_WEEKS=4,VISIT_DAYS=14;
 export const weekdayOf=day=>new Date(day+"T00:00:00Z").getUTCDay();
 export const daysApart=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/86400000);
 export const sundayOf=day=>addDays(day,-weekdayOf(day));
 // The Sunday whose check-in is open now. It stays open all week. Someone who started that weekend waits for the next.
 export function checkinDue(client,today){const s=sundayOf(today);return s>=addDays(client.starts_on,2)?s:"";}
-export const programWeek=(client,today)=>Math.floor(daysApart(client.starts_on,today)/7)+1;
 export const didMark=(day,slot,id)=>`did:${day}:${slot}:${id}`;
 export function readAnswers(f){
  const out={};for(const q of CHECKIN){const v=f.get(q.id);if(!Object.hasOwn(q.options,v||""))return null;out[q.id]=v;}
  return out;
 }
-// What a client does today: the plan Mason set, or this week's movements when he hasn't set one.
+// What a client does today: the current lesson's movements, the same for everyone in the program.
+// They change by themselves when the next lesson opens. Mason can still set someone's own plan, but never has to.
 // Only movements they can open count, so a hidden video or a program change can't leave a dead row.
 export function planFor({client,a,items,plan}){
  const open=x=>x&&x.role==="practice"&&x.media==="video"&&a.canOpen(x);
@@ -61,10 +61,10 @@ export function coachState({client,a,marks,coach,items,visits=null,now}){
  if(due&&today>due&&latest?.sunday!==due)add("ask:"+due,"Hasn’t answered Sunday’s check-in");
  const missed=missedDays(client,marks,today);
  if(mine.list.length&&missed>=MISSED_DAYS)add("missed:"+sunday,`No practice for ${missed} days`);
- const n=Math.min(FULL_WEEKS/REASSESS_WEEKS,Math.floor(programWeek(client,today)/REASSESS_WEEKS));
- if(n>=1)add("reassess:"+n,n*REASSESS_WEEKS===FULL_WEEKS?"Final reassessment and maintenance plan due":`Week ${n*REASSESS_WEEKS} reassessment due`);
+ const n=Math.min(PROGRAM_WEEKS/REASSESS_WEEKS,Math.floor(programWeek(client,today)/REASSESS_WEEKS));
+ if(n>=1)add("reassess:"+n,n*REASSESS_WEEKS===PROGRAM_WEEKS?"Final reassessment and maintenance plan due":`Week ${n*REASSESS_WEEKS} reassessment due`);
  if(client.stage==="trial"&&client.ends_on&&daysApart(today,client.ends_on)<7)add("trial:"+client.ends_on,"Trial ends "+niceDay(client.ends_on));
- if(mine.own&&plan.set_on<a.opensOn(a.current))add("plan:"+a.current,`Week ${a.current} opened since you set their plan`);
+ if(mine.own&&plan.set_on<a.opensOn(a.current))add("plan:"+a.current,`Lesson ${a.current} opened. See if their plan should change`);
  if(visits&&!visits.some(t=>daysApart(today,localDay(t,client.time_zone))<=VISIT_DAYS))add("visit:"+sunday,`No visit found in the next ${VISIT_DAYS} days`);
  return {reasons:reasons.sort((p,q)=>q.urgent-p.urgent),week,latest,plan:mine,suggestion:suggest(latest?.answers,recent)};
 }

@@ -202,9 +202,9 @@ area.addEventListener("toggle",async ev=>{
  const d=ev.target;if(!d.matches?.("[data-versions]")||!d.open)return;const box=d.querySelector("div");
  try{
   const {versions}=await window.coursePost({op:"versions",id:d.dataset.versions});
-  if(!versions.length){box.replaceChildren(el("p","Each time you publish this week, that version is kept here.","cb-meta"));return;}
+  if(!versions.length){box.replaceChildren(el("p","Each time you publish this lesson, that version is kept here.","cb-meta"));return;}
   const ul=el("ul","","cp-list");for(const v of versions){const li=el("li"),words=el("div");words.append(el("b",v.when+(v.now?" (what clients see now)":"")),el("small",[v.title,...v.items].filter(Boolean).join(", ")));li.append(words);
-   if(!v.now)li.append(btn("Restore",ev2=>{if(!confirm("Show clients this version of the week again? Your drafts stay as they are."))return;act(ev2.currentTarget,async()=>{const r=await window.coursePost({op:"restore",id:d.dataset.versions,version:v.id});tell(r.skipped?"Restored, except "+r.skipped+" you have since removed or moved to another week.":"Restored. Clients see that version now.");await refresh();});},"cp-small"));ul.append(li);}
+   if(!v.now)li.append(btn("Restore",ev2=>{if(!confirm("Show clients this version of the lesson again? Your drafts stay as they are."))return;act(ev2.currentTarget,async()=>{const r=await window.coursePost({op:"restore",id:d.dataset.versions,version:v.id});tell(r.skipped?"Restored, except "+r.skipped+" you have since removed or moved to another lesson.":"Restored. Clients see that version now.");await refresh();});},"cp-small"));ul.append(li);}
   box.replaceChildren(ul);
  }catch(err){box.textContent=err.message;}
 },true);
@@ -224,9 +224,9 @@ area.addEventListener("click",ev=>{
   const moved=$$("[data-item]",area).find(r=>r.dataset.item.includes(ids[i-1]));(moved?.querySelector("[data-up]")||moved?.querySelector("[data-open]"))?.focus();});return;}
  const pub=ev.target.closest("[data-publish]");if(pub){
   const w=pub.closest(".cp-week"),f=$("form",w),n=Number(pub.dataset.publish),who=Number(pub.dataset.active);
-  if(!confirm("Publish this week? It includes the writing"+(n?" and "+n+(n===1?" item":" items"):"")+". "+(who?who+(who===1?" client is":" clients are")+" in this program now. They see the week once it opens for them.":"No one is in this program yet.")))return;
+  if(!confirm("Publish this lesson? It includes the writing"+(n?" and "+n+(n===1?" item":" items"):"")+". "+(who?who+(who===1?" client is":" clients are")+" in this program now. They see it once it opens for them.":"No one is in this program yet.")))return;
   act(pub,async()=>{if(f.dataset.changed)await saveWeek(f);await window.coursePost({op:"publish",id:w.id});await refresh();});return;}
- const hide=ev.target.closest("[data-hide]");if(hide){if(confirm("Hide this week from clients? Its videos leave their library too. Your drafts and their progress stay."))act(hide,async()=>{await window.coursePost({op:"hide",id:hide.closest(".cp-week").id});await refresh();});return;}
+ const hide=ev.target.closest("[data-hide]");if(hide){if(confirm("Hide this lesson from clients? Its videos leave their library too. Your drafts and their progress stay."))act(hide,async()=>{await window.coursePost({op:"hide",id:hide.closest(".cp-week").id});await refresh();});return;}
  const o=ev.target.closest("[data-open]");if(o)edit(JSON.parse(o.closest("[data-item]").dataset.item));
 });
 window.addEventListener("beforeunload",ev=>{if(edited())ev.preventDefault();});
@@ -244,16 +244,16 @@ function edit(t){
  if(!ready&&!t.problem)body.append(el("p","This video is still being prepared. Its details show up here in a minute or two."));
  if(t.reason)body.append(el("p",(t.unsure?"Claude’s best guess: ":"Why it’s here: ")+t.reason,"cb-meta"));
  if(t.credit){const p=el("p","","cb-meta"),a=el("a",t.credit.title);a.href="/admin/content?"+new URLSearchParams({tab:"scripts",program:"all",q:t.credit.script});p.append("From your script ",a,t.credit.from?". The idea came from "+t.credit.from+". Only you see this credit.":".");body.append(p);}
- if(t.state==="placed"&&t.week_number){const a=el("a","See it as a client","cp-small");a.href="/admin/course?"+new URLSearchParams({view:"client",program:t.program_id,as:"w"+t.week_number,item:t.id});body.append(a);}
+ if(t.state==="placed"&&t.week_number){const a=el("a","See it as a client","cp-small");a.href="/admin/course?"+new URLSearchParams({view:"client",program:t.program_id,as:document.getElementById(C.programs[t.program_id].code+String(t.week_number).padStart(2,"0"))?.dataset.as||"w24",item:t.id});body.append(a);}
  let dirty=false;
  if(ready){
   const title=el("input"),description=el("textarea");title.value=t.title;title.maxLength=200;description.value=t.description;description.rows=t.media==="text"?14:5;description.maxLength=t.media==="text"?8000:2000;
   const role=pickOne(Object.entries(C.roles),t.role),program=pickOne(Object.entries(C.programs).map(([k,p])=>[k,p.label]),t.program_id,"Choose a program");
-  const week=pickOne(Array.from({length:12},(_,i)=>[String(i+1),"Week "+(i+1)]),t.week_number,"Choose a week"),method=el("select");
-  // A week belongs to one sub-pillar, so only its methods can be chosen.
-  const methods=keep=>{const p=Object.values(C.pillars).find(p=>p.weeks.includes(Number(week.value)));method.replaceChildren(new Option(p?"Choose a method":"Choose a week first",""),...(p?p.subs:[]).map(s=>new Option(human(s),s)));method.value=p?.subs.includes(keep)?keep:"";};
+  const week=pickOne(Array.from({length:12},(_,i)=>[String(i+1),"Lesson "+(i+1)]),t.week_number,"Choose a lesson"),method=el("select");
+  // A lesson belongs to one sub-pillar, so only its methods can be chosen.
+  const methods=keep=>{const p=Object.values(C.pillars).find(p=>p.weeks.includes(Number(week.value)));method.replaceChildren(new Option(p?"Choose a method":"Choose a lesson first",""),...(p?p.subs:[]).map(s=>new Option(human(s),s)));method.value=p?.subs.includes(keep)?keep:"";};
   methods(t.sub_pillar);week.addEventListener("change",()=>methods(method.value));
-  body.append(field("Title",title),field(t.media==="text"?"Guide":"Description",description),field("Type",role),field("Program",program),field("Week",week),field("Method",method));
+  body.append(field("Title",title),field(t.media==="text"?"Guide":"Description",description),field("Type",role),field("Program",program),field("Lesson",week),field("Method",method));
   body.addEventListener("input",()=>{dirty=true;});body.addEventListener("change",()=>{dirty=true;});
   // Files save as soon as they are added, apart from the fields above.
   let files=t.files||[];const box=el("div","","cp-attach"),pickFile=el("input"),addLabel=el("label","Attach a file","cp-small cp-file");
@@ -262,7 +262,7 @@ function edit(t){
    const change=next=>act(row,async()=>{files=(await window.coursePost({op:"files",id:t.id,ids:next.map(x=>x.id).join(",")})).item.files;drawFiles();});
    if(i){const u=btn("↑",()=>{const n=files.slice();[n[i-1],n[i]]=[n[i],n[i-1]];change(n);},"cp-up");u.setAttribute("aria-label","Move "+f.name+" up");row.append(u);}
    row.append(btn("Remove",()=>{if(confirm("Remove "+f.name+"?"))change(files.filter(x=>x!==f));},"cp-link"));return row;}));
-  pickFile.onchange=async()=>{const f=pickFile.files[0];pickFile.value="";if(!f)return;pickFile.disabled=true;note.textContent="Attaching "+f.name+"…";try{files=(await window.courseAttach(t.id,f,()=>{})).files;drawFiles();note.textContent="Attached. Publish the week for clients to see it.";}catch(err){note.textContent=err.message;}pickFile.disabled=false;};
+  pickFile.onchange=async()=>{const f=pickFile.files[0];pickFile.value="";if(!f)return;pickFile.disabled=true;note.textContent="Attaching "+f.name+"…";try{files=(await window.courseAttach(t.id,f,()=>{})).files;drawFiles();note.textContent="Attached. Publish the lesson for clients to see it.";}catch(err){note.textContent=err.message;}pickFile.disabled=false;};
   drawFiles();body.append(el("h3","Files"),box,addLabel);
   body.addEventListener("change",ev=>{if(ev.target===pickFile)ev.stopImmediatePropagation();},true);
   const save=btn(t.unsure||t.state!=="placed"?"Looks right":"Save",async()=>{
