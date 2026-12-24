@@ -26,7 +26,7 @@ test("slides follow the six-month sequence and the 30-Day Intensive starts hidde
  assert.deepEqual([...html.matchAll(/<section class="[^"]*" id="(\w+)"/g)].map(m=>m[1]),["cover","goal","told","threshold","roadmap","together","portal","measure","program","intensive","weeks"]);
  for(const id of ["intensive","weeks"])assert.match(html,new RegExp('id="'+id+'" data-optional hidden>'));
  assert.match(part(html,"intensive"),/The 30-Day Movement Intensive[^]*\$750[^]*Two private 90-minute/);
- assert.match(part(html,"weeks"),/all \$750 counts[^]*\$3,200 <small>remaining[^]*Five <small>remaining payments of \$750/);
+ assert.match(part(html,"weeks"),/all \$750 counts[^]*\$3,200 <small>remaining[^]*Save \$550[^]*\$3,950 total[^]*\$3,750 <small>remaining \(5 × \$750\)[^]*No discount[^]*\$4,500 total/);
  assert.doesNotMatch(html.replace(/srcdoc="[^"]*"/g,""),/trial/i);
  assert.match(part(html,"threshold"),/Most people stop here/);
  assert.match(part(html,"together"),/12 private 90-minute[^]*24 weeks/);
