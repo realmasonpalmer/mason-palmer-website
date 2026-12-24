@@ -40,5 +40,5 @@ export function shiftAfter(client,day,by){
 // Days practiced between this week opening and the next one.
 export function practiceDays(marks,client,week){
  const from=client.dates[week-1],to=client.dates.find(d=>d>from)||"9999-12-31";
- return [...marks.keys()].filter(k=>k.startsWith("day:")).map(k=>k.slice(4)).filter(d=>d>=from&&d<to).length;
+ return new Set([...marks.keys()].filter(k=>/^(day|did):/.test(k)).map(k=>k.slice(4,14)).filter(d=>d>=from&&d<to)).size;
 }

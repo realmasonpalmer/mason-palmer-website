@@ -1,13 +1,15 @@
 // The Clients side of the Course portal: who has access, from when, and what each date is.
-// Owner sign-in only. Nothing is emailed unless the owner presses the button for one person,
-// and nothing here reads or changes bookings, payments or the practice's client records.
+// Owner sign-in only. Nothing is emailed unless the owner presses the button for one person or turns
+// on reminders in Portal settings, and nothing here reads or changes bookings, payments or the practice's client records.
 import {PROGRAMS} from "./content-curriculum.mjs";
 import {isId} from "./course-media.mjs";
 import {weekItems} from "./course-plan.mjs";
 import {liveItems,liveWeeks,loadLive} from "./course-publish.mjs";
 import {plannedMail,runMail} from "./portal-mail.mjs";
 import {HOME_ZONE,ZONES,STAGES,REMOVED,PROGRAM_WEEKS,PRACTICE_GOAL,isDay,addDays,localDay,niceDay,scheduleFrom,trialEnd,accessFor} from "./portal-rules.mjs";
-import {ensurePortalTables,listClients,readClient,saveClient,pauseClient,resumeClient,pausedSince,removeClient,restoreClient,readSettings,saveSettings,payments,recordPayment,TRIAL_PRICE,PAYMENT_STATES,allMarks,readLog,cleanEmail,isEmail} from "./portal-store.mjs";
+import {ensurePortalTables,listClients,readClient,saveClient,pauseClient,resumeClient,pausedSince,removeClient,restoreClient,readSettings,saveSettings,payments,recordPayment,TRIAL_PRICE,PAYMENT_STATES,allMarks,allCoach,saveCoach,readLog,cleanEmail,isEmail} from "./portal-store.mjs";
+import {CHECKIN,PLAN_MOST,AMOUNT_MOST,NOTE_MOST,REASON,coachState,readPlan} from "./portal-coach.mjs";
+import {upcomingVisits} from "./portal-visits.mjs";
 import {sendSignIn} from "./client-program-portal.mjs";
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const bad=(status,message)=>({error:{status,message}});
@@ -16,18 +18,27 @@ export const opensFrom=texts=>program=>new Map([...texts.values()].filter(t=>Num
 const STATE={soon:a=>"Not started yet",ended:()=>"Access ended",paused:()=>"Paused",open:a=>a.current?`Week ${a.current} of ${a.weeks}`:"Week 1 not open yet"};
 export async function clientsView(db,{items,texts},now){
  await ensurePortalTables(db);
- const [everyone,marks,paid,settings]=await Promise.all([listClients(db),allMarks(db),payments(db),readSettings(db)]),live=liveItems(items),today=localDay(now,HOME_ZONE);
+ const [everyone,marks,paid,settings,coach]=await Promise.all([listClients(db),allMarks(db),payments(db),readSettings(db),allCoach(db)]),live=liveItems(items),today=localDay(now,HOME_ZONE);
  const clients=everyone.filter(c=>c.stage!==REMOVED),gone=everyone.filter(c=>c.stage===REMOVED);
  const since=new Map(await Promise.all(clients.filter(c=>c.stage==="paused").map(async c=>[c.id,await pausedSince(db,c)])));
+ // Everyone with access today: what needs Mason, and the plan they follow.
+ const active=new Map(await Promise.all(clients.filter(c=>accessFor(c,now).state==="open").map(async c=>{
+  const a=accessFor(c,now),mine=coach(c.id),s=coachState({client:c,a,marks:marks.get(c.id)||new Map(),coach:mine,items:live,visits:await upcomingVisits(db,c.email,now).catch(()=>null),now});
+  const options=live.filter(x=>x.role==="practice"&&x.media==="video"&&a.canOpen(x)).sort((p,q)=>p.week_number-q.week_number).map(x=>({id:x.key,label:`Week ${x.week_number}: ${x.title}`}));
+  return [c.id,{id:c.id,name:c.name,email:c.email,reasons:s.reasons,week:s.week.map(d=>({day:new Intl.DateTimeFormat("en-US",{timeZone:"UTC",weekday:"short"}).format(Date.parse(d.day)),done:d.done,before:d.before})),
+   answers:s.latest?CHECKIN.map(q=>[q.ask,q.options[s.latest.answers[q.id]]||""]):[],asked:s.latest?niceDay(s.latest.sunday,true):"",suggestion:s.suggestion,own:s.plan.own,items:s.plan.list.map(p=>({id:p.x.key,amount:p.amount,times:p.times})),note:mine.plan?.note||"",mail:!mine.handled.has("nomail"),options}];
+ })));
+ const needs=[...active.values()].filter(x=>x.reasons.length).sort((p,q)=>Number(q.reasons[0].urgent)-Number(p.reasons[0].urgent)||p.name.localeCompare(q.name));
  const money=c=>{const p=paid.get(c.id);return p?PAYMENT_STATES[p.status]:"Not paid";};
  const row=c=>{
   const a=accessFor(c,now),mine=marks.get(c.id)||new Map(),lessons=Array.from({length:a.weeks},(_,i)=>i+1).filter(a.isOpen).flatMap(w=>weekItems(live,(c.program_id==="lower_back"?"B":"N")+String(w).padStart(2,"0")).filter(x=>x.role==="lesson"&&x.media!=="photo"));
   const last=Math.max(0,...mine.values()),done=lessons.filter(x=>mine.has("done:"+x.key)).length;
   const data={id:c.id,name:c.name,email:c.email,program_id:c.program_id,stage:c.stage,starts_on:c.starts_on,ends_on:c.ends_on,dates:c.dates,time_zone:c.time_zone,paid:paid.get(c.id)?.status==="paid",paused_on:since.get(c.id)||""};
-  return `<li data-client="${e(JSON.stringify(data))}"><button type="button" data-client-open><b>${e(c.name)}</b><small>${e([PROGRAMS[c.program_id]?.label,STAGES[c.stage],STATE[a.state](a),c.ends_on&&a.state!=="ended"?"through "+niceDay(c.ends_on,true):""].filter((x,i,l)=>x&&l.indexOf(x)===i).join(" · "))}</small><small>${e([lessons.length?`${done} of ${lessons.length} lessons done`:"",c.ends_on?"Trial "+money(c).toLowerCase():"",last?"Last active "+niceDay(localDay(last,c.time_zone),true):c.link_sent_ms?"Link sent "+niceDay(localDay(c.link_sent_ms,c.time_zone),true)+", not opened yet":"No link sent yet"].filter(Boolean).join(" · "))}</small></button></li>`;
+  return `<li data-client="${e(JSON.stringify(data))}"><button type="button" data-client-open><b>${e(c.name)}</b><small>${e([PROGRAMS[c.program_id]?.label,STAGES[c.stage],STATE[a.state](a),c.ends_on&&a.state!=="ended"?"through "+niceDay(c.ends_on,true):""].filter((x,i,l)=>x&&l.indexOf(x)===i).join(" · "))}</small><small>${e([lessons.length?`${done} of ${lessons.length} lessons done`:"",c.ends_on?"Trial "+money(c).toLowerCase():"",last?"Last active "+niceDay(localDay(last,c.time_zone),true):c.link_sent_ms?"Link sent "+niceDay(localDay(c.link_sent_ms,c.time_zone),true)+", not opened yet":"No link sent yet"].filter(Boolean).join(" · "))}</small></button>${active.has(c.id)?`<button type="button" class="cp-small" data-coach="${e(c.id)}" aria-label="Plan for ${e(c.name)}">Plan</button>`:""}</li>`;
  };
  const opens=opensFrom(texts),offsets=Object.fromEntries(Object.keys(PROGRAMS).map(p=>[p,scheduleFrom("2000-01-01",opens(p)).map(d=>Math.round((Date.parse(d)-Date.parse("2000-01-01"))/86400000))]));
- return `<section data-clients="${e(JSON.stringify({today,offsets,zones:ZONES,stages:STAGES,home:HOME_ZONE,price:"$"+(TRIAL_PRICE.amount_cents/100).toLocaleString("en-US")}))}"><div class="cp-row cp-clients"><p class="cb-meta">${clients.length?`${clients.length} ${clients.length===1?"client":"clients"}. Each one has their own start date.`:"No one has access yet."}</p><button type="button" class="cb-primary" data-client-add>Add client</button></div>
+ return `<section data-clients="${e(JSON.stringify({today,offsets,zones:ZONES,stages:STAGES,home:HOME_ZONE,most:{items:PLAN_MOST,amount:AMOUNT_MOST,note:NOTE_MOST},coach:Object.fromEntries(active),price:"$"+(TRIAL_PRICE.amount_cents/100).toLocaleString("en-US")}))}"><div class="cp-row cp-clients"><p class="cb-meta">${clients.length?`${clients.length} ${clients.length===1?"client":"clients"}. Each one has their own start date.`:"No one has access yet."}</p><button type="button" class="cb-primary" data-client-add>Add client</button></div>
+${needs.length?`<section class="cp-needs"><h2>Needs you (${needs.length})</h2><ul class="cp-list cp-attention">${needs.map(x=>`<li><button type="button" data-client-open data-coach="${e(x.id)}"><b>${e(x.name)}</b><small>${x.reasons[0].urgent?'<strong>Look first.</strong> ':""}${e(x.reasons.map(r=>r.text).join(" · "))}</small></button></li>`).join("")}</ul></section>`:active.size?'<p class="cb-meta">Everyone is on track. Nothing needs you right now.</p>':""}
 ${clients.length?`<ul class="cp-list">${clients.map(row).join("")}</ul>`:'<p>After an evaluation, add the person who opted in. Their four weeks start on the day you pick, and nothing is emailed until you press send.</p>'}
 ${gone.length?`<details class="cp-dates"><summary>Removed clients (${gone.length})</summary><p class="cb-meta">They can’t sign in. Their progress is kept.</p><ul class="cp-list">${gone.map(c=>`<li><div><b>${e(c.name)}</b><small>${e(PROGRAMS[c.program_id]?.label||"")}</small></div><button type="button" class="cp-small" data-client-restore="${e(c.id)}" data-name="${e(c.name)}">Restore</button></li>`).join("")}</ul></details>`:""}
 ${mailBox(plannedMail({clients,live:{items:live,texts:liveWeeks([...texts.values()])},now}))}
@@ -36,11 +47,11 @@ ${settingsBox(settings)}</section>`;
 // What the weekly email and check-in would do, for reading and practice only.
 function mailBox(list){
  const due=list.filter(m=>m.today&&!m.missing).length;
- return `<details class="cp-dates" data-mail><summary>Weekly emails and check-ins (test mode)</summary><p class="cb-meta">Nothing here is sent. This is what the next 7 days would look like: the weekly email on the day a week opens, and the check-in three days later. You haven’t decided the timing yet.</p>${list.length?`<ul class="cp-list">${list.map(m=>`<li><div><b>${e(m.name)}: ${m.kind==="weekly"?"weekly email":"check-in"}, week ${m.week}</b><small>${e([m.today?"Today":niceDay(m.on,true),m.missing?m.missing+", so it would be skipped":m.kind==="weekly"?m.subject:m.text.slice(0,120)].join(" · "))}</small></div></li>`).join("")}</ul>`:'<p>Nothing would go out in the next 7 days.</p>'}<button type="button" class="cp-small" data-mail-test${due?"":" disabled"}>${due?`Practice today’s ${due}`:"Nothing due today"}</button></details>`;
+ return `<details class="cp-dates" data-mail><summary>New week emails (test mode)</summary><p class="cb-meta">Nothing here is sent. This is what the next 7 days would look like: one email on the day each week opens.</p>${list.length?`<ul class="cp-list">${list.map(m=>`<li><div><b>${e(m.name)}: week ${m.week}</b><small>${e([m.today?"Today":niceDay(m.on,true),m.missing?m.missing+", so it would be skipped":m.subject].join(" · "))}</small></div></li>`).join("")}</ul>`:'<p>Nothing would go out in the next 7 days.</p>'}<button type="button" class="cp-small" data-mail-test${due?"":" disabled"}>${due?`Practice today’s ${due}`:"Nothing due today"}</button></details>`;
 }
 function settingsBox(s){
  const open=k=>s.confirmed.includes(k)?"":' <span class="cb-meta">Not decided yet. This is the default.</span>';
- return `<details class="cp-dates"><summary>Portal settings</summary><form data-portal-settings><fieldset><legend>Appointments${open("appointments")}</legend><label class="cp-choice"><input type="checkbox" name="appointments" value="on"${s.appointments==="on"?" checked":""}> Show clients the time of their next confirmed appointment</label><p class="cb-meta">It comes from your calendar by their email address. The portal can’t change it.</p></fieldset><button class="cp-small">Save settings</button></form></details>`;
+ return `<details class="cp-dates"><summary>Portal settings</summary><form data-portal-settings><fieldset><legend>Appointments${open("appointments")}</legend><label class="cp-choice"><input type="checkbox" name="appointments" value="on"${s.appointments==="on"?" checked":""}> Show clients the time of their next confirmed appointment</label><p class="cb-meta">It comes from your calendar by their email address. The portal can’t change it.</p></fieldset><fieldset><legend>Follow-up emails</legend><label class="cp-choice"><input type="checkbox" name="reminders" value="on"${s.reminders==="on"?" checked":""}> Email clients their Sunday check-in, and follow up when they go quiet</label><p class="cb-meta">Sunday: the check-in. Tuesday: a reminder if it’s unanswered. Weekdays: a short hello after 2 missed days, once a week at most. Never more than one a day, only 9 to 5 their time, and nothing about their body or program.</p><label class="cp-choice"><input type="checkbox" name="digest" value="on"${s.digest==="on"?" checked":""}> Email me on weekday mornings when a client needs me</label><p class="cb-meta">It goes to hello@masonpalmer.co and gives a count, never names.</p></fieldset><button class="cp-small">Save settings</button></form></details>`;
 }
 function readForm(f){
  const x={name:(f.get("name")||"").trim(),email:cleanEmail(f.get("email")),program_id:f.get("program_id"),stage:f.get("stage"),starts_on:f.get("starts_on"),ends_on:f.get("ends_on")||"",time_zone:f.get("time_zone")||HOME_ZONE};
@@ -56,12 +67,12 @@ function readForm(f){
  return {x};
 }
 const NAMES={email:"email",name:"name",program_id:"program",stage:"stage",starts_on:"start date",ends_on:"end date",dates:"week dates",time_zone:"time zone"};
-const HISTORY={added:"Added",link:"Sign-in link sent",changed:"Changed"};
+const HISTORY={plan:"Daily plan changed",added:"Added",link:"Sign-in link sent",changed:"Changed"};
 const plain=(k,v)=>k==="program_id"?PROGRAMS[v]?.label||v:k==="stage"?STAGES[v]||(v===REMOVED?"Removed":v):isDay(v)?niceDay(v,true):v||"none";
 const tell=r=>(HISTORY[r.action]||r.action)+(r.action==="changed"&&r.detail?" "+Object.entries(r.detail).map(([k,v])=>NAMES[k]+(Array.isArray(v)&&k!=="dates"?` from ${plain(k,v[0])} to ${plain(k,v[1])}`:"")).join(", "):"");
 export async function clientOp(op,f,{db,env,origin,sendMail,now}){
  await ensurePortalTables(db);
- if(op==="client-settings"){await saveSettings(db,{appointments:f.get("appointments")==="on"?"on":"off"},now);return {saved:true};}
+ if(op==="client-settings"){await saveSettings(db,Object.fromEntries(["appointments","reminders","digest"].map(k=>[k,f.get(k)==="on"?"on":"off"])),now);return {saved:true};}
  if(op==="client-mail-test"){
   // A rehearsal. The delivery below does nothing, so no message can leave from here.
   const [clients,live]=await Promise.all([listClients(db),loadLive(db)]);
@@ -78,6 +89,13 @@ export async function clientOp(op,f,{db,env,origin,sendMail,now}){
  if(op==="client-remove")return said(await removeClient(db,c,now));
  if(op==="client-restore")return said(await restoreClient(db,c,now));
  if(c.stage===REMOVED)return bad(409,"Restore this client first.");
+ if(op==="client-plan"){
+  const a=accessFor(c,now);if(a.state!=="open")return bad(409,"They don’t have access right now, so their plan can’t change.");
+  const {items}=await loadLive(db),plan=readPlan(f.get("plan"),new Set(items.filter(x=>x.role==="practice"&&x.media==="video"&&a.canOpen(x)).map(x=>x.key))),handled=(f.get("handled")||"").split(",").filter(Boolean);
+  if(!plan)return bad(400,"Check the plan. Each movement can be there once, and it has to be open to them.");
+  if(handled.length>12||!handled.every(k=>REASON.test(k)))return bad(400,"Reload the page and try again.");
+  await saveCoach(db,id,{plan,handled,mail:f.get("mail")==="1"},{today:a.today,now});return {saved:true};
+ }
  if(op==="client-pause")return said(await pauseClient(db,c,now));
  if(op==="client-resume")return said(await resumeClient(db,c,{shift:f.get("shift")==="1",now}));
  if(op==="client-paid"){const r=await recordPayment(db,{id:"manual:"+f.get("note"),client_id:id,status:f.get("paid")==="1"?"paid":"cleared",source:"manual"},now);return !isId(f.get("note"))||r.error?bad(400,r.error||"Try again."):{saved:true};}
@@ -123,7 +141,43 @@ box.addEventListener("click",async ev=>{
  const back=ev.target.closest("[data-client-restore]"),test=ev.target.closest("[data-mail-test]");
  if(back){if(!confirm("Restore "+back.dataset.name+"? They come back at the stage they were in, with their progress. They’ll need a new sign-in link."))return;back.disabled=true;try{await window.coursePost({op:"client-restore",id:back.dataset.clientRestore});location.reload();}catch(err){said.textContent=err.message;back.disabled=false;}return;}
  if(test){test.disabled=true;try{const r=await window.coursePost({op:"client-mail-test"});test.textContent=(r.done?"Practiced "+r.done:"Already practiced today")+". Nothing was sent.";}catch(err){said.textContent=err.message;test.disabled=false;}return;}
+ const plan=ev.target.closest("[data-coach]");if(plan){coach(P.coach[plan.dataset.coach]);return;}
  if(ev.target.closest("[data-client-add]"))edit(null);const o=ev.target.closest("[data-client-open]");if(o)edit(JSON.parse(o.closest("[data-client]").dataset.client));});
+// One client at a time: how it went, what they do each day, and what is taken care of.
+function coach(c){
+ const d=el("dialog","","cp-dialog"),head=el("header"),form=el("form","","cp-fields"),said=el("p"),foot=el("footer");let dirty=false,own=c.own;
+ said.setAttribute("role","status");d.dataset.outsideClose="off";d.setAttribute("aria-label",c.name);
+ const x=btn("×",()=>leave());x.setAttribute("aria-label","Close");head.append(el("strong",c.name),x);
+ const ticks=[];
+ if(c.reasons.length){
+  form.append(el("h3","Tick what you’ve handled"));
+  for(const r of c.reasons){const l=el("label","","cp-choice"),i=el("input");i.type="checkbox";i.value=r.key;i.checked=r.key.startsWith("review:")&&!r.urgent;ticks.push(i);l.append(i,r.text);form.append(l);}
+ }
+ const week=el("ol","","cp-days");for(const k of c.week){const li=el("li",k.day);li.dataset.on=k.before?"":k.done?"yes":"no";li.append(el("small",k.before?"–":k.done?"✓":"·"));li.setAttribute("aria-label",k.day+": "+(k.before?"not started":k.done?"practiced":"no practice"));week.append(li);}
+ form.append(el("h3","Last 7 days"),week);
+ if(c.answers.length){const dl=el("dl","","cp-said");for(const [q,a] of c.answers)dl.append(el("dt",q),el("dd",a));form.append(el("h3","Check-in, "+c.asked),dl);if(c.suggestion){const p=el("p","","cp-tip");p.append(el("b","Suggestion. "),c.suggestion);form.append(p);}}
+ form.append(el("h3","Daily plan"));
+ const list=el("div"),auto=el("p","","cb-meta"),adds=el("div","","cp-adds");form.append(auto,list,adds);
+ const row=v=>{const r=el("div","","cp-planrow"),s=el("select"),a=el("input"),t=el("select");
+  s.setAttribute("aria-label","Movement");for(const o of c.options)s.append(new Option(o.label,o.id));s.value=v.id;
+  a.maxLength=P.most.amount;a.value=v.amount;a.placeholder="How much, like 5 slow breaths";a.setAttribute("aria-label","How much");
+  t.setAttribute("aria-label","How often");t.append(new Option("Once a day",1),new Option("Twice a day",2));t.value=v.times;
+  const out=btn("Remove",()=>{r.remove();dirty=true;draw();},"cp-link");r.append(s,a,t,out);r.read=()=>({id:s.value,amount:a.value,times:Number(t.value)});return r;};
+ const rows=()=>[...list.children].map(r=>r.read());
+ const add=btn("Add a movement",()=>{const used=new Set(rows().map(r=>r.id)),o=c.options.find(o=>!used.has(o.id));if(!o){said.textContent="They already have every movement that’s open to them.";return;}list.append(row({id:o.id,amount:"",times:1}));dirty=true;draw();},"cp-small");
+ const mine=btn("Change it for "+c.name.split(/\s+/)[0],()=>{own=true;list.append(...c.items.map(row));dirty=true;draw();},"cp-small");
+ const follow=btn("Follow the week instead",()=>{own=false;list.replaceChildren();dirty=true;draw();},"cp-link");
+ const draw=()=>{const n=list.children.length;if(own&&!n)own=false;auto.hidden=own;auto.textContent=c.options.length?"Follows each week’s movements by itself.":"No published movements are open to them yet.";adds.replaceChildren(...(own?[...(n<P.most.items?[add]:[]),follow]:c.options.length?[mine]:[]));};
+ if(own)list.append(...c.items.map(row));draw();
+ const nl=el("label","Note to them"),note=el("textarea");nl.append(el("small","Shows above their practice. Leave out health details."),note);note.rows=3;note.maxLength=P.most.note;note.value=c.note;form.append(nl);
+ const ml=el("label","","cp-choice"),mail=el("input");mail.type="checkbox";mail.checked=c.mail;ml.append(mail,"Include them in follow-up emails");form.append(ml);
+ const write=el("a","Write them an email","cp-small");write.href="mailto:"+encodeURIComponent(c.email)+"?subject="+encodeURIComponent("Checking in")+"&body="+encodeURIComponent("Hi "+c.name.split(/\s+/)[0]+",\n\nJust checking in. How is your practice going this week? Is there anything I can help with?\n\nMason");
+ const save=btn("Save",async()=>{save.disabled=true;said.textContent="";try{await window.coursePost({op:"client-plan",id:c.id,plan:JSON.stringify({items:rows(),note:note.value}),handled:ticks.filter(i=>i.checked).map(i=>i.value).join(","),mail:mail.checked?"1":""});dirty=false;location.reload();}catch(err){said.textContent=err.message;save.disabled=false;}},"cb-primary");
+ form.addEventListener("input",()=>{dirty=true;});form.addEventListener("submit",ev=>{ev.preventDefault();save.click();});
+ const leave=()=>{if(dirty&&!confirm("Close without saving?"))return;d.close();d.remove();};
+ d.addEventListener("cancel",ev=>{ev.preventDefault();leave();});
+ foot.append(write,save);d.append(head,form,said,foot);box.closest(".cp").append(d);d.showModal();
+}
 function edit(c){
  const id=c?.id||crypto.randomUUID(),d=el("dialog","","cp-dialog"),head=el("header"),form=el("form","","cp-fields"),note=el("p"),foot=el("footer");
  note.setAttribute("role","status");d.dataset.outsideClose="off";const heading=c?c.name:"Add client";d.setAttribute("aria-label",heading);

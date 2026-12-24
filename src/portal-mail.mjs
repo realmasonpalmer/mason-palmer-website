@@ -1,20 +1,19 @@
-// Weekly emails and check-ins, in test mode. This works out who would get what and when, and can
+// The email for each new week, in test mode. This works out who would get what and when, and can
 // practise a delivery. It has no way to reach anyone: whoever calls runMail supplies the delivery,
-// and the only caller in the app records a practice run. Timing, consent and provider are Mason's to settle.
+// and the week emails only ever get a practice run. Real reminders are in portal-nudge.mjs.
 import {weekView,weeklyEmail} from "./portal-view.mjs";
 import {accessFor,addDays,REMOVED} from "./portal-rules.mjs";
-// Not confirmed by Mason: the check-in goes three days after a week opens.
-export const CHECKIN_AFTER=3;
 export function plannedMail({clients,live,now,days=7}){
  const out=[];
  for(const c of clients){
   if(c.stage===REMOVED||c.stage==="paused")continue;
   const a=accessFor(c,now),until=addDays(a.today,days-1);
-  for(let w=1;w<=a.weeks;w++)for(const [kind,on] of [["weekly",a.opensOn(w)],["checkin",addDays(a.opensOn(w),CHECKIN_AFTER)]]){
+  for(let w=1;w<=a.weeks;w++){
+   const kind="weekly",on=a.opensOn(w);
    if(on<a.today||on>until||c.ends_on&&on>c.ends_on)continue;
    const v=weekView({program:c.program_id,week:w,items:live.items,texts:live.texts}),mail=weeklyEmail(v,c.name.split(/\s+/)[0]);
-   const missing=kind==="weekly"?v.lessons.length||v.movements.length?"":"Week isn’t published":v.checkin?"":"No check-in written";
-   out.push({id:[c.id,kind,w].join(":"),client_id:c.id,name:c.name,to:c.email,kind,week:w,on,today:on===a.today,missing,subject:kind==="weekly"?mail.subject:"How is week "+w+" going?",html:kind==="weekly"?mail.html:"",text:kind==="checkin"?v.checkin:""});
+   const missing=v.lessons.length||v.movements.length?"":"Week isn’t published";
+   out.push({id:[c.id,kind,w].join(":"),client_id:c.id,name:c.name,to:c.email,kind,week:w,on,today:on===a.today,missing,subject:mail.subject,html:mail.html});
   }
  }
  return out.sort((a,b)=>a.on.localeCompare(b.on)||a.name.localeCompare(b.name)||a.week-b.week);

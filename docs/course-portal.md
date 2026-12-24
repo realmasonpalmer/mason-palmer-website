@@ -57,10 +57,27 @@ brings them back at the stage they were in; they need a new link. Nothing is era
 
 Not a clinical record: do not put health details in it.
 
+## Daily plan, check-in and follow-up
+
+Rules in `src/portal-coach.mjs`. The trial is the first four weeks of the full program, not its own course.
+
+- **Daily plan**: follows the week's movements until Mason sets one for a client (up to 6 movements, an amount, once or twice a
+  day, and a note). Clients check off each one. Only movements open to them can be in it.
+- **Check-in**: opens Sunday at midnight, client time, and stays open all week. Four taps, no typing, so clients aren't asked to
+  write health details here. The first answer stands. More than that goes to Mason by email.
+- **Needs you** on the Clients page: a check-in to review, one not answered by Monday, 2 full days without practice, a reassessment
+  every 4 weeks (final at week 24), a trial ending within a week, a new week since the plan was set, or no visit found in 14 days.
+  Ticking one hides it; missed practice, visits and check-ins come back the next week if they are still true.
+- **Suggestion**: a fixed rule from the answers (keep, ease off, add more). Mason makes every change. No AI reads client data.
+- **Follow-up emails** (`src/portal-nudge.mjs`): off until turned on in Portal settings. The five-minute timer sends the check-in on
+  Sunday, a reminder on Tuesday, and one hello a week after 2 missed days, 9 to 5 client time, one a day at most. A second switch
+  sends Mason a count on weekday mornings. A failed email is recorded and not retried. One client can be left out in their plan.
+
+Reassessment weeks count from the start date, so a pause does not move them.
+
 ## Built, but not switched on
 
-- **Weekly email and check-in** (`src/portal-mail.mjs`): plans one email on the day a published week opens and a check-in three
-  days later. The three days is a placeholder. The Clients page lists the next 7 days and can practice today's; practice
+- **New week email** (`src/portal-mail.mjs`): plans one email on the day a published week opens. The Clients page lists the next 7 days and can practice today's; practice
   delivers nothing. No timer calls it. A message is claimed before delivery, so a failure is recorded, never sent twice.
 - **Payment** (`practice_portal_payments`): a paid or not paid note per client. No checkout, no provider, no charge. A repeated
   event with the same id counts once. It never changes access.

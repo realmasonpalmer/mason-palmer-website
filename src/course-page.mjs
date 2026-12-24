@@ -11,6 +11,7 @@ import {itemState,filesOf,liveItems,liveWeeks,weekStatus,publishWeek,hideWeek,we
 import {accessFor,usualDay,niceDay,localDay,HOME_ZONE,TRIAL_WEEKS,PROGRAM_WEEKS} from "./portal-rules.mjs";
 import {ensurePortalTables,listClients,readSettings,log} from "./portal-store.mjs";
 import {clientsView,clientOp,opensFrom,sampleClient,sampleMarks,PREVIEWS,portalAdminScript} from "./portal-admin.mjs";
+import {checkinDue,didMark} from "./portal-coach.mjs";
 import {flowNav} from "./content-flow.mjs";
 import {contentBoardCss} from "./content-board-ui.mjs";
 import {courseCss,courseScript,courseUploadScript} from "./course-ui.mjs";
@@ -105,16 +106,16 @@ async function previewPage(req,db,program,q,now){
  await ensurePortalTables(db);
  const [{items,texts},settings]=await Promise.all([load(db),readSettings(db)]),as=PREVIEWS.some(([k])=>k===q.get("as"))?q.get("as"):"w1",liveOnly=q.get("show")==="live",client=sampleClient(as,program,opensFrom(texts)(program),now);
  // Buttons pressed in the preview live only in its address.
- const did=[...new Set((q.get("did")||"").split(","))].filter(x=>/^(done:[\w-]{36}|day:\d{4}-\d{2}-\d{2})$/.test(x)).slice(0,40),keep={view:"client",program,as,...(liveOnly?{show:"live"}:{}),...(did.length?{did:did.join(",")}:{})};
+ const did=[...new Set((q.get("did")||"").split(","))].filter(x=>/^(done:[\w-]{36}|did:\d{4}-\d{2}-\d{2}:[12]:[\w-]{36})$/.test(x)).slice(0,40),keep={view:"client",program,as,...(liveOnly?{show:"live"}:{}),...(did.length?{did:did.join(",")}:{})};
  const a=accessFor(client,now),drafts=items.filter(x=>x.state==="placed"&&x.slot_id).map(x=>({...x,draft:itemState(x)!=="published"}));
  const shownItems=liveOnly?liveItems(items):drafts,marks=sampleMarks(client,a,shownItems),flip=(set,x)=>set.has(x)?[...set].filter(y=>y!==x):[...set,x];
  for(const x of did)if(marks.has(x))marks.delete(x);else marks.set(x,now);
- const to=params=>url({...keep,...params}),toggle=f=>{const u=new URL(f.back,"https://x"),next=flip(new Set(did),f.op==="day"?"day:"+a.today:"done:"+f.id).join(",");if(next)u.searchParams.set("did",next);else u.searchParams.delete("did");return u.pathname+u.search+(f.op==="day"?"#movements":"#i-"+f.id);};
- const m={client,a,items:shownItems,texts:liveOnly?liveWeeks([...texts.values()]):new Map(WEEKS.map(w=>[w.id,texts.get(w.id)||{}])),marks,visits:settings.appointments==="on"?[Math.ceil(now/86400000)*86400000+2*86400000+18*3600000]:null,preview:true,to,toggle,
+ const to=params=>url({...keep,...params}),toggle=f=>{const u=new URL(f.back,"https://x"),next=flip(new Set(did),f.op==="did"?didMark(a.today,f.slot,f.id):"done:"+f.id).join(",");if(next)u.searchParams.set("did",next);else u.searchParams.delete("did");return u.pathname+u.search+"#i-"+f.id;};
+ const m={client,a,items:shownItems,texts:liveOnly?liveWeeks([...texts.values()]):new Map(WEEKS.map(w=>[w.id,texts.get(w.id)||{}])),marks,visits:settings.appointments==="on"?[Math.ceil(now/86400000)*86400000+2*86400000+18*3600000]:null,plan:null,check:checkinDue(client,a.today)?{sunday:checkinDue(client,a.today),answers:null}:null,preview:true,to,toggle,
   photo:x=>`${coursePath}?photo=${x.media_id}`,file:(x,f)=>`${coursePath}?item=${x.key}&file=${f.id}`};
  // The email always belongs to the client being shown, whichever week they were looking at.
  const email=q.get("screen")==="email",mail=email&&a.current&&weeklyEmail(weekView({program,week:a.current,items:m.items,texts:m.texts}),client.name);
- const shown=email?{screen:"",main:mail?`<div class="mp-letter"><p class="mp-eyebrow">Weekly email for week ${a.current}. Not sent.</p><h1 class="mp-title">${e(mail.subject)}</h1>${mail.html}</div><div class="mp-letter"><p class="mp-eyebrow">Check-in for week ${a.current}. Not sent.</p><p>${e(mail.checkin||"No check-in written yet.")}</p></div>`:`<div class="mp-letter"><h1 class="mp-title">No weekly email</h1><p>This client has no open week, so there would be nothing to send.</p></div>`}:clientScreen(m,q);
+ const shown=email?{screen:"",main:mail?`<div class="mp-letter"><p class="mp-eyebrow">Weekly email for week ${a.current}. Not sent.</p><h1 class="mp-title">${e(mail.subject)}</h1>${mail.html}</div><div class="mp-letter"><p class="mp-eyebrow">Your words above the Sunday check-in, week ${a.current}</p><p>${e(mail.checkin||"No check-in written yet.")}</p></div>`:`<div class="mp-letter"><h1 class="mp-title">No weekly email</h1><p>This client has no open week, so there would be nothing to send.</p></div>`}:clientScreen(m,q);
  // Back to exactly what is on screen: the item, the week being looked at, or the client's current week.
  const x=!email&&shown.item,looking=/^([1-9]|1[0-2])$/.test(q.get("week")||"")&&!email?Number(q.get("week")):0,at=(program==="lower_back"?"B":"N")+String(x?x.week_number:looking||a.current||1).padStart(2,"0");
  const back=url({program,...(x?{edit:x.key}:{})})+"#"+at,same=()=>Object.fromEntries(["screen","item","from","week","q","pillar"].filter(k=>q.get(k)).map(k=>[k,q.get(k)]));

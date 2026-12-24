@@ -56,6 +56,7 @@ import { leadsApi } from "./src/leads-api.mjs";
 import { contentPage } from "./src/job-records.mjs";
 import { coursePage, coursePath } from "./src/course-page.mjs";
 import { isProgramPortal, programPortal } from "./src/client-program-portal.mjs";
+import { portalTick } from "./src/portal-nudge.mjs";
 import { courseTick } from "./src/course-media.mjs";
 import { leadLogApi } from "./src/lead-log.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
@@ -3523,6 +3524,7 @@ export default {
     ctx.waitUntil(syncBusinessGmail(env).catch(()=>console.error("Gmail sync unavailable")));
     ctx.waitUntil(sendCampaigns(env));
     ctx.waitUntil(courseTick(env).catch(()=>console.error("Course uploads could not be finished")));
+    ctx.waitUntil(portalTick(env,{sendMail,origin:LIVE_ORIGIN}).catch(()=>console.error("Portal reminders unavailable")));
     if(feedbackFollowupEnabled(env)&&env.BOOKING_LOCK&&Number.isSafeInteger(event?.scheduledTime))ctx.waitUntil((async()=>{
       const r=await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(new Request(feedbackFollowupInternal+"?at="+event.scheduledTime,{method:"POST"}));
       if(!r.ok)throw new Error("Visit feedback follow-up unavailable");
