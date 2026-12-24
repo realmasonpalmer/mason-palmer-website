@@ -44,6 +44,7 @@ async function requestLink(db,env,email,{origin,sendMail,now}){
 
 export async function programPortal(req,env,ctx,{origin,sendMail,now=Date.now()}){
  const u=new URL(req.url),db=env.PRACTICE_DB;
+ if(u.protocol==="http:"&&"https://"+u.host===origin&&["GET","HEAD"].includes(req.method))return new Response(null,{status:301,headers:{...base,Location:origin+u.pathname+u.search}});
  if(u.origin!==origin||env.PRACTICE_CONTENT_CURRICULUM!=="enabled"||!db)return new Response("Not found",{status:404,headers:base});
  if(u.pathname==="/portal"&&["GET","HEAD"].includes(req.method))return go(programPortalPath+u.search);
  try{

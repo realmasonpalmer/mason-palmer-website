@@ -68,6 +68,7 @@ test("sign-in requests are limited, and other sites can’t post",async t=>{
  assert.equal((await x.post({op:"link",email:"alex@example.test"},"",{Origin:"https://evil.test"})).status,403);
  assert.equal((await programPortal(new Request("https://other.test/portal/"),x.all,{},{origin,now:x.now})).status,404);
  assert.equal((await programPortal(new Request(origin+"/portal/"),{...x.all,PRACTICE_CONTENT_CURRICULUM:"disabled"},{},{origin,now:x.now})).status,404);
+ const plain=await programPortal(new Request(origin.replace("https:","http:")+"/portal/?screen=help"),x.all,{},{origin,now:x.now});assert.equal(plain.status,301);assert.equal(plain.headers.get("Location"),origin+"/portal/?screen=help");
  assert.ok(isProgramPortal("/portal/")&&!isProgramPortal("/portal/x"));
 });
 test("clients see only published copies, and an edit waits for Publish",async t=>{
