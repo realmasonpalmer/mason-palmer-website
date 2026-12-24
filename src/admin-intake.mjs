@@ -1,5 +1,5 @@
 import {readFullIntakes,readMatchedIntakes,renderFullIntakes} from "./public-full-intake.mjs";
-import {renderPlanOfCare,planOfCareHeaders} from "./plan-of-care.mjs";
+import {planOfCarePage} from "./plan-of-care-page.mjs";
 import {fullIntakeBlank} from "./admin-full-intake.mjs";
 import {findQuickClients} from "./admin-quick-booking.mjs";
 import {intakeMatchCss,intakeMatchMarkup,intakeMatchScript} from "./admin-intake-match.mjs";
@@ -57,18 +57,19 @@ async function matchFullIntakeAction(req,db){
 export async function adminIntake(req,env,{render,when,now=Date.now()}){
  const url=new URL(req.url);
  if(url.pathname===adminIntakePath&&!url.search&&req.method==="POST")return matchFullIntakeAction(req,env.PRACTICE_DB);
- if(!["GET","HEAD"].includes(req.method))return render("<h1>Method not allowed</h1>",405);
+ const planId=url.pathname===adminIntakePath&&url.searchParams.get("plan");
+ if(!["GET","HEAD",...(planId?["POST"]:[])].includes(req.method))return render("<h1>Method not allowed</h1>",405);
  if(url.pathname===adminIntakePath&&url.searchParams.get("form")==="full")return fullIntakeBlank(req);
  const db=env.PRACTICE_DB;
- const planId=url.pathname===adminIntakePath&&url.searchParams.get("plan");
  if(planId&&db){
   try{
    const row=(await readFullIntakes(db)).find(r=>r.id===planId);
    // Matched since this page loaded: the deck now lives on the client's record.
    const matched=!row&&fullId.test(planId)&&(await readMatchedIntakes(db)).find(r=>r.id===planId);
+   if(matched&&req.method==="POST")return json({error:"Not saved. This intake was just matched to a client. Copy your text, then reload."},409);
    if(matched)return new Response(null,{status:303,headers:{Location:clientDeck(matched),"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"}});
-   const page=row&&renderPlanOfCare(row,{back:adminIntakePath});
-   return page?new Response(req.method==="HEAD"?null:page,{headers:planOfCareHeaders}):render("<h1>Slide deck not found</h1><p><a href='/admin/intake-form'>Back to intake</a></p>",404);
+   const page=row&&await planOfCarePage(req,db,row,{origin:url.origin,back:adminIntakePath});
+   return page||render("<h1>Slide deck not found</h1><p><a href='/admin/intake-form'>Back to intake</a></p>",404);
   }catch{return render("<h1>Slide deck</h1><p>Temporarily unavailable. Try again.</p>",503);}
  }
  let review="";
