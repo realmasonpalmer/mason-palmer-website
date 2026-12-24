@@ -89,7 +89,7 @@ test("clients see only published copies, and an edit waits for Publish",async t=
 test("two clients with different starts each see their own week, and only their own program",async t=>{
  const x=setup(t,{now:at("2027-01-05")});
  const one=x.put("lesson","neck_shoulders",1,"body_scan",{title:"Week one lesson"});x.put("lesson","neck_shoulders",2,"breathwork",{title:"Week two lesson"});
- const late=x.put("practice","neck_shoulders",9,"stability",{title:"Late video"}),guide=x.put("lesson","neck_shoulders",3,"anatomy",{media:"text",title:"Written three",description:"SECRET GUIDE"});const other=x.put("lesson","lower_back",1,"body_scan",{title:"Back lesson",files:JSON.stringify([{id:"f1",name:"back.pdf",type:"application/pdf",size:9}])});x.put("practice","neck_shoulders",1,"breathwork",{title:"Slow breath"});
+ const late=x.put("practice","neck_shoulders",9,"stability",{title:"Late video"}),guide=x.put("lesson","neck_shoulders",3,"anatomy",{media:"text",title:"Written three",description:"SECRET GUIDE"});const other=x.put("lesson","lower_back",1,"body_scan",{title:"Back lesson",files:JSON.stringify([{id:"f1",name:"back.pdf",type:"application/pdf",size:9}])});x.put("practice","neck_shoulders",1,"breathwork",{title:"Slow breath"});x.put("practice","neck_shoulders",2,"breathwork",{title:"Second breath"});
  for(const w of ["N01","N02","N03","N09","B01"])await x.act({op:"publish",id:w});
  await x.add();await x.add({name:"Bo",email:"bo@example.test",starts_on:"2027-01-05",ends_on:trialEnd("2027-01-05"),dates:JSON.stringify(scheduleFrom("2027-01-05"))});
  const a=await x.signIn("alex@example.test"),b=await x.signIn("bo@example.test");

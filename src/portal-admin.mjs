@@ -7,8 +7,8 @@ import {weekItems} from "./course-plan.mjs";
 import {liveItems,liveWeeks,loadLive} from "./course-publish.mjs";
 import {plannedMail,runMail} from "./portal-mail.mjs";
 import {HOME_ZONE,ZONES,STAGES,REMOVED,PROGRAM_WEEKS,TRIAL_WEEKS,LESSONS,PRACTICE_GOAL,isDay,addDays,localDay,niceDay,scheduleFrom,trialEnd,accessFor} from "./portal-rules.mjs";
-import {ensurePortalTables,listClients,readClient,saveClient,pauseClient,resumeClient,pausedSince,removeClient,restoreClient,readSettings,saveSettings,payments,recordPayment,TRIAL_PRICE,PAYMENT_STATES,allMarks,allCoach,saveCoach,readLog,cleanEmail,isEmail} from "./portal-store.mjs";
-import {CHECKIN,PLAN_MOST,AMOUNT_MOST,NOTE_MOST,REASON,coachState,readPlan} from "./portal-coach.mjs";
+import {ensurePortalTables,readCoach,listClients,readClient,saveClient,pauseClient,resumeClient,pausedSince,removeClient,restoreClient,readSettings,saveSettings,payments,recordPayment,TRIAL_PRICE,PAYMENT_STATES,allMarks,allCoach,saveCoach,readLog,cleanEmail,isEmail} from "./portal-store.mjs";
+import {CHECKIN,PLAN_MOST,AMOUNT_MOST,NOTE_MOST,REASON,coachState,readPlan,isConcern} from "./portal-coach.mjs";
 import {upcomingVisits} from "./portal-visits.mjs";
 import {sendSignIn} from "./client-program-portal.mjs";
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -26,7 +26,7 @@ export async function clientsView(db,{items,texts},now){
   const a=accessFor(c,now),mine=coach(c.id),s=coachState({client:c,a,marks:marks.get(c.id)||new Map(),coach:mine,items:live,visits:await upcomingVisits(db,c.email,now).catch(()=>null),now});
   const options=live.filter(x=>x.role==="practice"&&x.media==="video"&&a.canOpen(x)).sort((p,q)=>p.week_number-q.week_number).map(x=>({id:x.key,label:`Lesson ${x.week_number}: ${x.title}`}));
   return [c.id,{id:c.id,name:c.name,email:c.email,reasons:s.reasons,week:s.week.map(d=>({day:new Intl.DateTimeFormat("en-US",{timeZone:"UTC",weekday:"short"}).format(Date.parse(d.day)),done:d.done,before:d.before})),
-   answers:s.latest?CHECKIN.map(q=>[q.ask,q.options[s.latest.answers[q.id]]||""]):[],asked:s.latest?niceDay(s.latest.sunday,true):"",suggestion:s.suggestion,own:s.plan.own,items:s.plan.list.map(p=>({id:p.x.key,amount:p.amount,times:p.times})),note:mine.plan?.note||"",mail:!mine.handled.has("nomail"),options}];
+   answers:s.latest?CHECKIN.map(q=>[q.ask,q.options[s.latest.answers[q.id]]||""]):[],asked:s.latest?niceDay(s.latest.sunday,true):"",suggestion:s.suggestion,own:s.plan.own,concern:Boolean(s.latest&&isConcern(s.latest.answers)),paused:options.filter(o=>s.plan.held.has(o.id)).map(o=>o.id),items:s.plan.all.map(p=>({id:p.x.key,amount:p.amount,times:p.times})),note:mine.plan?.note||"",mail:!mine.handled.has("nomail"),options}];
  })));
  const needs=[...active.values()].filter(x=>x.reasons.length).sort((p,q)=>Number(q.reasons[0].urgent)-Number(p.reasons[0].urgent)||p.name.localeCompare(q.name));
  const money=c=>{const p=paid.get(c.id);return p?PAYMENT_STATES[p.status]:"Not paid";};
@@ -91,8 +91,10 @@ export async function clientOp(op,f,{db,env,origin,sendMail,now}){
  if(c.stage===REMOVED)return bad(409,"Restore this client first.");
  if(op==="client-plan"){
   const a=accessFor(c,now);if(a.state!=="open")return bad(409,"They don’t have access right now, so their plan can’t change.");
-  const {items}=await loadLive(db),plan=readPlan(f.get("plan"),new Set(items.filter(x=>x.role==="practice"&&x.media==="video"&&a.canOpen(x)).map(x=>x.key))),handled=(f.get("handled")||"").split(",").filter(Boolean);
+  const {items}=await loadLive(db),open=new Set(items.filter(x=>x.role==="practice"&&x.media==="video"&&a.canOpen(x)).map(x=>x.key)),plan=readPlan(f.get("plan"),open),handled=(f.get("handled")||"").split(",").filter(Boolean);
   if(!plan)return bad(400,"Check the plan. Each movement can be there once, and it has to be open to them.");
+  // A pause on something hidden right now is kept, so it can't come back unnoticed.
+  const held=(await readCoach(db,id)).plan?.paused||[];plan.paused=[...(plan.paused||held.filter(k=>open.has(k))),...held.filter(k=>!open.has(k))];
   if(handled.length>12||!handled.every(k=>REASON.test(k)))return bad(400,"Reload the page and try again.");
   await saveCoach(db,id,{plan,handled,mail:f.get("mail")==="1"},{today:a.today,now});return {saved:true};
  }
@@ -167,10 +169,15 @@ function coach(c){
  const follow=btn("Follow the program instead",()=>{own=false;list.replaceChildren();dirty=true;draw();},"cp-link");
  const draw=()=>{const n=list.children.length;if(own&&!n)own=false;auto.hidden=own;auto.textContent=c.options.length?"Follows the program. Each lesson’s movements show up by themselves.":"No published movements are open to them yet.";adds.replaceChildren(...(own?[...(n<P.most.items?[add]:[]),follow]:c.options.length?[mine]:[]));};
  if(own)list.append(...c.items.map(row));draw();
+ const holds=[],known=[...new Set([...c.items.map(p=>p.id),...c.paused])].map(id=>c.options.find(o=>o.id===id)).filter(Boolean);
+ if(known.length){
+  form.append(el("h3","Pause a movement"),el("p","It leaves their practice until you untick it. Everyone else keeps it.","cb-meta"));
+  for(const o of known){const l=el("label","","cp-choice"),i=el("input");i.type="checkbox";i.value=o.id;i.checked=c.paused.includes(o.id);holds.push(i);l.append(i,o.label);form.append(l);}
+ }
  const nl=el("label","Note to them"),note=el("textarea");nl.append(el("small","Shows above their practice. Leave out health details."),note);note.rows=3;note.maxLength=P.most.note;note.value=c.note;form.append(nl);
  const ml=el("label","","cp-choice"),mail=el("input");mail.type="checkbox";mail.checked=c.mail;ml.append(mail,"Include them in follow-up emails");form.append(ml);
- const write=el("a","Write them an email","cp-small");write.href="mailto:"+encodeURIComponent(c.email)+"?subject="+encodeURIComponent("Checking in")+"&body="+encodeURIComponent("Hi "+c.name.split(/\s+/)[0]+",\n\nJust checking in. How is your practice going this week? Is there anything I can help with?\n\nMason");
- const save=btn("Save",async()=>{save.disabled=true;said.textContent="";try{await window.coursePost({op:"client-plan",id:c.id,plan:JSON.stringify({items:rows(),note:note.value}),handled:ticks.filter(i=>i.checked).map(i=>i.value).join(","),mail:mail.checked?"1":""});dirty=false;location.reload();}catch(err){said.textContent=err.message;save.disabled=false;}},"cb-primary");
+ const write=el("a","Write them an email","cp-small");write.href="mailto:"+encodeURIComponent(c.email)+"?subject="+encodeURIComponent("Checking in")+"&body="+encodeURIComponent("Hi "+c.name.split(/\s+/)[0]+",\n\n"+(c.concern?"Thank you for your check-in. I’d like to talk before you do more practice. When is a good time to call?":"Just checking in. How is your practice going this week? Is there anything I can help with?")+"\n\nMason");
+ const save=btn("Save",async()=>{save.disabled=true;said.textContent="";try{await window.coursePost({op:"client-plan",id:c.id,plan:JSON.stringify({items:rows(),note:note.value,paused:holds.filter(i=>i.checked).map(i=>i.value)}),handled:ticks.filter(i=>i.checked).map(i=>i.value).join(","),mail:mail.checked?"1":""});dirty=false;location.reload();}catch(err){said.textContent=err.message;save.disabled=false;}},"cb-primary");
  form.addEventListener("input",()=>{dirty=true;});form.addEventListener("submit",ev=>{ev.preventDefault();save.click();});
  const leave=()=>{if(dirty&&!confirm("Close without saving?"))return;d.close();d.remove();};
  d.addEventListener("cancel",ev=>{ev.preventDefault();leave();});

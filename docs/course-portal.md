@@ -30,7 +30,7 @@ Unlisted means anyone with the link can watch: the portal hides the link, but ca
 
 ## Publishing
 
-Everything starts as a draft. **Publish lesson** copies the lesson and its items to `live` on each record, and clients only
+Everything starts as a draft. **Approve and publish** is the one review: it reads back the daily practice, then copies the lesson and its items to `live` on each record, and clients only
 ever see that copy. Later edits show "Changes not published" until it is pressed again. A guess is never published.
 **Hide lesson** takes it away. Earlier published copies are kept in `practice_portal_log`. **Earlier versions** in each lesson
 puts one back. Drafts are not touched, and anything since removed or moved to another lesson is left out. Versions exist
@@ -63,14 +63,18 @@ Not a clinical record: do not put health details in it.
 
 Rules in `src/portal-coach.mjs`. The trial is the first four weeks of the full program, not its own course.
 
-- **Daily plan**: the current lesson's movements, the same for everyone, with no approval needed. They stay until the next lesson
-  opens. Mason can set someone's own plan instead, but never has to (up to 6 movements, an amount, once or twice a
+- **Daily plan**: the movements put in the current lesson, the same for everyone, with no approval per client. Nothing is added from
+  earlier lessons, so a lesson with no movements has no daily practice. They stay until the next lesson
+  opens. Mason can set someone's own plan instead, but never has to (up to 12 movements, an amount, once or twice a
   day, and a note). Clients check off each one. Only movements open to them can be in it.
 - **Check-in**: opens Sunday at midnight, client time, and stays open all week. Four taps, no typing, so clients aren't asked to
   write health details here. The first answer stands. More than that goes to Mason by email.
 - **Needs you** on the Clients page: a check-in to review, one not answered by Monday, 2 full days without practice, a reassessment
   every 4 weeks (final at week 24), a trial ending within a week, a new lesson since their own plan was set, or no visit found in 14 days.
   Ticking one hides it; missed practice, visits and check-ins come back the next week if they are still true.
+- **Concerns**: "Worse", "Something didn't feel good" and "Yes, please" are marked urgent and stay listed for four weeks until ticked,
+  even after a newer check-in. While "Worse" or "didn't feel good" is open, the missed-days hello is not sent.
+- **Pause a movement**: takes it out of one client's practice, in every lesson, until unticked. Mason does this; nothing pauses by itself.
 - **Suggestion**: a fixed rule from the answers (keep, ease off, add more). Mason makes every change. No AI reads client data.
 - **Follow-up emails** (`src/portal-nudge.mjs`): off until turned on in Portal settings. The five-minute timer sends the check-in on
   Sunday, a reminder on Tuesday, and one hello a week after 2 missed days, 9 to 5 client time, one a day at most. A second switch
@@ -94,7 +98,7 @@ publish, send, or read clients. Every change in one answer is logged and undone 
 ## Make this video next
 
 Rules in `src/course-plan.mjs`, no AI call. Earliest unfinished lesson first, its lesson before its movement, using
-the method the program has least of. Then methods with no video, then up to three movements in each lesson. The Research priority setting picks which
+the method the program has least of. Then methods with no video. One movement per lesson is enough. The Research priority setting picks which
 program comes first. Only uploaded videos count.
 
 ## Records

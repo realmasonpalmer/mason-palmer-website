@@ -5,7 +5,7 @@ import {loadLive} from "./course-publish.mjs";
 import {ensureRecordTables} from "./job-record-store.mjs";
 import {accessFor,localDay,programWeek,HOME_ZONE} from "./portal-rules.mjs";
 import {ensurePortalTables,listClients,allMarks,allCoach,readSettings} from "./portal-store.mjs";
-import {checkinDue,coachState,missedDays,planFor,sundayOf,weekdayOf,MISSED_DAYS} from "./portal-coach.mjs";
+import {checkinDue,coachState,missedDays,openConcern,planFor,sundayOf,weekdayOf,MISSED_DAYS} from "./portal-coach.mjs";
 import {runMail} from "./portal-mail.mjs";
 import {upcomingVisits} from "./portal-visits.mjs";
 export const OWNER_EMAIL="hello@masonpalmer.co";
@@ -22,7 +22,7 @@ export function nudgeFor({client,a,marks,coach,items,now}){
  if(a.state!=="open"||hour<9||hour>=17||!(client.link_sent_ms||marks.size)||coach.handled.has("nomail"))return null;
  const due=checkinDue(client,a.today),open=due&&coach.checkins[0]?.sunday!==due,week=sundayOf(a.today);
  const kind=day===0?open&&"checkin":day===6?"":day===2&&open?"reminder"
-  :planFor({client,a,items,plan:coach.plan}).list.length&&missedDays(client,marks,a.today)>=MISSED_DAYS&&!coach.handled.has("missed:"+week)?"nudge":"";
+  :!openConcern(coach,a.today)&&planFor({client,a,items,plan:coach.plan}).list.length&&missedDays(client,marks,a.today)>=MISSED_DAYS&&!coach.handled.has("missed:"+week)?"nudge":"";
  return kind?{id:[client.id,kind,week].join(":"),client_id:client.id,kind,week:programWeek(client,a.today),to:client.email,first:client.name.split(/\s+/)[0]}:null;
 }
 export async function portalTick(env,{sendMail,origin,now=Date.now()}){
