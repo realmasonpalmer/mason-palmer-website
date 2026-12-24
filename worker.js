@@ -54,6 +54,8 @@ import { coffeeDraft,coffeeStatuses } from "./src/coffee-invite.mjs";
 import { instagramPage, instagramApi, addInstagramLeads } from "./src/instagram-leads.mjs";
 import { leadsApi } from "./src/leads-api.mjs";
 import { contentPage } from "./src/job-records.mjs";
+import { coursePage, coursePath } from "./src/course-page.mjs";
+import { courseTick } from "./src/course-media.mjs";
 import { leadLogApi } from "./src/lead-log.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
 import {allLeadsPage} from "./src/admin-all-leads.mjs";
@@ -1859,11 +1861,12 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const workspaceMarkup=workspace?clientDrawerMarkup.replace('<dialog ','<dialog data-communications="'+(extra.clientCommunications?"enabled":"disabled")+'" '):"";
   const dialer=!extra.embedded&&!extra.leadTools&&body.includes('href="/admin/contact?');
   const nonce=!extra.embedded||picker||extra.script||dialer?crypto.randomUUID().replaceAll("-",""):"";
-  const policy=extra.embedded?adminHeaders["Content-Security-Policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'"):adminHeaders["Content-Security-Policy"];
-  const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(workspace||dialer||extra.leadTools||leadBoard?"; frame-src 'self'"+(extra.youtube?" https://www.youtube-nocookie.com":""):"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":extra.voicemail?"; media-src 'self'":""}`}:{...adminHeaders,"Content-Security-Policy":policy};
+  const policy=(extra.embedded?adminHeaders["Content-Security-Policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'"):adminHeaders["Content-Security-Policy"])
+    .replace("img-src 'self'",extra.stream?"img-src 'self' https://*.cloudflarestream.com":"img-src 'self'");
+  const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(workspace||dialer||extra.leadTools||leadBoard?"; frame-src 'self'"+(extra.youtube?" https://www.youtube-nocookie.com":"")+(extra.stream?" https://*.cloudflarestream.com":""):"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.stream?" https://upload.videodelivery.net https://*.cloudflarestream.com":""}${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":extra.voicemail?"; media-src 'self'":""}`}:{...adminHeaders,"Content-Security-Policy":policy};
 
-  const navigation=[["today","Calendar"],["clients","Clients"],["intake-form","Intake form"],["payments","Payments"],["leads","Leads"],["campaigns","Campaigns"],["content","Content"],["referrals","Referrals"]].map(([key,label])=>
-    `<a href="${key==="leads"||key==="campaigns"||key==="clients"||key==="intake-form"||key==="referrals"||key==="payments"||key==="content"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}${key==="today"?' data-resume-calendar':""}>${label}</a>`).join("")+
+  const navigation=[["today","Calendar"],["clients","Clients"],["intake-form","Intake form"],["payments","Payments"],["leads","Leads"],["campaigns","Campaigns"],["content","Content"],["course","Course portal"],["referrals","Referrals"]].map(([key,label])=>
+    `<a href="${key==="leads"||key==="campaigns"||key==="clients"||key==="intake-form"||key==="referrals"||key==="payments"||key==="content"||key==="course"?"/admin/"+key:key==="today"?"/admin":"/admin#"+key}"${active===key?' aria-current="page"':''}${key==="today"?' data-resume-calendar':""}>${label}</a>`).join("")+
     `<details class="nav-group"${active.startsWith("automations")?" open":""}><summary>Automations</summary>${
      [["templates","Templates"],["confirmations","Confirmations"],["sequences","Sequences"],["email-tracking","Email tracking"],["lead-magnets","Lead Magnets"]].map(([part,label])=>
      `<a href="/admin/automations/${part}"${active==="automations-"+part?' aria-current="page"':''}>${label}</a>`).join("")}</details>`;
@@ -3370,6 +3373,10 @@ async function adminPageVerified(req,env,ctx) {
     try{return await leadLogApi(req,env,LIVE_ORIGIN);}
     catch{console.error("Lead log unavailable");return Response.json({error:"Temporarily unavailable"},{status:503,headers:{"Cache-Control":"no-store"}});}
   }
+  if(path===coursePath||path===coursePath+"/"){
+    try{return await coursePage(req,env,ctx,LIVE_ORIGIN,(body,status=200,extra={})=>practiceHtml(body,status,"course","",extra));}
+    catch(e){console.error("Course portal unavailable",e?.name||"");return practiceHtml("<h1>Course portal</h1><p>Temporarily unavailable. Reload in a minute.</p>",503,"course");}
+  }
   if(path==="/admin/content"||path==="/admin/content/"){
     try{return await contentPage(req,env,LIVE_ORIGIN,(body,status=200,extra={})=>practiceHtml(body,status,"content","",extra));}
     catch{console.error("Content unavailable");return practiceHtml("<h1>Content</h1><p>Temporarily unavailable. Try again.</p>",503,"content");}
@@ -3516,6 +3523,7 @@ export default {
     ctx.waitUntil(enableBookingTextRollout(env).catch(()=>console.error("Booking text activation could not be saved")));
     ctx.waitUntil(syncBusinessGmail(env).catch(()=>console.error("Gmail sync unavailable")));
     ctx.waitUntil(sendCampaigns(env));
+    ctx.waitUntil(courseTick(env).catch(()=>console.error("Course uploads could not be finished")));
     if(feedbackFollowupEnabled(env)&&env.BOOKING_LOCK&&Number.isSafeInteger(event?.scheduledTime))ctx.waitUntil((async()=>{
       const r=await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(new Request(feedbackFollowupInternal+"?at="+event.scheduledTime,{method:"POST"}));
       if(!r.ok)throw new Error("Visit feedback follow-up unavailable");

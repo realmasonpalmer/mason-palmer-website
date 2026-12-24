@@ -34,7 +34,7 @@ main .cb-lessons{max-width:44rem;padding:0;margin:0 0 1.6rem;border:0;background
 .cb-scroll label.cb-check{display:flex;gap:.5rem;align-items:center;min-height:40px}
 .cb-scroll details>summary{cursor:pointer;font-weight:650;min-height:40px;padding:.5rem 0}
 .cb-foot{flex:none;border-top:1px solid #ded5c9;background:#fffdf8;padding:.5rem 1rem calc(.6rem + env(safe-area-inset-bottom))}.cb-foot .cb-row{display:flex;gap:.4rem}.cb-foot .cb-row>*{flex:1;margin:0;min-height:46px;font:inherit;font-size:.88rem;font-weight:650;padding:.3rem}
-.cb-drawer [hidden]{display:none!important}.cb-original{margin:0 0 1rem}.cb-spin{margin:0;padding:1rem 0 .4rem;border-top:1px solid #ded5c9}.cb-scroll .cb-spin h2{margin:0 0 .2rem}.cb-spin .task-why{margin:0}.cb-drawer .cb-spin .cb-primary{width:100%;margin:.8rem 0 0;border:0;background:#292723;color:#fff}.cb-drawer .cb-spin .cb-primary:disabled{opacity:.5}.cb-foot:has([role=status]:empty):not(:has(.cb-row>:not([hidden]))){display:none}.cb-label{margin:.8rem 0 .3rem;font-size:.85rem;font-weight:650}.cb-drawer .cb-seg button{padding:0 .4rem}.cb-drawer .task-why button{min-height:40px;margin-left:.4rem}.cb-tools{display:grid;gap:.2rem;justify-items:start}.cb-tools button{min-height:44px;padding:0;border:0;background:none;color:#654530;font:inherit;font-weight:600;cursor:pointer}.cb-scroll>details{border-top:1px solid #ded5c9;margin:0}.cb-scroll>details>summary{min-height:54px;padding:.95rem 0;box-sizing:border-box}.cb-scroll textarea.cb-words{font-size:1.1rem;line-height:1.6;field-sizing:content;min-height:9rem}.cb-foot select{border:1px solid #695a48;border-radius:7px;background:#fffdf8;color:inherit;min-width:0}
+.cb-drawer [hidden]{display:none!important}.cb-original{margin:0 0 1rem}.cb-drawer .cb-upload{width:100%;min-height:46px;margin:0 0 .6rem;border:1px solid #cabcab;border-radius:9px;background:#fffdf8;color:inherit;font:inherit;font-weight:600;cursor:pointer}.cb-spin{margin:0;padding:1rem 0 .4rem;border-top:1px solid #ded5c9}.cb-scroll .cb-spin h2{margin:0 0 .2rem}.cb-spin .task-why{margin:0}.cb-drawer .cb-spin .cb-primary{width:100%;margin:.8rem 0 0;border:0;background:#292723;color:#fff}.cb-drawer .cb-spin .cb-primary:disabled{opacity:.5}.cb-foot:has([role=status]:empty):not(:has(.cb-row>:not([hidden]))){display:none}.cb-label{margin:.8rem 0 .3rem;font-size:.85rem;font-weight:650}.cb-drawer .cb-seg button{padding:0 .4rem}.cb-drawer .task-why button{min-height:40px;margin-left:.4rem}.cb-tools{display:grid;gap:.2rem;justify-items:start}.cb-tools button{min-height:44px;padding:0;border:0;background:none;color:#654530;font:inherit;font-weight:600;cursor:pointer}.cb-scroll>details{border-top:1px solid #ded5c9;margin:0}.cb-scroll>details>summary{min-height:54px;padding:.95rem 0;box-sizing:border-box}.cb-scroll textarea.cb-words{font-size:1.1rem;line-height:1.6;field-sizing:content;min-height:9rem}.cb-foot select{border:1px solid #695a48;border-radius:7px;background:#fffdf8;color:inherit;min-width:0}
 .cb-foot [role=status]{margin:0 0 .4rem;font-size:.88rem;min-height:1.3em}.cb-foot [data-tone=bad]{color:#8a2b18;font-weight:650}.cb-foot button:disabled{opacity:.5;cursor:default}
 .cb-conflict{border:1px solid #a4492f;border-radius:8px;padding:.6rem;margin:0 0 .5rem;background:#fff4ee;font-size:.9rem}
 .cb-prompter{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border:0;padding:0;background:#111;color:#fff}.cb-prompter[open]{display:flex;flex-direction:column}
@@ -182,7 +182,7 @@ window.contentDrawer=function(first,firstCard,opener,d,setExit){
  }
  function show(t,card,message){
   const b=t.board,{scroll,foot,status,say}=shell(t.name||"Card");
-  let busy=false,writing=false,base={},inputs={},map=null,mapBase=null;
+  let busy=false,writing=false,uploading=false,base={},inputs={},map=null,mapBase=null;
   const sync=task=>{Object.assign(b,task.board);Object.assign(t,task,{board:b});putTask(task);};
 
   // ---- original
@@ -247,7 +247,7 @@ window.contentDrawer=function(first,firstCard,opener,d,setExit){
   const spun=spinBox(t),idle=()=>!dirty()&&!spun.idea.value.trim();
   unsaved=()=>!idle();
   guard=()=>{
-   if(busy){say(writing?"Still writing. Give it a moment.":"Wait for the save to finish.",true);return true;}
+   if(busy){say(uploading?"Still uploading. Keep this open.":writing?"Still writing. Give it a moment.":"Wait for the save to finish.",true);return true;}
    return !idle()&&!window.confirm(dirty()?"Close without saving your edits?":"Close without using your idea?");
   };
   const buttons=[];
@@ -307,6 +307,18 @@ window.contentDrawer=function(first,firstCard,opener,d,setExit){
    const pin=btn(b.pinned?"Unpin from Film":"Pin to Film",async()=>{if(await commit({pinned:b.pinned?"0":"1"},false))pin.textContent=b.pinned?"Unpin from Film":"Pin to Film";});
    buttons.push(pin);tools.append(c,pin);
   }else row.append(save);
+  if(t.record==="script"&&window.courseUpload){
+   const pick=el("input"),up=btn("Upload filmed video",()=>{if(dirty()){say("Save your edits first.",true);return;}pick.click();},"cb-upload");pick.type="file";pick.accept="video/*";pick.hidden=true;buttons.push(up);
+   pick.onchange=async()=>{
+    const file=pick.files[0];pick.value="";if(!file||busy)return;
+    busy=scroll.inert=uploading=true;refresh();say("Uploading… Keep this card open.");let failed="";
+    try{await window.courseUpload(file,{card:t.id,progress:n=>say("Uploading… "+Math.round(n*100)+"%")});}catch(err){failed=err.message;}
+    busy=scroll.inert=uploading=false;refresh();
+    if(failed){say(failed,true);return;}
+    const fresh=await getCard(t.record,t.id);changed=true;if(fresh){putTask(fresh);show(fresh,card,"Uploaded. It’s going into your Course portal.");}else say("Uploaded. It’s going into your Course portal.");
+   };
+   scroll.querySelector("label").after(up,pick);
+  }
   tools.append(btn("Write a version myself",()=>{if(dirty()&&!window.confirm("Leave without saving your edits?"))return;draft(t,card);}));
   scroll.append(more,spun.box);
   foot.append(row);
