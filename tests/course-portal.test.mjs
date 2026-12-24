@@ -112,12 +112,13 @@ test("film next goes week by week, picks the missing method and uses cards that 
  assert.equal(filmNext(full,[]).length,0);assert.ok(WEEKS.every(w=>full.filter(x=>x.lesson_id===w.id&&x.role==="practice").length>=3));
  assert.deepEqual(weekMovements([...some,mk("practice","neck_shoulders",2,"body_scan")],"neck_shoulders",2).map(x=>Boolean(x.repeat)),[false,true]);
 });
-test("the member view shows only finished work and never private notes",async t=>{
+test("the client preview never shows private notes, and says nothing is saved",async t=>{
  const x=setup(t);put(x,"lesson","neck_shoulders",1,"body_scan",{title:"Lesson <one>",note:"PRIVATE",transcript:"PRIVATE",reason:"PRIVATE"});put(x,"practice","neck_shoulders",1,"breathwork",{title:"Slow breath"});put(x,"lesson","neck_shoulders",1,"anatomy",{title:"Hidden",state:"filing"});
  await x.post({op:"week",id:"N01",checkin:"How was your neck?"});
- for(const q of ["","&screen=library","&screen=email"]){const h=await (await x.get("?view=member"+q)).text();assert.match(h,/Lesson &lt;one&gt;/);assert.match(h,/Slow breath/);assert.doesNotMatch(h,/PRIVATE|Hidden/);assert.match(h,/no emails or texts are sent/);}
- assert.match(await (await x.get("?view=member&screen=email")).text(),/How was your neck\?/);
- assert.match(await (await x.get("?view=member&week=4")).text(),/Monthly progress check/);
+ for(const q of ["","&screen=library","&screen=email"]){const h=await (await x.get("?view=client"+q)).text();assert.match(h,/Lesson &lt;one&gt;/);assert.match(h,/Slow breath/);assert.doesNotMatch(h,/PRIVATE|Hidden/);assert.match(h,/Nothing here is saved or sent/);assert.doesNotMatch(h,/<form method="post"/);}
+ assert.match(await (await x.get("?view=client&screen=email")).text(),/How was your neck\?/);
+ assert.match(await (await x.get("?view=client&as=w4")).text(),/Monthly progress check/);assert.match(await (await x.get("?view=client&as=ended")).text(),/Your access has ended/);
+ assert.doesNotMatch(await (await x.get("?view=client&show=live&screen=library")).text(),/Slow breath/);
 });
 test("requests need a signed form, and jobs can’t reach course records",async t=>{
  const x=setup(t),bad=await coursePage(new Request(origin+"/admin/course",{method:"POST",headers,body:new URLSearchParams({op:"remove",id:uuid(),proof:"no"})}),x.all,{},origin,null);assert.equal(bad.status,403);

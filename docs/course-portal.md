@@ -1,15 +1,15 @@
 # Course portal
 
-`/admin/course`, owner sign-in only. **My view** uploads and builds the course. **Member view** previews
-what a member would see: this week, the library and the weekly email. Members cannot sign in, and nothing is
-emailed or texted. Shows with `PRACTICE_CONTENT_CURRICULUM: "enabled"`.
+`/admin/course`, owner sign-in only. **My view** builds and publishes the program. **Client view** previews it with a
+made-up client. **Clients** says who can sign in. Clients use `/portal/`. Shows with `PRACTICE_CONTENT_CURRICULUM: "enabled"`.
 
 ## Setup
 
-1. Turn on Cloudflare Stream (paid, by minutes stored and watched). Until then uploads say so and nothing else changes.
+1. YouTube links and written guides need no setup. To upload video files, turn on Cloudflare Stream (paid, by minutes
+   stored and watched).
 2. For videos over 200 MB, add two Worker secrets: `STREAM_API_TOKEN` (Stream edit access) and `CLOUDFLARE_ACCOUNT_ID`.
    The Worker binding only supports uploads up to 200 MB.
-3. `ANTHROPIC_API_KEY`, already used by Spin up with AI.
+3. `ANTHROPIC_API_KEY`, already used by Spin up with AI. `RESEND_API_KEY`, already used for booking emails, sends sign-in links.
 
 ## How an upload is filed
 
@@ -22,6 +22,31 @@ if the page is closed. Claude gets the transcript, four frames, the owner's note
 
 Videos need signed links to play. Photos are shrunk in the browser and stored in D1 (`practice_course_photos`,
 created on first use). Removing something hides it; the file stays in Stream until deleted there.
+
+YouTube links are checked with YouTube, then filed from the title, note and thumbnail, because there is no transcript.
+Unlisted means anyone with the link can watch: the portal hides the link, but cannot stop it being shared.
+
+## Publishing
+
+Everything starts as a draft. **Publish week** copies the week and its items to `live` on each record, and clients only
+ever see that copy. Later edits show "Changes not published" until it is pressed again. A guess is never published.
+**Hide week** takes it away. Earlier published copies are kept in `practice_portal_log`; there is no restore button yet.
+
+## Clients
+
+Added by hand after someone opts in. Adding someone emails nothing. The owner sends the link, or the client asks for one
+at `/portal/`. Rules are in `src/portal-rules.mjs`:
+
+- Each client has a start date, a time zone and 12 stored week dates, seven days apart unless changed. Weeks open at
+  midnight in the client's time zone. Changing a week's default day affects only clients added later.
+- Trial opens weeks 1 to 4 and ends after day 28. Nothing continues by itself. Continuing opens all 12. Paused hides everything.
+- The library shows published videos and photos from both programs from day one. Written guides open with their week.
+- Progress is what the client marks. Watching is not tracked.
+
+Links work once, for 20 minutes, or 3 days when the owner sends them. Sessions last 30 days. Only hashes are stored.
+Changing an email signs that client out. Remove deletes their access and progress; a short history entry stays.
+
+Not a clinical record: do not put health details in it. There are no payments, check-ins or automatic emails.
 
 ## Ask Claude
 
@@ -37,4 +62,5 @@ program comes first. Only uploaded videos count.
 ## Records
 
 Kinds `course_item`, `course_week` and `course_change` in `practice_job_records`. They are not in `KINDS`, so scheduled
-jobs cannot read or write them. Scripts gain an optional `course_role`. No migration.
+jobs cannot read or write them. Client data is in its own tables, `practice_portal_*`, which jobs and Claude cannot reach.
+Attachments (PDF, PNG, JPEG, up to 10 MB) are in `practice_course_files`. All are created on first use. Scripts gain an optional `course_role`. No migration.

@@ -1,5 +1,6 @@
 // node tests/fixtures/serve-content-board.mjs
 // Old board: http://localhost:18791/admin/content   New board: http://localhost:18792/admin/content
+// Course portal: http://localhost:18792/admin/course   Client portal: http://localhost:18792/portal/
 // Both read the same in-memory records. Nothing here can reach the live site.
 import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
@@ -14,6 +15,10 @@ const stream=fakeStream();let filedCount=0;
 const places=[["lesson",1,"body_scan","Heavy shoulders"],["practice",1,"breathwork","Slow breath reset"],["practice",2,"somatic_awareness","Shoulder drops"]];
 globalThis.fetch=async(url,init)=>{
  if(String(url).startsWith("https://"+HOST))return new Response(new Uint8Array([255,216,255]),{headers:{"Content-Type":"image/jpeg"}});
+ // Emails are printed here, never sent. Open the link on localhost to sign in as that client.
+ if(String(url)==="https://api.resend.com/emails"){console.log(JSON.parse(init.body).text.replaceAll(origin,"http://localhost:18792"));return Response.json({id:"fixture"});}
+ if(String(url).startsWith("https://www.youtube.com/oembed"))return Response.json({title:"Big Buck Bunny"});
+ if(String(url).startsWith("https://i.ytimg.com/"))return new Response(new Uint8Array([255,216,255]),{headers:{"Content-Type":"image/jpeg"}});
  if(!String(url).startsWith("https://api.anthropic.com/"))return stub(url,init);
  const body=JSON.parse(init.body);await new Promise(r=>setTimeout(r,1500));
  if(body.tools)return body.messages.length===1?uses(["search_library",{query:"",kind:"script"}]):body.messages.length===3?uses(["write_week",{week_id:"N01",overview:"This week is about noticing. Nothing to fix, just a lighter way to reach.",practice:"Pick one movement a day. Two minutes is plenty.",checkin:"Hi, it’s Mason. When did your shoulders feel lightest this week?"}],["write_week",{week_id:"N02",overview:"Catch your shoulders on the way up."}]):said("I wrote weeks 1 and 2 for Neck & Shoulders, including a check-in message. Week 1 still needs a lesson video.");
@@ -22,12 +27,13 @@ globalThis.fetch=async(url,init)=>{
 };
 for(const [port,flag] of [[18791,"disabled"],[18792,"enabled"]])createServer(async(q,s)=>{
  try{
-  if(["/outside-close.js","/images/mp-monogram.webp"].includes(q.url)){s.setHeader("Content-Type",q.url.endsWith("js")?"text/javascript":"image/webp");s.end(await readFile(new URL("../../public"+q.url,import.meta.url)));return;}
+  const type={"/outside-close.js":"text/javascript","/images/mp-monogram.webp":"image/webp","/practice-type.css":"text/css","/fonts/inter.woff2":"font/woff2","/fonts/newsreader.woff2":"font/woff2"}[q.url];
+  if(type){s.setHeader("Content-Type",type);s.end(await readFile(new URL("../../public"+q.url,import.meta.url)));return;}
   const chunks=[];for await(const c of q)chunks.push(c);
   const headers=new Headers({"Cf-Access-Jwt-Assertion":token});
   for(const k of ["content-type","content-length","cookie","sec-fetch-site","accept"])if(q.headers[k])headers.set(k,q.headers[k]);
   if(q.headers.origin==="http://localhost:"+port)headers.set("Origin",origin);
-  const r=await worker.fetch(new Request(origin+q.url,{method:q.method,headers,redirect:"manual",body:chunks.length?Buffer.concat(chunks):undefined}),{...env,PRACTICE_DB:db,STREAM:stream.binding,PRACTICE_CONTENT_CURRICULUM:flag,ANTHROPIC_API_KEY:"fixture"},{waitUntil(){}});
+  const r=await worker.fetch(new Request(origin+q.url,{method:q.method,headers,redirect:"manual",body:chunks.length?Buffer.concat(chunks):undefined}),{...env,PRACTICE_DB:db,STREAM:stream.binding,PRACTICE_CONTENT_CURRICULUM:flag,ANTHROPIC_API_KEY:"fixture",RESEND_API_KEY:"re_"+"x".repeat(30)},{waitUntil:p=>p?.catch?.(console.error)});
   s.statusCode=r.status;for(const [k,v] of r.headers)s.appendHeader(k,v);
   s.end(Buffer.from(await r.arrayBuffer()));
  }catch(error){console.error(error);s.statusCode=500;s.end("Fixture server error");}

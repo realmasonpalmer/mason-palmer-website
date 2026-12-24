@@ -1,0 +1,88 @@
+// Private storage for the client portal: who has access, sign-in links, sessions and progress.
+// Kept apart from course content and from practice_job_records, so no scheduled job, course
+// tool or AI request can read a client. Links and sessions are stored only as hashes.
+const ready=new WeakMap();
+const TABLES=[
+ "CREATE TABLE IF NOT EXISTS practice_portal_clients (id TEXT PRIMARY KEY NOT NULL, email TEXT NOT NULL COLLATE NOCASE UNIQUE, name TEXT NOT NULL, program_id TEXT NOT NULL, stage TEXT NOT NULL, starts_on TEXT NOT NULL, ends_on TEXT NOT NULL DEFAULT '', dates TEXT NOT NULL, time_zone TEXT NOT NULL, link_sent_ms INTEGER, created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL)",
+ "CREATE TABLE IF NOT EXISTS practice_portal_keys (hash TEXT PRIMARY KEY NOT NULL, client_id TEXT NOT NULL, kind TEXT NOT NULL, created_ms INTEGER NOT NULL, expires_ms INTEGER NOT NULL, used_ms INTEGER)",
+ "CREATE INDEX IF NOT EXISTS practice_portal_keys_client ON practice_portal_keys(client_id,kind,created_ms)",
+ "CREATE TABLE IF NOT EXISTS practice_portal_marks (client_id TEXT NOT NULL, mark TEXT NOT NULL, at_ms INTEGER NOT NULL, PRIMARY KEY(client_id,mark))",
+ "CREATE TABLE IF NOT EXISTS practice_portal_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at_ms INTEGER NOT NULL, subject TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '')",
+ "CREATE INDEX IF NOT EXISTS practice_portal_log_subject ON practice_portal_log(subject,id)",
+ "CREATE TABLE IF NOT EXISTS practice_portal_limits (bucket TEXT PRIMARY KEY NOT NULL, starts_ms INTEGER NOT NULL, count INTEGER NOT NULL)",
+];
+export async function ensurePortalTables(db){
+ if(!ready.has(db))ready.set(db,db.batch(TABLES.map(t=>db.prepare(t))).catch(err=>{ready.delete(db);throw err;}));
+ return ready.get(db);
+}
+const rows=async s=>(await s.all()).results||[];
+const client=r=>r?{...r,dates:JSON.parse(r.dates)}:null;
+export const hashOf=async x=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(x))),b=>b.toString(16).padStart(2,"0")).join("");
+export const KEY=/^[A-Za-z0-9_-]{43}$/;
+const newKey=()=>btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/=+$/,"").replace(/\+/g,"-").replace(/\//g,"_");
+export const cleanEmail=x=>String(x||"").trim().toLowerCase();
+export const isEmail=x=>x.length<=254&&/^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/.test(x);
+
+export const listClients=async db=>(await rows(db.prepare("SELECT * FROM practice_portal_clients ORDER BY created_ms DESC"))).map(client);
+export const readClient=async(db,id)=>client(await db.prepare("SELECT * FROM practice_portal_clients WHERE id=?").bind(id).first());
+export const clientByEmail=async(db,email)=>client(await db.prepare("SELECT * FROM practice_portal_clients WHERE email=?").bind(email).first());
+export const log=(db,subject,action,detail,now)=>db.prepare("INSERT INTO practice_portal_log(at_ms,subject,action,detail) VALUES(?,?,?,?)").bind(now,subject,action,detail?JSON.stringify(detail):"");
+export const readLog=async(db,subject,limit=10)=>(await rows(db.prepare("SELECT at_ms,action,detail FROM practice_portal_log WHERE subject=? ORDER BY id DESC LIMIT ?").bind(subject,limit))).map(r=>({...r,detail:r.detail?JSON.parse(r.detail):null}));
+
+const FIELDS=["email","name","program_id","stage","starts_on","ends_on","dates","time_zone"];
+// Saves one client. The history says what changed, but never repeats a name or an email address.
+export async function saveClient(db,id,x,now){
+ const old=await readClient(db,id),other=await clientByEmail(db,x.email);
+ if(other&&other.id!==id)return {error:"Someone with that email is already on the list."};
+ const flat=(c,k)=>k==="dates"?JSON.stringify(c.dates):c[k];
+ const changed=old?FIELDS.filter(k=>flat(old,k)!==flat(x,k)):FIELDS;
+ if(!changed.length)return {client:old};
+ const seen=k=>["email","name"].includes(k)?true:old?[old[k],x[k]]:x[k];
+ const todo=[db.prepare("INSERT INTO practice_portal_clients(id,email,name,program_id,stage,starts_on,ends_on,dates,time_zone,created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET email=excluded.email,name=excluded.name,program_id=excluded.program_id,stage=excluded.stage,starts_on=excluded.starts_on,ends_on=excluded.ends_on,dates=excluded.dates,time_zone=excluded.time_zone,updated_ms=excluded.updated_ms")
+  .bind(id,...FIELDS.map(k=>flat(x,k)),now,now),
+  log(db,id,old?"changed":"added",Object.fromEntries(changed.map(k=>[k,seen(k)])),now)];
+ // A new address means a new inbox, so everything sent to or opened from the old one stops working.
+ if(old&&changed.includes("email"))todo.push(db.prepare("DELETE FROM practice_portal_keys WHERE client_id=?").bind(id));
+ await db.batch(todo);
+ return {client:await readClient(db,id)};
+}
+export async function removeClient(db,id,now){
+ await db.batch([...["keys","marks"].map(t=>db.prepare(`DELETE FROM practice_portal_${t} WHERE client_id=?`).bind(id)),
+  db.prepare("DELETE FROM practice_portal_log WHERE subject=?").bind(id),db.prepare("DELETE FROM practice_portal_clients WHERE id=?").bind(id),log(db,id,"removed",null,now)]);
+}
+
+// ---------- links and sessions ----------
+export async function makeKey(db,client_id,kind,ms,now){
+ const key=newKey();
+ await db.batch([db.prepare("DELETE FROM practice_portal_keys WHERE expires_ms<?").bind(now-86400000),
+  db.prepare("INSERT INTO practice_portal_keys(hash,client_id,kind,created_ms,expires_ms) VALUES(?,?,?,?,?)").bind(await hashOf(key),client_id,kind,now,now+ms)]);
+ return key;
+}
+export const dropKey=async(db,key)=>{if(KEY.test(key||""))await db.prepare("DELETE FROM practice_portal_keys WHERE hash=?").bind(await hashOf(key)).run();};
+// One statement, so two taps on the same link can never both open a session.
+export async function spendLink(db,key,now){
+ if(!KEY.test(key||""))return null;
+ const r=await db.prepare("UPDATE practice_portal_keys SET used_ms=? WHERE hash=? AND kind='link' AND used_ms IS NULL AND expires_ms>? RETURNING client_id").bind(now,await hashOf(key),now).first();
+ return r?readClient(db,r.client_id):null;
+}
+export async function sessionClient(db,key,now){
+ if(!KEY.test(key||""))return null;
+ return client(await db.prepare("SELECT c.* FROM practice_portal_keys k JOIN practice_portal_clients c ON c.id=k.client_id WHERE k.hash=? AND k.kind='session' AND k.expires_ms>?").bind(await hashOf(key),now).first());
+}
+// True while a bucket is under its cap for this period.
+export async function underLimit(db,bucket,cap,period,now){
+ const start=Math.floor(now/period)*period,r=await db.prepare("INSERT INTO practice_portal_limits(bucket,starts_ms,count) VALUES(?,?,1) ON CONFLICT(bucket) DO UPDATE SET starts_ms=excluded.starts_ms,count=CASE WHEN starts_ms=excluded.starts_ms THEN count+1 ELSE 1 END WHERE starts_ms<excluded.starts_ms OR count<?").bind(bucket,start,cap).run();
+ return r.meta.changes===1;
+}
+export const clearLimits=(db,now)=>db.prepare("DELETE FROM practice_portal_limits WHERE starts_ms<?").bind(now-86400000).run();
+
+// ---------- progress ----------
+// Marks: "seen:<item>", "done:<item>" and "day:<date>" for a day they practiced.
+export const readMarks=async(db,client_id)=>new Map((await rows(db.prepare("SELECT mark,at_ms FROM practice_portal_marks WHERE client_id=?").bind(client_id))).map(r=>[r.mark,r.at_ms]));
+export const setMark=(db,client_id,mark,now)=>db.prepare("INSERT INTO practice_portal_marks(client_id,mark,at_ms) VALUES(?,?,?) ON CONFLICT(client_id,mark) DO UPDATE SET at_ms=excluded.at_ms").bind(client_id,mark,now).run();
+export const clearMark=(db,client_id,mark)=>db.prepare("DELETE FROM practice_portal_marks WHERE client_id=? AND mark=?").bind(client_id,mark).run();
+export async function allMarks(db){
+ const out=new Map();
+ for(const r of await rows(db.prepare("SELECT client_id,mark,at_ms FROM practice_portal_marks"))){if(!out.has(r.client_id))out.set(r.client_id,new Map());out.get(r.client_id).set(r.mark,r.at_ms);}
+ return out;
+}

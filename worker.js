@@ -55,6 +55,7 @@ import { instagramPage, instagramApi, addInstagramLeads } from "./src/instagram-
 import { leadsApi } from "./src/leads-api.mjs";
 import { contentPage } from "./src/job-records.mjs";
 import { coursePage, coursePath } from "./src/course-page.mjs";
+import { isProgramPortal, programPortal } from "./src/client-program-portal.mjs";
 import { courseTick } from "./src/course-media.mjs";
 import { leadLogApi } from "./src/lead-log.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
@@ -1862,7 +1863,7 @@ function practiceHtml(body, status = 200, active = "", datePicker = "", extra = 
   const dialer=!extra.embedded&&!extra.leadTools&&body.includes('href="/admin/contact?');
   const nonce=!extra.embedded||picker||extra.script||dialer?crypto.randomUUID().replaceAll("-",""):"";
   const policy=(extra.embedded?adminHeaders["Content-Security-Policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'"):adminHeaders["Content-Security-Policy"])
-    .replace("img-src 'self'",extra.stream?"img-src 'self' https://*.cloudflarestream.com":"img-src 'self'");
+    .replace("img-src 'self'",extra.stream?"img-src 'self' https://*.cloudflarestream.com https://i.ytimg.com":"img-src 'self'");
   const headers=nonce?{...adminHeaders,"Content-Security-Policy":policy+(workspace||dialer||extra.leadTools||leadBoard?"; frame-src 'self'"+(extra.youtube?" https://www.youtube-nocookie.com":"")+(extra.stream?" https://*.cloudflarestream.com":""):"")+`; script-src 'nonce-${nonce}'; connect-src 'self'${extra.stream?" https://upload.videodelivery.net https://*.cloudflarestream.com":""}${extra.voice?" wss://*.twilio.com https://*.twilio.com; media-src 'self' blob:":extra.voicemail?"; media-src 'self'":""}`}:{...adminHeaders,"Content-Security-Policy":policy};
 
   const navigation=[["today","Calendar"],["clients","Clients"],["intake-form","Intake form"],["payments","Payments"],["leads","Leads"],["campaigns","Campaigns"],["content","Content"],["course","Course portal"],["referrals","Referrals"]].map(([key,label])=>
@@ -3374,7 +3375,7 @@ async function adminPageVerified(req,env,ctx) {
     catch{console.error("Lead log unavailable");return Response.json({error:"Temporarily unavailable"},{status:503,headers:{"Cache-Control":"no-store"}});}
   }
   if(path===coursePath||path===coursePath+"/"){
-    try{return await coursePage(req,env,ctx,LIVE_ORIGIN,(body,status=200,extra={})=>practiceHtml(body,status,"course","",extra));}
+    try{return await coursePage(req,env,ctx,LIVE_ORIGIN,(body,status=200,extra={})=>practiceHtml(body,status,"course","",extra),{sendMail});}
     catch(e){console.error("Course portal unavailable",e?.name||"");return practiceHtml("<h1>Course portal</h1><p>Temporarily unavailable. Reload in a minute.</p>",503,"course");}
   }
   if(path==="/admin/content"||path==="/admin/content/"){
@@ -3543,6 +3544,7 @@ export default {
   },
   async fetch(req, env, ctx) {
     const u = new URL(req.url);
+    if(isProgramPortal(u.pathname))return programPortal(req,env,ctx,{origin:LIVE_ORIGIN,sendMail});
     if(isVisitFeedbackPath(u.pathname))return visitFeedback(req,env,{origin:LIVE_ORIGIN,sendMail});
     if(u.origin===LIVE_ORIGIN&&u.pathname===unsubscribePath)return unsubscribe(req,env);
     if(u.pathname===paidBookingThanksPath)return paidBookingThanks(req,env,LIVE_ORIGIN);
