@@ -21,10 +21,13 @@ function fixture(){
 }
 const part=(html,slide)=>html.match(new RegExp('<section class="[^"]*" id="'+slide+'"[^]*?</section>'))[0];
 
-test("slides follow the six-month sequence and the introductory one starts hidden",()=>{
+test("slides follow the six-month sequence and the 30-Day Intensive starts hidden",()=>{
  const html=renderPlanOfCare(row);
- assert.deepEqual([...html.matchAll(/<section class="[^"]*" id="(\w+)"/g)].map(m=>m[1]),["cover","goal","told","threshold","roadmap","together","portal","measure","program","intro"]);
- assert.match(html,/id="intro" hidden>/);assert.match(part(html,"intro"),/\$750<small> for four weeks[^]*counts toward the six-month payment option/);
+ assert.deepEqual([...html.matchAll(/<section class="[^"]*" id="(\w+)"/g)].map(m=>m[1]),["cover","goal","told","threshold","roadmap","together","portal","measure","program","intensive","weeks"]);
+ for(const id of ["intensive","weeks"])assert.match(html,new RegExp('id="'+id+'" data-optional hidden>'));
+ assert.match(part(html,"intensive"),/The 30-Day Movement Intensive[^]*\$750[^]*Two private 90-minute/);
+ assert.match(part(html,"weeks"),/all \$750 counts[^]*\$3,200 <small>remaining[^]*Five <small>remaining payments of \$750/);
+ assert.doesNotMatch(html.replace(/srcdoc="[^"]*"/g,""),/trial/i);
  assert.match(part(html,"threshold"),/Most people stop here/);
  assert.match(part(html,"together"),/12 private 90-minute[^]*24 weeks/);
 });
