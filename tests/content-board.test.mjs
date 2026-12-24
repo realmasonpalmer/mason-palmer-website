@@ -343,3 +343,17 @@ test("a new research video keeps its program, sub-pillar and method, with no wee
   assert.deepEqual([item.program_id,item.pillar,item.sub_pillar,item.week_number,item.slot_id],[program_id,pillar,sub_pillar,undefined,undefined]);
  }
 });
+
+test("the whole card can be dragged on every board, and its own form can archive it",async()=>{
+ const x=setup(),before=x.dump();
+ for(const [tab,stage] of [["scripts","ARCHIVED"],["hooks","REJECTED"],["videos","REJECTED"]]){
+  const html=board(await x.page("?tab="+tab)),cards=html.match(/<article class="pipe-card[\s\S]*?<\/article>/g)||[];
+  assert.ok(cards.length,tab);
+  for(const c of cards){assert.match(c,/^<article[^>]* draggable="true"/);assert.match(c,new RegExp('class="pipe-move"[\\s\\S]*<option value="'+stage+'"'));}
+ }
+ assert.doesNotMatch(await x.page("?tab=scripts&view=film"),/<article[^>]*draggable/);
+ assert.equal(x.dump(),before);
+ const t=await x.task("script","S-1"),done=await x.save(t,{stage:"ARCHIVED"});
+ assert.equal(done.task.stage,"ARCHIVED");assert.equal(x.saved("script","S-1").status,"ARCHIVED");
+ assert.equal((await x.save(done.task,{stage:t.stage})).task.stage,t.stage);
+});
