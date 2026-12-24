@@ -169,7 +169,7 @@ export const saveCheckin=(db,id,sunday,answers,now)=>db.prepare("INSERT INTO pra
 export async function saveCoach(db,id,{plan,handled,mail},{today,now}){
  const old=await readCoach(db,id),todo=handled.map(k=>db.prepare("INSERT INTO practice_portal_handled(client_id,key,at_ms) VALUES(?,?,?) ON CONFLICT(client_id,key) DO NOTHING").bind(id,k,now));
  todo.push(mail?db.prepare("DELETE FROM practice_portal_handled WHERE client_id=? AND key='nomail'").bind(id):db.prepare("INSERT INTO practice_portal_handled(client_id,key,at_ms) VALUES(?,'nomail',?) ON CONFLICT(client_id,key) DO NOTHING").bind(id,now));
- const flat=p=>JSON.stringify({items:p?.items||[],note:p?.note||""});
+ const flat=p=>JSON.stringify({items:p?.items||[],note:p?.note||"",paused:p?.paused||[]});
  if(flat(old.plan)!==flat(plan))todo.push(db.prepare("INSERT INTO practice_portal_plans(client_id,data,set_on,at_ms) VALUES(?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET data=excluded.data,set_on=excluded.set_on,at_ms=excluded.at_ms").bind(id,flat(plan),today,now),log(db,id,"plan",{before:flat(old.plan),after:flat(plan)},now));
  await db.batch(todo);
 }

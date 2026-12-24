@@ -224,7 +224,9 @@ area.addEventListener("click",ev=>{
   const moved=$$("[data-item]",area).find(r=>r.dataset.item.includes(ids[i-1]));(moved?.querySelector("[data-up]")||moved?.querySelector("[data-open]"))?.focus();});return;}
  const pub=ev.target.closest("[data-publish]");if(pub){
   const w=pub.closest(".cp-week"),f=$("form",w),n=Number(pub.dataset.publish),who=Number(pub.dataset.active);
-  if(!confirm("Publish this lesson? It includes the writing"+(n?" and "+n+(n===1?" item":" items"):"")+". "+(who?who+(who===1?" client is":" clients are")+" in this program now. They see it once it opens for them.":"No one is in this program yet.")))return;
+  // This is the one review: what they will practice is read back before everyone gets it.
+  const daily=$$("[data-item]",w).map(r=>JSON.parse(r.dataset.item)).filter(x=>x.role==="practice"&&x.media==="video"&&!x.unsure).map(x=>"• "+x.title);
+  if(!confirm("Approve this lesson for everyone in the program? It includes the writing"+(n?" and "+n+(n===1?" item":" items"):"")+".\n\n"+(daily.length?"Daily practice:\n"+daily.join("\n"):"It has no movements, so clients will have no daily practice during this lesson.")+"\n\n"+(who?who+(who===1?" client is":" clients are")+" in this program now. They see it once it opens for them.":"No one is in this program yet.")))return;
   act(pub,async()=>{if(f.dataset.changed)await saveWeek(f);await window.coursePost({op:"publish",id:w.id});await refresh();});return;}
  const hide=ev.target.closest("[data-hide]");if(hide){if(confirm("Hide this lesson from clients? Its videos leave their library too. Your drafts and their progress stay."))act(hide,async()=>{await window.coursePost({op:"hide",id:hide.closest(".cp-week").id});await refresh();});return;}
  const o=ev.target.closest("[data-open]");if(o)edit(JSON.parse(o.closest("[data-item]").dataset.item));

@@ -59,7 +59,7 @@ test("the check-in opens Sunday, takes one full answer, and reaches Mason's list
  await send({feel:"bad"});await send({sunday:"2026-12-27"});assert.equal(x.db.sql.prepare("SELECT count(*) n FROM practice_portal_checkins").get().n,0);
  await send({block:"sore",talk:"yes"});await send();const rows=x.db.sql.prepare("SELECT * FROM practice_portal_checkins").all();assert.equal(rows.length,1);assert.equal(JSON.parse(rows[0].answers).block,"sore");
  assert.match(await x.text("/portal/",c),/Thanks for checking in[\s\S]*before you try it again/);
- x.now=at("2027-01-04");const p=await x.coach(id);assert.equal(p.reasons[0].urgent,true);assert.match(p.reasons[0].text,/didn’t feel good, wants to hear/);assert.match(p.suggestion,/Talk with them first/);assert.match(await x.owner("?view=clients"),/Needs you \(1\)[\s\S]*Look first/);
+ x.now=at("2027-01-04");const p=await x.coach(id);assert.equal(p.reasons[0].urgent,true);assert.match(p.reasons[0].text,/didn’t feel good, wants to hear/);assert.match(p.suggestion,/Get in touch first/);assert.match(await x.owner("?view=clients"),/Needs you \(1\)[\s\S]*Look first/);
  assert.equal((await x.plan(id,[],{handled:"drop table"})).code,400);await x.plan(id,[],{handled:p.reasons.map(r=>r.key).join(",")});assert.equal((await x.coach(id)).reasons.length,0);assert.match(await x.owner("?view=clients"),/Everyone is on track/);
  // Next week is a new question.
  x.now=at("2027-01-11");assert.ok((await x.coach(id)).reasons.some(r=>r.key==="ask:2027-01-10"));
@@ -119,4 +119,30 @@ test("days given back after a pause don't move someone's program week, until the
  assert.match(await x.text("/portal/",c),/Week 2 of 24/);
  await x.add("alex@example.test",{id,stage:"continuing",ends_on:"",starts_on:"2027-01-11",dates:JSON.stringify(scheduleFrom("2027-01-11"))});assert.match(await x.text("/portal/",c),/Week 2 of 24/);
  assert.equal(x.db.sql.prepare("SELECT count(*) n FROM practice_portal_away").get().n,0);
+});
+
+test("feeling worse waits for Mason, and holds back the cheerful reminder",async t=>{
+ const x=await setup(t),id=await x.add(),c=await x.signIn("alex@example.test"),send=(sunday,more)=>x.go("/portal/",c,{op:"checkin",sunday,...ANSWERS,...more});x.mail.length=0;await x.act({op:"client-settings",reminders:"on"});
+ x.put(3,"Third move");await x.act({op:"publish",id:"N03"});await x.go("/portal/?item="+x.a,c);
+ x.now=at("2027-01-03");await send("2027-01-03",{week:"harder"});assert.match(await x.text("/portal/",c),/Leave out anything that doesn’t feel good/);
+ x.now=at("2027-01-04");let p=await x.coach(id);assert.equal(p.reasons[0].urgent,true);assert.match(p.reasons[0].text,/feels worse than last week/);assert.match(p.suggestion,/ask what feels worse/);assert.equal(p.concern,true);
+ x.now=at("2027-01-07","10:00");await x.tick();assert.equal(x.mail.filter(m=>/couple of days/.test(m.text)).length,0);assert.ok((await x.coach(id)).reasons.some(r=>/No practice for/.test(r.text)),"Mason still sees it");
+ // A good week afterwards doesn't bury the one nobody answered.
+ x.now=at("2027-01-10");await send("2027-01-10",{});p=await x.coach(id);assert.match(p.reasons[0].text,/Still open from Jan 3: feels worse/);
+ await x.plan(id,[],{handled:"review:2027-01-03"});assert.ok(!(await x.coach(id)).reasons.some(r=>/Jan 3/.test(r.text)));
+ x.now=at("2027-01-13","10:00");await x.tick();assert.equal(x.mail.filter(m=>/couple of days/.test(m.text)).length,1,"handled, so reminders resume");
+});
+test("a paused movement leaves one client's practice until Mason brings it back",async t=>{
+ const x=await setup(t),id=await x.add();await x.add("bo@example.test",{name:"Bo"});const c=await x.signIn("alex@example.test"),b=await x.signIn("bo@example.test"),set=(items,paused)=>x.act({op:"client-plan",id,plan:JSON.stringify({items,note:"",paused}),handled:"",mail:"1"}),today=async who=>(await x.text("/portal/",who)).split('id="movements"')[1];
+ assert.equal((await set([],[x.a])).code,200);let h=await today(c);assert.match(h,/0 of 1 done/);assert.match(h,/Paused for now: Slow breath/);assert.doesNotMatch(h.split("Paused for now")[0],/Slow breath/);assert.match(await today(b),/0 of 2 done/);
+ await x.go("/portal/",c,{op:"did",id:x.a,slot:"1",on:"1"});assert.equal(x.marks().length,0);assert.match(await x.text("/portal/?item="+x.a,c),/Mason paused this one for you/);
+ assert.deepEqual((await x.coach(id)).paused,[x.a]);assert.equal((await x.coach(id)).own,false);
+ // His own plan for someone respects it too, even when it was the only movement in it.
+ await set([{id:x.a,amount:"",times:1}],[x.a]);h=await today(c);assert.doesNotMatch(h,/0 of/);assert.match(h,/Paused for now: Slow breath/);
+ for(const bad of [[x.other],"x",[null]])assert.equal((await set([],bad)).code,400);
+ // Hidden and published again, it is still paused.
+ await x.act({op:"hide",id:"N01"});assert.equal((await set([],[])).code,200);await x.act({op:"publish",id:"N01"});assert.match(await today(c),/Paused for now: Slow breath/);
+ assert.equal((await set([],[])).code,200);assert.match(await today(c),/0 of 2 done/);
+ // Nothing is borrowed from an earlier lesson.
+ x.now=at("2027-01-04");h=await today(c);assert.match(h,/Week two move/);assert.doesNotMatch(h,/Slow breath|Shoulder drops/);
 });
