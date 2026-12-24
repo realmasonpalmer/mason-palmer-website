@@ -5,8 +5,10 @@
 import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
 import {fixtureDb,seed,ownerWorker,origin} from "./content-board.mjs";
-import {fakeStream,said,uses,filed,HOST} from "./course.mjs";
+import {fakeStream,said,uses,filed,demoCourse,HOST} from "./course.mjs";
 const db=fixtureDb();seed(db);
+// Add "demo" to start with a part-built, made-up course.
+if(process.argv.includes("demo"))await demoCourse(db);
 const {worker,token,env,fetch:stub}=await ownerWorker();
 // A stand-in for Claude, so the AI button can be tried without a key or a bill.
 const spun={title:"Counter stand",spoken_hook:"Watch your feet at the counter.",on_screen_hook:"Try this while you cook",script:"Watch your feet at the counter.\nLet one hip soften.\nShift side to side, then stand tall.",visual_direction:"Knee height, then wide",setup:"Kitchen counter",cta:"Save this for later",caption:"While the kettle boils.",runtime_seconds:31};
@@ -27,7 +29,7 @@ globalThis.fetch=async(url,init)=>{
 };
 for(const [port,flag] of [[18791,"disabled"],[18792,"enabled"]])createServer(async(q,s)=>{
  try{
-  const type={"/outside-close.js":"text/javascript","/images/mp-monogram.webp":"image/webp","/practice-type.css":"text/css","/fonts/inter.woff2":"font/woff2","/fonts/newsreader.woff2":"font/woff2"}[q.url];
+  const type={"/outside-close.js":"text/javascript","/images/mp-monogram.webp":"image/webp","/images/embody-hero.webp":"image/webp","/practice-type.css":"text/css","/fonts/inter.woff2":"font/woff2","/fonts/newsreader.woff2":"font/woff2"}[q.url];
   if(type){s.setHeader("Content-Type",type);s.end(await readFile(new URL("../../public"+q.url,import.meta.url)));return;}
   const chunks=[];for await(const c of q)chunks.push(c);
   const headers=new Headers({"Cf-Access-Jwt-Assertion":token});

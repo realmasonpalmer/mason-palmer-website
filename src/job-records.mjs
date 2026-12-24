@@ -7,7 +7,7 @@ import {pipelineStyles,pipelineScript,typeTabs,facebookUrl} from "./admin-lead-p
 import {kanbanCard} from "./kanban-inline.mjs";
 import {ensureRecordTables,pageRecords,publicRow,decodeCursor,writeRecord,splitJobFields} from "./job-record-store.mjs";
 import {CURRICULUM_FIELDS,normalizeCurriculum,curriculumConfig} from "./content-curriculum.mjs";
-import {contentBoardOn,boardGet,boardPost,boardReturn,boardNote,boardNoteCss,boardNav} from "./content-board.mjs";
+import {contentBoardOn,boardGet,boardPost,boardReturn,boardNote,boardNoteCss,boardNav,boardSub} from "./content-board.mjs";
 export {ensureRecordTables};
 
 export const KINDS=Object.freeze(["script","hook","video","creator","performance","run","brief","config","outreach","engaged","volume","ig_source"]);
@@ -277,7 +277,7 @@ export async function contentPage(req,env,origin,render){
  }
  const tab=TABS.find(([k])=>k===u.searchParams.get("tab"))||TABS[0];
  const nav=`<div class="pipe-toolbar"><nav class="pipe-tabs" aria-label="Content section">${TABS.map(([k,l])=>`<a ${k===tab[0]?'aria-current="page" ':""}href="/admin/content?tab=${k}">${l}</a>`).join("")}</nav></div>`;
- const head=boardOn?`${css}${boardNoteCss}<h1>Content</h1><div class="cb-bar">${boardNav(tab[0],TABS)}</div>`:`${css}<h1>Content</h1>${nav}`;
+ const head=boardOn?`${css}${boardNoteCss}<h1>Content</h1><div class="cb-bar">${boardNav(tab[0])}</div>${boardSub(tab[0])}`:`${css}<h1>Content</h1>${nav}`;
  const type=tab[0]==="scripts"?"script":tab[2];
  const cfg=BOARDS[type];
  if(!cfg){

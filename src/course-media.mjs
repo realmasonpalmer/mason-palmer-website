@@ -2,7 +2,7 @@
 // Videos live in Cloudflare Stream and only play with a signed link, or on YouTube, where anyone
 // with the link can watch. Photos and attachments are kept in the practice database.
 // Everything here is a draft. Clients see only what course-publish.mjs has copied to live.
-import {PROGRAMS,PILLARS,SUB_PILLARS,readCurriculum,pillarOf} from "./content-curriculum.mjs";
+import {PROGRAMS,PILLARS,SUB_PILLARS,readCurriculum,pillarOf,pillarForWeek} from "./content-curriculum.mjs";
 import {loadEvery,readRecord,writeRecord,revisionOf,ensureRecordTables} from "./job-record-store.mjs";
 import {WEEKS,placeOf,weekItems} from "./course-plan.mjs";
 import {callClaude,replyText} from "./claude-api.mjs";
@@ -82,10 +82,12 @@ export function youtubeId(link){
  const id=host==="youtu.be"?parts[0]:["youtube.com","youtube-nocookie.com"].includes(host)?parts[0]==="watch"?u.searchParams.get("v"):["shorts","embed","live"].includes(parts[0])?parts[1]:"":"";
  return /^[\w-]{11}$/.test(id||"")?id:"";
 }
-export async function addYoutube(db,env,{id,url,note,card:key}){
+// place: where Mason added it from. It is kept even if Claude can't be reached.
+export async function addYoutube(db,env,{id,url,note,card:key,place={}}){
  const video=youtubeId(cut(url,500));
  if(!isId(id)||!video)return bad(400,"That doesn’t look like a YouTube video link.");
  const {card,error}=await fromCard(db,key);if(error)return {error};
+ const week=Number(place.week),want=PROGRAMS[place.program]&&week>=1&&week<=12&&Number.isInteger(week)?{want_program:place.program,want_week:week,want_sub:PILLARS[pillarForWeek(week)].subs.includes(place.sub)?place.sub:null,want_role:["lesson","practice","extra"].includes(place.role)?place.role:null}:{};
  if((await loadEvery(db,ITEM)).some(x=>x.youtube===video&&x.state!=="removed"))return bad(409,"That video is already in your course.");
  let title="";
  try{
@@ -95,7 +97,7 @@ export async function addYoutube(db,env,{id,url,note,card:key}){
   if(!r.ok)throw Error("youtube "+r.status);
   title=cut((await r.json()).title,200);
  }catch(e){console.error("course youtube check failed",e?.name||"");return bad(502,"YouTube didn’t answer. Try again in a minute.");}
- await writeRecord(db,ITEM,id,{media:"video",youtube:video,state:"filing",started_ms:Date.now(),file_name:title,note:cut(note,2000),...(card?{script_id:card.key,from_card:true}:{})},{revision:"new"});
+ await writeRecord(db,ITEM,id,{media:"video",youtube:video,state:"filing",started_ms:Date.now(),file_name:title,note:cut(note,2000),...want,...(card?{script_id:card.key,from_card:true}:{})},{revision:"new"});
  if(card)await markFilmed(db,card.key);
  return {item:await advance(db,env,id)};
 }
@@ -234,6 +236,9 @@ async function file(db,env,item){
  const now=await readRecord(db,ITEM,item.key);
  if(!now||now.state!=="filing")return false; // Placed by hand, or removed, while Claude was reading.
  if(error){
+  // Mason already said where this goes, so it doesn't wait for Claude.
+  const known=await knownPlace(db,item);
+  if(known){await swap(db,now,{...known.place,role:known.role,title:known.title||item.file_name||"Untitled",state:"placed",unsure:known.guess||null,reason:known.guess?"Check the method. Claude wasn’t available to choose it.":null,problem:null,claimed_ms:null});return false;}
   await swap(db,now,tries>=3?{state:"sort",problem:error.message,claimed_ms:null}:{problem:error.message});
   return false;
  }
@@ -279,6 +284,13 @@ async function pictures(db,env,item){
  }catch(e){console.error("course frames unavailable",e?.name||"");return [];}
 }
 const line=(r,m)=>`${r.key} | ${cut(r.title||r.video_title,100)} | ${m.slot_id||[m.program_id,m.sub_pillar].filter(Boolean).join(" ")||"unfiled"} | ${cut(r.spoken_hook||r.script||r.script_text,140).replace(/\s+/g," ")}`;
+async function knownPlace(db,item){
+ const card=item.from_card?await readRecord(db,"script",item.script_id):null,m=card?readCurriculum(card):{};
+ if(m.classification_state==="confirmed"&&m.slot_id)return {place:placeOf(m.program_id,m.week_number,m.sub_pillar).place,role:card.course_role||item.want_role||"lesson",title:cut(card.title||card.video_title,200)};
+ if(!item.want_program)return null;
+ const subs=PILLARS[pillarForWeek(item.want_week)].subs;
+ return {place:placeOf(item.want_program,item.want_week,item.want_sub||subs[0]).place,role:item.want_role||"lesson",title:cut(card?.title,200),guess:!item.want_sub};
+}
 async function choosePlace(db,env,item){
  const [items,scripts,images]=await Promise.all([loadEvery(db,ITEM),loadEvery(db,"script"),pictures(db,env,item)]);
  const card=item.from_card?scripts.find(r=>r.key===item.script_id):null,m=card?readCurriculum(card):{},fixed=m.classification_state!=="review"&&m.slot_id?m:null;
@@ -290,6 +302,7 @@ async function choosePlace(db,env,item){
   `<course_now>\n${map}\n</course_now>`,
   open.length?`<cards>\nid | title | filed under | opening\n${open.map(r=>line(r,readCurriculum(r))).join("\n")}\n</cards>`:"",
   card?`This was filmed from Mason's card "${cut(card.title||card.key,200)}".${fixed?` That card is filed under ${fixed.program_id}, week ${fixed.week_number}, ${fixed.sub_pillar}. Use exactly that place.`:m.program_id?` That card is in the ${m.program_id} program.`:""}`:"",
+  item.want_program&&!fixed?`Mason added this to ${item.want_program}, week ${item.want_week}${item.want_role?`, as a ${item.want_role}`:""}${item.want_sub?`, ${item.want_sub}`:""}. Use exactly that place.`:"",
   item.note?`<masons_note>\n${item.note}\n</masons_note>`:"",
   item.media==="photo"?"The attached image is the photo.":item.youtube?`This is a YouTube video. No transcript is available, so go by its title, Mason's note${images.length?" and the attached picture":""}.\n<video_title>\n${item.file_name||"Unknown"}\n</video_title>`:`<transcript>\n${item.transcript||"No speech was found in this video."}\n</transcript>${images.length?"\nThe attached images are frames from the video, in order.":""}`,
   item.file_name&&!item.youtube?`File name: ${item.file_name}`:"","Choose where this goes."].filter(Boolean).join("\n\n");
@@ -300,6 +313,10 @@ async function choosePlace(db,env,item){
  let out;try{out=data.stop_reason==="end_turn"?JSON.parse(replyText(data)):null;}catch{out=null;}
  if(!out||typeof out.title!=="string"||typeof out.description!=="string"||!["lesson","practice","extra"].includes(out.role))return bad(502,"Claude couldn’t place this one. Choose its place yourself.");
  let unsure=out.sure!==true,place=fixed?placeOf(fixed.program_id,fixed.week_number,fixed.sub_pillar).place:placeOf(out.program_id,out.week_number,out.sub_pillar).place;
+ if(item.want_program&&!fixed){
+  const subs=PILLARS[pillarForWeek(item.want_week)].subs,sub=item.want_sub||(subs.includes(out.sub_pillar)?out.sub_pillar:"");
+  place=placeOf(item.want_program,item.want_week,sub||subs[0]).place;unsure=!sub;if(item.want_role)out.role=item.want_role;
+ }
  if(!place){
   // The method says more about a video than the week does, so keep it and use that sub-pillar's emptiest week.
   const weeks=PILLARS[pillarOf(out.sub_pillar)]?.weeks||[],w=[...weeks].sort((a,b)=>weekItems(items,WEEKS.find(x=>x.program===out.program_id&&x.week===a)?.id).length-weekItems(items,WEEKS.find(x=>x.program===out.program_id&&x.week===b)?.id).length)[0];

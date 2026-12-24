@@ -9,6 +9,7 @@ import {PROGRAMS,PILLARS,SUB_PILLARS,ASSET_ROLES,CLASSIFICATION_STATES,CURRICULU
  humanize,pillarOf,pillarForWeek,lessonId,lessonTitle,normalizeCurriculum,readCurriculum,programBucket,coverage,slotMissing,pickToFilm,configField,curriculumConfig} from "./content-curriculum.mjs";
 import {spinScript,IDEA_LIMIT} from "./content-spin.mjs";
 import {contentBoardCss,contentBoardScript} from "./content-board-ui.mjs";
+import {flowNav,flowNote,RESEARCH} from "./content-flow.mjs";
 import {courseUploadScript} from "./course-ui.mjs";
 
 export const contentBoardOn=env=>env.PRACTICE_CONTENT_CURRICULUM==="enabled";
@@ -150,13 +151,13 @@ async function card(req,row,type,sources,kit,here,{film=false}={}){
 // ---------- page ----------
 const option=(v,l,on)=>`<option value="${e(v)}"${on?" selected":""}>${e(l)}</option>`;
 const select=(name,label,options,value,empty)=>`<label>${e(label)}<select name="${name}">${empty?option("",empty,!value):""}${options.map(([k,l])=>option(k,l,k===value)).join("")}</select></label>`;
-// One menu for the whole section: the three jobs, then everything else behind More.
-export function boardNav(tab,tabs,s=null){
- const at=(t,view)=>s?stateUrl(base(s),{tab:t,view:view||""}):"/admin/content?"+new URLSearchParams({tab:t,...(view?{view}:{})});
- const on=tab==="scripts"?s?.view||"board":"",rest=tabs.filter(([k])=>k!=="scripts"),here=rest.find(([k])=>k===tab);
- const main=[["film","Film"],["board","Scripts"],["coverage","Lessons"]].map(([k,l])=>`<a ${k===on?'aria-current="page" ':""}href="${e(at("scripts",k==="board"?"":k))}">${l}</a>`).join("");
- return `<nav class="cb-nav" aria-label="Content section">${main}<details class="cb-pop" name="cb-pop"><summary${here?' data-on="yes"':""}>${e(here?here[1]:"More")}</summary><div class="cb-menu">${rest.map(([k,l])=>`<a ${k===tab?'aria-current="page" ':""}href="${e(FILTERED[k]?at(k):"/admin/content?tab="+k)}">${e(l)}</a>`).join("")}</div></details></nav>`;
+// The shared menu, keeping the program and pillar in view.
+const stepOf=(tab,s)=>RESEARCH.some(([k])=>k===tab)?"research":tab!=="scripts"?tab:s?.view==="film"?"film":"scripts";
+export function boardNav(tab,s=null){
+ const at=s&&((t,view)=>stateUrl(base(s),{tab:t,view:view||"board"}));
+ return flowNav(stepOf(tab,s),{program:s?.program||"",...(at?{at}:{})});
 }
+export const boardSub=(tab,s=null)=>flowNote(tab,s?.view,s?(t,view)=>stateUrl(base(s),{tab:t,view:view||"board"}):undefined);
 // Two quick choices on every screen: which program, then which sub-pillar.
 // On screen: Program > Sub-pillar > Method. The saved fields keep the names the jobs use: program_id, pillar, sub_pillar.
 const lessonProgram=s=>PROGRAMS[s.program]?s.program:Object.keys(PROGRAMS)[0];
@@ -240,7 +241,7 @@ export async function boardGet(req,db,render,kit){
    main+=`<div class="pipe-board rec-board" style="grid-template-columns:repeat(${cfg.stages.length},minmax(230px,1fr))" tabindex="0" aria-label="${e(cfg.label)} board">${cols.join("")}</div>${exports}`;
   }
  }
- const top=`<h1>Content</h1><div class="cb-bar">${boardNav(s.tab,kit.TABS,s)}${programPick(s)}</div>${s.view==="coverage"||s.program==="unassigned"?"":pillarTabs(s,s.pillar,[["","All"],...pillarList])}${s.view==="coverage"?"":narrowed(s,cfg.stages)}${s.tab==="scripts"?"":searchBox(s)}`;
+ const top=`<h1>Content</h1><div class="cb-bar">${boardNav(s.tab,s)}${programPick(s)}</div>${boardSub(s.tab,s)}${s.view==="coverage"||s.program==="unassigned"?"":pillarTabs(s,s.pillar,[["","All"],...pillarList])}${s.view==="coverage"?"":narrowed(s,cfg.stages)}${s.tab==="scripts"?"":searchBox(s)}`;
  const contract={programs:PROGRAMS,pillars:PILLARS,roles:ASSET_ROLES,states:CLASSIFICATION_STATES,target:{program:PROGRAMS[s.program]?s.program:"",pillar:s.pillar,week:s.week,sub:s.sub}};
  const page=render(`${kit.css}<style>${contentBoardCss}</style><div class="cb-page" data-content-board="${e(JSON.stringify(contract))}">${top}${main}</div>`,200,{script:pipelineScript+"\n"+courseUploadScript+"\n"+contentBoardScript,youtube:true,stream:true});
  // Remembered in this owner's browser only. Looking around never writes a record or a job setting.
@@ -248,7 +249,9 @@ export async function boardGet(req,db,render,kit){
  return page;
 }
 // Creators, results, logs, the brief and settings are not tied to a program.
+const ABOUT={brief:"Notes the content jobs write for each other. You don’t need to read or approve anything here.",runs:"What each scheduled job did. Look here only if something seems off."};
 export async function boardNote(req,db,tab,rows){
+ if(ABOUT[tab])return `<p class="cb-meta">${ABOUT[tab]}</p>`;
  if(tab!=="settings")return "";
  const now=curriculumConfig(rows),has=k=>rows.some(r=>r.key===k),proof=await signAdminForm(req,{action:"curriculum-settings"});
  return `<form method="post" action="/admin/content?tab=settings" class="cb-settings"><h2>Scheduled job controls</h2><p>These change what the content jobs do. Browsing the board never does.</p><input type="hidden" name="op" value="settings"><input type="hidden" name="proof" value="${e(proof)}">${Object.entries(CONFIG).map(([k,c])=>select(k,c.label,c.options,has(k)?now[k]:"",has(k)?"":"Not set")).join("")}<button>Save job controls</button></form>`;

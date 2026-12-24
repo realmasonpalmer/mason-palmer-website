@@ -1,14 +1,17 @@
 // Every client screen. The signed-in portal and the owner's preview both draw from here, so the
 // preview can't drift from the real thing. It only receives course text and media for one client.
 //
-// m: {client,a,items,texts,marks,preview,to(params),photo(x),file(x,f)}
-//   a      accessFor(client,now)
-//   items  what may be shown, already limited to placed work
-//   to     builds a link to another screen
+// m: {client,a,items,texts,marks,visits,preview,to(params),photo(x),file(x,f),toggle(fields)}
+//   a       accessFor(client,now)
+//   items   what may be shown, already limited to placed work
+//   visits  confirmed appointment times, or null when the portal doesn't show them
+//   to      builds a link to another screen
+//   toggle  preview only: a link that pretends to press a button. Nothing is saved.
 import {PROGRAMS,PILLARS,humanize} from "./content-curriculum.mjs";
 import {WEEKS,weekItems,weekMovements,hasSession,hasAssessment} from "./course-plan.mjs";
 import {filesOf} from "./course-publish.mjs";
 import {niceDay,practiceDays,PRACTICE_GOAL,PROGRAM_WEEKS} from "./portal-rules.mjs";
+import {visitTime} from "./portal-visits.mjs";
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const paras=x=>String(x||"").split(/\n{2,}/).filter(Boolean).map(p=>`<p>${e(p).replace(/\n/g,"<br>")}</p>`).join("");
 const minutes=s=>s>0?s<60?s+" sec":Math.round(s/60)+" min":"";
@@ -21,101 +24,149 @@ export function weekView({program,week,items,texts}){
  return {...w,title:t.title||w.title,overview:t.overview||"",practice:t.practice||"",checkin:t.checkin||"",assessment:hasAssessment(week)?t.assessment||"":"",ready:texts.has(w.id),
   lessons:list.filter(x=>x.role==="lesson"&&x.media!=="photo"),movements:weekMovements(items,program,week),extras:list.filter(x=>x.role==="extra"||x.media==="photo"||x.role==="practice"&&x.media==="text"),session:hasSession(week),assess:hasAssessment(week)};
 }
-// A written guide opens with its week. Videos and photos are the library, which is open from day one.
-export const canOpen=(m,x)=>m.a.state==="open"&&(x.media!=="text"||x.program_id===m.client.program_id&&m.a.isOpen(x.week_number));
+export const canOpen=(m,x)=>m.a.canOpen(x);
 const isDone=(m,x)=>m.marks.has("done:"+x.key);
+const nothing=v=>!v.lessons.length&&!v.movements.length;
 function weekState(m,v){
+ if(nothing(v))return "Being prepared";
  if(!v.lessons.length)return "";
  if(v.lessons.every(x=>isDone(m,x)))return "Complete";
  return v.lessons.some(x=>isDone(m,x)||m.marks.has("seen:"+x.key))||practiceDays(m.marks,m.client,v.week)?"In progress":"Not started";
 }
 const viewOf=(m,week)=>weekView({program:m.client.program_id,week,items:m.items,texts:m.texts});
+const allWeeks=m=>Array.from({length:m.a.weeks},(_,i)=>viewOf(m,i+1));
+const first=m=>m.client.name?m.client.name.split(/\s+/)[0]:"";
 
 const tag=x=>x.draft?'<span class="mp-draft">Draft</span>':"";
 const media=(m,x)=>x.media==="text"?"":x.media==="photo"?`<img class="mp-shot" src="${e(m.photo(x))}" alt="${e(x.title)}" loading="lazy">`:`<button type="button" class="mp-shot" data-play="${e(x.key)}" aria-label="Play ${e(x.title)}"><span class="mp-play" aria-hidden="true"></span></button>`;
 const itemLink=(m,x,from)=>e(m.to({item:x.key,...from}));
-const tile=(m,x,from)=>`<a class="mp-tile" href="${itemLink(m,x,from)}">${x.media==="photo"?`<img class="mp-shot" src="${e(m.photo(x))}" alt="" loading="lazy">`:x.media==="text"?'<span class="mp-shot mp-text" aria-hidden="true">Read</span>':`<span class="mp-shot" data-poster="${e(x.key)}" aria-hidden="true"><span class="mp-play"></span></span>`}<b>${e(x.title)}</b>${tag(x)}<small>${e([humanize(x.sub_pillar),minutes(x.duration),isDone(m,x)?"Done":""].filter(Boolean).join(" · "))}</small></a>`;
-// In the preview a button is drawn but can't be pressed, so nothing there can ever be saved.
-const button=(m,fields,label,look="mp-button")=>m.preview?`<button type="button" class="${look}" disabled>${e(label)}</button>`
+const spot=x=>"i-"+x.key;
+const tile=(m,x,from)=>`<a class="mp-tile" id="${e(spot(x))}" href="${itemLink(m,x,from)}">${x.media==="photo"?`<img class="mp-shot" src="${e(m.photo(x))}" alt="" loading="lazy">`:x.media==="text"?'<span class="mp-shot mp-text" aria-hidden="true">Read</span>':`<span class="mp-shot" data-poster="${e(x.key)}" aria-hidden="true"><span class="mp-play"></span></span>`}<b>${e(x.title)}</b>${tag(x)}<small>${e([humanize(x.sub_pillar),minutes(x.duration),isDone(m,x)?"Done":""].filter(Boolean).join(" · "))}</small></a>`;
+// In the preview a button only pretends: it reloads the made-up client with that change.
+const button=(m,fields,label,look="mp-button")=>m.preview?`<a class="${look}" href="${e(m.toggle(fields))}">${e(label)}</a>`
  :`<form method="post">${Object.entries(fields).map(([k,v])=>`<input type="hidden" name="${k}" value="${e(v)}">`).join("")}<button class="${look}">${e(label)}</button></form>`;
 const doneButton=(m,x,back)=>isDone(m,x)?`<div class="mp-row"><span class="mp-done">Done</span>${button(m,{op:"done",id:x.key,on:"",back},"Mark as not done","mp-quiet")}</div>`:button(m,{op:"done",id:x.key,on:"1",back},"Mark as done");
-const files=(m,x)=>{const list=filesOf(x);return list.length?`<h3 class="mp-head">Files</h3><ul class="mp-list">${list.map(f=>`<li><a href="${e(m.file(x,f))}"><b>${e(f.name)}</b><small>${size(f.size)}</small></a></li>`).join("")}</ul>`:"";};
+const fileList=(m,x)=>{const list=filesOf(x);return list.length?`<section class="mp-card"><h2>Files</h2><ul class="mp-list">${list.map(f=>`<li><a href="${e(m.file(x,f))}"><b>${e(f.name)}</b><small>${size(f.size)}</small></a></li>`).join("")}</ul></section>`:"";};
+const soon=text=>`<p class="mp-soon">${e(text)}</p>`;
+
+// What is coming: the next appointment, the next week, and the end of access.
+function comingUp(m){
+ const {a,client,visits}=m,next=a.next,rows=[];
+ if(visits?.length)rows.push(["Your next appointment",visitTime(visits[0],client.time_zone)]);
+ if(next)rows.push([`Week ${next}: ${viewOf(m,next).title}`,"Opens "+niceDay(a.opensOn(next))]);
+ if(client.ends_on)rows.push(["Your access","Through "+niceDay(client.ends_on)]);
+ return rows.length?`<section class="mp-card"><h2>Coming up</h2><dl>${rows.map(([k,v])=>`<div><dt>${e(k)}</dt><dd>${e(v)}</dd></div>`).join("")}</dl></section>`:"";
+}
+function progressCard(m){
+ const views=allWeeks(m),open=views.filter(v=>m.a.isOpen(v.week)).flatMap(v=>v.lessons),done=open.filter(x=>isDone(m,x)).length;
+ return `<section class="mp-card"><h2>Your progress</h2><p>${open.length?`<b>${done} of ${open.length}</b> open ${open.length===1?"lesson":"lessons"} done`:"Your first lesson will show here."}</p><ol class="mp-steps">${views.map(v=>{const on=m.a.isOpen(v.week),st=on?weekState(m,v)||"Open":"Opens "+niceDay(m.a.opensOn(v.week),true);return `<li data-on="${on?st==="Complete"?"done":"open":""}"${v.week===m.a.current?' aria-current="step"':""}>${on?`<a href="${e(m.to(v.week===m.a.current?{}:{week:v.week}))}">Week ${v.week}</a>`:`<span>Week ${v.week}</span>`}<small>${e(st)}</small></li>`;}).join("")}</ol></section>`;
+}
+const helpCard=()=>`<section class="mp-card"><h2>Need a hand?</h2><p>Ask about a movement, your schedule or anything that feels off.</p><p><a href="mailto:${HELP_EMAIL}">Email Mason</a></p></section>`;
 
 function weekScreen(m,week){
  const v=viewOf(m,week),{a,client}=m,now=week===a.current,from={from:"week",...(now?{}:{week})},back=m.to(now?{}:{week});
- const days=practiceDays(m.marks,client,week),today=m.marks.has("day:"+a.today);
- const eyebrow=`<p class="mp-eyebrow">${e(PROGRAMS[client.program_id].label)} · Week ${week} of ${a.weeks}</p><h1 class="mp-title">${e(v.title)}</h1>`;
- const other=now?"":`<a class="mp-back" href="${e(m.to({screen:"program"}))}">‹ Program</a>`;
- if(!v.ready)return `${other}${eyebrow}<p class="mp-soon">Mason is finishing this week for you. Your library is open in the meantime.</p>`;
- const todo=v.lessons.find(x=>!isDone(m,x)),behind=now?Array.from({length:week-1},(_,i)=>viewOf(m,i+1)).find(w=>w.ready&&w.lessons.some(x=>!isDone(m,x))):null;
+ const days=practiceDays(m.marks,client,week),today=m.marks.has("day:"+a.today),empty=nothing(v);
+ const hero={eyebrow:`${PROGRAMS[client.program_id].label} · Week ${week} of ${a.weeks}`,title:v.title,tall:now,back:now?null:[m.to({screen:"program"}),"Program"],
+  text:now?m.marks.size?`Welcome back${first(m)?", "+first(m):""}.`:`Welcome${first(m)?", "+first(m):""}. A new week opens on a schedule. Start with this week’s lesson, then practice a little.`:week<a.current?`You’re looking back at week ${week}. Everything here is still yours to use.`:`Week ${week} is open too. Start it whenever you like.`};
+ const side=progressCard(m)+comingUp(m)+helpCard();
+ const behind=now?allWeeks(m).find(w=>w.week!==week&&a.isOpen(w.week)&&w.lessons.some(x=>!isDone(m,x))):null,ahead=behind?.week>week;
+ const todo=v.lessons.find(x=>!isDone(m,x)),resume=todo&&m.marks.has("seen:"+todo.key);
+ const catchUp=behind?`<p class="mp-catch">${empty?"In the meantime, you can":ahead?"Want more?":"Fell behind? No rush."} <a href="${e(m.to({week:behind.week}))}">${ahead?empty?"start":"Start":empty?"pick up":"Pick up"} week ${behind.week}</a>${empty?".":" when you like."}</p>`:"";
+ // An unfinished week never says the client is done. There was nothing for them to do.
+ if(empty){
+  const library=m.items.some(x=>canOpen(m,x));
+  return {hero,side,main:`${paras(v.overview)}<section class="mp-next"><h2>Week ${week} isn’t ready yet</h2><p>Mason is still putting this week together. There’s nothing you need to do for it right now.</p>${library?`<a class="mp-button" href="${e(m.to({screen:"library"}))}">Browse your library</a>`:`<a class="mp-button" href="mailto:${HELP_EMAIL}">Email Mason</a>`}</section>${catchUp}${extras(m,v,from)}${notes(m,v,now)}`};
+ }
  let next="";
- if(now)next=todo?`<p class="mp-eyebrow">Next</p><h2>${e(todo.title)}</h2><p>Start with this week’s lesson.</p><a class="mp-button" href="${itemLink(m,todo,from)}">Open lesson</a>`
+ if(now)next=todo?`<p class="mp-eyebrow">${resume?"Pick up where you left off":"Next"}</p><h2>${e(todo.title)}</h2><p>${resume?"You opened this lesson and haven’t marked it done.":"Start with this week’s lesson."}</p><a class="mp-button" href="${itemLink(m,todo,from)}">${resume?"Resume lesson":"Open lesson"}</a>`
   :v.movements.length&&!today&&days<5?`<p class="mp-eyebrow">Next</p><h2>Pick one movement for today</h2><p>${days?`You’ve practiced ${days} ${days===1?"day":"days"} this week.`:"A few minutes is plenty."}</p><a class="mp-button" href="#movements">See movements</a>`
-  :`<h2>You’re all set for today</h2><p>${week<a.weeks?`Week ${week+1} opens ${e(niceDay(a.opensOn(week+1)))}.`:"Revisit anything you like in your library."}</p>`;
- const fresh=now&&!m.marks.size?`<p class="mp-welcome"><b>Welcome${client.name?", "+e(client.name.split(/\s+/)[0]):""}.</b> New weeks open on a schedule, and your whole library is open now. ${client.ends_on?`You have access through ${e(niceDay(client.ends_on))}.`:""} Stuck? Tap Help.</p>`:"";
- return `${other}${eyebrow}${fresh}${paras(v.overview)}${next?`<section class="mp-next">${next}</section>`:""}
-${behind?`<p class="mp-catch">Fell behind? No rush. <a href="${e(m.to({week:behind.week}))}">Pick up week ${behind.week}</a> when you like.</p>`:""}
-<h2 class="mp-head">This week’s lesson</h2>${v.lessons.map(x=>`<article class="mp-lesson">${media(m,x)}<h3><a href="${itemLink(m,x,from)}">${e(x.title)}</a>${tag(x)}</h3>${x.media==="text"?`<p>${e(x.description?.split("\n")[0]?.slice(0,200))}</p>`:paras(x.description)}${doneButton(m,x,back)}</article>`).join("")||'<p class="mp-soon">Your lesson is on its way.</p>'}
-<h2 class="mp-head" id="movements">Your movements <span>3 to 5 times this week</span></h2>${paras(v.practice)}
-${v.movements.map(x=>`<article class="mp-move">${media(m,x)}<div><h3><a href="${itemLink(m,x,from)}">${e(x.title)}</a>${tag(x)}</h3>${x.description?`<p>${e(x.description)}</p>`:""}${x.repeat?`<small>From week ${x.week_number}</small>`:""}</div></article>`).join("")||'<p class="mp-soon">Your movements are on their way.</p>'}
-${v.movements.length?`<div class="mp-row mp-practice"><span>${days} of ${PRACTICE_GOAL} to 5 days this week</span>${now?today?button(m,{op:"day",on:"",back},"Practiced today. Undo","mp-quiet"):button(m,{op:"day",on:"1",back},"I practiced today"):""}</div>`:""}
-${v.extras.length?`<h2 class="mp-head">Also this week</h2><div class="mp-grid">${v.extras.map(x=>tile(m,x,from)).join("")}</div>`:""}
-${v.session?'<div class="mp-note"><b>Massage and movement session</b><p>This is a session week. Mason will confirm the time with you.</p></div>':""}
-${v.assess?`<div class="mp-note"><b>Monthly progress check</b>${paras(v.assessment)||"<p>Look at what has changed this month.</p>"}</div>`:""}`;
+  :`<h2>You’re all set for today</h2><p>${a.next?`Week ${a.next} opens ${e(niceDay(a.opensOn(a.next)))}.`:"Revisit anything you like in your library."}</p>`;
+ return {hero,side,main:`${next?`<section class="mp-next">${next}</section>`:""}${catchUp}${paras(v.overview)}
+<h2 class="mp-head">${now?"This week’s lesson":"Lesson"}</h2>${v.lessons.map(x=>`<article class="mp-lesson" id="${e(spot(x))}">${media(m,x)}<h3><a href="${itemLink(m,x,from)}">${e(x.title)}</a>${tag(x)}</h3>${x.media==="text"?`<p>${e(x.description?.split("\n")[0]?.slice(0,200))}</p>`:paras(x.description)}${doneButton(m,x,back)}</article>`).join("")||soon("This week’s lesson isn’t ready yet. The movements below are.")}
+<h2 class="mp-head" id="movements">${now?"Your movements":"Movements"} <span>3 to 5 times ${now?"this":"a"} week</span></h2>${paras(v.practice)}
+${v.movements.map(x=>`<article class="mp-move" id="${e(spot(x))}">${media(m,x)}<div><h3><a href="${itemLink(m,x,from)}">${e(x.title)}</a>${tag(x)}</h3>${x.description?`<p>${e(x.description)}</p>`:""}${x.repeat?`<small>From week ${x.week_number}</small>`:""}</div></article>`).join("")||soon("No movements for this week yet.")}
+${v.movements.length&&now?`<div class="mp-row mp-practice"><span>Practiced ${days} ${days===1?"day":"days"} this week. Aim for ${PRACTICE_GOAL} to 5.</span>${today?button(m,{op:"day",on:"",back},"Practiced today. Undo","mp-quiet"):button(m,{op:"day",on:"1",back},"I practiced today")}</div>`:v.movements.length&&days?`<p class="mp-practice">You practiced ${days} ${days===1?"day":"days"} that week.</p>`:""}
+${extras(m,v,from)}${notes(m,v,now)}`};
 }
+const extras=(m,v,from)=>v.extras.length?`<h2 class="mp-head">Also this week</h2><div class="mp-grid">${v.extras.filter(x=>canOpen(m,x)).map(x=>tile(m,x,from)).join("")}</div>`:"";
+const notes=(m,v,now)=>(v.session&&now?`<div class="mp-note"><b>Massage and movement session</b><p>${m.visits?.length?`Your next appointment is ${e(visitTime(m.visits[0],m.client.time_zone))}.`:"This is a session week. Mason will confirm the time with you."}</p></div>`:"")
+ +(v.assess?`<div class="mp-note"><b>Monthly progress check</b>${paras(v.assessment)||"<p>Look at what has changed this month.</p>"}</div>`:"");
+
 function programScreen(m){
- const {a,client}=m,views=Array.from({length:a.weeks},(_,i)=>viewOf(m,i+1)),lessons=views.filter(v=>a.isOpen(v.week)).flatMap(v=>v.lessons),done=lessons.filter(x=>isDone(m,x)).length;
- return `<h1 class="mp-title">${e(PROGRAMS[client.program_id].label)}</h1><p>${lessons.length?`${done} of ${lessons.length} ${lessons.length===1?"lesson":"lessons"} done so far.`:""}${client.ends_on?` You have access through ${e(niceDay(client.ends_on))}.`:""}</p>
-<ol class="mp-list">${views.map(v=>a.isOpen(v.week)?`<li><a href="${e(m.to(v.week===a.current?{}:{week:v.week}))}"><b>Week ${v.week}. ${e(v.title)}</b><small>${v.week===a.current?"This week":"Open"}${v.ready&&weekState(m,v)?" · "+weekState(m,v):""}</small></a></li>`
-  :`<li class="mp-locked"><b>Week ${v.week}. ${e(v.title)}</b><small>Opens ${e(niceDay(a.opensOn(v.week)))}</small></li>`).join("")}</ol>${a.weeks<PROGRAM_WEEKS?`<p class="mp-soon">Your trial covers weeks 1 to ${a.weeks}. If you’d like to keep going after that, talk with Mason.</p>`:""}`;
+ const {a,client}=m,views=allWeeks(m);
+ const inside=v=>[...v.lessons,...v.movements.filter(x=>!x.repeat)].map(x=>`<li><a href="${itemLink(m,x,{from:"program",week:v.week})}"><b>${e(x.title)}</b>${tag(x)}<small>${e([x.role==="lesson"?"Lesson":"Movement",minutes(x.duration),isDone(m,x)?"Done":""].filter(Boolean).join(" · "))}</small></a></li>`).join("");
+ const row=v=>{
+  if(!a.isOpen(v.week))return `<li class="mp-week mp-locked"><b>Week ${v.week}. ${e(v.title)}</b><small>Opens ${e(niceDay(a.opensOn(v.week)))}</small></li>`;
+  const st=weekState(m,v),here=v.week===a.current,list=inside(v);
+  return `<li class="mp-week" id="week-${v.week}"><details${here?" open":""}><summary><b>Week ${v.week}. ${e(v.title)}</b><small>${e([here?"This week":"",st||"Open"].filter(Boolean).join(" · "))}</small></summary>${list?`<ul class="mp-list">${list}</ul>`:soon("Mason is still putting this week together.")}<p><a href="${e(m.to(here?{}:{week:v.week}))}">Open week ${v.week}</a></p></details></li>`;
+ };
+ return {hero:{eyebrow:"Your program",title:PROGRAMS[client.program_id].label,text:`${a.weeks} weeks. Weeks open on a schedule, so you never have to rush.`},side:progressCard(m)+comingUp(m)+helpCard(),
+  main:`${Object.values(PILLARS).map(p=>{const list=views.filter(v=>p.weeks.includes(v.week));return list.length?`<h2 class="mp-head">${e(p.label)}</h2><ol class="mp-weeks">${list.map(row).join("")}</ol>`:"";}).join("")}${a.weeks<PROGRAM_WEEKS?soon(`Your trial covers weeks 1 to ${a.weeks}. If you’d like to keep going after that, talk with Mason. Nothing continues or charges on its own.`):""}`};
 }
-function libraryScreen(m,q){
- const words=q.toLowerCase().split(/\s+/).filter(Boolean),from={from:"library",...(q?{q}:{})};
- const all=m.items.filter(x=>canOpen(m,x)),hit=all.filter(x=>{const t=[x.title,x.description,humanize(x.sub_pillar),PILLARS[x.pillar].label].join(" ").toLowerCase();return words.every(w=>t.includes(w));});
- const order=Object.keys(PROGRAMS).sort((a,b)=>(a===m.client.program_id?0:1)-(b===m.client.program_id?0:1));
- const body=order.map(p=>{
-  const groups=Object.entries(PILLARS).map(([k,x])=>{const list=hit.filter(i=>i.program_id===p&&i.pillar===k).sort((a,b)=>a.week_number-b.week_number||(a.position??99)-(b.position??99));return list.length?`<h3 class="mp-group">${e(x.label)}</h3><div class="mp-grid">${list.map(i=>tile(m,i,from)).join("")}</div>`:"";}).join("");
-  return groups&&`<h2 class="mp-head">${e(PROGRAMS[p].label)}</h2>${groups}`;
- }).join("");
- return `<h1 class="mp-title">Library</h1><form class="mp-search" role="search" method="get" action="${e(m.to({}).split("?")[0])}">${[...new URLSearchParams(m.to({screen:"library"}).split("?")[1])].map(([k,v])=>`<input type="hidden" name="${e(k)}" value="${e(v)}">`).join("")}<input type="search" name="q" value="${e(q)}" maxlength="80" aria-label="Search your library" placeholder="Search your library"><button class="mp-quiet">Search</button></form>${body||`<p class="mp-soon">${q?`Nothing matches “${e(q)}”. Try fewer words.`:"Videos show here as they are added."}</p>`}`;
+function libraryScreen(m,q,pillar){
+ const words=q.toLowerCase().split(/\s+/).filter(Boolean),from={from:"library",...(q?{q}:{}),...(pillar?{pillar}:{})};
+ const mine=m.items.filter(x=>x.program_id===m.client.program_id),all=mine.filter(x=>canOpen(m,x)),later=mine.some(x=>!canOpen(m,x)&&x.week_number<=m.a.weeks);
+ const hit=all.filter(x=>{const t=[x.title,x.description,humanize(x.sub_pillar),PILLARS[x.pillar].label].join(" ").toLowerCase();return(!pillar||x.pillar===pillar)&&words.every(w=>t.includes(w));});
+ const body=Object.entries(PILLARS).map(([k,x])=>{const list=hit.filter(i=>i.pillar===k).sort((a,b)=>a.week_number-b.week_number||(a.position??99)-(b.position??99));return list.length?`<h2 class="mp-head">${e(x.label)}</h2><div class="mp-grid">${list.map(i=>tile(m,i,from)).join("")}</div>`:"";}).join("");
+ const chips=Object.entries(PILLARS).filter(([k])=>all.some(x=>x.pillar===k)),chip=(k,l)=>`<a ${k===pillar?'aria-current="true" ':""}href="${e(m.to({screen:"library",...(q?{q}:{}),...(k?{pillar:k}:{})}))}">${e(l)}</a>`;
+ const form=`<form class="mp-search" role="search" method="get" action="${e(m.to({}).split("?")[0])}">${[...new URLSearchParams(m.to({screen:"library",...(pillar?{pillar}:{})}).split("?")[1])].map(([k,v])=>`<input type="hidden" name="${e(k)}" value="${e(v)}">`).join("")}<input type="search" name="q" value="${e(q)}" maxlength="80" aria-label="Search your library" placeholder="Search your library"><button class="mp-button">Search</button></form>`;
+ return {hero:{eyebrow:PROGRAMS[m.client.program_id].label,title:"Library",text:"Come back to anything that helped."},
+  main:`${form}${chips.length>1?`<nav class="mp-chips" aria-label="Show">${chip("","Everything")}${chips.map(([k,x])=>chip(k,x.label)).join("")}</nav>`:""}${body||(q||pillar?`<p class="mp-soon">${q?`Nothing matches “${e(q)}”. Try fewer words.`:"Nothing here yet."} <a href="${e(m.to({screen:"library"}))}">Show everything</a></p>`:soon("Your videos will show here as Mason adds them."))}${later&&!q?soon("More opens with each new week."):""}`};
 }
 function itemScreen(m,x,from){
- const back=from.from==="library"?{screen:"library",...(from.q?{q:from.q}:{})}:from.week?{week:from.week}:{};
- const label=from.from==="library"?"Library":from.week?"Week "+from.week:"This week";
- return `<a class="mp-back" href="${e(m.to(back))}">‹ ${label}</a><h1 class="mp-title">${e(x.title)}</h1>${tag(x)}<p class="mp-meta">${e([PROGRAMS[x.program_id].label,humanize(x.sub_pillar),minutes(x.duration)].filter(Boolean).join(" · "))}</p>${media(m,x)}<div class="mp-words">${paras(x.description)}</div>${files(m,x)}<div class="mp-after">${doneButton(m,x,m.to({item:x.key,...from}))}</div>`;
+ const back=from.from==="library"?{screen:"library",...(from.q?{q:from.q}:{}),...(from.pillar?{pillar:from.pillar}:{})}:from.from==="program"?{screen:"program"}:from.week?{week:from.week}:{};
+ const label=from.from==="library"?"Library":from.from==="program"?"Program":from.week?"Week "+from.week:"This week",hash=from.from==="program"?"#week-"+from.week:"#"+spot(x);
+ const v=m.a.isOpen(x.week_number)?viewOf(m,x.week_number):null,line=v?[...v.lessons,...v.movements]:[],after=line[line.findIndex(i=>i.key===x.key)+1];
+ const next=v&&line.some(i=>i.key===x.key)&&after?`<section class="mp-card"><h2>Next in week ${v.week}</h2><p><a href="${itemLink(m,after,from)}">${e(after.title)}</a><br><small>${after.role==="lesson"?"Lesson":"Movement"}</small></p></section>`:"";
+ return {plain:true,side:fileList(m,x)+next+helpCard(),
+  main:`<a class="mp-back" href="${e(m.to(back)+hash)}">‹ ${e(label)}</a>${media(m,x)}<h1 class="mp-title">${e(x.title)}</h1>${tag(x)}<p class="mp-meta">${e([`Week ${x.week_number}`,x.role==="practice"?"Movement":x.role==="lesson"?"Lesson":"Extra",humanize(x.sub_pillar),minutes(x.duration)].filter(Boolean).join(" · "))}</p><div class="mp-words">${paras(x.description)}</div><div class="mp-after">${doneButton(m,x,m.to({item:x.key,...from}))}</div>`};
 }
-const helpScreen=m=>`<h1 class="mp-title">Help</h1><p>Questions about a movement, your schedule or getting in? Email Mason and he’ll get back to you.</p><p><a class="mp-button" href="mailto:${HELP_EMAIL}">Email Mason</a></p><p class="mp-soon">If something hurts, stop and tell Mason before you try it again.</p>${m.preview?"":`<div class="mp-after">${button(m,{op:"signout"},"Sign out","mp-quiet")}</div>`}`;
-const message=(title,text)=>`<h1 class="mp-title">${e(title)}</h1><p>${e(text)}</p><p><a class="mp-button" href="mailto:${HELP_EMAIL}">Email Mason</a></p>`;
+const helpScreen=m=>({hero:{eyebrow:"Help",title:"Ask Mason",text:"Questions about a movement, your schedule or getting in? Send an email and he’ll get back to you."},
+ main:`<p><a class="mp-button" href="mailto:${HELP_EMAIL}">Email Mason</a></p><h2 class="mp-head">If something hurts</h2><p>Stop, and tell Mason before you try it again.</p><h2 class="mp-head">Where do I start?</h2><p>Open This week and do the lesson first. Then pick a movement and practice it a few times before the next week opens.</p><h2 class="mp-head">I missed a week</h2><p>Nothing disappears. Open Program, choose the week you missed, and carry on from there.</p><h2 class="mp-head">I need to change an appointment</h2><p>Email Mason. Appointments can’t be changed here.</p>${m.preview?"":`<div class="mp-after">${button(m,{op:"signout"},"Sign out","mp-quiet")}</div>`}`});
+const message=(title,text,m,kind)=>({hero:{eyebrow:PROGRAMS[m.client.program_id].label,title,text},main:`<p><a class="mp-button" href="mailto:${HELP_EMAIL}">Email Mason</a></p>${kind==="soon"&&m.visits?.length?`<div class="mp-note"><b>Your next appointment</b><p>${e(visitTime(m.visits[0],m.client.time_zone))}</p></div>`:""}`});
+const refuse=(title,text,m)=>({plain:true,main:`<h1 class="mp-title">${e(title)}</h1><p>${e(text)}</p><p><a class="mp-button" href="${e(m.to({}))}">Go to this week</a></p>`});
 
 // Returns {body,screen,status}. This is the one place that decides what a client may open.
 export function clientScreen(m,q){
- const {a,client}=m,ask=q.get("screen"),item=q.get("item"),week=q.get("week");
- if(ask==="help")return {screen:"help",status:200,body:helpScreen(m)};
- if(a.state==="soon")return {screen:"week",status:200,body:message("Almost time",`Your program opens ${niceDay(client.starts_on)}. Come back then and week 1 will be here.`)};
- if(a.state==="ended")return {screen:"week",status:200,body:message("Your access has ended",`It ran through ${niceDay(client.ends_on)}. Your progress is saved. To keep going, talk with Mason.`)};
- if(a.state!=="open")return {screen:"week",status:200,body:message("Your access is paused","Your progress is saved. Email Mason and he’ll sort it out.")};
+ const {a,client}=m,ask=q.get("screen"),item=q.get("item"),week=q.get("week"),pillar=PILLARS[q.get("pillar")]?q.get("pillar"):"";
+ const out=(screen,x,status=200)=>({screen,status,...x});
+ if(ask==="help")return out("help",helpScreen(m));
+ if(a.state==="soon")return out("week",message("Almost time",`Your program opens ${niceDay(client.starts_on)}. Come back then and week 1 will be here.`,m,"soon"));
+ if(a.state==="ended")return out("week",message("Your access has ended",`It ran through ${niceDay(client.ends_on)}. Your progress is saved. To keep going, talk with Mason.`,m));
+ if(a.state!=="open")return out("week",message("Your access is paused","Your progress is saved. Email Mason and he’ll sort it out.",m));
  if(item!==null){
-  const x=m.items.find(x=>x.key===item),from={from:q.get("from")==="library"?"library":"week",...(q.get("q")?{q:q.get("q").slice(0,80)}:{}),...(/^([1-9]|1[0-2])$/.test(week||"")?{week:Number(week)}:{})};
-  if(x&&canOpen(m,x))return {screen:from.from,status:200,item:x,body:itemScreen(m,x,from)};
-  const later=x?.media==="text"&&x.program_id===client.program_id&&x.week_number<=a.weeks;
-  return {screen:"week",status:404,body:later?`<h1 class="mp-title">Not open yet</h1><p>This opens with week ${x.week_number}, on ${e(niceDay(a.opensOn(x.week_number)))}.</p>`:'<h1 class="mp-title">Not available</h1><p>This isn’t part of what’s open for you right now.</p>'};
+  const x=m.items.find(x=>x.key===item),from={from:["library","program"].includes(q.get("from"))?q.get("from"):"week",...(q.get("q")?{q:q.get("q").slice(0,80)}:{}),...(pillar?{pillar}:{}),...(/^([1-9]|1[0-2])$/.test(week||"")?{week:Number(week)}:{})};
+  if(x&&canOpen(m,x))return {...out(from.from,itemScreen(m,x,from)),item:x};
+  const later=x&&x.program_id===client.program_id&&x.week_number<=a.weeks;
+  return out("week",later?refuse("Not open yet",`This opens with week ${x.week_number}, on ${niceDay(a.opensOn(x.week_number))}.`,m):refuse("Not available","This isn’t part of what’s open for you right now.",m),404);
  }
- if(ask==="program")return {screen:"program",status:200,body:programScreen(m)};
- if(ask==="library")return {screen:"library",status:200,body:libraryScreen(m,(q.get("q")||"").trim().slice(0,80))};
+ if(ask==="program")return out("program",programScreen(m));
+ if(ask==="library")return out("library",libraryScreen(m,(q.get("q")||"").trim().slice(0,80),pillar));
  if(week!==null){
   const w=Number(week);
-  if(a.isOpen(w)&&Number.isInteger(w))return {screen:w===a.current?"week":"program",status:200,body:weekScreen(m,w)};
-  return {screen:"program",status:404,body:`<h1 class="mp-title">Not open yet</h1><p>${Number.isInteger(w)&&w>=1&&w<=a.weeks?`Week ${w} opens ${e(niceDay(a.opensOn(w)))}.`:"That week isn’t part of what’s open for you right now."}</p><p><a class="mp-button" href="${e(m.to({}))}">Go to this week</a></p>`};
+  if(a.isOpen(w)&&Number.isInteger(w))return out(w===a.current?"week":"program",weekScreen(m,w));
+  return out("program",refuse("Not open yet",Number.isInteger(w)&&w>=1&&w<=a.weeks?`Week ${w} opens ${niceDay(a.opensOn(w))}.`:"That week isn’t part of what’s open for you right now.",m),404);
  }
- if(!a.current)return {screen:"week",status:200,body:message("Almost time",`Week 1 opens ${niceDay(a.opensOn(1))}.`)};
- return {screen:"week",status:200,body:weekScreen(m,a.current)};
+ if(!a.current)return out("week",message("Almost time",`Week 1 opens ${niceDay(a.opensOn(1))}.`,m,"soon"));
+ return out("week",weekScreen(m,a.current));
 }
-export const clientFrame=(m,{screen,body})=>`<div class="mp"><header class="mp-bar"><a href="${e(m.to({}))}">Mason Palmer</a></header><nav class="mp-nav" aria-label="Your program">${Object.entries(SCREENS).map(([k,l])=>`<a ${k===screen?'aria-current="page" ':""}href="${e(m.to(k==="week"?{}:{screen:k}))}">${l}</a>`).join("")}</nav><div class="mp-main">${body}</div></div>`;
+const heroOf=h=>`<header class="mp-hero"${h.tall?" data-tall":""}><div>${h.back?`<a class="mp-back" href="${e(h.back[0])}">‹ ${e(h.back[1])}</a>`:""}<p class="mp-eyebrow">${e(h.eyebrow)}</p><h1 class="mp-title">${e(h.title)}</h1>${h.text?`<p>${e(h.text)}</p>`:""}</div></header>`;
+export const portalBar=(home,nav="")=>`<div class="mp-bar"><div><a href="${e(home)}">Mason Palmer</a>${nav}</div></div>`;
+export const clientFrame=(m,x)=>`<div class="mp">${portalBar(m.to({}),`<nav class="mp-nav" aria-label="Your program">${Object.entries(SCREENS).map(([k,l])=>`<a ${k===x.screen?'aria-current="page" ':""}href="${e(m.to(k==="week"?{}:{screen:k}))}">${l}</a>`).join("")}</nav>`)}<main id="main">${x.hero?heroOf(x.hero):""}<div class="mp-wrap"${x.side?" data-side":""}><div class="mp-main">${x.main}</div>${x.side?`<aside class="mp-side" aria-label="Your progress and dates">${x.side}</aside>`:""}</div></main><footer class="mp-foot"><p>Mason Palmer</p><p><a href="mailto:${HELP_EMAIL}">${HELP_EMAIL}</a></p></footer></div>`;
+
+// The one page shell for clients and for the owner's preview.
+export function portalPage(req,title,body,{status=200,script="",headers={},css=""}={}){
+ const nonce=crypto.randomUUID().replaceAll("-","");
+ const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>${e(title)} | Mason Palmer</title><link rel="stylesheet" href="/practice-type.css"><style nonce="${nonce}">${clientCss}${css}</style></head><body><a class="mp-skip" href="#main">Skip to content</a>${body}${script?`<script nonce="${nonce}">${script}</script>`:""}</body></html>`;
+ return new Response(req.method==="HEAD"?null:html,{status,headers:{...portalHeaders,"Content-Type":"text/html; charset=utf-8",
+  "Content-Security-Policy":`default-src 'none'; style-src 'self' 'nonce-${nonce}'; script-src 'nonce-${nonce}'; font-src 'self'; img-src 'self' https://i.ytimg.com https://*.cloudflarestream.com; frame-src https://www.youtube-nocookie.com https://*.cloudflarestream.com; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,...headers}});
+}
+export const portalHeaders=Object.freeze({"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow","Referrer-Policy":"same-origin"});
 
 // The weekly email, for the owner to read. Nothing sends it yet.
-export function weeklyEmail(v){
+export function weeklyEmail(v,name="there"){
  const lesson=v.lessons[0];
- return {subject:`Week ${v.week}: ${v.title}`,html:`<p>Hi there,</p>${paras(v.overview)||`<p>Here is your week.</p>`}<p><b>This week’s lesson</b><br>${lesson?e(lesson.title):"Not filmed yet"}</p><p><b>Your movements, 3 to 5 times this week</b></p>${v.movements.length?`<ul>${v.movements.map(x=>`<li>${e(x.title)}</li>`).join("")}</ul>`:"<p>Not filmed yet</p>"}<p><span class="mp-button">Open week ${v.week}</span></p><p>Mason</p>`,checkin:v.checkin};
+ return {subject:`Week ${v.week}: ${v.title}`,html:`<p>Hi ${e(name)},</p>${paras(v.overview)||`<p>Here is your week.</p>`}<p><b>This week’s lesson</b><br>${lesson?e(lesson.title):"Not filmed yet"}</p><p><b>Your movements, 3 to 5 times this week</b></p>${v.movements.length?`<ul>${v.movements.map(x=>`<li>${e(x.title)}</li>`).join("")}</ul>`:"<p>Not filmed yet</p>"}<p><span class="mp-button">Open week ${v.week}</span></p><p>Mason</p>`,checkin:v.checkin};
 }
 // Tiles fetch a playable link only when they are on screen or tapped.
 export const playScript=page=>String.raw`
@@ -133,25 +184,40 @@ document.addEventListener("click",async ev=>{
 window.watchTiles();
 })();
 `;
-export const clientCss=`
-.mp{max-width:46rem;margin:0 auto;background:#fffdf8;border:1px solid #ded5c9;border-radius:14px;overflow:hidden;overflow-wrap:anywhere;color:#29251f;font-size:1rem;line-height:1.6}.mp *{box-sizing:border-box}
-.mp-bar{background:#3a3a3a}.mp-bar a{display:flex;align-items:center;min-height:52px;padding:0 clamp(1.1rem,4vw,2.2rem);color:#fff;font-size:.8rem;font-weight:700;letter-spacing:.15em;text-transform:uppercase;text-decoration:none}
-.mp-nav{display:flex;gap:clamp(1rem,5vw,1.8rem);padding:0 clamp(1.1rem,4vw,2.2rem);border-bottom:1px solid #ded5c9}.mp-nav a{display:flex;align-items:center;min-height:48px;color:#5f574e;text-decoration:none;font-weight:600;border-bottom:2px solid transparent;margin-bottom:-1px}.mp-nav a[aria-current]{color:#29251f;border-color:#8b5035}
-.mp-main{padding:clamp(1.3rem,4vw,2.2rem) clamp(1.1rem,4vw,2.2rem) 2.6rem}.mp-main>:first-child{margin-top:0}
-.mp :is(h1,h2,h3){line-height:1.25;letter-spacing:0}.mp p{margin:.5rem 0}.mp-main a:not([class]){color:#784e3a}.mp :is(a,button,input):focus-visible{outline:3px solid #8b5035;outline-offset:3px}
-.mp-eyebrow{margin:0!important;color:#8b5035;font-size:.92rem;font-weight:650}.mp-title{font-family:var(--practice-display,Georgia,serif);font-size:clamp(1.75rem,6vw,2.4rem);font-weight:400;margin:.2rem 0 .6rem}.mp-meta{color:#5f574e}
-.mp h2.mp-head,.mp h3.mp-head{font-family:inherit;font-size:1.15rem;font-weight:650;margin:2.1rem 0 .7rem}.mp-head span{font-weight:400;color:#5f574e;font-size:.94rem;margin-left:.4rem}.mp-group{font-size:1rem;font-weight:600;color:#5f574e;margin:1.1rem 0 .6rem;font-family:inherit}
-.mp-next{margin:1.4rem 0;padding:1.3rem 1.4rem;border-radius:12px;background:#f5efe6}.mp-next h2{font-family:inherit;font-size:1.3rem;font-weight:650;margin:.2rem 0 .3rem}.mp-next .mp-button{margin-top:.6rem}.mp-welcome{padding-left:.9rem;border-left:3px solid #d39a6b}.mp-catch{color:#5f574e}
-.mp-button{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:.5rem 1.4rem;border:0;border-radius:6px;background:#784e3a;color:#fff;font:inherit;font-weight:650;text-decoration:none;cursor:pointer}.mp-quiet{min-height:46px;padding:.4rem 1rem;border:1px solid #cabcab;border-radius:6px;background:none;color:#29251f;font:inherit;font-weight:600;cursor:pointer}.mp button:disabled{opacity:.65;cursor:default}.mp form{margin:0}
-.mp-shot{display:grid;place-items:center;width:100%;aspect-ratio:16/9;padding:0;border:0;border-radius:10px;background:#d8c8b3 center/cover no-repeat;overflow:hidden;cursor:pointer;object-fit:cover}iframe.mp-shot{background:#111}.mp-shot[aria-busy]{opacity:.6}.mp-text{font-weight:650;color:#4e3124;background:#ebdfce}.mp-fail{padding:1rem;color:#29251f;font:inherit}
+// Also used by the owner page, where videos open in its side panel.
+export const shotCss=`.mp-shot{display:grid;place-items:center;width:100%;aspect-ratio:16/9;padding:0;border:0;border-radius:6px;background:#d8c8b3 center/cover no-repeat;overflow:hidden;cursor:pointer;object-fit:cover}iframe.mp-shot{background:#111}.mp-shot[aria-busy]{opacity:.6}.mp-text{font-weight:650;color:#4e3124;background:#ebdfce}.mp-fail{padding:1rem;color:#29251f;font:inherit}
 .mp-play{width:52px;height:52px;border-radius:50%;background:#29251fd9;display:grid;place-items:center}.mp-play::after{content:"";border-left:15px solid #fff;border-block:9px solid transparent;margin-left:4px}
-.mp-lesson h3{margin:.8rem 0 .2rem;font-size:1.2rem;font-family:inherit;font-weight:650}.mp :is(.mp-lesson,.mp-move) h3 a{color:inherit;text-decoration-color:#cabcab;text-underline-offset:.2em}.mp-lesson+.mp-lesson{margin-top:1.8rem}.mp-lesson :is(form,.mp-row){margin-top:.9rem}
-.mp-move{display:grid;grid-template-columns:minmax(7rem,11rem) 1fr;gap:1rem;padding:1rem 0;border-top:1px solid #e9e1d5;align-items:start}.mp-move:has(iframe){grid-template-columns:1fr}.mp-move h3{margin:0;font-size:1.05rem;font-family:inherit;font-weight:650}.mp-move p{margin:.2rem 0;color:#4c453e}.mp small{color:#5f574e;font-size:.9rem}
-.mp-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.7rem 1rem}.mp-practice{padding:1rem 0 0;border-top:1px solid #e9e1d5}.mp-done{font-weight:650;color:#3f6140}
-.mp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,11.5rem),1fr));gap:1.3rem 1.1rem}.mp-tile{color:inherit;text-decoration:none}.mp-tile b,.mp-tile small{display:block}.mp-tile b{margin-top:.5rem;font-weight:600;line-height:1.35}
-.mp-list{list-style:none;margin:1.2rem 0;padding:0}.mp-list li{border-top:1px solid #e9e1d5}.mp-list li>a,.mp-locked{display:block;padding:.9rem 0;color:inherit!important;text-decoration:none}.mp-list b,.mp-list small{display:block}.mp-list b{font-weight:600}.mp-list a b{text-decoration:underline;text-decoration-color:#cabcab;text-underline-offset:.2em}.mp-locked b{color:#5f574e}
-.mp-search{display:flex;gap:.6rem;margin:0 0 1rem!important}.mp-search input[type=search]{flex:1;min-width:0;min-height:46px;padding:.4rem .8rem;border:1px solid #cabcab;border-radius:6px;background:#fff;color:inherit;font:inherit;font-size:16px}
-.mp-back{display:inline-flex;align-items:center;min-height:44px;color:#784e3a;font-weight:600;text-decoration:none}.mp-words{margin:1.2rem 0}.mp-after{margin-top:1.8rem}
-.mp-note{margin:1.5rem 0 0;padding:1rem 1.2rem;border-radius:10px;background:#f5efe6}.mp-note p{margin:.2rem 0 0}.mp-soon{color:#5f574e}.mp-draft{display:inline-block;margin-left:.5rem;padding:.05rem .5rem;border-radius:4px;background:#f1d4ab;color:#4e3124;font-size:.8rem;font-weight:650}
-@media(max-width:480px){.mp-move{grid-template-columns:7rem 1fr;gap:.9rem}.mp-play{width:42px;height:42px}}
+`;
+export const clientCss=`
+html{background:#f5efe6;scroll-padding-top:5rem}body{margin:0;font-family:var(--practice-text,system-ui,sans-serif);color:#29251f}.mp-skip{position:absolute;left:-999px}.mp-skip:focus{left:1rem;top:1rem;background:#fff;padding:.7rem;z-index:9}
+.mp{--gutter:clamp(1.15rem,5vw,4rem);min-height:100vh;display:flex;flex-direction:column;background:#fbf7f0;overflow-wrap:anywhere;font-size:1rem;line-height:1.6}.mp *{box-sizing:border-box}.mp main{flex:1}
+.mp-bar>div,.mp-hero>div,.mp-wrap,.mp-foot{width:100%;max-width:78rem;margin-inline:auto;padding-inline:var(--gutter)}
+.mp-bar{background:#2f2e2c}.mp-bar>div{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;column-gap:2rem}.mp-bar>div>a{display:flex;align-items:center;min-height:60px;color:#fff;font-size:.8rem;font-weight:700;letter-spacing:.15em;text-transform:uppercase;text-decoration:none}
+.mp-nav{display:flex;gap:clamp(1rem,3vw,2.2rem)}.mp-nav a{display:flex;align-items:center;min-height:60px;color:#ded5c9;text-decoration:none;font-weight:600;border-bottom:3px solid transparent}.mp-nav a:hover{color:#fff}.mp-nav a[aria-current]{color:#fff;border-color:#d39a6b}
+.mp-hero{color:#fff;background:#3b2a21 linear-gradient(90deg,#1d1511eb,#1d15118c 60%,#1d151147),#3b2a21;background-image:linear-gradient(90deg,#1d1511eb,#1d15118c 60%,#1d151147),url("/images/embody-hero.webp");background-size:cover;background-position:center 40%}.mp-hero>div{padding-block:clamp(1.8rem,4vw,3rem)}.mp-hero[data-tall]>div{padding-block:clamp(2.6rem,7vw,5.5rem)}.mp-hero p{max-width:38rem;margin:.4rem 0 0}.mp .mp-hero .mp-eyebrow{color:#f1d4ab}.mp .mp-hero .mp-back{color:#fff}
+.mp-wrap{padding-block:clamp(1.6rem,4vw,3rem) 4rem}.mp-wrap:not([data-side]) .mp-main{max-width:none}
+@media(min-width:62rem){.mp-wrap[data-side]{display:grid;grid-template-columns:minmax(0,1fr) 20rem;gap:clamp(2rem,5vw,4.5rem);align-items:start}.mp-side{position:sticky;top:1.5rem}}
+.mp-side{display:grid;gap:1rem;margin-top:2.5rem}@media(min-width:40rem) and (max-width:61.99rem){.mp-side{grid-template-columns:1fr 1fr}}@media(min-width:62rem){.mp-side{margin-top:0}}
+.mp-main>:first-child{margin-top:0}.mp :is(h1,h2,h3){line-height:1.25;letter-spacing:0}.mp p{margin:.5rem 0}.mp-main>p{max-width:42rem}.mp :is(.mp-main,.mp-side,.mp-foot) a:not([class]){color:#784e3a}.mp-side .mp-card p a,.mp-move h3 a,.mp-lesson h3 a{display:inline-flex;align-items:center;min-height:44px}.mp :is(a,button,input,summary):focus-visible{outline:3px solid #b0683f;outline-offset:3px}
+.mp-eyebrow{margin:0!important;color:#8b5035;font-size:.92rem;font-weight:650}.mp-title{font-family:var(--practice-display,Georgia,serif);font-size:clamp(1.9rem,5vw,2.6rem);font-weight:400;margin:.2rem 0 .4rem;text-wrap:balance}.mp-hero[data-tall] .mp-title{font-size:clamp(2.2rem,6vw,3.6rem);line-height:1.1}.mp-meta{color:#5f574e}
+.mp h2.mp-head{font-family:var(--practice-display,Georgia,serif);font-size:1.6rem;font-weight:400;margin:2.6rem 0 .9rem}.mp-head span{font-family:var(--practice-text,sans-serif);color:#5f574e;font-size:.94rem;margin-left:.5rem;white-space:nowrap}
+.mp :is(.mp-card,.mp-next,.mp-note){background:#fffdf8;border:1px solid #e3d9cb;border-radius:8px}.mp-card{padding:1.2rem 1.3rem}.mp-card h2{font-family:inherit;font-size:1.02rem;font-weight:650;margin:0 0 .5rem}.mp-card .mp-list{margin:0}.mp-card .mp-list li:first-child{border:0}.mp-card dl{margin:0}.mp-card dl>div+div{margin-top:.8rem}.mp-card dt{font-weight:600}.mp-card dd{margin:0;color:#5f574e}
+.mp-steps{list-style:none;margin:.8rem 0 0;padding:0}.mp-steps li{display:flex;justify-content:space-between;align-items:center;gap:1rem;min-height:38px;padding-left:1.6rem;position:relative}.mp-steps li::before{content:"";position:absolute;left:0;width:.8rem;height:.8rem;border:2px solid #cabcab;border-radius:50%}.mp-steps li[data-on=open]::before{border-color:#8b5035}.mp-steps li[data-on=done]::before{border-color:#3f6140;background:#3f6140}.mp-steps li[aria-current]{font-weight:650}.mp-steps small{font-weight:400;text-align:right}.mp-steps a{padding:.4rem 0}
+.mp-next{margin:0 0 1.6rem;padding:clamp(1.3rem,3vw,2rem)}.mp-next h2{font-family:var(--practice-display,Georgia,serif);font-size:1.7rem;font-weight:400;margin:.2rem 0 .3rem}.mp-next .mp-button{margin-top:.7rem}.mp-catch{color:#5f574e}
+.mp-button,.mp-quiet{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:.5rem 1.5rem;border:1px solid #784e3a;border-radius:4px;background:#784e3a;color:#fff;font:inherit;font-weight:650;text-decoration:none;cursor:pointer}.mp-button:hover{background:#633e2d}.mp-quiet{padding-inline:1rem;border-color:#bba890;background:none;color:#29251f;font-weight:600}.mp form{margin:0}
+${shotCss}.mp-lesson h3{margin:.9rem 0 .2rem;font-size:1.25rem;font-family:inherit;font-weight:650}.mp :is(.mp-lesson,.mp-move) h3 a{color:inherit;text-decoration-color:#cabcab;text-underline-offset:.2em}.mp-lesson+.mp-lesson{margin-top:2.2rem}.mp-lesson :is(form,.mp-row,.mp-button){margin-top:.9rem}
+.mp-move{display:grid;grid-template-columns:minmax(7rem,14rem) 1fr;gap:1.2rem;padding:1.2rem 0;border-top:1px solid #e3d9cb;align-items:start}.mp-move:has(iframe){grid-template-columns:1fr}.mp-move h3{margin:0;font-size:1.08rem;font-family:inherit;font-weight:650}.mp-move p{margin:.2rem 0;color:#4c453e}.mp small{color:#5f574e;font-size:.9rem}
+.mp-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.7rem 1rem}.mp-practice{padding:1.1rem 0 0;border-top:1px solid #e3d9cb}.mp-done{font-weight:650;color:#3f6140}
+.mp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15rem),1fr));gap:1.8rem 1.4rem}.mp-tile{color:inherit;text-decoration:none}.mp-tile b,.mp-tile small{display:block}.mp-tile b{margin-top:.6rem;font-weight:600;line-height:1.35}.mp-tile:hover b{text-decoration:underline}
+.mp-list,.mp-weeks{list-style:none;margin:.4rem 0;padding:0}.mp-list li{border-top:1px solid #e9e1d5}.mp-list li>a{display:block;padding:.8rem 0;color:inherit!important;text-decoration:none}.mp :is(.mp-list,.mp-week) :is(b,small){display:block}.mp-list b{font-weight:600}.mp-list a b{text-decoration:underline;text-decoration-color:#cabcab;text-underline-offset:.2em}
+.mp-week{border-top:1px solid #d9cebf}.mp-weeks{border-bottom:1px solid #d9cebf}.mp-week summary{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0 1rem;min-height:60px;padding:.7rem 0;cursor:pointer;list-style:none}.mp-week summary::-webkit-details-marker{display:none}.mp-week summary b{flex:1 1 14rem;font-size:1.08rem;font-weight:650}.mp-week summary small::after{content:"+";display:inline-block;width:1rem;margin-left:.8rem;text-align:center;font-size:1.1rem}.mp-week details[open] summary small::after{content:"–"}.mp-week details{padding-bottom:.1rem}.mp-week details>:not(summary){margin-left:1rem}.mp-locked{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0 1rem;min-height:60px;padding:.7rem 0}.mp-locked b{color:#5f574e;font-weight:600}
+.mp-search{display:flex;gap:.6rem;max-width:36rem}.mp-search input[type=search],.mp-field input{min-height:50px;padding:.4rem .9rem;border:1px solid #bba890;border-radius:4px;background:#fff;color:inherit;font:inherit;font-size:16px}.mp-search input[type=search]{flex:1;min-width:0}
+.mp-chips{display:flex;flex-wrap:wrap;gap:.4rem 1.4rem;margin-top:1rem}.mp-chips a{display:flex;align-items:center;min-height:44px;color:#5f574e!important;font-weight:600;text-decoration:none;border-bottom:2px solid transparent}.mp-chips a[aria-current]{color:#29251f!important;border-color:#8b5035}
+.mp-back{display:inline-flex;align-items:center;min-height:44px;color:#784e3a;font-weight:600;text-decoration:none}.mp-back+.mp-shot{margin-top:.4rem}.mp-shot+.mp-title{margin-top:1.4rem}.mp-words{margin:1.2rem 0;max-width:42rem}.mp-after{margin-top:1.8rem}
+.mp-note{margin:1.8rem 0 0;padding:1.1rem 1.3rem}.mp-note p{margin:.2rem 0 0}.mp-soon{color:#5f574e}.mp-draft{display:inline-block;margin-left:.5rem;padding:.05rem .5rem;border-radius:4px;background:#f1d4ab;color:#4e3124;font-size:.8rem;font-weight:650}
+.mp-foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 2rem;padding-block:1.4rem 2rem;border-top:1px solid #e3d9cb;color:#5f574e;font-size:.94rem}
+.mp-door{display:grid;min-height:calc(100vh - 60px)}.mp-door>div:last-child{padding:clamp(2rem,6vw,5rem) var(--gutter);max-width:38rem;align-self:center}.mp-photo{min-height:11rem;background:#3b2a21 url("/images/embody-hero.webp") 55% center/cover}@media(min-width:56rem){.mp-door{grid-template-columns:1.1fr 1fr}}
+.mp-field{display:block;font-weight:600;margin:1.2rem 0 .9rem}.mp-field input{display:block;width:100%;margin-top:.35rem}
+.mp-letter{max-width:40rem;margin:0 auto;padding:clamp(1.3rem,4vw,2.5rem);background:#fffdf8;border:1px solid #e3d9cb;border-radius:8px}
+@media(max-width:44rem){.mp-bar>div>a{min-height:50px}.mp-nav{width:100%;justify-content:space-between;gap:.5rem}.mp-nav a{min-height:46px}.mp-move{grid-template-columns:7rem 1fr;gap:.9rem}.mp-play{width:42px;height:42px}.mp-head span{display:block;margin:0}.mp-door{min-height:0}}
 `;

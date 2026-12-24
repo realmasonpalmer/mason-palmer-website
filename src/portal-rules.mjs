@@ -3,6 +3,8 @@
 export const HOME_ZONE="America/Los_Angeles";
 export const ZONES=Object.freeze({"America/Los_Angeles":"Pacific","America/Denver":"Mountain","America/Phoenix":"Arizona","America/Chicago":"Central","America/New_York":"Eastern","America/Anchorage":"Alaska","Pacific/Honolulu":"Hawaii"});
 export const STAGES=Object.freeze({trial:"Trial",continuing:"Continuing",paused:"Paused"});
+// Removed people keep their row and progress, so they can be restored. They can't sign in.
+export const REMOVED="removed";
 export const TRIAL_WEEKS=4,PROGRAM_WEEKS=12,PRACTICE_GOAL=3;
 const DAY=/^\d{4}-\d{2}-\d{2}$/;
 export const isDay=x=>typeof x==="string"&&DAY.test(x)&&!Number.isNaN(Date.parse(x+"T00:00:00Z"))&&new Date(x+"T00:00:00Z").toISOString().slice(0,10)===x;
@@ -23,11 +25,20 @@ export function accessFor(client,now){
  const today=localDay(now,client.time_zone),weeks=client.stage==="trial"?TRIAL_WEEKS:PROGRAM_WEEKS;
  const state=!["trial","continuing"].includes(client.stage)?"paused":today<client.starts_on?"soon":client.ends_on&&today>client.ends_on?"ended":"open";
  const isOpen=w=>state==="open"&&w>=1&&w<=weeks&&client.dates[w-1]<=today;
- let current=0;for(let w=1;w<=weeks;w++)if(isOpen(w))current=w;
- return {state,today,weeks,current,isOpen,opensOn:w=>client.dates[w-1]};
+ // This week is the newest one open. When several open on the same day, it is the first of them.
+ let current=0,next=0;for(let w=1;w<=weeks;w++){if(!isOpen(w))next||=w;else if(!current||client.dates[w-1]>client.dates[current-1])current=w;}
+ // The one rule for whether a client may open something: their own program, never the other one.
+ // Everything in a week opens on the day that week opens, for every client in the program.
+ const canOpen=x=>state==="open"&&x.program_id===client.program_id&&isOpen(x.week_number);
+ return {state,today,weeks,current,next,isOpen,canOpen,opensOn:w=>client.dates[w-1]};
+}
+// After a pause, everything that had not opened yet moves by the days they were away.
+export function shiftAfter(client,day,by){
+ const move=d=>d>day?addDays(d,by):d;
+ return {...client,dates:client.dates.map(move),ends_on:client.ends_on?move(client.ends_on):""};
 }
 // Days practiced between this week opening and the next one.
 export function practiceDays(marks,client,week){
- const from=client.dates[week-1],to=client.dates[week]||"9999-12-31";
+ const from=client.dates[week-1],to=client.dates.find(d=>d>from)||"9999-12-31";
  return [...marks.keys()].filter(k=>k.startsWith("day:")).map(k=>k.slice(4)).filter(d=>d>=from&&d<to).length;
 }
