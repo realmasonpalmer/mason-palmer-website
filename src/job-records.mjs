@@ -60,7 +60,7 @@ export async function recordsUpsert(db,{kind,action,items}){
  }
  if(wrong.length)return json(400,{error:"Invalid curriculum fields",rows:wrong.map(x=>x.row),reasons:wrong});
  await ensureRecordTables(db);
- // New classification fields save only after the owner turns them on in Settings.
+ // Classification fields save unless the owner turned them off (or to report only) in Settings.
  let config=null;
  if(parsed.some(tagged)){
   const keys=["curriculum_mode","curriculum_backfill"];
@@ -134,10 +134,22 @@ function jobLog(rows){
 // Jobs write free-form statuses ("Ready to Film", "ready_to_film", "Route A (outside 14d window)"),
 // so match loosely instead of dropping everything not exactly right into the first column.
 const ALIASES={"READY":"READY TO FILM","APPROVED":"READY TO FILM","TO FILM":"READY TO FILM","REVISION":"NEEDS REVISION","NEEDS REVISIONS":"NEEDS REVISION","REVISE":"NEEDS REVISION","REVISIONS":"NEEDS REVISION","FILMING":"FILMED","SHOT":"FILMED","POSTED":"PUBLISHED","LIVE":"PUBLISHED"};
+// Jobs have saved a video's name under different fields. The saved ID is never shown as its name.
+const VIDEO_TITLES=["video_title","title","source_title","original_title","youtube_title","video_name"];
+export function videoTitle(r){
+ const clean=k=>["string","number"].includes(typeof r[k])?String(r[k]).trim():"";
+ const usable=v=>v&&v!==r.key&&!/^V-[A-Z]{2,}-\S+$/.test(v)&&!/^https?:\/\/\S+$/i.test(v);
+ const found=VIDEO_TITLES.map(clean).find(usable);
+ if(found)return found;
+ const words=["original_on_screen_hook","original_spoken_hook","visual_opening"].map(clean).find(usable);
+ if(words)return words.length>120?words.slice(0,117).trimEnd()+"…":words;
+ const by=clean("creator_handle")||clean("creator")||clean("creator_name");
+ return by?"Untitled video by "+by:"Untitled video";
+}
 const BOARDS={
  script:{label:"Script",field:"status",stages:SCRIPT_STAGES,title:r=>r.title||r.video_title||r.key,detail:r=>r.spoken_hook,lead:[["Spoken hook","spoken_hook"],["On-screen hook","on_screen_hook"]],hide:["title","video_title","spoken_hook","on_screen_hook","status","published_url"],url:"published_url",next:{"DRAFT":"Review script","NEEDS REVISION":"Review script","READY TO FILM":"Open script to film","FILMED":"Add posted link","PUBLISHED":"Open script","ARCHIVED":"Open script"},empty:"No scripts",help:"Drag a card by its ⠿ handle, or open it to choose a status and select Move."},
  hook:{label:"Hook",field:"status",stages:[["NEW","New"],["SHORTLISTED","Shortlisted"],["USED","Used in a script"],["REJECTED","Rejected"]],title:r=>r.adapted_hook||r.original_on_screen_hook||r.original_spoken_hook||r.key,detail:r=>[r.creator,r.platform,r.total_score&&"score "+r.total_score].filter(Boolean).join(" · "),lead:[["Adapted hook","adapted_hook"],["Original on-screen hook","original_on_screen_hook"],["Original spoken hook","original_spoken_hook"]],hide:["adapted_hook","original_on_screen_hook","original_spoken_hook","status","source_url"],url:"source_url",urlLabel:"Source video",next:"Review hook",empty:"No hooks",help:"Drag a hook by its ⠿ handle to change its status."},
- video:{label:"Video",field:"qualification_status",stages:[["ROUTE A","Route A"],["ROUTE B","Route B"],["ROUTE C","Route C"],["REJECTED","Rejected"]],title:r=>r.video_title||r.key,detail:r=>[r.creator_handle,r.views&&Number(r.views).toLocaleString("en-US")+" views",r.outlier_ratio&&r.outlier_ratio+"x median"].filter(Boolean).join(" · "),lead:[["Title","video_title"],["Rejection reason","rejection_reason"]],hide:["video_title","qualification_status","direct_video_url"],url:"direct_video_url",urlLabel:"Open video",next:"Review video",empty:"No videos",help:"Drag a video by its ⠿ handle to change its route."},
+ video:{label:"Video",field:"qualification_status",stages:[["ROUTE A","Route A"],["ROUTE B","Route B"],["ROUTE C","Route C"],["REJECTED","Rejected"]],title:videoTitle,detail:r=>[r.creator_handle,r.views&&Number(r.views).toLocaleString("en-US")+" views",r.outlier_ratio&&r.outlier_ratio+"x median"].filter(Boolean).join(" · "),lead:[["Title","video_title"],["Rejection reason","rejection_reason"]],hide:["video_title","qualification_status","direct_video_url"],url:"direct_video_url",urlLabel:"Open video",next:"Review video",empty:"No videos",help:"Drag a video by its ⠿ handle to change its route."},
  creator:{label:"Creator",field:"priority",stages:[["HIGH","High priority"],["MEDIUM","Medium priority"],["LOW","Low priority"],["ARCHIVED","Archived"]],title:r=>r.creator_name||r.handle||r.key,detail:r=>[r.handle,r.niche].filter(Boolean).join(" · "),lead:[["Notes","notes"]],hide:["creator_name","priority","profile_url","notes"],url:"profile_url",urlLabel:"Open profile",next:"Review creator",empty:"No creators",help:"Drag a creator by its ⠿ handle to change their priority."}
 };
 const stageOf=(r,cfg=BOARDS.script)=>{
