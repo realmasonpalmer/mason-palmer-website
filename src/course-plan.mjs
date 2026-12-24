@@ -5,8 +5,8 @@ import {PROGRAMS,PILLARS,normalizeCurriculum,readCurriculum,pillarForWeek,lesson
 // How often a client gets each thing.
 export const RHYTHM=Object.freeze([
  {id:"lesson",label:"Lesson",often:"1 a week"},
- {id:"practice",label:"Movement practice",often:"3 to 5 times a week, repeated as needed"},
- {id:"checkin",label:"Personal check-in",often:"Once a week, by text and email"},
+ {id:"practice",label:"Movement practice",often:"A little each day, repeated as needed"},
+ {id:"checkin",label:"Personal check-in",often:"Every Sunday, in the portal"},
  {id:"session",label:"Massage and movement session",often:"Every other week"},
  {id:"assessment",label:"Progress assessment",often:"Once a month"},
 ]);

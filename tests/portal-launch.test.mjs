@@ -133,12 +133,12 @@ test("appointment times show only when turned on, confirmed, and theirs",async t
 test("weekly mail is planned per client, practiced once, and reaches nobody",async t=>{
  const x=setup(t);x.put("lesson","neck_shoulders",1,"body_scan");await x.act({op:"week",id:"N01",checkin:"How is it going?"});await x.act({op:"publish",id:"N01"});const id=await x.add();await x.add({email:"p@example.test",name:"Paused",stage:"paused"});
  const clients=[await readClient(x.db,id)],live=await loadLive(x.db),plan=plannedMail({clients,live,now:x.now,days:8});
- assert.deepEqual(plan.map(m=>[m.kind,m.week,m.on,m.missing]),[["weekly",1,START,""],["checkin",1,"2026-12-31",""],["weekly",2,"2027-01-04","Week isn’t published"]]);
+ assert.deepEqual(plan.map(m=>[m.kind,m.week,m.on,m.missing]),[["weekly",1,START,""],["weekly",2,"2027-01-04","Week isn’t published"]]);
  assert.equal(plannedMail({clients,live,now:at("2027-02-01")}).length,0,"nothing after access ends");
  const page=await x.owner("?view=clients");assert.match(page,/test mode/);assert.doesNotMatch(page.split("data-mail>")[1].split("</details>")[0],/Paused/);
  assert.deepEqual([(await x.act({op:"client-mail-test"})).done,(await x.act({op:"client-mail-test"})).done],[1,0]);assert.equal(x.mail.length,0);
  let tries=0;const flaky={messages:plan.slice(0,1),deliver:async()=>{tries++;throw Error("lost");},mode:"live",now:x.now};assert.equal((await runMail(x.db,flaky)).failed,1);assert.equal((await runMail(x.db,flaky)).again,1);assert.equal(tries,1);
- const both=await Promise.all([1,2].map(()=>runMail(x.db,{messages:plan.slice(1,2),deliver:async()=>{},mode:"live",now:x.now})));assert.equal(both[0].done+both[1].done,1);
+ const both=await Promise.all([1,2].map(()=>runMail(x.db,{messages:[{...plan[0],id:"other"}],deliver:async()=>{},mode:"live",now:x.now})));assert.equal(both[0].done+both[1].done,1);
 });
 test("a payment is a note: counted once, one client only, and never access",async t=>{
  const x=setup(t),a=await x.add(),b=await x.add({email:"bo@example.test",name:"Bo"}),before=[x.row(a),x.row(b)],event={id:"evt_test_1",client_id:a,status:"paid",source:"test"};
