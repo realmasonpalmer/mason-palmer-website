@@ -3,7 +3,7 @@
 // so it stays with the deck when an unmatched intake is later matched to a client.
 import {safeAdminPost} from "./admin-action-forms.mjs";
 import {PROGRAMS} from "./content-curriculum.mjs";
-import {renderPlanOfCare,planOfCareHeaders,deckValues,DECK_FIELDS,DECK_LIMITS,RESULTS} from "./plan-of-care.mjs";
+import {renderPlanOfCare,planOfCareHeaders,deckValues,DECK_FIELDS,DECK_LIMITS} from "./plan-of-care.mjs";
 import {loadPortalPreview} from "./plan-of-care-portal.mjs";
 
 const table=`CREATE TABLE IF NOT EXISTS practice_deck_edits(
@@ -24,7 +24,7 @@ export function cleanDeck(values){
  for(const k of DECK_FIELDS){
   if(typeof values[k]!=="string")return null;
   const x=values[k].replace(/\s+/g," ").trim();
-  if(k==="program"?x&&!Object.hasOwn(PROGRAMS,x):k.startsWith("score")?!/^(|[1-9]|10)$/.test(x):k.startsWith("result")?x&&!Object.hasOwn(RESULTS,x):x.length>DECK_LIMITS[k])return null;
+  if(k==="program"?x&&!Object.hasOwn(PROGRAMS,x):k.startsWith("score")?!/^(|[1-9]|10)$/.test(x):x.length>DECK_LIMITS[k])return null;
   out[k]=x;
  }
  return out;
@@ -36,11 +36,6 @@ async function save(req,db,row,origin){
  if(raw.length>MAX)return reply({error:"Not saved. The text is too long."},413);
  const {revision:seen,...fields}=Object.fromEntries(new URLSearchParams(raw)),values=cleanDeck(fields),revision=Number(seen);
  if(!values||!/^\d{1,9}$/.test(seen||""))return reply({error:"Not saved. Reload this page."},400);
- // A result needs something to describe, or it would silently never show.
- for(const i of [1,2,3]){
-  if((values["before"+i]||values["after"+i])&&!values["measure"+i])return reply({error:`Name measurement ${i}, or clear its results.`},400);
-  if(values["note"+i]&&!values["finding"+i])return reply({error:`Add observation ${i}, or clear its note.`},400);
- }
  await db.prepare(table).run();
  const data=JSON.stringify(values),now=new Date().toISOString();
  const r=revision===0

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {adminIntake} from "../src/admin-intake.mjs";
 import {createFullIntakeTable} from "../src/public-full-intake.mjs";
-import {deckValues,renderPlanOfCare,DECK_FIELDS} from "../src/plan-of-care.mjs";
+import {deckValues,renderPlanOfCare} from "../src/plan-of-care.mjs";
 import {deckScript} from "../src/plan-of-care-editor.mjs";
 import {cleanDeck} from "../src/plan-of-care-page.mjs";
 import {portalPreview} from "../src/plan-of-care-portal.mjs";
@@ -23,35 +23,33 @@ const part=(html,slide)=>html.match(new RegExp('<section class="[^"]*" id="'+sli
 
 test("slides follow the six-month sequence and the introductory one starts hidden",()=>{
  const html=renderPlanOfCare(row);
- assert.deepEqual([...html.matchAll(/<section class="[^"]*" id="(\w+)"/g)].map(m=>m[1]),["cover","goal","discovered","changed","threshold","roadmap","together","portal","measure","program","intro"]);
+ assert.deepEqual([...html.matchAll(/<section class="[^"]*" id="(\w+)"/g)].map(m=>m[1]),["cover","goal","told","threshold","roadmap","together","portal","measure","program","intro"]);
  assert.match(html,/id="intro" hidden>/);assert.match(part(html,"intro"),/\$750<small> for four weeks[^]*counts toward the six-month payment option/);
  assert.match(part(html,"threshold"),/Most people stop here/);
  assert.match(part(html,"together"),/12 private 90-minute[^]*24 weeks/);
 });
-test("results are never invented: no slide until they are entered, and nothing is graded for the owner",()=>{
- assert.match(renderPlanOfCare(row),/id="changed" data-gap/);
- const blank=deckValues(row);
- for(const k of DECK_FIELDS)if(/^(finding|note|measure|before|after|result|felt|promise)/.test(k))assert.equal(blank[k],"",k);
- const slide=part(renderPlanOfCare(row,{edits:{measure1:"Turn <b>",before1:"45°",after1:"40°",result1:""}}),"changed");
- assert.match(slide,/Turn &lt;b&gt;/);assert.match(slide,/Here’s what we saw/);assert.doesNotMatch(slide,/Improved|class="mark"/);
+test("the deck shows only what they wrote on the intake form",()=>{
+ const html=renderPlanOfCare(row);
+ assert.match(part(html,"told"),/What you told me[^]*Neck[^]*<b>7<\/b>\/10 average discomfort this past week[^]*“Since May”/);
+ assert.match(part(html,"measure"),/<b>7<small>\/10<\/small><\/b> <span>Neck</);
+ assert.doesNotMatch(html,/What changed today|id="changed"/);
  // A cleared answer stays cleared instead of returning from the intake.
- assert.equal(deckValues(row,{goal:""}).goal,"");
+ assert.equal(deckValues(row,{goal:""}).goal,"");assert.equal(deckValues(row).promise,"");
 });
 test("edits save beside the intake, reopen in the deck, and refuse a stale tab",async()=>{
  const {sql,send,save}=fixture();
- assert.deepEqual(await (await save({finding1:"Shoulder lifts first",goal:"Paddle with my son"})).json(),{ok:true});
+ assert.deepEqual(await (await save({area1:"Neck and jaw",goal:"Paddle with my son"})).json(),{ok:true});
  const html=await (await send()).text();
- assert.match(html,/Shoulder lifts first/);assert.match(html,/“Paddle with my son”/);assert.match(html,/data-revision="1"/);
+ assert.match(html,/<h2>Neck and jaw/);assert.match(html,/“Paddle with my son”/);assert.match(html,/data-revision="1"/);
  assert.equal((await save({goal:"Old tab"},0)).status,409);
  assert.equal((await save({goal:"Second save"},1)).status,200);
  assert.match(await (await send()).text(),/“Second save”/);
  assert.equal(sql.prepare("SELECT answers FROM practice_full_intakes").get().answers,row.answers);
 });
-test("other sites, bad fields and orphaned results are refused",async()=>{
+test("other sites, and bad fields are refused",async()=>{
  const {sql,save}=fixture();
  assert.equal((await save({},0,"https://other.example")).status,403);
- for(const bad of [{goal:"x".repeat(261)},{program:"constructor"},{score1:"11"},{result1:"cured"},{extra:"x"}])assert.equal((await save(bad)).status,400);
- assert.match((await (await save({after1:"60°"})).json()).error,/Name measurement 1/);
+ for(const bad of [{goal:"x".repeat(261)},{program:"constructor"},{score1:"11"},{extra:"x"}])assert.equal((await save(bad)).status,400);
  assert.equal(cleanDeck({}),null);
  assert.equal(sql.prepare("SELECT count(*) n FROM sqlite_schema WHERE name='practice_deck_edits'").get().n,0);
 });

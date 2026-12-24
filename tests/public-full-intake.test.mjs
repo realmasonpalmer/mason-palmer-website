@@ -130,7 +130,7 @@ test("v3 scores discomfort only and carries every answer to the record and the d
  for(const q of questionsV3)assert.ok(record.includes(q));
  assert.ok(record.indexOf("Open slide deck")>record.indexOf("</details>"));
  const deck=renderPlanOfCare(rows[0]);
- for(const text of ["Low back &lt;b&gt;","<b>8</b><small>/10</small>","Left hip","Since May, worse sitting","Can’t lift my son","Hike Dog Mountain","He turns five in June","How we’ll know it’s working"])assert.ok(deck.includes(text),text);
+ for(const text of ["Low back &lt;b&gt;","<b>8</b>/10","Left hip","Since May, worse sitting","Can’t lift my son","Hike Dog Mountain","He turns five in June","How we’ll know it’s working"])assert.ok(deck.includes(text),text);
  // No score yet is said plainly; a damaged record has no deck.
  assert.match(renderPlanOfCare({version:3,name:"A",answers:JSON.stringify({issues:[],goals:["","","",""]})}),/We’ll set your starting point together/);
  assert.equal(renderPlanOfCare({version:3,name:"A",answers:"[]"}),null);
@@ -169,5 +169,5 @@ test("an invited guest with no discomfort still gets a sensible form and deck",a
  const page=await (await worker.fetch(new Request(origin+"/intake"),{})).text();
  assert.doesNotMatch(page,/brought you in/);
  const deck=renderPlanOfCare({version:3,name:"Ana",answers:JSON.stringify({issues:[],goals:["","","Run a 10K",""]})});
- assert.match(deck,/id="discovered" data-gap/);assert.match(deck,/Run a 10K/);
+ assert.match(deck,/id="told" data-gap/);assert.match(deck,/Run a 10K/);
 });

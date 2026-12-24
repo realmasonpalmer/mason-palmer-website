@@ -1,7 +1,7 @@
 // The owner's controls on the Plan of Care deck: the editing panel and the presenting script.
 // Pure markup and browser code. Saving is handled in plan-of-care-page.mjs.
 import {PROGRAMS} from "./content-curriculum.mjs";
-import {DECK_LIMITS,RESULTS} from "./plan-of-care.mjs";
+import {DECK_LIMITS} from "./plan-of-care.mjs";
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 export function deckEditor(v,revision){
@@ -12,9 +12,8 @@ export function deckEditor(v,revision){
  const each=f=>[1,2,3].map(i=>`<div class="set">${f(i)}</div>`).join("");
  return `<dialog class="editor" aria-label="Edit this deck"><form method="dialog" autocomplete="off" data-revision="${revision}"><header><h2>Edit this deck</h2><button type="button" data-close aria-label="Close">×</button></header><div class="fields">
 ${group("client","Client and program","",line("first","First name")+pick("program","Portal program to show",[["","Not chosen (shows Neck &amp; Shoulders)"],...Object.entries(PROGRAMS).map(([k,p])=>[k,esc(p.label)])])+line("title","Program title"))}
-${group("goal","What they want to get back to","Their own words. It shows in quotation marks.",box("goal","Goal")+box("why","Why it matters")+line("goalShort","Goal in a few words, for later slides","Hiking with my kids"))}
-${group("found","What you discovered today","Plain words. Describe what you saw, not a diagnosis.",each(i=>line("finding"+i,"Observation "+i,i===1?"Right shoulder lifts when you reach":"")+line("note"+i,"What it means for them"))+each(i=>`<div class="pair">${line("area"+i,"Area they named "+i)}${pick("score"+i,"Discomfort",[["","None given"],...Array.from({length:10},(_,n)=>[String(n+1),n+1+"/10"])])}</div>`)+box("impact","What it has made harder (their words)")+box("pattern","When it started and what affects it (their words). Shows only when there are no observations."))}
-${group("changed","What changed today","Measure the same thing before and after. A row joins the “What changed” slide once it has an after result.",each(i=>line("measure"+i,"Measurement "+i,i===1?"Turning your head left":"")+`<div class="trio">${line("before"+i,"Before",i===1?"45°":"")}${line("after"+i,"After",i===1?"60°":"")}${pick("result"+i,"Result",[["","Choose"],...Object.entries(RESULTS)])}</div>`)+box("felt","What they said afterward (their words)"))}
+${group("goal","What they want to get back to","From their intake form, in their own words.",box("goal","Goal")+box("impact","What it has made harder")+box("why","Why it matters")+line("goalShort","Goal in a few words, for later slides","Hiking with my kids"))}
+${group("told","What they told you","From their intake form. Change it only to fix wording or something they corrected.",each(i=>`<div class="pair">${line("area"+i,i===1?"Top priority":"Also "+(i-1))}${pick("score"+i,"Discomfort",[["","None given"],...Array.from({length:10},(_,n)=>[String(n+1),n+1+"/10"])])}</div>`)+box("pattern","When it started and what affects it"))}
 ${group("roadmap","Roadmap","One personal line under each phase. Optional.",line("listen","Listen, months 1–2")+line("lengthen","Lengthen, months 3–4")+line("strengthen","Strengthen, months 5–6"))}
 ${group("program","Program","",box("promise","Your promise. Leave empty to leave it off the price slide."))}
 </div><footer><small role="status"></small><button type="button" data-close class="quiet">Cancel</button><button type="submit">Save</button></footer></form></dialog>`;
@@ -24,7 +23,7 @@ export const deckEditorCss=`
 .editor header,.editor footer{display:flex;align-items:center;gap:.6rem;padding:.8rem 1.2rem;border-bottom:1px solid #e3d9cb}.editor header{justify-content:space-between}.editor h2{font-size:1.5rem}.editor footer{border:0;border-top:1px solid #e3d9cb;padding-bottom:max(.8rem,env(safe-area-inset-bottom))}.editor footer small{flex:1;color:#6b5f52;font-size:.9rem}.editor small[data-error]{color:#9b2c1d}
 .editor .fields{flex:1;overflow:auto;padding:0 1.2rem 2rem;overscroll-behavior:contain}.editor fieldset{border:0;padding:1.4rem 0 .6rem;min-width:0}.editor fieldset+fieldset{border-top:1px solid #e3d9cb}.editor legend{float:left;width:100%;padding:0;font:400 1.35rem/1.2 Newsreader,Georgia,serif}.editor legend+*{clear:both}.editor fieldset>p{padding-top:.3rem;color:#6b5f52;font-size:.92rem}
 .editor label{display:block;padding-top:.8rem;font-size:.9rem;font-weight:600}.editor :is(input,textarea,select){display:block;width:100%;min-height:44px;margin-top:.3rem;padding:.5rem .65rem;border:1px solid #bba890;border-radius:4px;background:#fff;color:inherit;font:400 1rem/1.4 Inter,system-ui,sans-serif}.editor textarea{resize:vertical;field-sizing:content;min-height:64px}.editor ::placeholder{color:#8c8072}
-.editor .set+.set{margin-top:1rem;padding-top:.2rem;border-top:1px dashed #e3d9cb}.editor .set .pair{margin-top:0}.pair{display:grid;grid-template-columns:1fr 8.5rem;gap:.7rem}.trio{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:.7rem}
+.editor .set+.set{margin-top:1rem;padding-top:.2rem;border-top:1px dashed #e3d9cb}.editor .set .pair{margin-top:0}.pair{display:grid;grid-template-columns:1fr 8.5rem;gap:.7rem}
 .editor button{min-height:44px;padding:.4rem 1.3rem;border:1px solid #8b5035;border-radius:99px;background:#8b5035;color:#fff;font:600 1rem Inter,system-ui,sans-serif;cursor:pointer}.editor :is(.quiet,header button){background:none;color:#211b16;border-color:#bba890}.editor header button{border:0;font-size:1.6rem;padding:0 .6rem}.editor button:disabled{opacity:.6}`;
 
 export const deckScript=String.raw`
