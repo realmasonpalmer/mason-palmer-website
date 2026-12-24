@@ -12,7 +12,7 @@ import {appointmentPaymentFlow,appointmentCheckoutEnabled,readAppointmentCheckou
 import {resendConfirmationScope,confirmationResendForm,resendAppointmentConfirmation,confirmationResendStatus,confirmationResendCss,confirmationResendScript} from "./src/admin-resend-confirmation.mjs";
 import {fullIntakePublic,readFullIntakes,renderFullIntakes} from "./src/public-full-intake.mjs";
 import {parsePromoFit,savePromoFit,readPromoFits,promoFitHtml} from "./src/promo-fit.mjs";
-import {renderPlanOfCare,planOfCareHeaders} from "./src/plan-of-care.mjs";
+import {planOfCarePage} from "./src/plan-of-care-page.mjs";
 import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList,wallTime} from "./src/admin-calendar-blocks.mjs";
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows,conflictCalendarEvents,subtractWindows} from "./src/booking-conflict-calendar.mjs";
 import {dailyCapacityWindows,capacityWindow,capacityBlocks} from "./src/booking-daily-capacity.mjs";
@@ -3037,7 +3037,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     return '<li><details><summary>'+esc(stamp)+'</summary><p class="muted">Submitted '+esc(profileTime(r.submitted_at))+'</p>'+answers+'</details></li>';
   }).join("");
   const content={
-    plan:profileSection("Plan of Care",planOfCareLinks?'<p class="muted">Built automatically from each submitted intake form.</p><ul class="record-list">'+planOfCareLinks+'</ul>':"<p>No Plan of Care yet. One appears here when the client submits the intake form.</p>"),
+    plan:profileSection("Plan of Care",planOfCareLinks?'<p class="muted">Starts from each submitted intake form. Open the deck to add evaluation results and present.</p><ul class="record-list">'+planOfCareLinks+'</ul>':"<p>No Plan of Care yet. One appears here when the client submits the intake form.</p>"),
     intake:(promoFit?profileSection("Promo questions",promoFit):"")+profileSection("Submitted intake forms",(fullIntakeCopies||intakeCopies)?'<ul class="record-list">'+fullIntakeCopies+intakeCopies+'</ul>':"<p>No intake forms submitted yet.</p>"),
     overview:(next?profileSection("Next appointment",`<p><strong>${esc(profileTime(next.starts_at))}</strong> · ${esc(PLANS[next.plan]?.name||next.plan||"Appointment")} · <span class="tag">Confirmed</span></p>
        <p><b>Payment:</b> ${next.has_payment?"Paid checkout recorded":next.package_id?"Package credit":"No paid checkout recorded here"}.</p>
@@ -3491,12 +3491,10 @@ async function adminPageVerified(req,env,ctx) {
     if (!clientProfileId.test(id||"") || extra.length || (segment!==undefined && (!["intake","plan-of-care"].includes(segment) || !clientProfileId.test(bookingId||"")))) return clientNotFound();
     if (!env.PRACTICE_DB) return practiceHtml("<p>Practice records are unavailable.</p>",503);
     if (segment==="plan-of-care") {
-      if (req.method!=="GET"&&req.method!=="HEAD") return practiceHtml("<p>Method not allowed.</p>",405);
+      if (!["GET","HEAD","POST"].includes(req.method)) return practiceHtml("<p>Method not allowed.</p>",405);
       try {
         const row=(await readFullIntakes(env.PRACTICE_DB,id)).find(r=>r.id===bookingId);
-        const page=row&&renderPlanOfCare(row,{back:"/admin/clients/"+encodeURIComponent(id)+"?tab=plan",promo:(await readPromoFits(env.PRACTICE_DB,id)).get(id)});
-        if(!page) return clientNotFound();
-        return new Response(req.method==="HEAD"?null:page,{headers:planOfCareHeaders});
+        return row&&await planOfCarePage(req,env.PRACTICE_DB,row,{origin:LIVE_ORIGIN,back:"/admin/clients/"+encodeURIComponent(id)+"?tab=plan",promo:(await readPromoFits(env.PRACTICE_DB,id)).get(id)})||clientNotFound();
       } catch { return practiceHtml("<h1>This Plan of Care is temporarily unavailable</h1>",503,"clients"); }
     }
     try { return await adminClientProfile(req, env.PRACTICE_DB, id, bookingId, env); }

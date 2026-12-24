@@ -105,10 +105,12 @@ test("plan of care deck is prefilled from intake answers and escapes them",async
  const {renderPlanOfCare,planOfCareFields}=await import("../src/plan-of-care.mjs");
  const row={version:2,name:"Jamie <b>Example",answers:JSON.stringify(["Low back <script>","","Can’t sit at work","","Hike Dog Mountain","Keep up with my kids"])};
  const html=renderPlanOfCare(row,{back:"/admin/clients/abc?tab=plan"});
- assert.match(html,/Jamie’s<br><em>Plan of Care/);assert.match(html,/Low back &lt;script&gt;/);assert.doesNotMatch(html,/<script>alert|Low back <script>/);
+ assert.match(html,/Jamie,<br>your<br><em>path forward/);assert.match(html,/Low back &lt;script&gt;/);assert.doesNotMatch(html,/<script>alert|Low back <script>/);
  assert.match(html,/Can’t sit at work/);assert.match(html,/Hike Dog Mountain/);assert.match(html,/Keep up with my kids/);
- assert.match(html,/Strengthen &amp; maintain/);assert.match(html,/Threshold/);
- assert.match(html,/\$250/);assert.match(html,/\$1,350/);assert.match(html,/\$2,400/);assert.match(html,/60-minute option/);assert.match(html,/\$175/);assert.match(html,/\$950/);
+ assert.match(html,/Strengthen/);assert.match(html,/Threshold/);
+ // One recommended program with two ways to pay. The massage packages are gone.
+ assert.match(html,/\$3,950/);assert.match(html,/Save \$550/);assert.match(html,/\$750<small>\/month/);assert.match(html,/Six payments<\/b><br>\$4,500 total/);
+ assert.doesNotMatch(html,/\$250|\$1,350|\$2,400|60-minute/);
  assert.equal(planOfCareFields({version:1,name:"A",answers:JSON.stringify(["Neck","x","","Run","Family"])}).priority,"Neck");
  assert.equal(renderPlanOfCare({version:9,name:"A",answers:"[]"}),null);
  assert.equal((await worker.fetch(new Request(origin+"/admin/clients/abc/plan-of-care/def"),{})).status,403);
@@ -129,28 +131,26 @@ test("v3 scores discomfort only and carries every answer to the record and the d
  assert.ok(record.indexOf("Open slide deck")>record.indexOf("</details>"));
  const deck=renderPlanOfCare(rows[0]);
  for(const text of ["Low back &lt;b&gt;","<b>8</b>/10","Left hip","Since May, worse sitting","Can’t lift my son","Hike Dog Mountain","He turns five in June","How we’ll know it’s working"])assert.ok(deck.includes(text),text);
- // No score, no measurement slide; a damaged record has no deck.
- assert.doesNotMatch(renderPlanOfCare({version:3,name:"A",answers:JSON.stringify({issues:[],goals:["","","",""]})}),/How we’ll know/);
+ // No score yet is said plainly; a damaged record has no deck.
+ assert.match(renderPlanOfCare({version:3,name:"A",answers:JSON.stringify({issues:[],goals:["","","",""]})}),/We’ll set your starting point together/);
  assert.equal(renderPlanOfCare({version:3,name:"A",answers:"[]"}),null);
  const page=await (await worker.fetch(new Request(origin+"/intake"),env)).text();
  for(const q of questionsV3)assert.ok(page.includes(q),q);
 });
-test("the best self slide shows the client’s goal without a photo and shrinks long goals",async()=>{
+test("the goal slide shows the client’s goal without a photo and shrinks long goals",async()=>{
  const {renderPlanOfCare}=await import("../src/plan-of-care.mjs");
  const slide=goal=>renderPlanOfCare({version:3,name:"Ana",answers:JSON.stringify({issues:[],goals:["","",goal,""]})}).match(/<section class="slide dark center best[^]*?<\/section>/)[0];
- assert.match(slide("Run a 10K"),/center best">[^]*“Run a 10K”/);assert.doesNotMatch(slide("Run a 10K"),/url\(/);
- assert.match(slide("a".repeat(66)),/best medium"/);assert.match(slide("word ".repeat(40)),/best long"/);
- assert.match(slide(""),/best version of yourself/);
+ assert.match(slide("Run a 10K"),/center best" id="goal">[^]*“Run a 10K”/);assert.doesNotMatch(slide("Run a 10K"),/url\(/);
+ assert.match(slide("a".repeat(66)),/best medium" /);assert.match(slide("word ".repeat(40)),/best long" /);
+ // Nothing is put in the client’s mouth when they left it blank.
+ assert.match(slide(""),/What would you love to get back to/);assert.doesNotMatch(slide(""),/“/);
 });
 
-test("the deck tidies name capitalization and makes the same refund promise on both plan slides",async()=>{
+test("the deck tidies name capitalization",async()=>{
  const {renderPlanOfCare,planOfCareFields}=await import("../src/plan-of-care.mjs");
  const row=name=>({version:3,name,answers:JSON.stringify({issues:[],goals:["","","",""]})});
  for(const [typed,shown] of [["JOHN SMITH","John"],["john","John"],["MARY-ANN","Mary-Ann"],["JOSÉ","José"],["McKenna","McKenna"],["TJ","TJ"],["","Your"]])assert.equal(planOfCareFields(row(typed)).first,shown);
- const slides=renderPlanOfCare(row("JOHN")).split("<section").filter(x=>x.includes("No questions asked"));
- assert.equal(slides.length,2);assert.match(slides[0],/Choose your plan[^]*I’ll refund the total/);assert.match(slides[1],/Prefer a shorter visit/);
- // The discount is only for paying upfront, so each plan states its monthly total.
- assert.match(slides[0],/\$225 a visit[^]*Save \$150 when you pay upfront[^]*3 monthly payments of \$500<br>\(\$1,500 total\)/);
+ assert.match(renderPlanOfCare(row("")),/<title>Your Plan of Care/);
 });
 
 test("an intake waiting for review opens its own deck",async()=>{
@@ -169,5 +169,5 @@ test("an invited guest with no discomfort still gets a sensible form and deck",a
  const page=await (await worker.fetch(new Request(origin+"/intake"),{})).text();
  assert.doesNotMatch(page,/brought you in/);
  const deck=renderPlanOfCare({version:3,name:"Ana",answers:JSON.stringify({issues:[],goals:["","","Run a 10K",""]})});
- assert.match(deck,/find it together/);assert.match(deck,/Run a 10K/);assert.match(deck,/Does that sound useful to you\?/);assert.doesNotMatch(deck,/feel easier in 90 days/);
+ assert.match(deck,/id="told" data-gap/);assert.match(deck,/Run a 10K/);
 });
