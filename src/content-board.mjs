@@ -38,8 +38,8 @@ function stateUrl(s,change={}){
  return "/admin/content?"+p;
 }
 const hasState=params=>STATE_KEYS.some(k=>k!=="view"&&params.has(k));
-// What carries from screen to screen: the program and the pillar. Nothing hidden follows along.
-const base=s=>({tab:s.tab,program:s.program,pillar:s.pillar,view:s.view});
+// What carries from screen to screen: the program, the sub-pillar and the method. Nothing hidden follows along.
+const base=s=>({tab:s.tab,program:s.program,pillar:s.pillar,sub:s.sub,view:s.view});
 const cookieParams=req=>{
  const raw=(req.headers.get("Cookie")||"").split(/;\s*/).find(x=>x.startsWith(COOKIE+"="))?.slice(COOKIE.length+1)||"";
  try{return new URLSearchParams(decodeURIComponent(raw));}catch{return new URLSearchParams();}
@@ -163,17 +163,19 @@ export const boardSub=(tab,s=null)=>flowNote(tab,s?.view,s?(t,view)=>stateUrl(ba
 const lessonProgram=s=>PROGRAMS[s.program]?s.program:Object.keys(PROGRAMS)[0];
 function programPick(s){
  const lessons=s.view==="coverage",now=lessons?lessonProgram(s):s.program;
- return `<nav class="cb-seg" aria-label="Program">${[...(lessons?[]:[["all","All"]]),...Object.entries(PROGRAMS).map(([k,p])=>[k,p.label]),...(lessons?[]:[["unassigned","Unassigned"]])].map(([k,l])=>`<a ${k===now?'aria-current="true" ':""}href="${e(stateUrl(base(s),{program:k,...(k==="unassigned"?{pillar:""}:{})}))}">${e(l)}</a>`).join("")}</nav>`;
+ return `<nav class="cb-seg" aria-label="Program">${[...(lessons?[]:[["all","All"]]),...Object.entries(PROGRAMS).map(([k,p])=>[k,p.label]),...(lessons?[]:[["unassigned","Unassigned"]])].map(([k,l])=>`<a ${k===now?'aria-current="true" ':""}href="${e(stateUrl(base(s),{program:k,...(k==="unassigned"?{pillar:"",sub:""}:{})}))}">${e(l)}</a>`).join("")}</nav>`;
 }
-const pillarTabs=(s,now,list,note=()=>"")=>`<nav class="cb-tabs" aria-label="Sub-pillar" data-count="${list.length}">${list.map(([k,l])=>`<a ${k===now?'aria-current="true" ':""}href="${e(stateUrl(base(s),{pillar:k}))}"><b>${e(l)}</b>${note(k)}</a>`).join("")}</nav>`;
+const pillarTabs=(s,now,list,note=()=>"")=>`<nav class="cb-tabs" aria-label="Sub-pillar" data-count="${list.length}">${list.map(([k,l])=>`<a ${k===now?'aria-current="true" ':""}href="${e(stateUrl(base(s),{pillar:k,sub:""}))}"><b>${e(l)}</b>${note(k)}</a>`).join("")}</nav>`;
+// Every method, or just the ones in the chosen sub-pillar.
+const methodPick=s=>`<nav class="cb-methods" aria-label="Method">${[["","All methods"],...(s.pillar?PILLARS[s.pillar].subs:SUB_PILLARS).map(k=>[k,humanize(k)])].map(([k,l])=>`<a ${k===s.sub?'aria-current="true" ':""}href="${e(stateUrl(base(s),{sub:k}))}">${e(l)}</a>`).join("")}</nav>`;
 const pillarList=Object.entries(PILLARS).map(([k,p])=>[k,p.label]);
 // Only a link from a lesson, or a search, narrows further. It always says so and clears in one tap.
 function narrowed(s,stages){
- const names=[s.area&&humanize(s.area),s.sub&&humanize(s.sub),s.week&&"Week "+s.week,s.role&&humanize(s.role),s.status&&stages.find(([k])=>k===s.status)?.[1],s.q&&"“"+s.q+"”"].filter(Boolean);
+ const names=[s.area&&humanize(s.area),s.week&&"Week "+s.week,s.role&&humanize(s.role),s.status&&stages.find(([k])=>k===s.status)?.[1],s.q&&"“"+s.q+"”"].filter(Boolean);
  if(s.program==="universal")names.unshift("Works for both programs");
  return names.length?`<p class="cb-narrowed">Showing ${names.map(e).join(", ")} <a href="${e(stateUrl(base(s),s.program==="universal"?{program:"all"}:{}))}">Clear</a></p>`:"";
 }
-const searchBox=s=>`<form method="get" action="/admin/content" class="cb-search" role="search"><input type="hidden" name="tab" value="${e(s.tab)}"><input type="hidden" name="program" value="${e(s.program)}">${s.pillar?`<input type="hidden" name="pillar" value="${e(s.pillar)}">`:""}<input type="search" name="q" value="${e(s.q)}" maxlength="100" placeholder="Search ${e(s.tab)}" aria-label="Search ${e(s.tab)}"></form>`;
+const searchBox=s=>`<form method="get" action="/admin/content" class="cb-search" role="search"><input type="hidden" name="tab" value="${e(s.tab)}"><input type="hidden" name="program" value="${e(s.program)}">${s.pillar?`<input type="hidden" name="pillar" value="${e(s.pillar)}">`:""}${s.sub?`<input type="hidden" name="sub" value="${e(s.sub)}">`:""}<input type="search" name="q" value="${e(s.q)}" maxlength="100" placeholder="Search ${e(s.tab)}" aria-label="Search ${e(s.tab)}"></form>`;
 const counts=(slots,program)=>{
  const mine=[...slots.values()].filter(x=>!PROGRAMS[program]||x.program_id===program);
  return {mine,filmed:mine.filter(x=>x.state==="filmed").length,ready:mine.filter(x=>x.clientReady).length,next:mine.filter(slotMissing).sort((a,b)=>a.week_number-b.week_number)[0]};
@@ -241,7 +243,7 @@ export async function boardGet(req,db,render,kit){
    main+=`<div class="pipe-board rec-board" style="grid-template-columns:repeat(${cfg.stages.length},minmax(230px,1fr))" tabindex="0" aria-label="${e(cfg.label)} board">${cols.join("")}</div>${exports}`;
   }
  }
- const top=`<h1>Content</h1><div class="cb-bar">${boardNav(s.tab,s)}${programPick(s)}</div>${boardSub(s.tab,s)}${s.view==="coverage"||s.program==="unassigned"?"":pillarTabs(s,s.pillar,[["","All"],...pillarList])}${s.view==="coverage"?"":narrowed(s,cfg.stages)}${s.tab==="scripts"?"":searchBox(s)}`;
+ const top=`<h1>Content</h1><div class="cb-bar">${boardNav(s.tab,s)}${programPick(s)}</div>${boardSub(s.tab,s)}${s.view==="coverage"||s.program==="unassigned"?"":pillarTabs(s,s.pillar,[["","All"],...pillarList])+methodPick(s)}${s.view==="coverage"?"":narrowed(s,cfg.stages)}${s.tab==="scripts"?"":searchBox(s)}`;
  const contract={programs:PROGRAMS,pillars:PILLARS,roles:ASSET_ROLES,states:CLASSIFICATION_STATES,target:{program:PROGRAMS[s.program]?s.program:"",pillar:s.pillar,week:s.week,sub:s.sub}};
  const page=render(`${kit.css}<style>${contentBoardCss}</style><div class="cb-page" data-content-board="${e(JSON.stringify(contract))}">${top}${main}</div>`,200,{script:pipelineScript+"\n"+courseUploadScript+"\n"+contentBoardScript,youtube:true,stream:true});
  // Remembered in this owner's browser only. Looking around never writes a record or a job setting.

@@ -175,7 +175,7 @@ test("pillar tabs filter cards, and lessons group by pillar then method",async()
  const x=setup();
  assert.deepEqual(ids(await x.page("?tab=scripts&program=lower_back&pillar=strengthen")),["S-4"]);
  const only=await x.page("?tab=scripts&program=lower_back&sub=mobility&week=6");
- assert.deepEqual(ids(only),["S-3"]);assert.match(only,/Showing Mobility, Week 6 <a href="\/admin\/content\?tab=scripts&amp;program=lower_back&amp;pillar=lengthen">Clear/);
+ assert.deepEqual(ids(only),["S-3"]);assert.match(only,/Showing Week 6 <a href="\/admin\/content\?tab=scripts&amp;program=lower_back&amp;pillar=lengthen&amp;sub=mobility">Clear/);
  assert.doesNotMatch(await x.page("?tab=scripts&program=unassigned"),/aria-label="Sub-pillar"/);
  assert.deepEqual(ids(await x.page("?tab=hooks&program=all&q=nobody")),["H-2"]);
  const html=await x.page("?tab=scripts&program=lower_back&view=coverage&pillar=listen");
@@ -356,4 +356,21 @@ test("the whole card can be dragged on every board, and its own form can archive
  const t=await x.task("script","S-1"),done=await x.save(t,{stage:"ARCHIVED"});
  assert.equal(done.task.stage,"ARCHIVED");assert.equal(x.saved("script","S-1").status,"ARCHIVED");
  assert.equal((await x.save(done.task,{stage:t.stage})).task.stage,t.stage);
+});
+
+test("the method filter sits under the sub-pillar tabs, narrows cards and follows you around",async()=>{
+ const x=setup(),methods=html=>[...(html.match(/<nav class="cb-methods"[\s\S]*?<\/nav>/)?.[0]||"").matchAll(/<a (aria-current="true" )?href="([^"]+)">([^<]+)/g)].map(([,on,href,name])=>({on:Boolean(on),href:decode(href),name}));
+ const all=methods(await x.page("?tab=scripts&program=all"));
+ assert.equal(all.length,14);assert.deepEqual(all.filter(m=>m.on).map(m=>m.name),["All methods"]);
+ const pick=all.find(m=>m.name==="Functional strength"),html=await x.page(pick.href.split("/admin/content")[1]);
+ assert.deepEqual(ids(html),["S-4"]);
+ assert.deepEqual(methods(html).map(m=>m.name),["All methods","Stability","Muscle activation","Functional strength"]);
+ assert.deepEqual(methods(html).filter(m=>m.on).map(m=>m.name),["Functional strength"]);
+ const links=decode(html);
+ assert.match(links,/href="\/admin\/content\?tab=scripts&program=neck_shoulders&pillar=strengthen&sub=functional_strength"/);
+ assert.match(links,/href="\/admin\/content\?tab=scripts&program=all&pillar=listen"/);
+ assert.match(links,/href="\/admin\/content\?tab=scripts&program=unassigned"/);
+ assert.match(await x.page("?tab=videos&program=all&sub=breathwork"),/<input type="hidden" name="sub" value="breathwork">/);
+ assert.equal(methods(await x.page("?tab=scripts&program=unassigned")).length,0);
+ assert.equal(methods(await x.page("?tab=scripts&view=coverage")).length,0);
 });
