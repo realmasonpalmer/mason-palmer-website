@@ -146,6 +146,7 @@ const stageOf=(r,cfg=BOARDS.script)=>{
  const hit=cfg.stages.find(([k])=>k===norm||norm.startsWith(k+" "));
  return hit?hit[0]:cfg.stages[0][0];
 };
+export const scriptStage=r=>stageOf(r,BOARDS.script);
 const DRAWER_METADATA=["script_id","source_hook_id","revision_note","quality_score","created_date"];
 const SCRIPT_FIELDS=["script","script_text","full_script","full_spoken_script","script_body","spoken_script","revised_script","draft_script","script_draft"];
 const HOOK_FIELDS=[

@@ -9,6 +9,7 @@ import {PROGRAMS,PILLARS,SUB_PILLARS,ASSET_ROLES,CLASSIFICATION_STATES,CURRICULU
  humanize,pillarOf,pillarForWeek,lessonId,lessonTitle,normalizeCurriculum,readCurriculum,programBucket,coverage,slotMissing,pickToFilm,configField,curriculumConfig} from "./content-curriculum.mjs";
 import {spinScript,IDEA_LIMIT} from "./content-spin.mjs";
 import {contentBoardCss,contentBoardScript} from "./content-board-ui.mjs";
+import {courseUploadScript} from "./course-ui.mjs";
 
 export const contentBoardOn=env=>env.PRACTICE_CONTENT_CURRICULUM==="enabled";
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -241,7 +242,7 @@ export async function boardGet(req,db,render,kit){
  }
  const top=`<h1>Content</h1><div class="cb-bar">${boardNav(s.tab,kit.TABS,s)}${programPick(s)}</div>${s.view==="coverage"||s.program==="unassigned"?"":pillarTabs(s,s.pillar,[["","All"],...pillarList])}${s.view==="coverage"?"":narrowed(s,cfg.stages)}${s.tab==="scripts"?"":searchBox(s)}`;
  const contract={programs:PROGRAMS,pillars:PILLARS,roles:ASSET_ROLES,states:CLASSIFICATION_STATES,target:{program:PROGRAMS[s.program]?s.program:"",pillar:s.pillar,week:s.week,sub:s.sub}};
- const page=render(`${kit.css}<style>${contentBoardCss}</style><div class="cb-page" data-content-board="${e(JSON.stringify(contract))}">${top}${main}</div>`,200,{script:pipelineScript+"\n"+contentBoardScript,youtube:true});
+ const page=render(`${kit.css}<style>${contentBoardCss}</style><div class="cb-page" data-content-board="${e(JSON.stringify(contract))}">${top}${main}</div>`,200,{script:pipelineScript+"\n"+courseUploadScript+"\n"+contentBoardScript,youtube:true,stream:true});
  // Remembered in this owner's browser only. Looking around never writes a record or a job setting.
  if(explicit)page.headers.append("Set-Cookie",`${COOKIE}=${encodeURIComponent(new URL(stateUrl(base(s)),"https://x").search.slice(1))}; Path=/admin/content; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax`);
  return page;

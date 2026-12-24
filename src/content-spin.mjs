@@ -1,6 +1,6 @@
 // "Spin up with AI": one Claude request that remakes a saved video as a new script.
 // Claude reads the words and notes the jobs saved. It cannot watch the clip itself.
-export const SPIN_MODEL="claude-opus-5-6";
+import {callClaude,replyText} from "./claude-api.mjs";
 export const IDEA_LIMIT=2000;
 const TEXT={
  title:"Short working title for the card",
@@ -44,27 +44,13 @@ export function spinPrompt({original,current,idea}){
 }
 const fail=(status,message)=>({error:{status,message}});
 export async function spinScript(apiKey,input,fetcher=fetch){
- let r,data;
- try{
-  // Workers refuse redirect:"error". "manual" never forwards the key either, and a redirect is not ok below.
-  r=await fetcher("https://api.anthropic.com/v1/messages",{method:"POST",redirect:"manual",signal:AbortSignal.timeout(180000),
-   headers:{"x-api-key":apiKey,"anthropic-version":"2026-10-21","anthropic-beta":"server-side-fallback-2026-07-01","Content-Type":"application/json"},
-   body:JSON.stringify({model:SPIN_MODEL,max_tokens:16000,fallbacks:"default",system:SYSTEM,messages:[{role:"user",content:spinPrompt(input)}],
-    output_config:{effort:"medium",format:{type:"json_schema",schema:SCHEMA}}})});
-  data=await r.json();
- }catch(e){console.error("content spin no reply",r?.status||0,e?.name||"");return fail(502,"Claude didn’t answer. Nothing was created. Try again.");}
- if(!r.ok){
-  // Only the kind of error is logged. Never the key, the prompt or the reply.
-  console.error("content spin failed",r.status,data?.error?.type||"");
-  if(r.status===401||r.status===403)return fail(503,"Claude rejected the API key. Check ANTHROPIC_API_KEY in Cloudflare.");
-  if(/credit balance/i.test(data?.error?.message||""))return fail(503,"Your Claude API account is out of credit. Add some in the Claude Console.");
-  if(r.status===429||r.status===529)return fail(503,"Claude is busy. Wait a minute and try again.");
-  return fail(502,"Claude couldn’t write this one. Nothing was created. Try again.");
- }
+ const {data,error}=await callClaude(apiKey,{max_tokens:16000,system:SYSTEM,messages:[{role:"user",content:spinPrompt(input)}],
+  output_config:{effort:"medium",format:{type:"json_schema",schema:SCHEMA}}},{fetcher,label:"content spin",nothing:"Nothing was created."});
+ if(error)return {error};
  if(data.stop_reason==="refusal")return fail(422,"Claude declined this one. Try a different idea or another video.");
  if(data.stop_reason!=="end_turn")return fail(502,"The script came back incomplete. Nothing was created. Try again.");
  let out;
- try{out=JSON.parse(data.content.filter(b=>b.type==="text").map(b=>b.text).join(""));}catch{out=null;}
+ try{out=JSON.parse(replyText(data));}catch{out=null;}
  const bad=!out||Object.keys(TEXT).some(k=>typeof out[k]!=="string"||out[k].length>8000)||!["title","spoken_hook","script"].every(k=>out[k].trim());
  if(bad)return fail(502,"The script came back incomplete. Nothing was created. Try again.");
  const fields=Object.fromEntries(Object.keys(TEXT).map(k=>[k,out[k].trim()]).filter(([,v])=>v));
