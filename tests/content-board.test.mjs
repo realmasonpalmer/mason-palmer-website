@@ -153,14 +153,18 @@ test("programs filter before paging and unlabelled cards stay visible in All",as
 
 test("one short menu and the same two quick choices on every screen",async()=>{
  const x=setup();
- for(const [q,on] of [["","Film"],["?tab=scripts","Scripts"],["?tab=scripts&view=coverage","Lessons"],["?tab=hooks","Hooks"],["?tab=videos","Videos"]]){
+ for(const [q,on] of [["","Film"],["?tab=scripts","Scripts"],["?tab=scripts&view=coverage","Scripts"],["?tab=hooks","Research"],["?tab=videos","Research"]]){
   const html=await x.page(q),nav=html.split('class="cb-nav"')[1].split("</nav>")[0];
-  assert.deepEqual([...nav.split("<details")[0].matchAll(/<a [^>]*>([^<]+)</g)].map(m=>m[1]),["Film","Scripts","Lessons"]);
+  assert.deepEqual([...nav.split("<details")[0].matchAll(/<a [^>]*>([^<]+)</g)].map(m=>m[1]),["Research","Scripts","Film","Course","Clients"]);
   assert.equal(nav.match(/(?:<a aria-current="page"[^>]*|<summary data-on="yes")>([^<]+)/)[1],on,q);
-  const labels=name=>[...html.split('aria-label="'+name+'"')[1].split("</nav>")[0].matchAll(/<a [^>]*>(?:<b>)?([^<]+)/g)].map(m=>m[1]),all=on==="Lessons"?[]:["All"];
+  const labels=name=>[...html.split('aria-label="'+name+'"')[1].split("</nav>")[0].matchAll(/<a [^>]*>(?:<b>)?([^<]+)/g)].map(m=>m[1]),all=q.includes("coverage")?[]:["All"];
   assert.deepEqual(labels("Program"),[...all,"Neck &amp; Shoulders","Lower Back",...(all.length?["Unassigned"]:[])],q);assert.deepEqual(labels("Sub-pillar"),[...all,"Listen","Lengthen","Strengthen"],q);
   assert.doesNotMatch(html.split("data-task")[0],/<select/,"no dropdowns above the cards");
  }
+ // Research says whose work it is, and what only the jobs need sits behind More.
+ for(const q of ["?tab=hooks","?tab=videos","?tab=creators"])assert.match(await x.page(q),/Other people’s work, kept with credit\. Clients never see it/);
+ const menu=(await x.page("")).split('class="cb-menu"')[1].split("</div>")[0];assert.deepEqual([...menu.matchAll(/<a [^>]*>([^<]+)/g)].map(m=>m[1]),["Job settings","Job log","Results","Brief"]);
+ assert.match(await x.page("?tab=scripts&program=lower_back"),/href="\/admin\/course\?program=lower_back"/);
  for(const q of ["?tab=creators","?tab=results","?tab=runs","?tab=brief","?tab=settings"]){const html=await x.page(q);assert.match(html,/class="cb-nav"/);assert.doesNotMatch(html,/cb-seg" aria/);}
  assert.equal((await x.page("")).match(/<button type="button" class="kanban-card-toggle cb-primary"/g).length,1,"Film has one main action");
 });

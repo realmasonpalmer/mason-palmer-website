@@ -86,21 +86,22 @@ test("clients see only published copies, and an edit waits for Publish",async t=
  await x.act({op:"publish",id:"N01"});await x.act({op:"remove",id:l});assert.equal((await x.get("/portal/?play="+l,c)).status,404);
  assert.ok(x.db.sql.prepare("SELECT detail FROM practice_portal_log WHERE subject='week:N01'").all().some(r=>r.detail.includes("Notice first.")));
 });
-test("two clients with different starts each see their own week, and the whole library",async t=>{
+test("two clients with different starts each see their own week, and only their own program",async t=>{
  const x=setup(t,{now:at("2027-01-05")});
  const one=x.put("lesson","neck_shoulders",1,"body_scan",{title:"Week one lesson"});x.put("lesson","neck_shoulders",2,"breathwork",{title:"Week two lesson"});
- const late=x.put("practice","neck_shoulders",9,"stability",{title:"Late video"}),guide=x.put("lesson","neck_shoulders",3,"anatomy",{media:"text",title:"Written three",description:"SECRET GUIDE"});x.put("lesson","lower_back",1,"body_scan",{title:"Back lesson"});x.put("practice","neck_shoulders",1,"breathwork",{title:"Slow breath"});
+ const late=x.put("practice","neck_shoulders",9,"stability",{title:"Late video"}),guide=x.put("lesson","neck_shoulders",3,"anatomy",{media:"text",title:"Written three",description:"SECRET GUIDE"});const other=x.put("lesson","lower_back",1,"body_scan",{title:"Back lesson",files:JSON.stringify([{id:"f1",name:"back.pdf",type:"application/pdf",size:9}])});x.put("practice","neck_shoulders",1,"breathwork",{title:"Slow breath"});
  for(const w of ["N01","N02","N03","N09","B01"])await x.act({op:"publish",id:w});
  await x.add();await x.add({name:"Bo",email:"bo@example.test",starts_on:"2027-01-05",ends_on:trialEnd("2027-01-05"),dates:JSON.stringify(scheduleFrom("2027-01-05"))});
  const a=await x.signIn("alex@example.test"),b=await x.signIn("bo@example.test");
  assert.match(await x.text("/portal/",a),/Week 2 of 4/);assert.match(await x.text("/portal/",a),/Fell behind\? No rush/);assert.match(await x.text("/portal/",b),/Week 1 of 4/);
  assert.equal((await x.get("/portal/?week=2",b)).status,404);assert.match(await x.text("/portal/?week=2",b),/Week 2 opens Tuesday, January 12/);assert.equal((await x.get("/portal/?week=5",a)).status,404);
- for(const c of [a,b]){const lib=await x.text("/portal/?screen=library",c);assert.match(lib,/Late video/);assert.match(lib,/Back lesson/);assert.doesNotMatch(lib,/Written three/);assert.equal((await x.get("/portal/?item="+late,c)).status,200);
+ for(const c of [a,b]){const lib=await x.text("/portal/?screen=library",c);assert.match(lib,/Late video/);assert.doesNotMatch(lib,/Back lesson/);for(const q of ["item="+other,"play="+other,"photo="+other,"item="+other+"&file=f1"])assert.equal((await x.get("/portal/?"+q,c)).status,404,q);assert.doesNotMatch(await x.text("/portal/?screen=library&q=back+lesson",c),/<b>Back lesson/);assert.doesNotMatch(lib,/Written three/);assert.equal((await x.get("/portal/?item="+late,c)).status,200);
   const no=await x.get("/portal/?item="+guide,c);assert.equal(no.status,404);assert.doesNotMatch(await no.text(),/SECRET/);assert.doesNotMatch(await x.text("/portal/?screen=library&q=secret",c),/Written three/);}
  assert.match(await x.text("/portal/?screen=program",b),/Opens Tuesday, January 12/);
  // Progress belongs to one person.
  await x.post({op:"done",id:one,on:"1",back:"/portal/?week=1"},a);assert.match(await x.text("/portal/?week=1",a),/Mark as not done/);assert.doesNotMatch(await x.text("/portal/",b),/Mark as not done/);
- await x.post({op:"day",on:"1"},a);assert.match(await x.text("/portal/",a),/1 of 3 to 5 days/);assert.match(await x.text("/portal/",b),/0 of 3 to 5 days/);
+ await x.post({op:"day",on:"1"},a);assert.match(await x.text("/portal/",a),/Practiced 1 day this week/);assert.match(await x.text("/portal/",b),/Practiced 0 days this week/);
+ await x.post({op:"done",id:other,on:"1"},a);assert.ok(!x.marks().some(m=>m.mark==="done:"+other));
  await x.post({op:"done",id:guide,on:"1"},b);assert.ok(!x.marks().some(m=>m.mark==="done:"+guide));
  assert.equal((await x.post({op:"done",id:one,on:"1",back:"https://evil.test/"},a)).headers.get("Location"),"/portal/");
  x.now=at("2027-01-13");assert.match(await x.text("/portal/",a),/Week 3 of 4/);assert.match(await x.text("/portal/?item="+guide,a),/SECRET GUIDE/);
@@ -114,7 +115,7 @@ test("a trial ends without continuing itself, and only the owner moves someone o
  await x.add({id,stage:"paused",ends_on:""});assert.match(await x.text("/portal/",c),/access is paused/);
  const hist=(await x.act({op:"client-log",id})).log.map(l=>l.text).join("|");assert.match(hist,/stage from Trial to Continuing/);assert.doesNotMatch(hist,/alex@/);
  await x.add({id,email:"new@example.test"});assert.match(await x.text("/portal/",c),/Email me a link/);
- assert.equal((await x.act({op:"client-remove",id})).code,200);for(const n of ["clients","keys","marks"])assert.equal(x.count(n),0);
+ assert.equal((await x.act({op:"client-remove",id})).code,200);assert.equal(x.count("keys"),0);assert.equal(x.count("clients"),1);assert.equal(x.count("marks"),1);
 });
 test("adding a client checks the dates and emails no one until asked",async t=>{
  const x=setup(t);const dates=scheduleFrom(START);

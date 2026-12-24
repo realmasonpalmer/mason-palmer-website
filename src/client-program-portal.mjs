@@ -5,9 +5,10 @@
 import {ensureRecordTables} from "./job-record-store.mjs";
 import {readPhoto,readFile,fileReply,playerFor,isId} from "./course-media.mjs";
 import {loadLive,filesOf} from "./course-publish.mjs";
-import {accessFor} from "./portal-rules.mjs";
-import {ensurePortalTables,clientByEmail,cleanEmail,isEmail,makeKey,dropKey,spendLink,sessionClient,underLimit,clearLimits,readMarks,setMark,clearMark,hashOf} from "./portal-store.mjs";
-import {clientScreen,clientFrame,clientCss,canOpen,playScript,HELP_EMAIL} from "./portal-view.mjs";
+import {accessFor,REMOVED} from "./portal-rules.mjs";
+import {ensurePortalTables,clientByEmail,cleanEmail,isEmail,makeKey,dropKey,readSettings,spendLink,sessionClient,underLimit,clearLimits,readMarks,setMark,clearMark,hashOf} from "./portal-store.mjs";
+import {upcomingVisits} from "./portal-visits.mjs";
+import {clientScreen,clientFrame,canOpen,playScript,portalPage,portalBar,portalHeaders,HELP_EMAIL} from "./portal-view.mjs";
 
 export const programPortalPath="/portal/";
 export const isProgramPortal=path=>["/portal","/portal/","/portal/enter"].includes(path);
@@ -16,17 +17,12 @@ const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt
 const link=(params={})=>{const q=new URLSearchParams(Object.entries(params).map(([k,v])=>[k,String(v)])).toString();return programPortalPath+(q?"?"+q:"");};
 const cookieOf=req=>(req.headers.get("Cookie")||"").split(/;\s*/).find(c=>c.startsWith(COOKIE+"="))?.slice(COOKIE.length+1)||"";
 const cookie=(value,age)=>`${COOKIE}=${value}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Lax`;
-const base={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow","Referrer-Policy":"same-origin"};
+const base=portalHeaders;
 const go=(to,headers={})=>new Response(null,{status:303,headers:{...base,Location:to,...headers}});
 const json=(status,body)=>Response.json(body,{status,headers:base});
 
-function page(req,title,body,{status=200,script="",headers={}}={}){
- const nonce=crypto.randomUUID().replaceAll("-","");
- const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>${e(title)} | Mason Palmer</title><link rel="stylesheet" href="/practice-type.css"><style nonce="${nonce}">html{background:#f5efe6}body{margin:0;font-family:var(--practice-text,system-ui,sans-serif);color:#29251f}.skip{position:absolute;left:-999px}.skip:focus{left:1rem;top:1rem;background:#fff;padding:.7rem;z-index:2}main{padding:clamp(0rem,3vw,2rem) clamp(0rem,3vw,1rem) 3rem}${clientCss}.mp-field{display:block;font-weight:600;margin:1.2rem 0 .8rem}.mp-field input{display:block;width:100%;min-height:50px;margin-top:.35rem;padding:.5rem .8rem;border:1px solid #bba890;border-radius:6px;background:#fff;color:inherit;font:inherit;font-size:16px}@media(max-width:600px){html{background:#fffdf8}.mp{border:0;border-radius:0}}</style></head><body><a class="skip" href="#main">Skip to content</a><main id="main">${body}</main>${script?`<script nonce="${nonce}">${script}</script>`:""}</body></html>`;
- return new Response(req.method==="HEAD"?null:html,{status,headers:{...base,"Content-Type":"text/html; charset=utf-8",
-  "Content-Security-Policy":`default-src 'none'; style-src 'self' 'nonce-${nonce}'; script-src 'nonce-${nonce}'; font-src 'self'; img-src 'self' https://i.ytimg.com https://*.cloudflarestream.com; frame-src https://www.youtube-nocookie.com https://*.cloudflarestream.com; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,...headers}});
-}
-const card=body=>`<div class="mp"><header class="mp-bar"><a href="${programPortalPath}">Mason Palmer</a></header><div class="mp-main">${body}</div></div>`;
+const page=portalPage;
+const card=body=>`<div class="mp">${portalBar(programPortalPath)}<main id="main" class="mp-door"><div class="mp-photo" aria-hidden="true"></div><div>${body}</div></main></div>`;
 const signIn=(req,{note="",status=200,headers}={})=>page(req,"Sign in",card(`<h1 class="mp-title">Your program</h1>${note?`<p role="alert"><b>${e(note)}</b></p>`:""}<p>Enter your email and Mason’s site will send you a link to get in. No password needed.</p><form method="post" action="${programPortalPath}"><input type="hidden" name="op" value="link"><label class="mp-field">Email<input type="email" name="email" maxlength="254" autocomplete="email" required></label><button class="mp-button">Email me a link</button></form><p class="mp-soon">Trouble getting in? <a href="mailto:${HELP_EMAIL}">Email Mason</a>.</p>`),{status,headers});
 
 // The email says nothing about a program or a person's body. An inbox is not a private place.
@@ -38,7 +34,7 @@ export async function sendSignIn(db,client,{origin,sendMail,env,now,invite=false
 }
 async function requestLink(db,env,email,{origin,sendMail,now}){
  const client=isEmail(email)?await clientByEmail(db,email):null;
- if(!client||!await underLimit(db,"client:"+client.id,3,10*MINUTE,now))return;
+ if(!client||client.stage===REMOVED||!await underLimit(db,"client:"+client.id,3,10*MINUTE,now))return;
  await sendSignIn(db,client,{origin,sendMail,env,now});
 }
 
@@ -67,8 +63,10 @@ const enter=req=>page(req,"Open your program",card(`<h1 class="mp-title">Welcome
 async function show(req,env,ctx,db,u,now){
  const q=u.searchParams,client=await sessionClient(db,cookieOf(req),now),media=q.has("play")||q.has("photo")||q.has("file");
  if(!client)return q.has("play")?json(401,{ok:false}):media?new Response("Sign in first",{status:401,headers:base}):signIn(req,cookieOf(req)?{note:"Please sign in again.",headers:{"Set-Cookie":cookie("",0)}}:{});
- const [{items,texts},marks]=await Promise.all([loadLive(db),readMarks(db,client.id)]);
- const m={client,a:accessFor(client,now),items,texts,marks,preview:false,to:link,photo:x=>link({photo:x.key}),file:(x,f)=>link({item:x.key,file:f.id})};
+ const [{items,texts},marks,settings]=await Promise.all([loadLive(db),readMarks(db,client.id),readSettings(db)]),a=accessFor(client,now,settings.library);
+ // A calendar problem must never lock someone out of their program.
+ const visits=settings.appointments==="on"&&!media&&["open","soon"].includes(a.state)?await upcomingVisits(db,client.email,now).catch(()=>{console.error("Portal appointments unavailable");return null;}):null;
+ const m={client,a,items,texts,marks,visits,preview:false,to:link,photo:x=>link({photo:x.key}),file:(x,f)=>link({item:x.key,file:f.id})};
  if(media){
   const id=q.get("play")||q.get("photo")||q.get("item"),x=items.find(x=>x.key===id),no=()=>q.has("play")?json(404,{ok:false}):new Response("Not available",{status:404,headers:base});
   if(!x||!canOpen(m,x))return no();
@@ -104,7 +102,7 @@ async function post(req,env,ctx,db,u,{origin,sendMail,now}){
  const key=cookieOf(req),client=await sessionClient(db,key,now);
  if(op==="signout"){await dropKey(db,key);return go(programPortalPath,{"Set-Cookie":cookie("",0)});}
  if(!client)return signIn(req,{note:"Please sign in again.",status:401});
- const a=accessFor(client,now),back=/^\/portal\/(\?[\w=&%.+-]*)?$/.test(f.get("back")||"")?f.get("back"):programPortalPath;
+ const a=accessFor(client,now,(await readSettings(db)).library),back=/^\/portal\/(\?[\w=&%.+-]*)?$/.test(f.get("back")||"")?f.get("back"):programPortalPath;
  if(a.state!=="open")return go(programPortalPath);
  const mark=async name=>f.get("on")==="1"?setMark(db,client.id,name,now):clearMark(db,client.id,name);
  if(op==="day"){await mark("day:"+a.today);return go(back+"#movements");}

@@ -1,6 +1,7 @@
 // Private storage for the client portal: who has access, sign-in links, sessions and progress.
 // Kept apart from course content and from practice_job_records, so no scheduled job, course
 // tool or AI request can read a client. Links and sessions are stored only as hashes.
+import {REMOVED,LIBRARY,localDay,shiftAfter} from "./portal-rules.mjs";
 const ready=new WeakMap();
 const TABLES=[
  "CREATE TABLE IF NOT EXISTS practice_portal_clients (id TEXT PRIMARY KEY NOT NULL, email TEXT NOT NULL COLLATE NOCASE UNIQUE, name TEXT NOT NULL, program_id TEXT NOT NULL, stage TEXT NOT NULL, starts_on TEXT NOT NULL, ends_on TEXT NOT NULL DEFAULT '', dates TEXT NOT NULL, time_zone TEXT NOT NULL, link_sent_ms INTEGER, created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL)",
@@ -9,6 +10,9 @@ const TABLES=[
  "CREATE TABLE IF NOT EXISTS practice_portal_marks (client_id TEXT NOT NULL, mark TEXT NOT NULL, at_ms INTEGER NOT NULL, PRIMARY KEY(client_id,mark))",
  "CREATE TABLE IF NOT EXISTS practice_portal_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at_ms INTEGER NOT NULL, subject TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '')",
  "CREATE INDEX IF NOT EXISTS practice_portal_log_subject ON practice_portal_log(subject,id)",
+ "CREATE TABLE IF NOT EXISTS practice_portal_settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
+ "CREATE TABLE IF NOT EXISTS practice_portal_payments (id TEXT PRIMARY KEY NOT NULL, client_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, amount_cents INTEGER NOT NULL, currency TEXT NOT NULL, source TEXT NOT NULL, at_ms INTEGER NOT NULL)",
+ "CREATE TABLE IF NOT EXISTS practice_portal_outbox (id TEXT PRIMARY KEY NOT NULL, client_id TEXT NOT NULL, kind TEXT NOT NULL, week INTEGER NOT NULL, status TEXT NOT NULL, at_ms INTEGER NOT NULL)",
  "CREATE TABLE IF NOT EXISTS practice_portal_limits (bucket TEXT PRIMARY KEY NOT NULL, starts_ms INTEGER NOT NULL, count INTEGER NOT NULL)",
 ];
 export async function ensurePortalTables(db){
@@ -27,13 +31,14 @@ export const listClients=async db=>(await rows(db.prepare("SELECT * FROM practic
 export const readClient=async(db,id)=>client(await db.prepare("SELECT * FROM practice_portal_clients WHERE id=?").bind(id).first());
 export const clientByEmail=async(db,email)=>client(await db.prepare("SELECT * FROM practice_portal_clients WHERE email=?").bind(email).first());
 export const log=(db,subject,action,detail,now)=>db.prepare("INSERT INTO practice_portal_log(at_ms,subject,action,detail) VALUES(?,?,?,?)").bind(now,subject,action,detail?JSON.stringify(detail):"");
-export const readLog=async(db,subject,limit=10)=>(await rows(db.prepare("SELECT at_ms,action,detail FROM practice_portal_log WHERE subject=? ORDER BY id DESC LIMIT ?").bind(subject,limit))).map(r=>({...r,detail:r.detail?JSON.parse(r.detail):null}));
+export const readLog=async(db,subject,limit=10)=>(await rows(db.prepare("SELECT id,at_ms,action,detail FROM practice_portal_log WHERE subject=? ORDER BY id DESC LIMIT ?").bind(subject,limit))).map(r=>({...r,detail:r.detail?JSON.parse(r.detail):null}));
 
 const FIELDS=["email","name","program_id","stage","starts_on","ends_on","dates","time_zone"];
 // Saves one client. The history says what changed, but never repeats a name or an email address.
 export async function saveClient(db,id,x,now){
  const old=await readClient(db,id),other=await clientByEmail(db,x.email);
- if(other&&other.id!==id)return {error:"Someone with that email is already on the list."};
+ if(other&&other.id!==id)return {error:other.stage===REMOVED?"You removed someone with that email. Restore them under Removed clients to bring their progress back.":"Someone with that email is already on the list."};
+ if(old?.stage===REMOVED)return {error:"Restore this client first."};
  const flat=(c,k)=>k==="dates"?JSON.stringify(c.dates):c[k];
  const changed=old?FIELDS.filter(k=>flat(old,k)!==flat(x,k)):FIELDS;
  if(!changed.length)return {client:old};
@@ -46,10 +51,58 @@ export async function saveClient(db,id,x,now){
  await db.batch(todo);
  return {client:await readClient(db,id)};
 }
-export async function removeClient(db,id,now){
- await db.batch([...["keys","marks"].map(t=>db.prepare(`DELETE FROM practice_portal_${t} WHERE client_id=?`).bind(id)),
-  db.prepare("DELETE FROM practice_portal_log WHERE subject=?").bind(id),db.prepare("DELETE FROM practice_portal_clients WHERE id=?").bind(id),log(db,id,"removed",null,now)]);
+const setStage=(db,id,from,to,now)=>[db.prepare("UPDATE practice_portal_clients SET stage=?,updated_ms=? WHERE id=?").bind(to,now,id),log(db,id,"changed",{stage:[from,to]},now)];
+// The stage someone was in before they were last moved to `to`, and when that happened.
+async function before(db,id,to){
+ for(const r of await readLog(db,id,200)){const s=r.detail?.stage;if(Array.isArray(s)&&s[1]===to)return {stage:s[0],at:r.at_ms};}
+ return null;
 }
+// Pausing hides everything on their next tap. Progress, dates and sign-in stay as they are.
+export async function pauseClient(db,c,now){if(!["trial","continuing"].includes(c.stage))return {error:"They aren’t active."};await db.batch(setStage(db,c.id,c.stage,"paused",now));return {};}
+export const pausedSince=async(db,c)=>{const b=c.stage==="paused"?await before(db,c.id,"paused"):null;return b?localDay(b.at,c.time_zone):"";};
+export async function resumeClient(db,c,{shift,now}){
+ if(c.stage!=="paused")return {error:"They aren’t paused."};
+ const was=await before(db,c.id,"paused"),stage=was&&was.stage!=="paused"&&was.stage!==REMOVED?was.stage:c.ends_on?"trial":"continuing";
+ const from=was?localDay(was.at,c.time_zone):"",days=from?Math.round((Date.parse(localDay(now,c.time_zone))-Date.parse(from))/86400000):0;
+ const moved=shift&&days>0?shiftAfter(c,from,days):c;
+ await db.batch([db.prepare("UPDATE practice_portal_clients SET stage=?,dates=?,ends_on=?,updated_ms=? WHERE id=?").bind(stage,JSON.stringify(moved.dates),moved.ends_on,now,c.id),
+  log(db,c.id,"changed",{stage:["paused",stage],...(moved!==c?{dates:[JSON.stringify(c.dates),JSON.stringify(moved.dates)],ends_on:[c.ends_on,moved.ends_on]}:{})},now)]);
+ return {client:await readClient(db,c.id),days:moved!==c?days:0};
+}
+// Removing signs them out everywhere and stops every link. Nothing about them is deleted.
+export async function removeClient(db,c,now){
+ if(c.stage===REMOVED)return {error:"They’re already removed."};
+ await db.batch([db.prepare("DELETE FROM practice_portal_keys WHERE client_id=?").bind(c.id),...setStage(db,c.id,c.stage,REMOVED,now)]);return {};
+}
+export async function restoreClient(db,c,now){
+ if(c.stage!==REMOVED)return {error:"They’re already on the list."};
+ const stage=(await before(db,c.id,REMOVED))?.stage||"paused";
+ await db.batch(setStage(db,c.id,REMOVED,stage,now));return {stage};
+}
+
+// ---------- settings ----------
+export const SETTINGS=Object.freeze({library:Object.keys(LIBRARY),appointments:["off","on"]});
+// `confirmed` lists what the owner has actually chosen. Everything else is only a default.
+export async function readSettings(db){
+ const saved=Object.fromEntries((await rows(db.prepare("SELECT key,value FROM practice_portal_settings"))).filter(r=>SETTINGS[r.key]?.includes(r.value)).map(r=>[r.key,r.value]));
+ return {library:"program",appointments:"off",...saved,confirmed:Object.keys(saved)};
+}
+export async function saveSettings(db,x,now){
+ const old=await readSettings(db),set=Object.entries(x).filter(([k,v])=>SETTINGS[k]?.includes(v));
+ await db.batch([...set.map(([k,v])=>db.prepare("INSERT INTO practice_portal_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(k,v)),log(db,"settings","changed",Object.fromEntries(set.map(([k,v])=>[k,[old[k],v]])),now)]);
+}
+
+// ---------- payment notes ----------
+// A record of money, kept apart from access. Nothing here charges anyone, and no payment changes what a
+// client can open. The id is the event's own, so the same event arriving twice counts once.
+export const TRIAL_PRICE=Object.freeze({amount_cents:100000,currency:"usd"});
+export const PAYMENT_STATES=Object.freeze({paid:"Paid",cleared:"Not paid",failed:"Failed",refunded:"Refunded",disputed:"Disputed"});
+export async function recordPayment(db,{id,client_id,status,source,amount_cents=TRIAL_PRICE.amount_cents,currency=TRIAL_PRICE.currency},now){
+ if(!id||!PAYMENT_STATES[status]||!["manual","test"].includes(source)||!Number.isSafeInteger(amount_cents)||amount_cents<=0)return {error:"That payment note isn’t valid."};
+ const r=await db.prepare("INSERT INTO practice_portal_payments(id,client_id,kind,status,amount_cents,currency,source,at_ms) VALUES(?,?,'trial',?,?,?,?,?) ON CONFLICT(id) DO NOTHING").bind(id,client_id,status,amount_cents,currency,source,now).run();
+ return {fresh:r.meta.changes===1};
+}
+export const payments=async db=>new Map((await rows(db.prepare("SELECT client_id,status,amount_cents,source,at_ms FROM practice_portal_payments ORDER BY at_ms,rowid"))).map(r=>[r.client_id,r]));
 
 // ---------- links and sessions ----------
 export async function makeKey(db,client_id,kind,ms,now){
@@ -63,11 +116,11 @@ export const dropKey=async(db,key)=>{if(KEY.test(key||""))await db.prepare("DELE
 export async function spendLink(db,key,now){
  if(!KEY.test(key||""))return null;
  const r=await db.prepare("UPDATE practice_portal_keys SET used_ms=? WHERE hash=? AND kind='link' AND used_ms IS NULL AND expires_ms>? RETURNING client_id").bind(now,await hashOf(key),now).first();
- return r?readClient(db,r.client_id):null;
+ const c=r?await readClient(db,r.client_id):null;return c&&c.stage!==REMOVED?c:null;
 }
 export async function sessionClient(db,key,now){
  if(!KEY.test(key||""))return null;
- return client(await db.prepare("SELECT c.* FROM practice_portal_keys k JOIN practice_portal_clients c ON c.id=k.client_id WHERE k.hash=? AND k.kind='session' AND k.expires_ms>?").bind(await hashOf(key),now).first());
+ return client(await db.prepare("SELECT c.* FROM practice_portal_keys k JOIN practice_portal_clients c ON c.id=k.client_id WHERE k.hash=? AND k.kind='session' AND k.expires_ms>? AND c.stage<>?").bind(await hashOf(key),now,REMOVED).first());
 }
 // True while a bucket is under its cap for this period.
 export async function underLimit(db,bucket,cap,period,now){

@@ -1,5 +1,6 @@
 // Styles and drawer script for the filtered Content board. The script runs beside
 // the shared Kanban script and takes over only cards that carry board data.
+import {flowCss} from "./content-flow.mjs";
 export const contentBoardCss=`
 .cb-page{max-width:1200px}.cb-page h1{margin:0 0 .6rem}
 .cb-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.9rem 1.5rem;margin:0 0 1.2rem}
@@ -40,7 +41,7 @@ main .cb-lessons{max-width:44rem;padding:0;margin:0 0 1.6rem;border:0;background
 .cb-prompter{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border:0;padding:0;background:#111;color:#fff}.cb-prompter[open]{display:flex;flex-direction:column}
 .cb-prompter-text{flex:1;overflow:auto;padding:35vh 7vw 70vh;font-size:clamp(2rem,7vw,4.2rem);line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere}.cb-prompter-bar{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;padding:.7rem 1rem calc(.7rem + env(safe-area-inset-bottom));background:#222}.cb-prompter-bar button{min-height:46px;padding:.4rem 1rem;font:inherit;border:1px solid #777;border-radius:8px;background:#333;color:#fff}.cb-prompter-bar label{display:flex;gap:.5rem;align-items:center;flex:1;min-width:9rem}.cb-prompter-bar input{flex:1;min-width:0}
 @media(max-width:680px){.cb-scroll{padding-inline:1.1rem}.cb-foot{padding-inline:1.1rem}}
-`;
+.cb-drawer .cb-plain{border:0;background:none;color:#625951;font:inherit;text-decoration:underline;min-height:44px;padding:0;cursor:pointer}${flowCss}`;
 
 export const contentBoardScript=String.raw`
 (()=>{
@@ -308,7 +309,16 @@ window.contentDrawer=function(first,firstCard,opener,d,setExit){
    buttons.push(pin);tools.append(c,pin);
   }else row.append(save);
   if(t.record==="script"&&window.courseUpload){
-   const pick=el("input"),up=btn("Upload filmed video",()=>{if(dirty()){say("Save your edits first.",true);return;}pick.click();},"cb-upload");pick.type="file";pick.accept="video/*";pick.hidden=true;buttons.push(up);
+   // Filmed and on YouTube: paste its link and it goes to this card's week in the Course portal.
+   const url=el("input"),add=btn("Add to course",null,"cb-upload"),put=field("Your video’s YouTube link",url);url.type="url";url.inputMode="url";url.placeholder="https://youtu.be/…";url.dataset.link="yes";buttons.push(add);
+   add.onclick=async()=>{
+    const link=url.value.trim();if(!link){url.focus();return;}if(dirty()){say("Save your edits first.",true);return;}if(busy)return;
+    busy=scroll.inert=true;refresh();say("Adding your video…");let failed="",item=null;
+    try{item=(await window.coursePost({op:"youtube",id:crypto.randomUUID(),url:link,card:t.id})).item;}catch(err){failed=err.message;}
+    busy=scroll.inert=false;refresh();if(failed){say(failed,true);return;}
+    const words=item?.where?"Added to "+item.where+". Publish that week in Course when it’s ready.":"Added. It’s going into your Course portal.",fresh=await getCard(t.record,t.id);changed=true;if(fresh){putTask(fresh);show(fresh,card,words);}else say(words);
+   };
+   const pick=el("input"),up=btn("Upload a file instead",()=>{if(dirty()){say("Save your edits first.",true);return;}pick.click();},"cb-plain");pick.type="file";pick.accept="video/*";pick.hidden=true;buttons.push(up);
    pick.onchange=async()=>{
     const file=pick.files[0];pick.value="";if(!file||busy)return;
     busy=scroll.inert=uploading=true;refresh();say("Uploading… Keep this card open.");let failed="";
@@ -317,7 +327,7 @@ window.contentDrawer=function(first,firstCard,opener,d,setExit){
     if(failed){say(failed,true);return;}
     const fresh=await getCard(t.record,t.id);changed=true;if(fresh){putTask(fresh);show(fresh,card,"Uploaded. It’s going into your Course portal.");}else say("Uploaded. It’s going into your Course portal.");
    };
-   scroll.querySelector("label").after(up,pick);
+   scroll.querySelector("label").after(put,add,up,pick);
   }
   tools.append(btn("Write a version myself",()=>{if(dirty()&&!window.confirm("Leave without saving your edits?"))return;draft(t,card);}));
   scroll.append(more,spun.box);

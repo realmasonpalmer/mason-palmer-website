@@ -13,7 +13,10 @@ The storage changes below (safe merging, paging, job checks) apply with the view
 
 Try it locally with invented records:
 `node tests/fixtures/serve-content-board.mjs`
-(old board on port 18791, new board on 18792).
+(old board on port 18791, new board on 18792). Add `demo` for a part-built, made-up course.
+
+The menu follows the work: Research, Scripts, Film, Course, Clients. Job settings, Job log, Results and Brief are under More.
+Their pages, addresses and records are unchanged, so scheduled jobs are not affected.
 
 ## Contract for scheduled jobs (`segment=records`)
 

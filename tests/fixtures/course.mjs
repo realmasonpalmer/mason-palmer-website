@@ -12,3 +12,16 @@ export function fakeStream({ready=true,caption="ready",vtt="WEBVTT\n\n1\n00:00.0
 export const said=out=>Response.json({stop_reason:"end_turn",content:[{type:"thinking",thinking:"",signature:"sig"},{type:"text",text:typeof out==="string"?out:JSON.stringify(out)}]});
 export const uses=(...calls)=>Response.json({stop_reason:"tool_use",content:[{type:"thinking",thinking:"",signature:"sig"},...calls.map(([name,input],i)=>({type:"tool_use",id:"tu"+i,name,input}))]});
 export const filed={program_id:"neck_shoulders",sub_pillar:"body_scan",week_number:1,role:"lesson",title:"Heavy shoulders",description:"Notice how your shoulders rest.",script_id:"",sure:true,reason:"It scans the shoulders."};
+// A made-up, part-built course: weeks 1 and 2 of Neck & Shoulders published, week 3 a draft, week 4 empty.
+// The video is a public test film, so playback can be tried for real.
+export async function demoCourse(db,now=Date.now()){
+ const {ensureRecordTables,writeRecord}=await import("../../src/job-record-store.mjs"),{publishWeek}=await import("../../src/course-publish.mjs"),{placeOf}=await import("../../src/course-plan.mjs");
+ await ensureRecordTables(db);
+ const add=(id,role,program,week,sub,title,more={})=>writeRecord(db,"course_item","00000000-0000-4000-8000-0000000000"+id,{media:"video",youtube:"aqz-KE-bpKQ",state:"placed",role,...placeOf(program,week,sub).place,title,description:"Sample text. Move slowly and stop if anything feels sharp.",duration:240,...more});
+ await add("01","lesson","neck_shoulders",1,"somatic_awareness","Notice your reach",{script_id:"S-5"});await add("02","practice","neck_shoulders",1,"breathwork","Slow breath reset");await add("03","practice","neck_shoulders",1,"body_scan","Shoulder scan");
+ await add("04","lesson","neck_shoulders",2,"body_scan","When shoulders creep up");await add("05","practice","neck_shoulders",2,"somatic_awareness","Shoulder drops");
+ await add("06","lesson","neck_shoulders",3,"self_assessment","Draft: looking to the side");
+ await add("07","lesson","lower_back",1,"body_scan","Stand after sitting");await add("08","lesson","neck_shoulders",2,"anatomy","A short guide",{media:"text",role:"extra",youtube:null,duration:null});
+ await writeRecord(db,"course_week","N01",{overview:"This week is about noticing. There is nothing to fix.",practice:"Pick one movement a day. Two minutes is plenty.",checkin:"How did reaching feel this week?"});
+ for(const id of ["N01","N02","B01"])await publishWeek(db,id,now);
+}
