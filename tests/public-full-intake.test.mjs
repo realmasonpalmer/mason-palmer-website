@@ -109,7 +109,7 @@ test("plan of care deck is prefilled from intake answers and escapes them",async
  assert.match(html,/Can’t sit at work/);assert.match(html,/Hike Dog Mountain/);assert.match(html,/Keep up with my kids/);
  assert.match(html,/Strengthen/);assert.match(html,/Threshold/);
  // One recommended program with two ways to pay. The massage packages are gone.
- assert.match(html,/\$3,950/);assert.match(html,/Save \$550/);assert.match(html,/\$750<small>\/month/);assert.match(html,/Six payments<\/b><br>\$4,500 total/);
+ assert.match(html,/\$3,950/);assert.match(html,/Save \$550/);assert.match(html,/\$750<small> a month/);assert.match(html,/Six payments<\/b><br>\$4,500 total/);
  assert.doesNotMatch(html,/\$250|\$1,350|\$2,400|60-minute/);
  assert.equal(planOfCareFields({version:1,name:"A",answers:JSON.stringify(["Neck","x","","Run","Family"])}).priority,"Neck");
  assert.equal(renderPlanOfCare({version:9,name:"A",answers:"[]"}),null);
@@ -130,9 +130,9 @@ test("v3 scores discomfort only and carries every answer to the record and the d
  for(const q of questionsV3)assert.ok(record.includes(q));
  assert.ok(record.indexOf("Open slide deck")>record.indexOf("</details>"));
  const deck=renderPlanOfCare(rows[0]);
- for(const text of ["Low back &lt;b&gt;","<b>8</b>/10","Left hip","Since May, worse sitting","Can’t lift my son","Hike Dog Mountain","He turns five in June","How we’ll know it’s working"])assert.ok(deck.includes(text),text);
+ for(const text of ["Low back &lt;b&gt;","<b>8</b> out of 10","Since May, worse sitting","Can’t lift my son","Hike Dog Mountain","He turns five in June","We’ll track it together"])assert.ok(deck.includes(text),text);
  // No score yet is said plainly; a damaged record has no deck.
- assert.match(renderPlanOfCare({version:3,name:"A",answers:JSON.stringify({issues:[],goals:["","","",""]})}),/We’ll set your starting point together/);
+ assert.match(renderPlanOfCare({version:3,name:"A",answers:JSON.stringify({issues:[],goals:["","","",""]})}),/We’ll find your start point/);
  assert.equal(renderPlanOfCare({version:3,name:"A",answers:"[]"}),null);
  const page=await (await worker.fetch(new Request(origin+"/intake"),env)).text();
  for(const q of questionsV3)assert.ok(page.includes(q),q);
@@ -143,7 +143,7 @@ test("the goal slide shows the client’s goal without a photo and shrinks long 
  assert.match(slide("Run a 10K"),/center best" id="goal">[^]*“Run a 10K”/);assert.doesNotMatch(slide("Run a 10K"),/url\(/);
  assert.match(slide("a".repeat(66)),/best medium" /);assert.match(slide("word ".repeat(40)),/best long" /);
  // Nothing is put in the client’s mouth when they left it blank.
- assert.match(slide(""),/What would you love to get back to/);assert.doesNotMatch(slide(""),/“/);
+ assert.match(slide(""),/What do you want to get back to/);assert.doesNotMatch(slide(""),/“/);
 });
 
 test("the deck tidies name capitalization",async()=>{
