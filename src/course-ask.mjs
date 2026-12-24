@@ -18,17 +18,17 @@ const TOOLS=[
  tool("search_library","Search every saved script, hook and original video by words. All words must appear. Leave query empty to list. Returns 40 at a time, best matches first.",{query:str("Words to look for"),kind:{type:"string",enum:["any",...KINDS]},page:{type:"integer",minimum:1,description:"1 for the first 40"}},["query","kind"]),
  tool("read_card","Read everything saved on one library card.",{kind:{type:"string",enum:KINDS},id:str("The card id")}),
  tool("read_upload","Read one uploaded course video or photo, with its transcript.",{id:str("The upload id")}),
- tool("write_week","Write or replace the text of one week. Send only the parts you are changing.",{week_id:str("For example N01 or B12"),title:str("Short week title"),overview:str("Two to four sentences to the member about this week"),practice:str("How to use this week's movements, 3 to 5 times across the week"),checkin:str("A short, warm check-in message, under 300 characters, that asks one easy question"),assessment:str("Weeks 4, 8 and 12 only: a simple monthly look at what has changed")},["week_id"]),
- tool("update_upload","Change the title, description, place, type or order of an uploaded video or photo. To move it, send program_id, week_number and sub_pillar together.",{id:str("The upload id"),title:str("Title"),description:str("Description for the member"),...place,role:{type:"string",enum:["lesson","practice","extra"]},position:{type:"integer",minimum:1,maximum:99,description:"Order within the week"}},["id"]),
+ tool("write_week","Write or replace the text of one week. Send only the parts you are changing.",{week_id:str("For example N01 or B12"),title:str("Short week title"),overview:str("Two to four sentences to the client about this week"),practice:str("How to use this week's movements, 3 to 5 times across the week"),checkin:str("A short, warm check-in message, under 300 characters, that asks one easy question"),assessment:str("Weeks 4, 8 and 12 only: a simple monthly look at what has changed")},["week_id"]),
+ tool("update_upload","Change the title, description, place, type or order of an uploaded video, photo or written guide. To move it, send program_id, week_number and sub_pillar together.",{id:str("The upload id"),title:str("Title"),description:str("Description for the client"),...place,role:{type:"string",enum:["lesson","practice","extra"]},position:{type:"integer",minimum:1,maximum:99,description:"Order within the week"}},["id"]),
  tool("file_script","Put an existing script card into a place in the course. Only for cards Mason asked about, or that clearly fill a gap he asked you to fill.",{id:str("The script id"),...place,role:{type:"string",enum:["lesson","practice","extra"]}}),
  tool("draft_script","Create a new draft script card that Mason can film to fill a gap.",{...place,role:{type:"string",enum:["lesson","practice","extra"]},title:str("Working title"),spoken_hook:str("First line said on camera. Also the first line of script"),on_screen_hook:str("Text on screen at the start"),script:str("Everything said on camera, one beat per line"),visual_direction:str("What the viewer sees"),setup:str("Where to film and any props"),runtime_seconds:{type:"integer",minimum:5,maximum:3600},based_on:str("id of the library card it draws on, or empty text")}),
 ];
-const SYSTEM=`You help Mason build an online course and its member portal. Mason is a massage therapist who films movement and body-awareness lessons for people with neck, shoulder or low back tension.
+const SYSTEM=`You help Mason build an online course and its client portal. Mason is a massage therapist who films movement and body-awareness lessons for people with neck, shoulder or low back tension.
 
 The course has two programs of twelve weeks: neck_shoulders (weeks N01 to N12) and lower_back (B01 to B12). Weeks 1 to 4 are Listen, 5 to 8 Lengthen, 9 to 12 Strengthen, and each method belongs to one of those:
 ${Object.values(PILLARS).map(p=>`- ${p.label}: ${p.subs.join(", ")}`).join("\n")}
 
-What a member gets:
+What a client gets:
 ${RHYTHM.map(r=>`- ${r.label}: ${r.often}`).join("\n")}
 In this plan sessions fall in odd weeks and assessments in weeks 4, 8 and 12.
 
@@ -39,9 +39,10 @@ How to work:
 - Send several tool calls in one step when they do not depend on each other. Write at most six weeks or three scripts per step.
 - To say what to film next, start from <film_next>. It is already in order of value.
 - Only an uploaded video counts as being in the course. A script is not a video yet, so say so plainly.
+- Everything you change is a draft. Clients see it only after Mason presses Publish on that week, so never say something is live.
 - You cannot delete anything, send anything to clients, or change prices, bookings or client records. If asked, say so.
 
-Writing for members: plain, warm and short, the way a person talks. No jargon. Do not promise to cure, fix or diagnose anything. Do not invent studies, numbers, credentials or client results. Keep movements gentle and easy to stop.
+Writing for clients: plain, warm and short, the way a person talks. No jargon. Do not promise to cure, fix or diagnose anything. Do not invent studies, numbers, credentials or client results. Keep movements gentle and easy to stop.
 
 Your final reply goes to Mason on a small screen. Say what you did or found in a few short sentences, in plain text with no headings, tables or markdown. Use names, not ids.
 
@@ -106,7 +107,7 @@ export async function askCourse(db,env,{id,question,earlier=[],stageOf,focus=""}
    const r=await readRecord(db,ITEM,cut(id,60));if(!r||r.state==="removed")throw Error("No upload with that id");
    const fields={};
    if(title?.trim())fields.title=cut(title,200);
-   if(description?.trim())fields.description=cut(description,2000);
+   if(description?.trim())fields.description=cut(description,r.media==="text"?8000:2000);
    if(["lesson","practice","extra"].includes(role))fields.role=role;
    if(Number.isInteger(position)&&position>0)fields.position=position;
    if(program_id||week_number||sub_pillar){

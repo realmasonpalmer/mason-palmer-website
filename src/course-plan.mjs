@@ -66,11 +66,11 @@ export function filmNext(items,cards,{focus="",program="",count=Infinity}={}){
  for(const n of [2,3])for(const w of WEEKS.filter(w=>programs.includes(w.program))){
   if(items.filter(x=>video(x)&&x.lesson_id===w.id&&x.role==="practice").length>=n)continue;
   const sub=PILLARS[w.pillar].subs.filter(s=>!LESSON_ONLY.includes(s)).sort((a,b)=>got(w.program,a)-got(w.program,b))[0];
-  push(w.program,w,"practice",sub,`Week ${w.week} could use another movement, so members repeat less.`);add(w.program,sub);
+  push(w.program,w,"practice",sub,`Week ${w.week} could use another movement, so clients repeat less.`);add(w.program,sub);
  }
  return out.slice(0,count);
 }
-// The three to five movements a member sees in a week: that week's own first, then earlier
+// The three to five movements a client sees in a week: that week's own first, then earlier
 // ones from the same program, newest first, since practices are repeated as needed.
 export function weekMovements(items,program,week){
  const all=items.filter(x=>video(x)&&x.program_id===program&&x.role==="practice"),own=weekItems(all,lessonId(program,week)).slice(0,5);

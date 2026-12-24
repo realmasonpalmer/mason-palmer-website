@@ -11,14 +11,16 @@ export const courseCss=`
 .cp-list{list-style:none;margin:0;padding:0}.cp-list li{display:flex;align-items:center;justify-content:space-between;gap:1rem;border-top:1px solid #e6dfd3}.cp-list li>div{padding:.8rem 0;min-width:0}.cp-list b{display:block;font-weight:600;overflow-wrap:anywhere}.cp-list small{display:block;color:#625951;font-size:.88rem}.cp-list [data-open]{flex:1;min-height:58px;padding:.6rem 0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .cp-attention{margin:0 0 1.4rem;padding:0 1.1rem;border:1px solid #d9b98a;border-radius:14px;background:#fff8ea}.cp-attention li:first-child{border-top:0}
 .cp-next{margin:0;max-width:none!important}.cp-next h2{font-size:clamp(1.5rem,4.5vw,2rem);line-height:1.2;margin:.5rem 0 .3rem}.cp-next p{margin:.3rem 0}.cp-next .cb-primary{margin-top:1.2rem;display:inline-flex;min-width:12rem;text-decoration:none}
-.cp-later>summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600;color:#625951;list-style:none}.cp-later>summary::-webkit-details-marker{display:none}:is(.cp-later,.cp-week)>summary::after{content:"";flex:none;width:.45rem;height:.45rem;margin:-.2rem .3rem 0 .6rem;border:solid #625951;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}.cp-week>summary>span:first-child{flex:1;min-width:0}
+.cp-later>summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600;color:#625951;list-style:none}:is(.cp-later,.cp-dates)>summary::-webkit-details-marker{display:none}:is(.cp-later,.cp-week,.cp-dates)>summary::after{content:"";flex:none;width:.45rem;height:.45rem;margin:-.2rem .3rem 0 .6rem;border:solid #625951;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}.cp-week>summary>span:first-child{flex:1;min-width:0}
 .cp-course{margin:2.4rem 0 0}.cp-course>.cb-seg{margin:.9rem 0 .6rem}.cp-course h3{margin:1.6rem 0 .2rem;font-size:1.05rem}
 .cp-week{border-bottom:1px solid #ded5c9}.cp-week>summary{display:flex;align-items:center;justify-content:space-between;gap:1rem;min-height:58px;cursor:pointer;list-style:none}.cp-week>summary::-webkit-details-marker{display:none}.cp-body{padding:0 0 1.4rem}
 .cp-adds{display:flex;gap:.6rem;flex-wrap:wrap;padding:.8rem 0}.cp-add{display:inline-flex;align-items:center;min-height:44px;padding:0 1rem;border:1px dashed #b9a994;border-radius:10px;font-weight:600;font-size:.94rem}
 .cp label:not(.cp-file){display:block;margin:.8rem 0 0;font-size:.9rem;font-weight:650}.cp label small{font-weight:400;color:#625951;margin-left:.3rem}.cp :is(form,.cp-fields) :is(input,textarea,select){display:block;width:100%;margin:.3rem 0 0;padding:.6rem .7rem;border:1px solid #cabcab;border-radius:9px;background:#fffdf8;color:inherit;font:inherit;font-size:16px;font-weight:400;line-height:1.5;resize:vertical}
 .cp-week .cp-row{margin-top:1rem;justify-content:flex-start}.cp-week .cp-row a{display:inline-flex;align-items:center;min-height:44px}
-.cp-dialog{position:fixed;inset:0 0 0 auto;width:min(30rem,100vw);height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#f8f5ef;color:inherit;box-shadow:-12px 0 40px #2f261d33}.cp-dialog::backdrop{background:#2f261d66}.cp-dialog[open]{display:flex;flex-direction:column}.cp-dialog header,.cp-dialog footer{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.6rem 1.1rem;background:#fffdf8;border-bottom:1px solid #ded5c9;flex:none}.cp-dialog footer{border:0;border-top:1px solid #ded5c9;padding-bottom:calc(.6rem + env(safe-area-inset-bottom))}.cp-dialog header button{width:46px;height:46px;border:0;background:none;font-size:1.6rem;cursor:pointer}.cp-fields{flex:1;overflow:auto;padding:1rem 1.1rem;overscroll-behavior:contain}.cp-fields .mp-shot{margin:0 0 .4rem}.cp-dialog [role=status]{margin:0;padding:0 1.1rem;background:#fffdf8;color:#7a2616}
-.cp-preview{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.4rem 1rem;margin:0 0 1rem}.cp-weeks{display:flex;justify-content:space-between;margin:1rem 0}.cp-weeks a{display:inline-flex;align-items:center;min-height:46px;font-weight:600;text-decoration:none}
+.cp-dialog{position:fixed;inset:0 0 0 auto;width:min(30rem,100vw);height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#f8f5ef;color:inherit;box-shadow:-12px 0 40px #2f261d33}.cp-dialog::backdrop{background:#2f261d66}.cp-dialog[open]{display:flex;flex-direction:column}.cp-dialog header,.cp-dialog footer{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.6rem 1.1rem;background:#fffdf8;border-bottom:1px solid #ded5c9;flex:none}.cp-dialog footer{border:0;border-top:1px solid #ded5c9;padding-bottom:calc(.6rem + env(safe-area-inset-bottom))}.cp-dialog header button{width:46px;height:46px;border:0;background:none;font-size:1.6rem;cursor:pointer}.cp-fields{flex:1;overflow:auto;padding:1rem 1.1rem;overscroll-behavior:contain}.cp-fields .mp-shot{margin:0 0 .4rem}.cp-dialog [role=status]{margin:0;padding:0 1.1rem;background:#fffdf8;color:#4e3124;font-weight:600}
+.cp-preview{display:grid;grid-template-columns:1fr auto;align-items:center;gap:.6rem 1rem;margin:0 0 1rem;padding:1rem 1.1rem;border:1px solid #d9b98a;border-radius:14px;background:#fff8ea}.cp-preview p{margin:0}.cp-preview label{margin:0!important}.cp-preview select{display:block;width:100%;min-height:46px;margin-top:.3rem;padding:.4rem .7rem;border:1px solid #cabcab;border-radius:9px;background:#fffdf8;color:inherit;font:inherit;font-size:16px}.cp-links{display:flex;flex-direction:column;align-items:flex-end}.cp-links a{display:inline-flex;align-items:center;min-height:44px}.cp-frame{margin-top:1rem}
+.cp-link{min-height:44px;padding:0 .3rem;border:0;background:none;color:#625951;font:inherit;text-decoration:underline;cursor:pointer}.cp-up{flex:none;width:44px;height:44px;border:1px solid #cabcab;border-radius:10px;background:#fffdf8;color:inherit;font:inherit;cursor:pointer}button.cp-add{background:none;color:inherit;font-family:inherit;cursor:pointer}
+.cp-clients{margin:0 0 1rem}.cp-dates{margin:1rem 0 0;border-top:1px solid #ded5c9}.cp-dates>summary{list-style:none;justify-content:space-between;min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}.cp-attach>div{display:flex;align-items:center;gap:.6rem;border-top:1px solid #e6dfd3;padding:.3rem 0}.cp-attach span{flex:1;overflow-wrap:anywhere}.cp-fields h3{margin:1.4rem 0 .5rem;font-size:1rem}
 @media(max-width:680px){.cp .cb-seg{width:100%}.cp-next .cb-primary{width:100%}.cp-list li:has(.cp-small){align-items:center}}
 `;
 
@@ -68,6 +70,12 @@ async function photo(file){
 }
 let busy=0;
 window.addEventListener("beforeunload",ev=>{if(busy)ev.preventDefault();});
+const read64=blob=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]||"");r.onerror=()=>no(Error("That file couldn’t be read."));r.readAsDataURL(blob);});
+window.courseAttach=async(id,file,progress)=>{
+ if(file.size>10000000)throw Error("That file is over 10 MB.");
+ const SIZE=1350000,parts=Math.max(1,Math.ceil(file.size/SIZE)),key=crypto.randomUUID();let r;busy++;
+ try{for(let part=0;part<parts;part++){progress(part/parts);r=await send({op:"file",id,file:key,part,parts,name:file.name,data:await read64(file.slice(part*SIZE,(part+1)*SIZE))});}return r.item;}finally{busy--;}
+};
 window.courseUpload=async(file,{note="",card="",progress=()=>{}}={})=>{
  const id=crypto.randomUUID(),base={id,name:file.name,note,card};busy++;
  try{
@@ -92,18 +100,7 @@ const el=(tag,txt,cls)=>{const x=document.createElement(tag);if(txt)x.textConten
 const btn=(label,run,cls)=>{const b=el("button",label,cls);b.type="button";b.onclick=run;return b;};
 const human=x=>{const s=String(x||"").replace(/_/g," ");return s.charAt(0).toUpperCase()+s.slice(1);};
 
-// ---------- videos: a signed link is fetched only when a tile is on screen or tapped
-const links=new Map(),link=id=>{if(!links.has(id))links.set(id,fetch("/admin/course?play="+id,{redirect:"error"}).then(r=>r.json()).then(x=>x.ok?x:null).catch(()=>null).then(x=>{if(!x)links.delete(id);return x;}));return links.get(id);};
-const seen=new IntersectionObserver(list=>{for(const x of list)if(x.isIntersecting){seen.unobserve(x.target);link(x.target.dataset.play).then(v=>{if(v)x.target.style.backgroundImage='url("'+v.poster+'")';});}});
-const watch=()=>$$("[data-play]").forEach(x=>seen.observe(x));
-async function play(b){
- const v=await link(b.dataset.play);
- if(!v){b.replaceChildren(el("span","This video can’t play right now."));return;}
- const f=el("iframe","","mp-shot");f.src=v.player+"?autoplay=true";f.allow="autoplay; encrypted-media; picture-in-picture; fullscreen";f.allowFullscreen=true;f.title=b.getAttribute("aria-label")||"Video";b.replaceWith(f);
-}
-root.addEventListener("click",ev=>{const b=ev.target.closest("[data-play]");if(b)play(b);});
-watch();
-
+$("[data-go]")?.addEventListener("change",ev=>{location.href=ev.target.value;});
 const area=$("[data-live]");if(!area)return;
 // ---------- the box at the top
 const text=$("#cp-text"),pick=$("[data-pick]"),chosen=$(".cp-files"),go=$("[data-send]"),out=$(".cp-answer");
@@ -115,7 +112,7 @@ pick.onchange=()=>{files.push(...pick.files);pick.value="";list();};
 const post=$(".cp-post");
 post.addEventListener("dragover",ev=>ev.preventDefault());
 post.addEventListener("drop",ev=>{if(ev.dataTransfer.files.length){ev.preventDefault();files.push(...ev.dataTransfer.files);list();}});
-go.onclick=()=>{if(working)return;const said=text.value.trim();if(files.length)upload(files.slice(),{note:said},true);else if(said)ask(said,true);else text.focus();};
+go.onclick=()=>{if(working)return;const said=text.value.trim();if(files.length)upload(files.slice(),{note:said},true);else if(said){const yt=said.match(/(?:https?:\/\/)?(?:[\w-]+\.)?(?:youtube\.com|youtu\.be)\/\S+/i);if(yt)youtube(yt[0],said.replace(yt[0],"").trim());else ask(said,true);}else text.focus();};
 text.addEventListener("keydown",ev=>{if(ev.key==="Enter"&&(ev.metaKey||ev.ctrlKey)){ev.preventDefault();go.click();}});
 
 async function upload(todo,opts,fromBox){
@@ -130,6 +127,12 @@ async function upload(todo,opts,fromBox){
  const added=landed.filter(x=>x?.state==="placed");
  if(added.length===todo.length)tell(added.map(x=>(x.unsure?"Best guess for “":"Added “")+x.title+"”: "+x.where+".").join("\n"));
  else tell("Uploaded. Claude is finding where "+(todo.length>1?"they go":"it goes")+". You can leave this page.");lock(false);refresh();
+}
+async function youtube(url,note){
+ lock(true);tell("Adding your YouTube video…");
+ try{const {item}=await window.coursePost({op:"youtube",id:crypto.randomUUID(),url,note});text.value="";tell(item.state==="placed"?(item.unsure?"Best guess for “":"Added “")+item.title+"”: "+item.where+".":"Added. Claude is finding where it goes. You can leave this page.");}
+ catch(err){tell(err.message,true);}
+ lock(false);refresh();
 }
 async function ask(question,fromBox){
  lock(true);tell("Thinking…");const id=crypto.randomUUID();let end=null;
@@ -165,7 +168,7 @@ async function refresh(){
   const fresh=new DOMParser().parseFromString(await r.text(),"text/html").querySelector("[data-live]");
   if(!fresh||edited()||$("dialog[open]"))return;
   for(const d of $$("details[open]",area)){const same=d.id?fresh.querySelector("#"+d.id):fresh.querySelector(".cp-later");if(same)same.open=true;}
-  area.replaceChildren(...fresh.childNodes);poll();
+  area.replaceChildren(...fresh.childNodes);window.watchTiles(area);poll();
  }catch{}
 }
 let timer=0;
@@ -184,15 +187,27 @@ function poll(){
 poll();
 area.addEventListener("change",ev=>{const x=ev.target;if(x.matches("[data-upload]")&&x.files.length&&!working){upload([x.files[0]],{note:x.dataset.note||"",card:x.dataset.card||""});x.value="";out.scrollIntoView({block:"nearest"});}});
 area.addEventListener("input",ev=>{const f=ev.target.closest("form[data-week]");if(f){f.dataset.changed="1";$("[data-save]",f).hidden=false;}});
+const act=async(b,run)=>{if(b.disabled)return;b.disabled=true;try{await run();}catch(err){tell(err.message,true);out.scrollIntoView({block:"nearest"});}b.disabled=false;};
+const saveWeek=async f=>{await window.coursePost({op:"week",id:f.dataset.week,...Object.fromEntries(new FormData(f))});delete f.dataset.changed;};
 area.addEventListener("submit",async ev=>{
  const f=ev.target.closest("form[data-week]");if(!f)return;ev.preventDefault();
  const b=$("[data-save]",f);b.disabled=true;b.textContent="Saving…";
- try{await window.coursePost({op:"week",id:f.dataset.week,...Object.fromEntries(new FormData(f))});delete f.dataset.changed;b.textContent="Saved";setTimeout(()=>{if(!f.dataset.changed)b.hidden=true;b.textContent="Save";},1500);}
+ try{await saveWeek(f);b.textContent="Save";b.hidden=true;await refresh();}
  catch(err){b.textContent="Save";tell(err.message,true);out.scrollIntoView({block:"nearest"});}
  b.disabled=false;
 });
 area.addEventListener("click",ev=>{
  const a=ev.target.closest("[data-ask]");if(a&&!working){ask(a.dataset.ask);return;}
+ const g=ev.target.closest("[data-guide]");if(g){act(g,async()=>{const {item}=await window.coursePost({op:"guide",id:crypto.randomUUID(),week:g.dataset.guide});await refresh();edit(item);});return;}
+ const up=ev.target.closest("[data-up]");if(up){act(up,async()=>{
+  const li=up.closest("li"),rows=[...li.parentNode.children],i=rows.indexOf(li),ids=rows.map(r=>JSON.parse(r.dataset.item).id);[ids[i-1],ids[i]]=[ids[i],ids[i-1]];
+  await window.coursePost({op:"order",id:up.closest(".cp-week").id,ids:ids.join(",")});await refresh();
+  const moved=$$("[data-item]",area).find(r=>r.dataset.item.includes(ids[i-1]));(moved?.querySelector("[data-up]")||moved?.querySelector("[data-open]"))?.focus();});return;}
+ const pub=ev.target.closest("[data-publish]");if(pub){
+  const w=pub.closest(".cp-week"),f=$("form",w),n=Number(pub.dataset.publish),who=Number(pub.dataset.active);
+  if(!confirm("Publish this week? It includes the writing"+(n?" and "+n+(n===1?" item":" items"):"")+". "+(who?who+(who===1?" client is":" clients are")+" in this program now. They see the week once it opens for them, and videos show in the library right away.":"No one is in this program yet.")))return;
+  act(pub,async()=>{if(f.dataset.changed)await saveWeek(f);await window.coursePost({op:"publish",id:w.id});await refresh();});return;}
+ const hide=ev.target.closest("[data-hide]");if(hide){if(confirm("Hide this week from clients? Its videos leave their library too. Your drafts and their progress stay."))act(hide,async()=>{await window.coursePost({op:"hide",id:hide.closest(".cp-week").id});await refresh();});return;}
  const o=ev.target.closest("[data-open]");if(o)edit(JSON.parse(o.closest("[data-item]").dataset.item));
 });
 window.addEventListener("beforeunload",ev=>{if(edited())ev.preventDefault();});
@@ -204,31 +219,43 @@ function edit(t){
  const field=(label,node)=>{const l=el("label",label);l.append(node);return l;};
  const pickOne=(options,value,empty)=>{const s=el("select");if(empty)s.append(new Option(empty,""));for(const [v,l] of options)s.append(new Option(l,v));s.value=String(value||"");return s;};
  if(t.media==="photo"){const i=el("img","","mp-shot");i.src="/admin/course?photo="+t.id;i.alt=t.title;body.append(i);}
- else if(!["uploading","failed"].includes(t.state)){const b=btn("",null,"mp-shot");b.dataset.play=t.id;b.setAttribute("aria-label","Play "+t.title);b.append(el("span","","mp-play"));body.append(b);seen.observe(b);}
+ else if(t.media==="video"&&!["uploading","failed"].includes(t.state)){const b=btn("",null,"mp-shot");b.dataset.play=t.id;b.setAttribute("aria-label","Play "+t.title);b.append(el("span","","mp-play"));body.append(b);if(t.youtube)body.append(el("p","On YouTube. Anyone with its link can watch it.","cb-meta"));}
  const ready=!["uploading","transcribing","failed"].includes(t.state);
  if(t.problem)body.append(el("p",t.problem));
  if(!ready&&!t.problem)body.append(el("p","This video is still being prepared. Its details show up here in a minute or two."));
  if(t.reason)body.append(el("p",(t.unsure?"Claude’s best guess: ":"Why it’s here: ")+t.reason,"cb-meta"));
  let dirty=false;
  if(ready){
-  const title=el("input"),description=el("textarea");title.value=t.title;title.maxLength=200;description.value=t.description;description.rows=5;description.maxLength=2000;
+  const title=el("input"),description=el("textarea");title.value=t.title;title.maxLength=200;description.value=t.description;description.rows=t.media==="text"?14:5;description.maxLength=t.media==="text"?8000:2000;
   const role=pickOne(Object.entries(C.roles),t.role),program=pickOne(Object.entries(C.programs).map(([k,p])=>[k,p.label]),t.program_id,"Choose a program");
   const week=pickOne(Array.from({length:12},(_,i)=>[String(i+1),"Week "+(i+1)]),t.week_number,"Choose a week"),method=el("select");
   // A week belongs to one sub-pillar, so only its methods can be chosen.
   const methods=keep=>{const p=Object.values(C.pillars).find(p=>p.weeks.includes(Number(week.value)));method.replaceChildren(new Option(p?"Choose a method":"Choose a week first",""),...(p?p.subs:[]).map(s=>new Option(human(s),s)));method.value=p?.subs.includes(keep)?keep:"";};
   methods(t.sub_pillar);week.addEventListener("change",()=>methods(method.value));
-  body.append(field("Title",title),field("Description",description),field("Type",role),field("Program",program),field("Week",week),field("Method",method));
+  body.append(field("Title",title),field(t.media==="text"?"Guide":"Description",description),field("Type",role),field("Program",program),field("Week",week),field("Method",method));
   body.addEventListener("input",()=>{dirty=true;});body.addEventListener("change",()=>{dirty=true;});
+  // Files save as soon as they are added, apart from the fields above.
+  let files=t.files||[];const box=el("div","","cp-attach"),pickFile=el("input"),addLabel=el("label","Attach a file","cp-small cp-file");
+  pickFile.type="file";pickFile.accept="application/pdf,image/jpeg,image/png";addLabel.append(pickFile);
+  const drawFiles=()=>box.replaceChildren(...files.map((f,i)=>{const row=el("div");row.append(el("span",f.name));
+   const change=next=>act(row,async()=>{files=(await window.coursePost({op:"files",id:t.id,ids:next.map(x=>x.id).join(",")})).item.files;drawFiles();});
+   if(i){const u=btn("↑",()=>{const n=files.slice();[n[i-1],n[i]]=[n[i],n[i-1]];change(n);},"cp-up");u.setAttribute("aria-label","Move "+f.name+" up");row.append(u);}
+   row.append(btn("Remove",()=>{if(confirm("Remove "+f.name+"?"))change(files.filter(x=>x!==f));},"cp-link"));return row;}));
+  pickFile.onchange=async()=>{const f=pickFile.files[0];pickFile.value="";if(!f)return;pickFile.disabled=true;note.textContent="Attaching "+f.name+"…";try{files=(await window.courseAttach(t.id,f,()=>{})).files;drawFiles();note.textContent="Attached. Publish the week for clients to see it.";}catch(err){note.textContent=err.message;}pickFile.disabled=false;};
+  drawFiles();body.append(el("h3","Files"),box,addLabel);
+  body.addEventListener("change",ev=>{if(ev.target===pickFile)ev.stopImmediatePropagation();},true);
   const save=btn(t.unsure||t.state!=="placed"?"Looks right":"Save",async()=>{
    save.disabled=true;note.textContent="";
    try{await window.coursePost({op:"item",id:t.id,title:title.value,description:description.value,role:role.value,program_id:program.value,week_number:week.value,sub_pillar:method.value});dirty=false;leave();}
    catch(err){note.textContent=err.message;save.disabled=false;}
   },"cb-primary");foot.append(save);
  }
- foot.prepend(btn("Remove",async()=>{if(!confirm("Remove “"+t.title+"” from the course?"))return;try{await window.coursePost({op:"remove",id:t.id});dirty=false;leave();}catch(err){note.textContent=err.message;}},"cp-small"));
+ foot.prepend(btn("Remove",async()=>{if(!confirm("Remove “"+t.title+"” from the course?"+(t.published==="draft"?"":" Clients lose it right away.")))return;try{await window.coursePost({op:"remove",id:t.id});dirty=false;leave();}catch(err){note.textContent=err.message;}},"cp-small"));
  const leave=()=>{if(dirty&&!confirm("Close without saving?"))return;d.close();d.remove();refresh();};
  d.addEventListener("cancel",ev=>{ev.preventDefault();leave();});
- d.append(head,body,note,foot);root.append(d);d.showModal();
+ d.append(head,body,note,foot);root.append(d);d.showModal();window.watchTiles(d);
 }
+// Coming back from the preview opens the week you were on.
+if(location.hash){const w=$$(".cp-week",area).find(x=>"#"+x.id===location.hash);if(w){w.open=true;w.scrollIntoView();}}
 })();
 `;
