@@ -1,6 +1,6 @@
-// The email for each new week, in test mode. This works out who would get what and when, and can
+// The email for each new lesson, in test mode. This works out who would get what and when, and can
 // practise a delivery. It has no way to reach anyone: whoever calls runMail supplies the delivery,
-// and the week emails only ever get a practice run. Real reminders are in portal-nudge.mjs.
+// and the lesson emails only ever get a practice run. Real reminders are in portal-nudge.mjs.
 import {weekView,weeklyEmail} from "./portal-view.mjs";
 import {accessFor,addDays,REMOVED} from "./portal-rules.mjs";
 export function plannedMail({clients,live,now,days=7}){
@@ -8,11 +8,11 @@ export function plannedMail({clients,live,now,days=7}){
  for(const c of clients){
   if(c.stage===REMOVED||c.stage==="paused")continue;
   const a=accessFor(c,now),until=addDays(a.today,days-1);
-  for(let w=1;w<=a.weeks;w++){
+  for(let w=1;w<=a.lessons;w++){
    const kind="weekly",on=a.opensOn(w);
    if(on<a.today||on>until||c.ends_on&&on>c.ends_on)continue;
    const v=weekView({program:c.program_id,week:w,items:live.items,texts:live.texts}),mail=weeklyEmail(v,c.name.split(/\s+/)[0]);
-   const missing=v.lessons.length||v.movements.length?"":"Week isn’t published";
+   const missing=v.lessons.length||v.movements.length?"":"Lesson isn’t published";
    out.push({id:[c.id,kind,w].join(":"),client_id:c.id,name:c.name,to:c.email,kind,week:w,on,today:on===a.today,missing,subject:mail.subject,html:mail.html});
   }
  }

@@ -3,16 +3,16 @@
 // because an inbox is not a private place, and nobody gets more than one a day.
 import {loadLive} from "./course-publish.mjs";
 import {ensureRecordTables} from "./job-record-store.mjs";
-import {accessFor,localDay,HOME_ZONE} from "./portal-rules.mjs";
+import {accessFor,localDay,programWeek,HOME_ZONE} from "./portal-rules.mjs";
 import {ensurePortalTables,listClients,allMarks,allCoach,readSettings} from "./portal-store.mjs";
-import {checkinDue,coachState,missedDays,planFor,programWeek,sundayOf,weekdayOf,MISSED_DAYS} from "./portal-coach.mjs";
+import {checkinDue,coachState,missedDays,planFor,sundayOf,weekdayOf,MISSED_DAYS} from "./portal-coach.mjs";
 import {runMail} from "./portal-mail.mjs";
 import {upcomingVisits} from "./portal-visits.mjs";
 export const OWNER_EMAIL="hello@masonpalmer.co";
 const hourIn=(ms,zone)=>Number(new Intl.DateTimeFormat("en-US",{timeZone:zone,hour:"2-digit",hourCycle:"h23"}).format(ms));
 const WORDS={
  checkin:["Your weekly check-in","Your weekly check-in is ready. It’s four quick taps."],
- reminder:["Your check-in is still open","Your weekly check-in is still open. It’s four quick taps, and it helps me plan your next week."],
+ reminder:["Your check-in is still open","Your weekly check-in is still open. It’s four quick taps, and it helps me see how you’re doing."],
  nudge:["A quick hello","I haven’t seen you in your portal for a couple of days. A few minutes today is a good place to start again."],
 };
 // The one email a client should get right now, or null.

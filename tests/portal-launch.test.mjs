@@ -61,18 +61,18 @@ test("each week's videos open when that week does, and every route follows it",a
  const x=setup(t),two=x.put("lesson","neck_shoulders",2,"body_scan",{title:"Second"}),nine=x.put("practice","neck_shoulders",9,"stability",{title:"Ninth"});for(const w of ["N02","N09"])await x.act({op:"publish",id:w});await x.add();const c=await x.signIn("alex@example.test");
  const open=async()=>Promise.all([two,nine].map(async v=>(await x.go("/portal/?play="+v,c)).status===200));
  assert.deepEqual(await open(),[false,false]);
- const r=await x.go("/portal/?item="+two,c);assert.equal(r.status,404);assert.match(await r.text(),/opens with week 2, on Monday, January 4/);assert.doesNotMatch(await x.text("/portal/?screen=library",c),/<b>Second/);
+ const r=await x.go("/portal/?item="+two,c);assert.equal(r.status,404);assert.match(await r.text(),/opens with lesson 2, on Monday, January 4/);assert.doesNotMatch(await x.text("/portal/?screen=library",c),/<b>Second/);
  x.now=at("2027-01-04");assert.deepEqual(await open(),[true,false]);
 });
 test("Mason picks the week each one opens, in order, and day one can hold more than one",async t=>{
  const x=setup(t),one=x.put("lesson","neck_shoulders",1,"body_scan",{title:"First"}),two=x.put("lesson","neck_shoulders",2,"body_scan",{title:"Second"});for(const w of ["N01","N02"])await x.act({op:"publish",id:w});
  assert.match(await x.owner(""),/<select name="opens_day"><option value="1">Day one<\/option><option value="8" selected>Week 2/);
- assert.match((await x.act({op:"week",id:"N03",opens_day:"1"})).message,/Week 2 opens after that/);assert.match((await x.act({op:"week",id:"N02",opens_day:"22"})).message,/Week 3 opens before that/);
+ assert.match((await x.act({op:"week",id:"N03",opens_day:"1"})).message,/Lesson 2 opens after that/);assert.match((await x.act({op:"week",id:"N02",opens_day:"22"})).message,/Lesson 3 opens before that/);
  assert.equal((await x.act({op:"week",id:"N02",opens_day:"1"})).code,200);
  await x.add({dates:JSON.stringify(scheduleFrom(START,new Map([[2,1]])))});const c=await x.signIn("alex@example.test");
  for(const v of [one,two])assert.equal((await x.go("/portal/?play="+v,c)).status,200);
- const h=await x.text("/portal/",c);assert.match(h,/Week 1 of 4/);assert.doesNotMatch(h,/Fell behind/);assert.match(h,/Want more\?[\s\S]*Start week 2/);assert.match(h,/Week 3: [\s\S]*Opens Monday, January 11/);
- assert.match(await x.text("/portal/?week=2",c),/Week 2 is open too/);
+ const h=await x.text("/portal/",c);assert.match(h,/Week 1 of 4/);assert.doesNotMatch(h,/Fell behind/);assert.match(h,/Want more\?[\s\S]*Start lesson 2/);assert.match(h,/Lesson 3: [\s\S]*Opens Monday, January 11/);
+ assert.match(await x.text("/portal/?week=2",c),/Lesson 2 is open too/);
 });
 test("an unfinished week never says “all set”, live or in the preview",async t=>{
  const x=setup(t);await x.act({op:"week",id:"N01",overview:"Only words."});await x.act({op:"publish",id:"N01"});await x.add();const c=await x.signIn("alex@example.test");
@@ -90,8 +90,8 @@ test("the preview is a full page, pretends without saving, and goes back to the 
  assert.equal(JSON.stringify([x.marks(),x.db.sql.prepare("SELECT data FROM practice_job_records ORDER BY key").all()]),before);
  assert.match(await x.owner("?view=client&as=w2&item="+two),new RegExp(`class="ap-back" href="/admin/course\\?program=neck_shoulders&amp;edit=${two}#N02"`));assert.match(await x.owner("?view=client&as=w2&week=1"),/class="ap-back" href="[^"]*#N01"/);
  // The email follows the client being shown, not the week that was open.
- for(const [q,w] of [["&as=w2&week=1",2],["&as=w1",1]])assert.match(await x.owner("?view=client&screen=email"+q),new RegExp("Weekly email for week "+w));
- assert.doesNotMatch(/<a href="([^"]*screen=email[^"]*)"/.exec(await x.owner("?view=client&as=w2&week=1"))[1],/week=/);assert.match(await x.owner("?view=client&screen=email&as=ended"),/No weekly email/);
+ for(const [q,w] of [["&as=w2&week=1",2],["&as=w1",1]])assert.match(await x.owner("?view=client&screen=email"+q),new RegExp("New lesson email for lesson "+w));
+ assert.doesNotMatch(/<a href="([^"]*screen=email[^"]*)"/.exec(await x.owner("?view=client&as=w2&week=1"))[1],/week=/);assert.match(await x.owner("?view=client&screen=email&as=ended"),/No email/);
 });
 test("an earlier published week can be put back without touching drafts",async t=>{
  const x=setup(t),a=x.put("lesson","neck_shoulders",1,"body_scan",{title:"First cut"}),b=x.put("practice","neck_shoulders",1,"breathwork",{title:"Breath"});await x.add();const c=await x.signIn("alex@example.test"),rename=(id,title,week="1",sub="body_scan")=>x.act({op:"item",id,title,role:"lesson",program_id:"neck_shoulders",week_number:week,sub_pillar:sub});
@@ -108,7 +108,7 @@ test("an earlier published week can be put back without touching drafts",async t
 test("a pasted link lands where Mason put it, even when Claude is down",async t=>{
  const x=setup(t),r=await x.act({op:"youtube",id:uuid(),url:"https://youtu.be/aqz-KE-bpKQ",program:"lower_back",week:"6",sub:"mobility",role:"practice"});
  assert.equal(r.item.state,"placed",r.item.problem);assert.deepEqual([r.item.program_id,r.item.week_number,r.item.sub_pillar,r.item.role,r.item.title,r.item.unsure],["lower_back",6,"mobility","practice","From YouTube",false]);
- const s=await x.act({op:"youtube",id:uuid(),url:"https://youtu.be/bbbbbbbbbbb",card:"S-2"});assert.match(s.item.where,/Lower Back · Week 2 · Body scan/);assert.equal(s.item.title,"Morning back scan");assert.match(x.db.sql.prepare("SELECT data FROM practice_job_records WHERE kind='script' AND key='S-2'").get().data,/FILMED/);
+ const s=await x.act({op:"youtube",id:uuid(),url:"https://youtu.be/bbbbbbbbbbb",card:"S-2"});assert.match(s.item.where,/Lower Back · Lesson 2 · Body scan/);assert.equal(s.item.title,"Morning back scan");assert.match(x.db.sql.prepare("SELECT data FROM practice_job_records WHERE kind='script' AND key='S-2'").get().data,/FILMED/);
  const g=await x.act({op:"youtube",id:uuid(),url:"https://youtu.be/ccccccccccc",program:"lower_back",week:"6",role:"lesson"});assert.equal(g.item.week_number,6);assert.equal(g.item.unsure,true);
  // Claude can choose the method, but not move it out of the week.
  const y=setup(t,{claude:()=>Response.json({stop_reason:"end_turn",content:[{type:"text",text:JSON.stringify({program_id:"neck_shoulders",sub_pillar:"yoga",week_number:7,role:"extra",title:"T",description:"D",script_id:"",sure:true,reason:"R"})}]})}),m=await y.act({op:"youtube",id:uuid(),url:"https://youtu.be/aqz-KE-bpKQ",program:"lower_back",week:"6",role:"lesson"});
@@ -133,7 +133,7 @@ test("appointment times show only when turned on, confirmed, and theirs",async t
 test("weekly mail is planned per client, practiced once, and reaches nobody",async t=>{
  const x=setup(t);x.put("lesson","neck_shoulders",1,"body_scan");await x.act({op:"week",id:"N01",checkin:"How is it going?"});await x.act({op:"publish",id:"N01"});const id=await x.add();await x.add({email:"p@example.test",name:"Paused",stage:"paused"});
  const clients=[await readClient(x.db,id)],live=await loadLive(x.db),plan=plannedMail({clients,live,now:x.now,days:8});
- assert.deepEqual(plan.map(m=>[m.kind,m.week,m.on,m.missing]),[["weekly",1,START,""],["weekly",2,"2027-01-04","Week isn’t published"]]);
+ assert.deepEqual(plan.map(m=>[m.kind,m.week,m.on,m.missing]),[["weekly",1,START,""],["weekly",2,"2027-01-04","Lesson isn’t published"]]);
  assert.equal(plannedMail({clients,live,now:at("2027-02-01")}).length,0,"nothing after access ends");
  const page=await x.owner("?view=clients");assert.match(page,/test mode/);assert.doesNotMatch(page.split("data-mail>")[1].split("</details>")[0],/Paused/);
  assert.deepEqual([(await x.act({op:"client-mail-test"})).done,(await x.act({op:"client-mail-test"})).done],[1,0]);assert.equal(x.mail.length,0);

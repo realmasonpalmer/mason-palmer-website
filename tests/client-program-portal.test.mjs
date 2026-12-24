@@ -94,7 +94,7 @@ test("two clients with different starts each see their own week, and only their 
  await x.add();await x.add({name:"Bo",email:"bo@example.test",starts_on:"2027-01-05",ends_on:trialEnd("2027-01-05"),dates:JSON.stringify(scheduleFrom("2027-01-05"))});
  const a=await x.signIn("alex@example.test"),b=await x.signIn("bo@example.test");
  assert.match(await x.text("/portal/",a),/Week 2 of 4/);assert.match(await x.text("/portal/",a),/Fell behind\? No rush/);assert.match(await x.text("/portal/",b),/Week 1 of 4/);
- assert.equal((await x.get("/portal/?week=2",b)).status,404);assert.match(await x.text("/portal/?week=2",b),/Week 2 opens Tuesday, January 12/);assert.equal((await x.get("/portal/?week=5",a)).status,404);
+ assert.equal((await x.get("/portal/?week=2",b)).status,404);assert.match(await x.text("/portal/?week=2",b),/Lesson 2 opens Tuesday, January 12/);assert.equal((await x.get("/portal/?week=5",a)).status,404);
  for(const c of [a,b]){const lib=await x.text("/portal/?screen=library",c);assert.match(lib,/Week one lesson/);assert.doesNotMatch(lib,/Late video|Back lesson/);for(const q of ["item="+other,"play="+other,"photo="+other,"item="+other+"&file=f1"])assert.equal((await x.get("/portal/?"+q,c)).status,404,q);assert.doesNotMatch(await x.text("/portal/?screen=library&q=back+lesson",c),/<b>Back lesson/);assert.doesNotMatch(lib,/Written three/);assert.equal((await x.get("/portal/?item="+late,c)).status,404);
   const no=await x.get("/portal/?item="+guide,c);assert.equal(no.status,404);assert.doesNotMatch(await no.text(),/SECRET/);assert.doesNotMatch(await x.text("/portal/?screen=library&q=secret",c),/Written three/);}
  assert.match(await x.text("/portal/?screen=program",b),/Opens Tuesday, January 12/);
@@ -111,7 +111,7 @@ test("a trial ends without continuing itself, and only the owner moves someone o
  await x.post({op:"done",id:v,on:"1"},c);assert.equal(x.marks().length,0);x.now=at("2027-01-24","23:30");assert.match(await x.text("/portal/",c),/Week 4 of 4/);
  x.now=at("2027-01-25","00:30");assert.match(await x.text("/portal/",c),/Your access has ended/);assert.equal((await x.get("/portal/?play="+v,c)).status,404);assert.match(await x.text("/portal/?screen=library",c),/access has ended/);
  await x.post({op:"day",on:"1"},c);assert.ok(!x.marks().some(m=>m.mark.startsWith("day:")));
- assert.equal((await x.add({id,stage:"continuing",ends_on:""})).code,200);await x.post({op:"done",id:v,on:"1"},c);const h=await x.text("/portal/",c);assert.match(h,/Week 5 of 12/);assert.match(h,/Mark as not done/);
+ assert.equal((await x.add({id,stage:"continuing",ends_on:""})).code,200);await x.post({op:"done",id:v,on:"1"},c);const h=await x.text("/portal/",c);assert.match(h,/Week 5 of 24 · Lengthen/);assert.match(h,/Mark as not done/);
  await x.add({id,stage:"paused",ends_on:""});assert.match(await x.text("/portal/",c),/access is paused/);
  const hist=(await x.act({op:"client-log",id})).log.map(l=>l.text).join("|");assert.match(hist,/stage from Trial to Continuing/);assert.doesNotMatch(hist,/alex@/);
  await x.add({id,email:"new@example.test"});assert.match(await x.text("/portal/",c),/Email me a link/);

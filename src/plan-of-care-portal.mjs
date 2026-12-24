@@ -13,7 +13,7 @@ export function portalPreview({first="",program="",items=[],texts=new Map(),open
  const program_id=PROGRAMS[program]?program:"neck_shoulders",starts_on=localDay(now,HOME_ZONE);
  const client={id:"preview",name:first,email:"",program_id,stage:"continuing",starts_on,ends_on:"",dates:scheduleFrom(starts_on,opens),time_zone:HOME_ZONE};
  const m={client,a:accessFor(client,now),items,texts,marks:new Map(),visits:null,preview:true,to:()=>"#",toggle:()=>"#",photo:x=>`/admin/course?photo=${x.media_id}`,file:()=>"#"};
- // Until week 1 is published, show the program outline rather than an empty week.
+ // Until lesson 1 is published, show the program outline rather than an empty week.
  const ready=items.some(x=>x.program_id===program_id&&x.week_number===1&&x.role==="lesson");
  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/practice-type.css"><style>${clientCss}html{overflow:hidden}</style></head><body>${clientFrame(m,clientScreen(m,new URLSearchParams(ready?"":"screen=program")))}</body></html>`;
 }

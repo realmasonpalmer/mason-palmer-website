@@ -259,7 +259,7 @@ const SCHEMA={type:"object",additionalProperties:false,required:["program_id","s
  script_id:{type:"string",description:"id of the card this was filmed from, or empty text"},sure:{type:"boolean",description:"false if you had to guess the program, week or method"},reason:{type:"string",description:"One short sentence for Mason on why it goes here"}}};
 const SYSTEM=`You file videos and photos into an online course by Mason, a massage therapist. The course is for people with neck, shoulder or low back tension.
 
-The course has two programs of twelve weeks. Weeks 1 to 4 are Listen, 5 to 8 Lengthen, 9 to 12 Strengthen. Each method belongs to one of those three, so the week and the method must agree. Every week needs one lesson, and three to five movement practices.
+The course has two programs of twelve lessons. week_number is the lesson number, 1 to 12, not a calendar week. Numbers 1 to 4 are Listen, 5 to 8 Lengthen, 9 to 12 Strengthen. Each method belongs to one of those three, so the number and the method must agree. Every number needs one lesson video, and three to five movement practices.
 
 Decide from what is said and shown. Mason's own note about where something goes wins over everything else. Among places that fit equally well, prefer a week that is still missing that kind of video. Match a card only when the video clearly follows that card's script.
 

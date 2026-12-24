@@ -175,7 +175,7 @@ test("pillar tabs filter cards, and lessons group by pillar then method",async()
  const x=setup();
  assert.deepEqual(ids(await x.page("?tab=scripts&program=lower_back&pillar=strengthen")),["S-4"]);
  const only=await x.page("?tab=scripts&program=lower_back&sub=mobility&week=6");
- assert.deepEqual(ids(only),["S-3"]);assert.match(only,/Showing Week 6 <a href="\/admin\/content\?tab=scripts&amp;program=lower_back&amp;pillar=lengthen&amp;sub=mobility">Clear/);
+ assert.deepEqual(ids(only),["S-3"]);assert.match(only,/Showing Lesson 6 <a href="\/admin\/content\?tab=scripts&amp;program=lower_back&amp;pillar=lengthen&amp;sub=mobility">Clear/);
  assert.doesNotMatch(await x.page("?tab=scripts&program=unassigned"),/aria-label="Sub-pillar"/);
  assert.deepEqual(ids(await x.page("?tab=hooks&program=all&q=nobody")),["H-2"]);
  const html=await x.page("?tab=scripts&program=lower_back&view=coverage&pillar=listen");
