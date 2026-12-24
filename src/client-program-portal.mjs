@@ -63,7 +63,7 @@ const enter=req=>page(req,"Open your program",card(`<h1 class="mp-title">Welcome
 async function show(req,env,ctx,db,u,now){
  const q=u.searchParams,client=await sessionClient(db,cookieOf(req),now),media=q.has("play")||q.has("photo")||q.has("file");
  if(!client)return q.has("play")?json(401,{ok:false}):media?new Response("Sign in first",{status:401,headers:base}):signIn(req,cookieOf(req)?{note:"Please sign in again.",headers:{"Set-Cookie":cookie("",0)}}:{});
- const [{items,texts},marks,settings]=await Promise.all([loadLive(db),readMarks(db,client.id),readSettings(db)]),a=accessFor(client,now,settings.library);
+ const [{items,texts},marks,settings]=await Promise.all([loadLive(db),readMarks(db,client.id),readSettings(db)]),a=accessFor(client,now);
  // A calendar problem must never lock someone out of their program.
  const visits=settings.appointments==="on"&&!media&&["open","soon"].includes(a.state)?await upcomingVisits(db,client.email,now).catch(()=>{console.error("Portal appointments unavailable");return null;}):null;
  const m={client,a,items,texts,marks,visits,preview:false,to:link,photo:x=>link({photo:x.key}),file:(x,f)=>link({item:x.key,file:f.id})};
@@ -102,7 +102,7 @@ async function post(req,env,ctx,db,u,{origin,sendMail,now}){
  const key=cookieOf(req),client=await sessionClient(db,key,now);
  if(op==="signout"){await dropKey(db,key);return go(programPortalPath,{"Set-Cookie":cookie("",0)});}
  if(!client)return signIn(req,{note:"Please sign in again.",status:401});
- const a=accessFor(client,now,(await readSettings(db)).library),back=/^\/portal\/(\?[\w=&%.+-]*)?$/.test(f.get("back")||"")?f.get("back"):programPortalPath;
+ const a=accessFor(client,now),back=/^\/portal\/(\?[\w=&%.+-]*)?$/.test(f.get("back")||"")?f.get("back"):programPortalPath;
  if(a.state!=="open")return go(programPortalPath);
  const mark=async name=>f.get("on")==="1"?setMark(db,client.id,name,now):clearMark(db,client.id,name);
  if(op==="day"){await mark("day:"+a.today);return go(back+"#movements");}

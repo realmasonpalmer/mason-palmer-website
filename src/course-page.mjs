@@ -8,7 +8,7 @@ import {ITEM,WEEK,isId,startVideo,uploadDone,addPhoto,addYoutube,addGuide,addFil
 import {askCourse,undoAsk,QUESTION_LIMIT} from "./course-ask.mjs";
 import {weekView,weeklyEmail,clientScreen,clientFrame,portalPage,shotCss,playScript} from "./portal-view.mjs";
 import {itemState,filesOf,liveItems,liveWeeks,weekStatus,publishWeek,hideWeek,weekVersions,restoreWeek} from "./course-publish.mjs";
-import {accessFor,usualDay,niceDay,localDay,HOME_ZONE,TRIAL_WEEKS} from "./portal-rules.mjs";
+import {accessFor,usualDay,niceDay,localDay,HOME_ZONE,TRIAL_WEEKS,PROGRAM_WEEKS} from "./portal-rules.mjs";
 import {ensurePortalTables,listClients,readSettings,log} from "./portal-store.mjs";
 import {clientsView,clientOp,opensFrom,sampleClient,sampleMarks,PREVIEWS,portalAdminScript} from "./portal-admin.mjs";
 import {flowNav} from "./content-flow.mjs";
@@ -53,6 +53,13 @@ function attention(x){
  return `<li data-item="${e(JSON.stringify(p))}"${busy?" data-busy":""}><button type="button" data-open><b>${e(p.title)}</b><small>${e(busy?p.label+"…":p.state==="placed"?`Best guess: ${p.where}. Tap to check.`:p.problem||"Choose where this goes.")}</small></button></li>`;
 }
 const itemRow=(x,i,credit)=>`<li data-item="${e(JSON.stringify({...publicItem(x),...(credit?{credit}:{})}))}"><button type="button" data-open><b>${e(x.title||"Untitled")}</b><small>${e([x.media==="photo"?"Photo":ROLES[x.role]+(x.media==="text"?" guide":""),humanize(x.sub_pillar),{draft:"Draft",changed:"Changes not published"}[itemState(x)]].filter(Boolean).join(" · "))}</small></button>${i?`<button type="button" class="cp-up" data-up aria-label="Move ${e(x.title||"this")} up">↑</button>`:""}</li>`;
+// Which week of a client's program this one opens in. A day set by hand before stays as an extra choice.
+function opensField(w,day){
+ if(w.week===1&&day===1)return `<p class="cb-meta">Opens on day one, the day a client starts.</p>`;
+ const list=Array.from({length:PROGRAM_WEEKS},(_,i)=>[usualDay(i+1),i?"Week "+(i+1):"Day one"]);
+ if(!list.some(([d])=>d===day))list.push([day,"Day "+day]);
+ return `<label>Opens <small>Everything in it opens then. Applies to clients you add later.</small><select name="opens_day">${list.sort((a,b)=>a[0]-b[0]).map(([d,l])=>`<option value="${d}"${d===day?" selected":""}>${l}</option>`).join("")}</select></label>`;
+}
 function weekRow(w,items,texts,active,credits){
  const list=weekItems(items,w.id),t=texts.get(w.id)||{},lessons=list.filter(x=>x.role==="lesson"&&x.media==="video").length,moves=list.filter(x=>x.role==="practice"&&x.media==="video").length;
  const label=PROGRAMS[w.program].label,st=weekStatus(items,texts.get(w.id),w.id),any=st.count||Object.keys(WEEK_TEXT).some(k=>t[k]);
@@ -62,7 +69,7 @@ function weekRow(w,items,texts,active,credits){
  const box=(k,rows,title,hint)=>`<label>${e(title||WEEK_TEXT[k][0])}${hint?` <small>${hint}</small>`:""}${rows===1?`<input name="${k}" maxlength="${WEEK_TEXT[k][1]}" value="${e(t[k]||(k==="title"?w.title:""))}">`:`<textarea name="${k}" rows="${rows}" maxlength="${WEEK_TEXT[k][1]}">${e(t[k]||"")}</textarea>`}</label>`;
  return `<details class="cp-week" id="${w.id}"><summary><span><b>Week ${w.week}</b> ${e(t.title||w.title)}</span><span class="cb-state"${st.live&&!st.changed?' data-state="filmed"':""}>${state}</span></summary><div class="cp-body">
 ${list.length?`<ul class="cp-list">${list.map((x,i)=>itemRow(x,i,credits.get(x.script_id))).join("")}</ul>`:""}${linkForm({program:w.program,week:w.week},[["lesson","Add as lesson"],["practice","Add as movement"]])}<details class="cp-have"><summary>Write a guide or upload a file</summary><div class="cp-adds"><button type="button" class="cp-add" data-guide="${w.id}">Write a guide</button>${add("lesson","Upload a lesson")}${add("practice","Upload a movement")}</div></details>
-<form data-week="${w.id}">${box("title",1)}${box("overview",3)}${box("practice",3,"How to practice",often("practice"))}${box("checkin",2,"Check-in message",often("checkin"))}${hasAssessment(w.week)?box("assessment",3,"Progress assessment",often("assessment")):""}${hasSession(w.week)?`<p class="cb-meta">This is a massage and movement session week.</p>`:""}<label>Opens on day <small>1 is the day they start. Changes apply to clients you add later.</small><input type="number" name="opens_day" min="1" max="365" value="${t.opens_day||usualDay(w.week)}"></label><div class="cp-row"><button class="cp-small" data-save hidden>Save</button>${any&&st.changed?`<button type="button" class="cb-primary" data-publish="${st.pending}" data-active="${active}">${st.live?"Publish changes":"Publish week"}</button>`:""}<a href="${e(url({view:"client",program:w.program,as:"w"+w.week}))}">See it as a client</a>${st.live?'<button type="button" class="cp-link" data-hide>Hide from clients</button>':""}</div></form><details class="cp-have" data-versions="${w.id}"><summary>Earlier versions</summary><div role="status">Loading…</div></details></div></details>`;
+<form data-week="${w.id}">${box("title",1)}${box("overview",3)}${box("practice",3,"How to practice",often("practice"))}${box("checkin",2,"Check-in message",often("checkin"))}${hasAssessment(w.week)?box("assessment",3,"Progress assessment",often("assessment")):""}${hasSession(w.week)?`<p class="cb-meta">This is a massage and movement session week.</p>`:""}${opensField(w,t.opens_day||usualDay(w.week))}<div class="cp-row"><button class="cp-small" data-save hidden>Save</button>${any&&st.changed?`<button type="button" class="cb-primary" data-publish="${st.pending}" data-active="${active}">${st.live?"Publish changes":"Publish week"}</button>`:""}<a href="${e(url({view:"client",program:w.program,as:"w"+w.week}))}">See it as a client</a>${st.live?'<button type="button" class="cp-link" data-hide>Hide from clients</button>':""}</div></form><details class="cp-have" data-versions="${w.id}"><summary>Earlier versions</summary><div role="status">Loading…</div></details></div></details>`;
 }
 async function ownerView(db,program,now){
  const [{items,texts},scripts,config]=await Promise.all([load(db),loadEvery(db,"script"),loadEvery(db,"config")]);
@@ -99,7 +106,7 @@ async function previewPage(req,db,program,q,now){
  const [{items,texts},settings]=await Promise.all([load(db),readSettings(db)]),as=PREVIEWS.some(([k])=>k===q.get("as"))?q.get("as"):"w1",liveOnly=q.get("show")==="live",client=sampleClient(as,program,opensFrom(texts)(program),now);
  // Buttons pressed in the preview live only in its address.
  const did=[...new Set((q.get("did")||"").split(","))].filter(x=>/^(done:[\w-]{36}|day:\d{4}-\d{2}-\d{2})$/.test(x)).slice(0,40),keep={view:"client",program,as,...(liveOnly?{show:"live"}:{}),...(did.length?{did:did.join(",")}:{})};
- const a=accessFor(client,now,settings.library),drafts=items.filter(x=>x.state==="placed"&&x.slot_id).map(x=>({...x,draft:itemState(x)!=="published"}));
+ const a=accessFor(client,now),drafts=items.filter(x=>x.state==="placed"&&x.slot_id).map(x=>({...x,draft:itemState(x)!=="published"}));
  const shownItems=liveOnly?liveItems(items):drafts,marks=sampleMarks(client,a,shownItems),flip=(set,x)=>set.has(x)?[...set].filter(y=>y!==x):[...set,x];
  for(const x of did)if(marks.has(x))marks.delete(x);else marks.set(x,now);
  const to=params=>url({...keep,...params}),toggle=f=>{const u=new URL(f.back,"https://x"),next=flip(new Set(did),f.op==="day"?"day:"+a.today:"done:"+f.id).join(",");if(next)u.searchParams.set("did",next);else u.searchParams.delete("did");return u.pathname+u.search+(f.op==="day"?"#movements":"#i-"+f.id);};
@@ -200,7 +207,14 @@ async function post(req,env,ctx,db,origin,{sendMail,now}){
    const v=f.get(k).replace(/\r\n/g,"\n").trim();if(v.length>max)return says(400,label+" is too long.");
    fields[k]=v||null;
   }
-  if(f.has("opens_day")){const n=Number(f.get("opens_day"));if(!Number.isInteger(n)||n<1||n>365)return says(400,"Choose a day from 1 to 365.");fields.opens_day=n===usualDay(w.week)?null:n;}
+  if(f.has("opens_day")){const n=Number(f.get("opens_day"));if(!Number.isInteger(n)||n<1||n>365)return says(400,"Choose a day from 1 to 365.");
+   // Weeks open in order. Only a change is checked, so other edits to a week always save.
+   const opens=opensFrom((await load(db)).texts)(w.program),dayOf=k=>opens.get(k)||usualDay(k);
+   if(n!==dayOf(w.week)){
+    if(w.week>1&&n<dayOf(w.week-1))return says(400,`Week ${w.week-1} opens after that. Change week ${w.week-1} first.`);
+    if(w.week<PROGRAM_WEEKS&&n>dayOf(w.week+1))return says(400,`Week ${w.week+1} opens before that. Change week ${w.week+1} first.`);
+   }
+   fields.opens_day=n===usualDay(w.week)?null:n;}
   await writeRecord(db,WEEK,w.id,fields);return json(200,{ok:true});
  }
  if(op==="undo")return isId(id)?done(await undoAsk(db,id)):says(400,"There’s nothing to undo.");

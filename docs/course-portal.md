@@ -44,9 +44,9 @@ at `/portal/`. Rules are in `src/portal-rules.mjs`:
 - Each client has a start date, a time zone and 12 stored week dates, seven days apart unless changed. Weeks open at
   midnight in the client's time zone. Changing a week's default day affects only clients added later.
 - Trial opens weeks 1 to 4 and ends after day 28. Nothing continues by itself. Continuing opens all 12. Paused hides everything.
-- A client sees only their own program, on every screen and every file route. Which of its videos open on day one is a
-  setting on the Clients page (whole program, weeks their stage covers, or with each week). It is **not decided**; the
-  default is the whole program. Written guides open with their week.
+- A client sees only their own program, on every screen and every file route.
+  Everything in a week opens on the day that week opens, the same for everyone in the program. The owner picks that in
+  the week itself ("Day one", "Week 2" and so on). Weeks open in order, and several can share a day.
 - Progress is what the client marks. Watching is not tracked.
 
 Links work once, for 20 minutes, or 3 days when the owner sends them. Sessions last 30 days. Only hashes are stored.

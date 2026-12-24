@@ -220,7 +220,7 @@ area.addEventListener("click",ev=>{
   const moved=$$("[data-item]",area).find(r=>r.dataset.item.includes(ids[i-1]));(moved?.querySelector("[data-up]")||moved?.querySelector("[data-open]"))?.focus();});return;}
  const pub=ev.target.closest("[data-publish]");if(pub){
   const w=pub.closest(".cp-week"),f=$("form",w),n=Number(pub.dataset.publish),who=Number(pub.dataset.active);
-  if(!confirm("Publish this week? It includes the writing"+(n?" and "+n+(n===1?" item":" items"):"")+". "+(who?who+(who===1?" client is":" clients are")+" in this program now. They see the week once it opens for them. Its videos follow your library setting on the Clients page.":"No one is in this program yet.")))return;
+  if(!confirm("Publish this week? It includes the writing"+(n?" and "+n+(n===1?" item":" items"):"")+". "+(who?who+(who===1?" client is":" clients are")+" in this program now. They see the week once it opens for them.":"No one is in this program yet.")))return;
   act(pub,async()=>{if(f.dataset.changed)await saveWeek(f);await window.coursePost({op:"publish",id:w.id});await refresh();});return;}
  const hide=ev.target.closest("[data-hide]");if(hide){if(confirm("Hide this week from clients? Its videos leave their library too. Your drafts and their progress stay."))act(hide,async()=>{await window.coursePost({op:"hide",id:hide.closest(".cp-week").id});await refresh();});return;}
  const o=ev.target.closest("[data-open]");if(o)edit(JSON.parse(o.closest("[data-item]").dataset.item));

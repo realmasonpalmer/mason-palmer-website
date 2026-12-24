@@ -6,7 +6,7 @@ import {isId} from "./course-media.mjs";
 import {weekItems} from "./course-plan.mjs";
 import {liveItems,liveWeeks,loadLive} from "./course-publish.mjs";
 import {plannedMail,runMail} from "./portal-mail.mjs";
-import {HOME_ZONE,ZONES,STAGES,REMOVED,LIBRARY,PROGRAM_WEEKS,PRACTICE_GOAL,isDay,addDays,localDay,niceDay,scheduleFrom,trialEnd,accessFor} from "./portal-rules.mjs";
+import {HOME_ZONE,ZONES,STAGES,REMOVED,PROGRAM_WEEKS,PRACTICE_GOAL,isDay,addDays,localDay,niceDay,scheduleFrom,trialEnd,accessFor} from "./portal-rules.mjs";
 import {ensurePortalTables,listClients,readClient,saveClient,pauseClient,resumeClient,pausedSince,removeClient,restoreClient,readSettings,saveSettings,payments,recordPayment,TRIAL_PRICE,PAYMENT_STATES,allMarks,readLog,cleanEmail,isEmail} from "./portal-store.mjs";
 import {sendSignIn} from "./client-program-portal.mjs";
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -40,7 +40,7 @@ function mailBox(list){
 }
 function settingsBox(s){
  const open=k=>s.confirmed.includes(k)?"":' <span class="cb-meta">Not decided yet. This is the default.</span>';
- return `<details class="cp-dates"><summary>Portal settings</summary><form data-portal-settings><fieldset><legend>Which videos are open on day one?${open("library")}</legend>${Object.entries(LIBRARY).map(([k,l])=>`<label class="cp-choice"><input type="radio" name="library" value="${k}"${s.library===k?" checked":""}> ${e(l)}</label>`).join("")}</fieldset><fieldset><legend>Appointments${open("appointments")}</legend><label class="cp-choice"><input type="checkbox" name="appointments" value="on"${s.appointments==="on"?" checked":""}> Show clients the time of their next confirmed appointment</label><p class="cb-meta">It comes from your calendar by their email address. The portal can’t change it.</p></fieldset><button class="cp-small">Save settings</button></form></details>`;
+ return `<details class="cp-dates"><summary>Portal settings</summary><form data-portal-settings><fieldset><legend>Appointments${open("appointments")}</legend><label class="cp-choice"><input type="checkbox" name="appointments" value="on"${s.appointments==="on"?" checked":""}> Show clients the time of their next confirmed appointment</label><p class="cb-meta">It comes from your calendar by their email address. The portal can’t change it.</p></fieldset><button class="cp-small">Save settings</button></form></details>`;
 }
 function readForm(f){
  const x={name:(f.get("name")||"").trim(),email:cleanEmail(f.get("email")),program_id:f.get("program_id"),stage:f.get("stage"),starts_on:f.get("starts_on"),ends_on:f.get("ends_on")||"",time_zone:f.get("time_zone")||HOME_ZONE};
@@ -61,7 +61,7 @@ const plain=(k,v)=>k==="program_id"?PROGRAMS[v]?.label||v:k==="stage"?STAGES[v]|
 const tell=r=>(HISTORY[r.action]||r.action)+(r.action==="changed"&&r.detail?" "+Object.entries(r.detail).map(([k,v])=>NAMES[k]+(Array.isArray(v)&&k!=="dates"?` from ${plain(k,v[0])} to ${plain(k,v[1])}`:"")).join(", "):"");
 export async function clientOp(op,f,{db,env,origin,sendMail,now}){
  await ensurePortalTables(db);
- if(op==="client-settings"){await saveSettings(db,{library:f.get("library"),appointments:f.get("appointments")==="on"?"on":"off"},now);return {saved:true};}
+ if(op==="client-settings"){await saveSettings(db,{appointments:f.get("appointments")==="on"?"on":"off"},now);return {saved:true};}
  if(op==="client-mail-test"){
   // A rehearsal. The delivery below does nothing, so no message can leave from here.
   const [clients,live]=await Promise.all([listClients(db),loadLive(db)]);

@@ -1,7 +1,7 @@
 // Private storage for the client portal: who has access, sign-in links, sessions and progress.
 // Kept apart from course content and from practice_job_records, so no scheduled job, course
 // tool or AI request can read a client. Links and sessions are stored only as hashes.
-import {REMOVED,LIBRARY,localDay,shiftAfter} from "./portal-rules.mjs";
+import {REMOVED,localDay,shiftAfter} from "./portal-rules.mjs";
 const ready=new WeakMap();
 const TABLES=[
  "CREATE TABLE IF NOT EXISTS practice_portal_clients (id TEXT PRIMARY KEY NOT NULL, email TEXT NOT NULL COLLATE NOCASE UNIQUE, name TEXT NOT NULL, program_id TEXT NOT NULL, stage TEXT NOT NULL, starts_on TEXT NOT NULL, ends_on TEXT NOT NULL DEFAULT '', dates TEXT NOT NULL, time_zone TEXT NOT NULL, link_sent_ms INTEGER, created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL)",
@@ -81,11 +81,11 @@ export async function restoreClient(db,c,now){
 }
 
 // ---------- settings ----------
-export const SETTINGS=Object.freeze({library:Object.keys(LIBRARY),appointments:["off","on"]});
+export const SETTINGS=Object.freeze({appointments:["off","on"]});
 // `confirmed` lists what the owner has actually chosen. Everything else is only a default.
 export async function readSettings(db){
  const saved=Object.fromEntries((await rows(db.prepare("SELECT key,value FROM practice_portal_settings"))).filter(r=>SETTINGS[r.key]?.includes(r.value)).map(r=>[r.key,r.value]));
- return {library:"program",appointments:"off",...saved,confirmed:Object.keys(saved)};
+ return {appointments:"off",...saved,confirmed:Object.keys(saved)};
 }
 export async function saveSettings(db,x,now){
  const old=await readSettings(db),set=Object.entries(x).filter(([k,v])=>SETTINGS[k]?.includes(v));

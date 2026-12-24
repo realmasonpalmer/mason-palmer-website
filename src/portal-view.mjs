@@ -2,7 +2,7 @@
 // preview can't drift from the real thing. It only receives course text and media for one client.
 //
 // m: {client,a,items,texts,marks,visits,preview,to(params),photo(x),file(x,f),toggle(fields)}
-//   a       accessFor(client,now,library)
+//   a       accessFor(client,now)
 //   items   what may be shown, already limited to placed work
 //   visits  confirmed appointment times, or null when the portal doesn't show them
 //   to      builds a link to another screen
@@ -51,9 +51,9 @@ const soon=text=>`<p class="mp-soon">${e(text)}</p>`;
 
 // What is coming: the next appointment, the next week, and the end of access.
 function comingUp(m){
- const {a,client,visits}=m,next=a.current+1,rows=[];
+ const {a,client,visits}=m,next=a.next,rows=[];
  if(visits?.length)rows.push(["Your next appointment",visitTime(visits[0],client.time_zone)]);
- if(next<=a.weeks)rows.push([`Week ${next}: ${viewOf(m,next).title}`,"Opens "+niceDay(a.opensOn(next))]);
+ if(next)rows.push([`Week ${next}: ${viewOf(m,next).title}`,"Opens "+niceDay(a.opensOn(next))]);
  if(client.ends_on)rows.push(["Your access","Through "+niceDay(client.ends_on)]);
  return rows.length?`<section class="mp-card"><h2>Coming up</h2><dl>${rows.map(([k,v])=>`<div><dt>${e(k)}</dt><dd>${e(v)}</dd></div>`).join("")}</dl></section>`:"";
 }
@@ -67,11 +67,11 @@ function weekScreen(m,week){
  const v=viewOf(m,week),{a,client}=m,now=week===a.current,from={from:"week",...(now?{}:{week})},back=m.to(now?{}:{week});
  const days=practiceDays(m.marks,client,week),today=m.marks.has("day:"+a.today),empty=nothing(v);
  const hero={eyebrow:`${PROGRAMS[client.program_id].label} · Week ${week} of ${a.weeks}`,title:v.title,tall:now,back:now?null:[m.to({screen:"program"}),"Program"],
-  text:now?m.marks.size?`Welcome back${first(m)?", "+first(m):""}.`:`Welcome${first(m)?", "+first(m):""}. A new week opens on a schedule. Start with this week’s lesson, then practice a little.`:`You’re looking back at week ${week}. Everything here is still yours to use.`};
+  text:now?m.marks.size?`Welcome back${first(m)?", "+first(m):""}.`:`Welcome${first(m)?", "+first(m):""}. A new week opens on a schedule. Start with this week’s lesson, then practice a little.`:week<a.current?`You’re looking back at week ${week}. Everything here is still yours to use.`:`Week ${week} is open too. Start it whenever you like.`};
  const side=progressCard(m)+comingUp(m)+helpCard();
- const views=now?allWeeks(m).slice(0,week-1):[],behind=views.find(w=>w.lessons.some(x=>!isDone(m,x)));
+ const behind=now?allWeeks(m).find(w=>w.week!==week&&a.isOpen(w.week)&&w.lessons.some(x=>!isDone(m,x))):null,ahead=behind?.week>week;
  const todo=v.lessons.find(x=>!isDone(m,x)),resume=todo&&m.marks.has("seen:"+todo.key);
- const catchUp=behind?`<p class="mp-catch">${empty?"In the meantime, you can":"Fell behind? No rush."} <a href="${e(m.to({week:behind.week}))}">${empty?"pick":"Pick"} up week ${behind.week}</a>${empty?".":" when you like."}</p>`:"";
+ const catchUp=behind?`<p class="mp-catch">${empty?"In the meantime, you can":ahead?"Want more?":"Fell behind? No rush."} <a href="${e(m.to({week:behind.week}))}">${ahead?empty?"start":"Start":empty?"pick up":"Pick up"} week ${behind.week}</a>${empty?".":" when you like."}</p>`:"";
  // An unfinished week never says the client is done. There was nothing for them to do.
  if(empty){
   const library=m.items.some(x=>canOpen(m,x));
@@ -80,7 +80,7 @@ function weekScreen(m,week){
  let next="";
  if(now)next=todo?`<p class="mp-eyebrow">${resume?"Pick up where you left off":"Next"}</p><h2>${e(todo.title)}</h2><p>${resume?"You opened this lesson and haven’t marked it done.":"Start with this week’s lesson."}</p><a class="mp-button" href="${itemLink(m,todo,from)}">${resume?"Resume lesson":"Open lesson"}</a>`
   :v.movements.length&&!today&&days<5?`<p class="mp-eyebrow">Next</p><h2>Pick one movement for today</h2><p>${days?`You’ve practiced ${days} ${days===1?"day":"days"} this week.`:"A few minutes is plenty."}</p><a class="mp-button" href="#movements">See movements</a>`
-  :`<h2>You’re all set for today</h2><p>${week<a.weeks?`Week ${week+1} opens ${e(niceDay(a.opensOn(week+1)))}.`:"Revisit anything you like in your library."}</p>`;
+  :`<h2>You’re all set for today</h2><p>${a.next?`Week ${a.next} opens ${e(niceDay(a.opensOn(a.next)))}.`:"Revisit anything you like in your library."}</p>`;
  return {hero,side,main:`${next?`<section class="mp-next">${next}</section>`:""}${catchUp}${paras(v.overview)}
 <h2 class="mp-head">${now?"This week’s lesson":"Lesson"}</h2>${v.lessons.map(x=>`<article class="mp-lesson" id="${e(spot(x))}">${media(m,x)}<h3><a href="${itemLink(m,x,from)}">${e(x.title)}</a>${tag(x)}</h3>${x.media==="text"?`<p>${e(x.description?.split("\n")[0]?.slice(0,200))}</p>`:paras(x.description)}${doneButton(m,x,back)}</article>`).join("")||soon("This week’s lesson isn’t ready yet. The movements below are.")}
 <h2 class="mp-head" id="movements">${now?"Your movements":"Movements"} <span>3 to 5 times ${now?"this":"a"} week</span></h2>${paras(v.practice)}

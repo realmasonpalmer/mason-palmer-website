@@ -57,13 +57,22 @@ test("changing the assigned program swaps what a client sees and keeps old progr
  assert.doesNotMatch(await all(),/Back one/);const r=x.row(id);await x.act({op:"client-save",id,name:r.name,email:r.email,program_id:"lower_back",stage:r.stage,starts_on:r.starts_on,ends_on:r.ends_on,dates:r.dates,time_zone:r.time_zone});
  const h=await all();assert.match(h,/Back one/);assert.doesNotMatch(h,/Neck one/);assert.equal((await x.go("/portal/?play="+n,c)).status,404);assert.equal((await x.go("/portal/?play="+b,c)).status,200);assert.ok(x.marks().includes("done:"+n));
 });
-test("the day-one library rule is one setting, and every route follows it",async t=>{
+test("each week's videos open when that week does, and every route follows it",async t=>{
  const x=setup(t),two=x.put("lesson","neck_shoulders",2,"body_scan",{title:"Second"}),nine=x.put("practice","neck_shoulders",9,"stability",{title:"Ninth"});for(const w of ["N02","N09"])await x.act({op:"publish",id:w});await x.add();const c=await x.signIn("alex@example.test");
  const open=async()=>Promise.all([two,nine].map(async v=>(await x.go("/portal/?play="+v,c)).status===200));
- assert.match(await x.owner("?view=clients"),/Not decided yet/);assert.deepEqual(await open(),[true,true]);
- await x.act({op:"client-settings",library:"stage"});assert.deepEqual(await open(),[true,false]);await x.act({op:"client-settings",library:"weekly"});assert.deepEqual(await open(),[false,false]);
+ assert.deepEqual(await open(),[false,false]);
  const r=await x.go("/portal/?item="+two,c);assert.equal(r.status,404);assert.match(await r.text(),/opens with week 2, on Monday, January 4/);assert.doesNotMatch(await x.text("/portal/?screen=library",c),/<b>Second/);
- await x.act({op:"client-settings",library:"nonsense"});assert.deepEqual(await open(),[false,false]);x.now=at("2027-01-04");assert.deepEqual(await open(),[true,false]);
+ x.now=at("2027-01-04");assert.deepEqual(await open(),[true,false]);
+});
+test("Mason picks the week each one opens, in order, and day one can hold more than one",async t=>{
+ const x=setup(t),one=x.put("lesson","neck_shoulders",1,"body_scan",{title:"First"}),two=x.put("lesson","neck_shoulders",2,"body_scan",{title:"Second"});for(const w of ["N01","N02"])await x.act({op:"publish",id:w});
+ assert.match(await x.owner(""),/<select name="opens_day"><option value="1">Day one<\/option><option value="8" selected>Week 2/);
+ assert.match((await x.act({op:"week",id:"N03",opens_day:"1"})).message,/Week 2 opens after that/);assert.match((await x.act({op:"week",id:"N02",opens_day:"22"})).message,/Week 3 opens before that/);
+ assert.equal((await x.act({op:"week",id:"N02",opens_day:"1"})).code,200);
+ await x.add({dates:JSON.stringify(scheduleFrom(START,new Map([[2,1]])))});const c=await x.signIn("alex@example.test");
+ for(const v of [one,two])assert.equal((await x.go("/portal/?play="+v,c)).status,200);
+ const h=await x.text("/portal/",c);assert.match(h,/Week 1 of 4/);assert.doesNotMatch(h,/Fell behind/);assert.match(h,/Want more\?[\s\S]*Start week 2/);assert.match(h,/Week 3: [\s\S]*Opens Monday, January 11/);
+ assert.match(await x.text("/portal/?week=2",c),/Week 2 is open too/);
 });
 test("an unfinished week never says “all set”, live or in the preview",async t=>{
  const x=setup(t);await x.act({op:"week",id:"N01",overview:"Only words."});await x.act({op:"publish",id:"N01"});await x.add();const c=await x.signIn("alex@example.test");
