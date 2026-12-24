@@ -121,8 +121,8 @@ async function boardTask(req,r,raw,type,sources,kit){
   map:{...Object.fromEntries([...PLACEMENT_FIELDS,"asset_role","classification_state","classification_reason"].map(k=>[k,m[k]??""])),locked:m.mapping_locked===true,invalid:m.invalid||""},
   pattern:orig("hook_pattern","hook_formula","hook_type","hook_category"),pinned:r.film_pinned===true,
   client:{url:text(r.client_asset_url),reviewed:r.client_asset_reviewed===true},
-  links:[hook&&type!=="hook"?"Hook "+kit.linkKey(r.source_hook_id):"",video&&type!=="video"?"Video "+videoKey:""].filter(Boolean),
-  extra:Object.entries(r).filter(([k,v])=>!shown.has(k)&&text(v)).map(([k,v])=>[humanize(k),text(v)]),
+  links:[hook&&type!=="hook"?"Hook "+kit.linkKey(r.source_hook_id):"",video&&type!=="video"?"Video “"+kit.BOARDS.video.title({...video,key:videoKey})+"”":""].filter(Boolean),
+  extra:[...Object.entries(r).filter(([k,v])=>!shown.has(k)&&text(v)).map(([k,v])=>[humanize(k),text(v)]),...(type==="video"?[["Video ID",r.key]]:[])],
  }};
 }
 async function linkedSources(db,rows,type,kit){

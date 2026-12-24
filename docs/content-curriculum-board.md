@@ -50,7 +50,7 @@ Rules live in `src/content-curriculum.mjs`. Existing calls keep working unchange
 
 | Key | Values | If missing |
 | --- | --- | --- |
-| `curriculum_mode` | `off`, `shadow`, `live` | Curriculum fields are not saved |
+| `curriculum_mode` | `off`, `shadow`, `live` | `live`: curriculum fields are saved |
 | `curriculum_backfill` | `off`, `on` | Older unclassified records are not tagged |
 | `curriculum_focus` | `balanced`, `neck_shoulders`, `lower_back` | `balanced` |
 | `curriculum_week_n`, `curriculum_week_b` | `1` to `12` | `1` |
@@ -58,6 +58,37 @@ Rules live in `src/content-curriculum.mjs`. Existing calls keep working unchange
 The server enforces mode and backfill. "Backfill" means adding curriculum fields to a record that
 exists without them, however new it is, so a job should send them when it first creates the record.
 Focus and weeks are for the jobs to read.
+
+## Classifying research on every push
+
+Send the classification in the same upsert that creates a `video` or `hook`. Adding it to an unlabeled
+record later is refused unless backfill is on.
+
+1. Judge by what the item shows: visual opening, on-screen text, spoken words, notes, then the title.
+   Never by the search term, and never by one keyword.
+2. `program_id`: `neck_shoulders` for neck, shoulders and upper back. `lower_back` for lower back, sciatica,
+   pelvis and related hip topics. For a mix, use the main focus.
+3. `pillar` (Sub-pillar on screen) and `sub_pillar` (Method on screen):
+   - `listen`, awareness and understanding: `somatic_awareness`, `body_scan`, `breathwork`, `self_assessment`, `anatomy`
+   - `lengthen`, stretch, mobility and release: `self_massage`, `guided_stretching`, `qigong`, `mobility`, `yoga`
+   - `strengthen`, activation, stability and strength: `stability`, `muscle_activation`, `functional_strength`
+4. Also send `curriculum_version: 1`, `asset_role` (`source` for a video, `hook` for a hook),
+   `classification_state: "proposed"` and a one-line `classification_reason`.
+5. If the evidence is thin or no method fits, send only what is certain with `classification_state: "review"`.
+   A therapist massaging someone is not `self_massage`.
+6. Never send `week_number`, `lesson_id` or `slot_id` unless a week was given. Keep creator, source and stage as they are.
+7. Read each new key back. `program_id`, `pillar` and `sub_pillar` must match what was sent, and the reply
+   must have no `skipped` entry for that key. Report any that do not.
+
+| Item | Program | Sub-pillar | Method |
+| --- | --- | --- | --- |
+| Lower-back wall arch check | `lower_back` | `listen` | `self_assessment` |
+| Neck muscle explanation | `neck_shoulders` | `listen` | `anatomy` |
+| Hip mobility reps | `lower_back` | `lengthen` | `mobility` |
+| Reverse hyperextensions | `lower_back` | `strengthen` | `functional_strength` |
+
+Save a video's name as `title` or `video_title`; the board reads either. With no name it shows the
+on-screen or spoken opening, then "Untitled video by" the creator. The ID is under More and is never the name.
 
 ## What counts
 

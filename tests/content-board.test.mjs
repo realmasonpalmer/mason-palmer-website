@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {leadsApi} from "../src/leads-api.mjs";
-import {contentPage} from "../src/job-records.mjs";
+import {contentPage,videoTitle} from "../src/job-records.mjs";
 import {writeRecord,readRecord,revisionOf} from "../src/job-record-store.mjs";
 import {SLOTS,PROGRAMS,PILLARS,normalizeCurriculum,coverage,pickToFilm,readCurriculum} from "../src/content-curriculum.mjs";
 import {trustedMedia} from "../src/content-board.mjs";
@@ -106,8 +106,10 @@ test("a write that lands between the check and the save is a conflict, not a los
  assert.equal((await x.put("script",[{key:"S-1",if_revision:"zzz"}])).code,400);
 });
 
-test("job classification is off by default and respects backfill, locks and owner-only fields",async()=>{
+test("job classification saves unless turned off, and respects backfill, locks and owner-only fields",async()=>{
  const x=setup(),tag={program_id:"lower_back",sub_pillar:"yoga",week_number:5,classification_state:"proposed"};
+ assert.equal((await x.put("video",[{key:"V-8",...tag}])).skipped,undefined);assert.equal(x.saved("video","V-8").sub_pillar,"yoga");
+ await x.put("config",[{key:"curriculum_mode",value:"off"}]);
  let r=await x.put("video",[{key:"V-9",video_title:"New",...tag}]);
  assert.equal(r.code,200);assert.equal(r.saved,1);assert.ok(r.skipped[0].fields.includes("program_id"));assert.deepEqual(x.saved("video","V-9"),{video_title:"New"});
  r=await x.put("video",[{key:"V-10",...tag}]);assert.equal(r.saved,0);assert.equal((await x.api("/api/leads?segment=records&kind=video&key=V-10")).total,0);
@@ -211,7 +213,7 @@ test("drawer data keeps linked sources, aliases and unknown fields, and escapes 
  const x=setup(),html=await x.page("?tab=scripts&program=all"),all=tasks(board(html)),of=id=>all.find(t=>t.id===id);
  const original=Object.fromEntries(of("S-1").board.original);
  assert.equal(original["Visual opening"],"Feet on the floor, camera at knee height");assert.equal(original["Spoken line check"],"Watched first 7 seconds");
- assert.deepEqual(of("S-1").board.links,["Hook H-1","Video V-1"]);
+ assert.deepEqual(of("S-1").board.links,["Hook H-1","Video “Why your back hates chairs”"]);
  assert.equal(of("S-2").board.mine.script.split("\n").length,2);assert.equal(of("S-2").board.mine.runtime,"40 seconds");
  assert.equal(of("S-7").stage,"NEEDS REVISION");assert.equal(of("S-7").source,null);assert.equal(of("S-7").board.badge,"Unassigned");
  assert.deepEqual(of("N01-1").board.extra,[["Custom note","unknown field stays"]]);
@@ -318,4 +320,26 @@ test("the real Worker keeps the board and its data owner-only",async t=>{
  const ok=await ask("?tab=scripts&program=all",token);
  assert.equal(ok.status,200);assert.match(ok.headers.get("Content-Security-Policy"),/frame-src 'self' https:\/\/www\.youtube-nocookie\.com/);assert.match(ok.headers.get("Set-Cookie"),/content_view=/);
  assert.equal((await (await ask("?card=script:S-1",token)).json()).ok,true);
+});
+
+test("video cards show a saved title, never the ID, and leave the record alone",async()=>{
+ const id="V-YT-IN6v8I6D3Vk",name="Reverse Hyperextensions for Glutes, Hamstrings & Lower Back (3D Anatomy)";
+ const video=[{key:id,title:name},{key:"V-YT-aaaaaaaaaaa",video_title:"V-YT-aaaaaaaaaaa",title:"Real name"},{key:"V-YT-bbbbbbbbbbb",creator_handle:"@movewell"},{key:"V-YT-ccccccccccc",original_on_screen_hook:"Try this at a wall"},{key:"V-YT-ddddddddddd"},{key:"V-1",video_title:"Kept first",title:"Other"}];
+ for(const flag of ["enabled",""]){
+  const x=setup({video},flag),before=x.dump(),html=await x.page("?tab=videos&program=all"),by=Object.fromEntries(tasks(html).map(t=>[t.id,t.name]));
+  assert.deepEqual(by,{[id]:name,"V-YT-aaaaaaaaaaa":"Real name","V-YT-bbbbbbbbbbb":"Untitled video by @movewell","V-YT-ccccccccccc":"Try this at a wall","V-YT-ddddddddddd":"Untitled video","V-1":"Kept first"});
+  if(flag){const t=await x.task("video",id);assert.equal(t.name,name);assert.deepEqual(t.board.extra.at(-1),["Video ID",id]);}
+  assert.equal(x.dump(),before);
+ }
+ assert.equal(videoTitle({key:"V-2",video_title:"  "}),"Untitled video");
+});
+
+test("a new research video keeps its program, sub-pillar and method, with no week",async()=>{
+ const x=setup();
+ for(const [i,[program_id,pillar,sub_pillar]] of [["lower_back","listen","self_assessment"],["neck_shoulders","listen","anatomy"],["lower_back","lengthen","mobility"],["lower_back","strengthen","functional_strength"]].entries()){
+  const key="V-YT-example000"+i,r=await x.put("video",[{key,video_title:"Example "+i,program_id,pillar,sub_pillar,asset_role:"source",classification_state:"proposed",classification_reason:"Shown in the clip"}]);
+  assert.equal(r.skipped,undefined);
+  const [item]=(await x.api("/api/leads?segment=records&kind=video&key="+key)).items;
+  assert.deepEqual([item.program_id,item.pillar,item.sub_pillar,item.week_number,item.slot_id],[program_id,pillar,sub_pillar,undefined,undefined]);
+ }
 });
