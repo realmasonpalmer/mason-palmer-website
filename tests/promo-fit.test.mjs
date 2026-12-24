@@ -26,10 +26,10 @@ test("fit levels follow goal, timing and rhythm; budget is no longer required",(
 test("missing storage never breaks a page",async()=>{
  assert.equal((await readPromoFits({prepare(){throw Error("no such table");}})).size,0);
 });
-test("the deck repeats the guest's goal and rhythm, never budget or fit",()=>{
+test("the deck repeats the guest's goal, never budget or fit",()=>{
  const row={version:3,name:"Ana",answers:JSON.stringify({issues:[],goals:["","","",""]})};
  const deck=renderPlanOfCare(row,{promo:strong});
- assert.match(deck,/You said you want to ease something that keeps coming back/);assert.match(deck,/You said a visit every week or two would be realistic/);
+ assert.match(deck,/You said you want to ease something that keeps coming back/);assert.doesNotMatch(deck,/realistic/);
  assert.doesNotMatch(deck,/Strong fit|spread out/);
  assert.doesNotMatch(renderPlanOfCare(row,{promo:{...strong,want:"curious",rhythm:"free"}}),/You said/);
 });

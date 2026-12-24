@@ -6,6 +6,7 @@ import {createFullIntakeTable} from "../src/public-full-intake.mjs";
 import {deckValues,renderPlanOfCare} from "../src/plan-of-care.mjs";
 import {deckScript} from "../src/plan-of-care-editor.mjs";
 import {cleanDeck} from "../src/plan-of-care-page.mjs";
+import {grade,syllables} from "./support/reading-level.mjs";
 import {portalPreview} from "../src/plan-of-care-portal.mjs";
 const origin="https://masonpalmer.co",id="12345678-1234-4abc-abcd-0123456789ab",client="aaaaaaaa-1111-4aaa-8aaa-aaaaaaaaaaaa";
 const row={id,version:3,name:"Jordan Sample",answers:JSON.stringify({issues:[{area:"Neck",score:7}],goals:["Since May","Reaching","Paddle again","Family"]})};
@@ -23,17 +24,17 @@ const part=(html,slide)=>html.match(new RegExp('<section class="[^"]*" id="'+sli
 
 test("slides follow the six-month sequence and the 30-Day Intensive starts hidden",()=>{
  const html=renderPlanOfCare(row);
- assert.deepEqual([...html.matchAll(/<section class="[^"]*" id="(\w+)"/g)].map(m=>m[1]),["cover","goal","told","threshold","roadmap","together","portal","measure","program","intensive","weeks"]);
- for(const id of ["intensive","weeks"])assert.match(html,new RegExp('id="'+id+'" data-optional hidden>'));
- assert.match(part(html,"intensive"),/The 30-Day Movement Intensive[^]*\$750[^]*Two private 90-minute/);
- assert.match(part(html,"weeks"),/all \$750 counts[^]*\$3,200 <small>remaining[^]*Save \$550[^]*\$3,950 total[^]*\$3,750 <small>remaining \(5 × \$750\)[^]*No discount[^]*\$4,500 total/);
+ assert.deepEqual([...html.matchAll(/<section class="[^"]*" id="(\w+)"/g)].map(m=>m[1]),["cover","goal","told","threshold","roadmap","together","portal","measure","program","intensive","weeks","onward"]);
+ for(const id of ["intensive","weeks","onward"])assert.match(html,new RegExp('id="'+id+'" data-optional hidden>'));
+ assert.match(part(html,"intensive"),/The 30-Day Movement Intensive[^]*\$750[^]*Two 90-minute/);
+ assert.match(part(html,"onward"),/\$3,200<small> left[^]*Save \$550[^]*\$3,950 total[^]*\$3,750<small> left[^]*No discount[^]*5 payments of \$750<br>\$4,500 total/);
  assert.doesNotMatch(html.replace(/srcdoc="[^"]*"/g,""),/trial/i);
  assert.match(part(html,"threshold"),/Most people stop here/);
- assert.match(part(html,"together"),/12 private 90-minute[^]*24 weeks/);
+ assert.match(part(html,"together"),/12 visits in all/);
 });
 test("the deck shows only what they wrote on the intake form",()=>{
  const html=renderPlanOfCare(row);
- assert.match(part(html,"told"),/What you told me[^]*Neck[^]*<b>7<\/b>\/10 average discomfort this past week[^]*“Since May”/);
+ assert.match(part(html,"told"),/What you told me[^]*Neck[^]*<b>7<\/b> out of 10[^]*“Since May”/);
  assert.match(part(html,"measure"),/<b>7<small>\/10<\/small><\/b> <span>Neck</);
  assert.doesNotMatch(html,/What changed today|id="changed"/);
  // A cleared answer stays cleared instead of returning from the intake.
@@ -69,3 +70,17 @@ test("the portal slide is the real portal, and an unpublished week never shows a
  assert.match(empty,/Lower Back/);assert.doesNotMatch(empty,/isn’t ready yet/);
 });
 test("the browser script parses",()=>{assert.doesNotThrow(()=>new Function(deckScript));});
+test("every slide reads at a 5th grade level or below",()=>{
+ for(const [w,n] of [["strengthen",2],["program",2],["together",3],["weeks",1],["payments",2],["listen",2],["ease",1]])assert.equal(syllables(w),n,w);
+ assert.ok(grade(["The practitioner evaluates musculoskeletal limitations before recommending individualized interventions."])>12);
+ // The client's own words are theirs, so a blank intake leaves only the deck's wording.
+ const html=renderPlanOfCare({id,version:3,name:"Ana",answers:JSON.stringify({issues:[{area:"Neck",score:5}],goals:["","","",""]})}).replace(/<iframe[^]*?<\/iframe>/g,""),all=[];
+ for(const [,slide,body] of html.matchAll(/<section class="[^"]*" id="(\w+)"[^>]*>([^]*?)<\/section>/g)){
+  const blocks=body.replace(/<button[^]*?<\/button>/g,"").split(/<\/(?:p|h\d|li|div|blockquote)>|<br>(?=\$|\d)/).map(x=>x.replace(/<[^>]*>/g," ").replace(/&amp;/g,"and").trim()).filter(x=>/[a-z]/i.test(x));
+  all.push(...blocks);if(process.env.SHOW_GRADES)console.log(slide,grade(blocks).toFixed(1));
+  // The cover carries the practice and program names, and the optional offer its own name.
+  if(!["cover","intensive"].includes(slide))assert.ok(grade(blocks)<6,slide+" "+grade(blocks));
+ }
+ if(process.env.SHOW_GRADES)console.log("whole deck",grade(all).toFixed(1));
+ assert.ok(grade(all)<6);
+});
