@@ -15,6 +15,7 @@ import {parsePromoFit,savePromoFit,readPromoFits,promoFitHtml} from "./src/promo
 import {planOfCarePage} from "./src/plan-of-care-page.mjs";
 import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList,wallTime} from "./src/admin-calendar-blocks.mjs";
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows,conflictCalendarEvents,subtractWindows} from "./src/booking-conflict-calendar.mjs";
+import {discoveryCallPath,callAvailability,bookCall,discoveryCallEvents} from "./src/discovery-call.mjs";
 import {dailyCapacityWindows,capacityWindow,capacityBlocks} from "./src/booking-daily-capacity.mjs";
 import {revenueActionsPath,revenueActionsApi} from "./src/admin-revenue-actions.mjs";
 import { adminIntake, adminIntakePath, adminIntakeCss, adminIntakeScript } from "./src/admin-intake.mjs";
@@ -428,7 +429,8 @@ async function giftLedgerReady(env){
   try{return (await env.PRACTICE_DB.prepare("SELECT count(*) AS ready FROM sqlite_schema WHERE name IN ('practice_gift_cards','practice_gift_redemptions') AND type='table'").first())?.ready===2;}
   catch{return false;}
 }
-const giftCheckoutReady=async env=>env.PRACTICE_GIFT_PURCHASE==="enabled"&&/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET||"")&&await giftLedgerReady(env);
+// Gift card sales ended December 26, 2026. Cards already sold still redeem.
+const giftCheckoutReady=async env=>env.PRACTICE_GIFT_SALES==="enabled"&&/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET||"")&&await giftLedgerReady(env);
 const giftRedemptionReady=async env=>env.PRACTICE_GIFT_REDEMPTION==="enabled"&&Boolean(env.BOOKING_LOCK)&&await giftLedgerReady(env);
 async function fulfillGift(env,session,serviceCents=0){
   const gift=verifiedGift(session,{live:true,serviceCents});
@@ -1331,7 +1333,17 @@ async function launchCheck(req, env, u) {
 }
 
 const referralsOn=env=>env.PRACTICE_REFERRALS==="enabled"&&Boolean(env.PRACTICE_DB);
+const callOccupied=(env,from,to)=>adminOccupied(env,from,to,null,{capacity:false});
 const routes = {
+  ["GET "+discoveryCallPath]:async(_req,env)=>callAvailability(env,{occupied:callOccupied,reply}),
+  ["POST "+discoveryCallPath]:async(req,env,u)=>{
+    const input=await selfPayload(req,u);
+    if(!input)return reply({error:"Open the booking page and try again."},403);
+    const ip=req.headers.get("CF-Connecting-IP");
+    if(env.FULL_INTAKE_RATE&&ip&&!(await env.FULL_INTAKE_RATE.limit({key:"discovery-call:"+ip})).success)
+      return reply({error:"Too many tries. Please wait a minute and try again."},429);
+    return bookCall(env,input,{occupied:callOccupied,gcal,sendMail,sender:SENDER,parsePhone:bookingPhone,reply});
+  },
   "POST /api/booking/invite":compedInviteRequest,
   "POST /api/booking/promo":compedInviteRequest,
   "POST /api/booking/package":packageRequest,
@@ -1963,7 +1975,8 @@ async function formatQuickCalendar(req,env){
     const reserved=appointments.map(a=>[Date.parse(a.start),Date.parse(a.end)]);
     // An appointment that was also invited to the conflict calendar is drawn once.
     const booked=new Set(appointments.flatMap(a=>[a.appointmentId,a.appointmentId+"@google.com"]));
-    const events=(conflict?.events||[]).filter(e=>!booked.has(e.id)&&!booked.has(e.uid));
+    const calls=await discoveryCallEvents(env.PRACTICE_DB,range.from,range.to,busy);
+    const events=[...calls,...(conflict?.events||[]).filter(e=>!booked.has(e.id)&&!booked.has(e.uid))];
     const external=subtractWindows(busy.filter(r=>!capacityWindow(r)),[...reserved,...events.filter(e=>e.blocks).map(e=>[e.start,e.end])]);
     const blockResult=query.get("block"),notice=blockResult==="saved"?'<p role="status">Time blocked.</p>':blockResult==="removed"?'<p role="status">Block removed.</p>':"";
     const blockControl=actionsEnabled(env)?'<style>'+timeBlockStyles+'</style>'+notice+await timeBlockControl(req,range):"";
@@ -3109,7 +3122,7 @@ async function adminAddLead(req,env){
 }
 const pipelinesOn=env=>env.PRACTICE_LEAD_PIPELINES==="enabled"&&Boolean(env.PRACTICE_DB);
 const pipelinePretty={
-     product:l=>{const p=Object.hasOwn(PLANS,l.plan)?PLANS[l.plan]:null;return p? p.name+" · "+p.label+" · "+p.amount+(p.installments>1?" each":""):({"browse":"Undecided","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;},
+     product:l=>{const p=Object.hasOwn(PLANS,l.plan)?PLANS[l.plan]:null;return p? p.name+" · "+p.label+" · "+p.amount+(p.installments>1?" each":""):({"browse":"Undecided","discovery-call":"Free 15-minute discovery call","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;},
      source:l=>adminSourceLabel(l.entry_cta)||entryOption(l.entry_cta)?.[0]||"Checkout form",
      time:l=>l.starts_at?adminWhen(l.starts_at):"Not selected",
      activity:l=>{const stamp=String(l.created_at||"").replace(" ","T");return stamp?adminWhen(/Z|[+-]\d\d:\d\d$/.test(stamp)?stamp:stamp+"Z"):"";},
@@ -3174,7 +3187,7 @@ async function checkoutLeadsPage(req,env) {
   try {
     const format=(l)=>{
       const p=Object.hasOwn(PLANS,l.plan)?PLANS[l.plan]:null;
-      return p?`${p.name} · ${p.label} · ${p.amount}${p.installments>1?" each":""}`:({"browse":"Undecided","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;
+      return p?`${p.name} · ${p.label} · ${p.amount}${p.installments>1?" each":""}`:({"browse":"Undecided","discovery-call":"Free 15-minute discovery call","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;
     };
     const leads=await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env));
     const rows=leads.map(l=>`<tr><td>${esc(l.name)}</td><td>${esc(l.email)}</td><td class="money">${esc(l.phone)}</td><td>${esc(format(l))}</td><td>${esc(adminSourceLabel(l.entry_cta)||entryOption(l.entry_cta)?.[0]||"Checkout form")}</td><td>${esc(l.starts_at?adminWhen(l.starts_at):"Not selected")}</td><td>${esc(l.status)}</td></tr>`).join("");
@@ -3603,7 +3616,7 @@ export default {
     const route = routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
     try {
-      if (["/api/booking/checkout", "/api/booking/confirm", "/api/booking/release", "/api/booking/reschedule", "/api/gift-card/redeem", "/api/stripe/webhook"].includes(u.pathname)) {
+      if (["/api/booking/checkout", "/api/booking/confirm", ...(req.method==="POST"?[discoveryCallPath]:[]), "/api/booking/release", "/api/booking/reschedule", "/api/gift-card/redeem", "/api/stripe/webhook"].includes(u.pathname)) {
         if (u.origin !== LIVE_ORIGIN || !env.BOOKING_LOCK) throw new Fail("booking_runtime_not_available");
         if (u.pathname === "/api/booking/checkout" && !checkoutConfig(env)) throw new Fail("checkout_not_configured");
         return await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(req);

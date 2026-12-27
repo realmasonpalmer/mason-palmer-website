@@ -15,7 +15,7 @@ test("booking with a gift card added "+when+" charges the shown price, confirms 
  const db={prepare:q=>{const bind=(...p)=>({first:async()=>sql.prepare(q).get(...p)||null,all:async()=>({results:sql.prepare(q).all(...p)}),run:async()=>({meta:{changes:sql.prepare(q).run(...p).changes}})});return {...bind(),bind};},
   batch:async qs=>{sql.exec("BEGIN");try{const out=[];for(const q of qs)out.push(await q.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
  const {privateKey}=generateKeyPairSync("rsa",{modulusLength:2048,privateKeyEncoding:{type:"pkcs8",format:"pem"},publicKeyEncoding:{type:"spki",format:"pem"}});
- const env={STRIPE_SECRET_KEY:"rk_live_fake",STRIPE_BOOKING_MODE:"live",STRIPE_WEBHOOK_SECRET:"whsec_fake",RESEND_API_KEY:"re_fake",PRACTICE_DB:db,PRACTICE_GIFT_PURCHASE:"enabled",
+ const env={STRIPE_SECRET_KEY:"rk_live_fake",STRIPE_BOOKING_MODE:"live",STRIPE_WEBHOOK_SECRET:"whsec_fake",RESEND_API_KEY:"re_fake",PRACTICE_DB:db,PRACTICE_GIFT_SALES:"enabled",
   GOOGLE_SERVICE_ACCOUNT_JSON:JSON.stringify({private_key:privateKey,client_email:"calendar@example.invalid"})};
  env.BOOKING_LOCK={idFromName:()=>1,get:()=>new BookingLock(null,env)};
  let record,session,opened=0;const mail=[];

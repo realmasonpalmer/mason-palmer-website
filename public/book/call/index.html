@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="same-origin">
+<meta name="theme-color" content="#29251f">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<title>Book a free discovery call | Mason Palmer</title>
+<meta name="description" content="Book a free 15-minute phone call with Mason Palmer, massage therapist in Portland, Oregon.">
+<link rel="canonical" href="https://masonpalmer.co/book/call/">
+<link rel="stylesheet" href="/book/call/call.css">
+<script src="/book/call/call.js" defer></script>
+</head>
+<body>
+<main>
+<div id="booking">
+  <a class="back" href="/book/">← All booking options</a>
+  <h1>Book a free discovery call.</h1>
+  <p class="sub">15 minutes by phone. Tell Mason what you’re looking for and ask questions before you decide. This is a conversation, not an evaluation or a treatment.</p>
+  <p id="status" role="status">Loading times…</p>
+  <form id="call-form" hidden>
+    <fieldset><legend>Choose a day</legend><div class="days" id="days"></div></fieldset>
+    <fieldset id="time-step" hidden><legend>Choose a time <span>Pacific time</span></legend><div class="times" id="times"></div></fieldset>
+    <div id="details" hidden>
+      <h2>Your details</h2>
+      <div class="pair">
+        <label>First name<input name="first" autocomplete="given-name" maxlength="39" required></label>
+        <label>Last name<input name="last" autocomplete="family-name" maxlength="39" required></label>
+        <label>Email<input name="email" type="email" autocomplete="email" maxlength="120" required></label>
+        <label>Phone number<input name="phone" type="tel" autocomplete="tel" maxlength="30" required aria-describedby="phone-note"></label>
+      </div>
+      <p class="note" id="phone-note">Mason will call this number. <a href="/privacy-policy/">Privacy Policy</a></p>
+      <p id="picked"></p>
+      <p id="error" role="alert" hidden></p>
+      <button class="cta" id="submit">Book my free call</button>
+    </div>
+  </form>
+</div>
+<div id="done" hidden>
+  <h1 id="done-title" tabindex="-1">Your call is booked.</h1>
+  <p class="when" id="done-when"></p>
+  <p id="done-phone"></p>
+  <p class="note" id="done-email"></p>
+</div>
+<noscript><p>To book a call, email <a href="mailto:hello@masonpalmer.co">hello@masonpalmer.co</a>.</p></noscript>
+</main>
+</body>
+</html>
