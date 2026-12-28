@@ -159,7 +159,10 @@ test('paid client reschedules from email without paying again; original visit in
  assert.equal(stored.length,1);assert.equal(stored[0].client_id,bookedClient);assert.equal(stored[0].name,'New Name');
  const after=await (await worker.fetch(new Request(listUrl,{headers:staffHeaders}),env)).text();
  assert.match(after,/No upcoming appointments are waiting for intake/);
- assert.match(after.split('<h2>Intake received</h2>')[1],/Fictional Person.*View intake/s);
+ assert.match(after.split('<h2>Intake received</h2>')[1],/Fictional Person.*View intake form/s);
+ const record=await (await worker.fetch(new Request(origin+'/admin/clients/'+bookedClient+'?tab=intake',{headers:staffHeaders}),env)).text();
+ assert.match(record,/<details open><summary>Full intake form · New Name/);
+ assert.match(record,/Low back/);
  const reopened=await worker.fetch(new Request(openUrl,{headers:staffHeaders}),env);
  assert.equal(reopened.status,303);assert.equal(reopened.headers.get('Location'),'/admin/clients/'+bookedClient+'?tab=intake');
  const staffProof=x.intake.split('#')[1];

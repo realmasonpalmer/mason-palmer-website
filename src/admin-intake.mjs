@@ -81,7 +81,7 @@ export async function adminIntake(req,env,{render,when,loadContact,phone,now=Dat
   }catch{}
   try{
    const decks=await readMatchedIntakes(db);
-   if(decks.length)review+='<section><h2>Slide decks</h2><ul class="record-list intake-queue">'+decks.map(r=>'<li><div><a href="/admin/clients/'+encodeURIComponent(r.client_id)+'?tab=intake"><strong>'+esc(r.name||"Unnamed client")+'</strong></a><br><span class="muted">'+esc(submitted(r.submitted_at))+'</span></div><a class="primary" target="_blank" rel="noopener" aria-label="Open slide deck for '+esc(r.name||"unnamed client")+'" href="'+esc(clientDeck(r))+'">Open slide deck</a></li>').join("")+'</ul></section>';
+   if(decks.length)review+='<section><h2>Intake forms and slide decks</h2><ul class="record-list intake-queue">'+decks.map(r=>'<li><div><a data-client-name="'+esc(r.name||"Unnamed client")+'" href="'+esc(clientIntake(r.client_id))+'"><strong>'+esc(r.name||"Unnamed client")+'</strong></a><br><span class="muted">'+esc(submitted(r.submitted_at))+'</span></div><div class="intake-actions"><a class="primary" data-client-name="'+esc(r.name||"Unnamed client")+'" aria-label="View intake form for '+esc(r.name||"unnamed client")+'" href="'+esc(clientIntake(r.client_id))+'">View intake form</a> <a class="primary" target="_blank" rel="noopener" aria-label="Open slide deck for '+esc(r.name||"unnamed client")+'" href="'+esc(clientDeck(r))+'">Open slide deck</a></div></li>').join("")+'</ul></section>';
   }catch{}
  }
  if(!intakeReady(env))return render(pageHeading+review+"<p>Appointment-linked intake isn’t available right now.</p>",503);
@@ -113,10 +113,10 @@ export async function adminIntake(req,env,{render,when,loadContact,phone,now=Dat
   const items=(rows,action)=>'<ul class="record-list intake-queue">'+rows.map(r=>'<li><div><strong>'+esc(r.name)+'</strong><br><span class="muted">'+esc(when(r.starts_at))+'</span></div>'+action(r)+'</li>').join("")+'</ul>';
   const waiting=rows.filter(r=>!done.has(r.client_id)),received=rows.filter(r=>done.has(r.client_id));
   const list=waiting.length?items(waiting,r=>'<a class="primary" target="_blank" rel="noopener noreferrer" href="'+openPath+'?type='+r.kind+'&amp;appointment='+r.id+'">Open form</a>'):"<p>No upcoming appointments are waiting for intake.</p>";
-  const receivedList=received.length?'<section><h2>Intake received</h2>'+items(received,r=>'<a class="primary" href="'+esc(clientIntake(r.client_id))+'">View intake</a>')+'</section>':"";
+  const receivedList=received.length?'<section><h2>Intake received</h2>'+items(received,r=>'<a class="primary" data-client-name="'+esc(r.name)+'" href="'+esc(clientIntake(r.client_id))+'">View intake form</a>')+'</section>':"";
   if(!kinds.length)return render(pageHeading+review+"<p>Intake storage isn’t available right now.</p>",503);
   return render(pageHeading+review+'<p>Choose an appointment to open the full intake form and save it to that client’s record, or open a blank form to print.</p><section><h2>Waiting for intake</h2>'+list+'</section>'+receivedList,200);
  }catch{return render(pageHeading+review+"<p>Appointments couldn’t be loaded. Try again.</p>",503);}
 }
 export const adminIntakeScript=intakeMatchScript(adminIntakePath);
-export const adminIntakeCss=intakeMatchCss+".intake-heading{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}.intake-heading .primary{margin:0}.intake-queue li{display:flex;gap:.75rem;justify-content:space-between;align-items:center}.intake-queue .primary{flex:none;margin:0}@media(max-width:480px){.intake-queue li{align-items:start;flex-wrap:wrap}}";
+export const adminIntakeCss=intakeMatchCss+".intake-heading{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}.intake-heading .primary{margin:0}.intake-queue li{display:flex;gap:.75rem;justify-content:space-between;align-items:center}.intake-queue .primary{flex:none;margin:0}.intake-actions{display:flex;flex-wrap:wrap;gap:.5rem}@media(max-width:480px){.intake-queue li{align-items:start;flex-wrap:wrap}}";
