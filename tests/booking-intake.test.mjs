@@ -4,6 +4,7 @@ import { createHmac, generateKeyPairSync, createPublicKey, sign, webcrypto } fro
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { createIntakeToken, verifyIntakeToken } from '../src/booking-intake.mjs';
+import {createFullIntakeTable} from '../src/public-full-intake.mjs';
 import {bookingSmsDefault,saveBookingText} from '../src/appointment-confirmation-sms.mjs';
 globalThis.crypto ??= webcrypto;
 const source=(await readFile(new URL('../worker.js',import.meta.url),'utf8')).replace(/from "\.\/src\/([^"]+)"/g,(_,f)=>'from "'+new URL('../src/'+f,import.meta.url).href+'"');
@@ -138,12 +139,30 @@ test('paid client reschedules from email without paying again; original visit in
 
  assert.doesNotMatch(html,/v1\.[0-9a-f]{32}/);
  const opened=await worker.fetch(new Request(openUrl,{headers:staffHeaders}),env);
- assert.equal(opened.status,302);
+ assert.equal(opened.status,200);
  assert.match(opened.headers.get("Cache-Control"),/no-store/);
- const staffProof=opened.headers.get("Location").split("#")[1];
- assert.equal(await verifyIntakeToken(env,staffProof),null);
- assert.equal(await verifyIntakeToken(env,staffProof,Date.now(),"staff-intake"),id);
- assert.equal(await verifyIntakeToken(env,staffProof,Date.now()+7200_000,"staff-intake"),null);
+ const openedHtml=await opened.text();
+ assert.equal((openedHtml.match(/<textarea id="goal/g)||[]).length,4);
+ assert.match(openedHtml,/id="client-name" value="Fictional Person"/);
+ assert.match(openedHtml,/id="client-email" value="test@example.invalid"/);
+ assert.match(openedHtml,/id="client-phone" value="\+15035550123"/);
+ assert.match(openedHtml,/fetch\(location\.href,\{method:"POST",credentials:"same-origin"/);
+ assert.doesNotMatch(openedHtml,/"\/api\/intake"|What pressure/);
+ const full={id:'12345678-1234-4abc-abcd-0123456789ab',version:3,agreed:true,signature:{mode:'type',value:'New Name'},name:'New Name',email:'changed@example.invalid',phone:'503-555-0199',date:'',company:'',issues:[{area:'Low back',score:6},{area:'',score:null},{area:'',score:null}],goals:['a','b','c','d']};
+ const save=(headers,from=origin)=>worker.fetch(new Request(openUrl,{method:'POST',headers:{...headers,Origin:from,'Content-Type':'application/json'},body:JSON.stringify(full)}),env);
+ db.sql.exec(createFullIntakeTable);
+ assert.equal((await save({})).status,403);
+ assert.equal((await save(staffHeaders,'https://other.example.invalid')).status,404);
+ for(let j=0;j<2;j++){const saved=await save(staffHeaders);assert.equal(saved.status,200);assert.deepEqual(await saved.json(),{ok:true});}
+ const bookedClient=db.sql.prepare('SELECT client_id FROM practice_bookings WHERE id=?').get(id).client_id;
+ const stored=db.sql.prepare('SELECT client_id,name FROM practice_full_intakes').all();
+ assert.equal(stored.length,1);assert.equal(stored[0].client_id,bookedClient);assert.equal(stored[0].name,'New Name');
+ const after=await (await worker.fetch(new Request(listUrl,{headers:staffHeaders}),env)).text();
+ assert.match(after,/No upcoming appointments are waiting for intake/);
+ assert.match(after.split('<h2>Intake received</h2>')[1],/Fictional Person.*View intake/s);
+ const reopened=await worker.fetch(new Request(openUrl,{headers:staffHeaders}),env);
+ assert.equal(reopened.status,303);assert.equal(reopened.headers.get('Location'),'/admin/clients/'+bookedClient+'?tab=intake');
+ const staffProof=x.intake.split('#')[1];
  const intake=await worker.fetch(new Request(origin+'/api/booking/intake',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({proof:staffProof,answers})}),env);
  assert.equal((await worker.fetch(new Request(openUrl,{headers:staffHeaders}),env)).status,409);
  assert.equal(intake.status,200);
