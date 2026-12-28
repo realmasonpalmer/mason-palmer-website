@@ -78,7 +78,7 @@ test("preview saves nothing, import adds once, and existing leads are skipped",a
  assert.match(board,/Sam Lee/);assert.match(board,/lee@example\.com/);assert.doesNotMatch(board,/Old Lead/);
  assert.match(board,/href="\/admin\/leads\/import"/);
 });
-test("business and Facebook lists go to their own boards; the page is owner-only and capped",async t=>{
+test("business and Facebook lists go to their own boards; the page is owner-only",async t=>{
  const {sql,get,post,proof,preview}=fixture(t);
  const send=async(type,rows)=>post({proof:proof((await preview(type,rows)).html),step:"import",type,rows});
  const biz="Company,Contact Name,Phone\nAcme,Pat Chen,503-555-0125\nAcme,Sam Lee,503-555-0125\nBolt,,503-555-0126";
@@ -88,8 +88,33 @@ test("business and Facebook lists go to their own boards; the page is owner-only
  assert.match(await (await get("/admin/leads?segment=b2b")).text(),/Import leads/);
  await send("facebook","Fay Book, 503-555-0130");
  assert.match(await (await get("/admin/leads/facebook")).text(),/Fay Book/);
- assert.equal((await preview("b2c",Array.from({length:501},(_,i)=>"a"+i+"@example.com").join("\n"))).status,400);
- assert.match(await (await send("b2c",Array.from({length:500},(_,i)=>"a"+i+"@example.com").join("\n"))).text(),/500 leads imported/);
  assert.equal((await preview("nope","a@example.com")).status,400);
  assert.notEqual((await get(path,"")).status,200);
+});
+test("a very long list imports whole and every lead reaches the board",async t=>{
+ const {sql,get,post,proof,preview}=fixture(t),n=6200;
+ const rows=Array.from({length:n},(_,i)=>"Lead N"+i+", n"+i+"@example.com").join("\n")+"\nAgain, n0@example.com\nNobody";
+ const seen=await preview("b2c",rows);
+ assert.match(seen.html,/<strong>6200<\/strong> will import/);assert.match(seen.html,/<strong>1<\/strong> duplicate</);
+ assert.match(seen.html,/Showing 300 of 6202 rows/);assert.match(seen.html,/<td>Nobody<\/td>/);
+ const send={proof:proof(seen.html),step:"import",type:"b2c",rows};
+ assert.match(await (await post(send)).text(),/6200 leads imported/);
+ assert.match(await (await post(send)).text(),/0 leads imported/);
+ assert.equal(count(sql,"practice_checkout_leads"),n);
+ assert.match((await preview("b2c",rows)).html,/<strong>0<\/strong> will import/);
+ // The oldest lead is in progress, so it stays on page one however many are imported.
+ const old=sql.prepare("SELECT id FROM practice_checkout_leads WHERE email='n7@example.com'").get().id;
+ sql.prepare("UPDATE practice_checkout_leads SET created_at=datetime('now','-9 days') WHERE id=?").run(old);
+ sql.prepare("INSERT INTO practice_lead_pipeline_stages(segment,lead_id,stage,revision) VALUES('b2c',?,'contacted',1)").run(old);
+ for(const p of ["/admin/leads","/admin/leads?view=list","/admin/leads?segment=b2c","/admin/leads?segment=b2c&view=kanban"]){
+  const found=new Set();let next=p,pages=0;
+  while(next){
+   const html=await (await get(next)).text();pages++;
+   assert.ok(html.length<8e6,next+" is "+html.length);
+   if(pages===1)assert.match(html,/Lead N7\b/,p);
+   for(const m of html.matchAll(/Lead (N\d+)\b/g))found.add(m[1]);
+   next=html.match(/href="([^"]+)">Next<\/a>/)?.[1].replaceAll("&amp;","&");
+  }
+  assert.equal(pages,7,p);assert.equal(found.size,n,p);
+ }
 });

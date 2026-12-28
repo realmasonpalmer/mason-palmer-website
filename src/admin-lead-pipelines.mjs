@@ -57,13 +57,24 @@ function stageFor(segment,row,stored){
  if(segment==="b2c"&&row.status==="Checkout created")return "checkout";
  return segment==="b2c"&&ENGAGED_SOURCES.includes(row.entry_cta)?"engaged":"new";
 }
+// Every lead loads, but one page draws at most this many cards. Leads already in
+// progress come first and closed ones last, so a big import can't bury active work.
+export const LEADS_PER_PAGE=1000;
+export function leadPage(rows,req){
+ const pages=Math.max(1,Math.ceil(rows.length/LEADS_PER_PAGE));
+ if(pages===1)return {rows,nav:""};
+ const u=new URL(req.url),page=Math.min(pages,Math.max(1,Number.parseInt(u.searchParams.get("page"),10)||1)),start=(page-1)*LEADS_PER_PAGE;
+ const rank=r=>r.stage==="closed"?2:r.stage==="new"&&!r.bookingGroup?1:0;
+ const picked=new Set([...rows].sort((a,b)=>rank(a)-rank(b)).slice(start,start+LEADS_PER_PAGE));
+ const link=(n,label)=>{const q=new URLSearchParams();for(const k of ["segment","view"])if(u.searchParams.has(k))q.set(k,u.searchParams.get(k));q.set("page",n);return '<a href="'+e(u.pathname+"?"+q)+'">'+label+'</a>';};
+ return {rows:rows.filter(r=>picked.has(r)),nav:'<nav class="pipe-tabs" aria-label="Lead pages">'+(page>1?link(page-1,"Previous"):"")+'<span>Page '+page+' of '+pages+' · '+rows.length+' leads in all. Search covers this page.</span>'+(page<pages?link(page+1,"Next"):"")+'</nav>'};
+}
 export async function pipelineRows(db,segment,rows){
  if(rows.length===0)return [];
  const states=new Map();
- for(let offset=0;offset<rows.length;offset+=75){
-   const ids=rows.slice(offset,offset+75).map(r=>r.id);
-   const marks=ids.map(()=>"?").join(",");
-   const {results=[]}=await db.prepare("SELECT lead_id,stage,revision,updated_at FROM practice_lead_pipeline_stages WHERE segment=? AND lead_id IN ("+marks+")").bind(segment,...ids).all();
+ for(let offset=0;offset<rows.length;offset+=5000){
+   const ids=rows.slice(offset,offset+5000).map(r=>r.id);
+   const {results=[]}=await db.prepare("SELECT lead_id,stage,revision,updated_at FROM practice_lead_pipeline_stages WHERE segment=? AND lead_id IN (SELECT value FROM json_each(?))").bind(segment,JSON.stringify(ids)).all();
    for(const x of results)states.set(x.lead_id,x);
  }
  return rows.map(row=>({...row,stage:stageFor(segment,row,states.get(row.id)),revision:states.get(row.id)?.revision||0,stageUpdated:states.get(row.id)?.updated_at||""}));

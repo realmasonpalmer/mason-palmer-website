@@ -5,8 +5,10 @@ import {IMPORT_SOURCE} from "./admin-social-leads.mjs";
 // confirm. Each row needs an email or a phone number; everything else is optional.
 // Existing leads are never changed and nothing is sent.
 export const leadImportPath="/admin/leads/import";
-export const IMPORT_LIMIT=500;
-const MAX_TEXT=200_000,MAX_BODY=900_000;
+// There is no limit on the number of leads. The size guard only keeps one request
+// inside the Worker's memory; it is far above any normal contact list.
+const MAX_TEXT=2_500_000,MAX_BODY=10_000_000,LOOKUP_CHUNK=5000,SAVE_CHUNK=1000,PREVIEW_ROWS=300;
+const chunks=(list,size)=>Array.from({length:Math.ceil(list.length/size)},(_,i)=>list.slice(i*size,(i+1)*size));
 const TYPES={
  b2c:{label:"People (B2C)",source:IMPORT_SOURCE,home:leadUrl("b2c")},
  facebook:{label:"Facebook leads",source:"admin-facebook",home:facebookUrl("list")},
@@ -111,17 +113,21 @@ export async function markDuplicates(db,leads,type){
  if(!ready.length)return leads;
  const b2b=type==="b2b",table=b2b?"practice_business_leads":"practice_checkout_leads",company=b2b?"company":"''";
  const plain="REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,'+',''),'(',''),')',''),' ',''),'-',''),'.','')";
- const phones=ready.flatMap(l=>l.phone?[digits(l.phone),"1"+digits(l.phone)]:[]);
+ // Index by each thing that can match, so a long list isn't compared pair by pair.
+ const seen=new Map(),keys=l=>[l.email&&"e:"+l.email,l.phone&&"p:"+digits(l.phone),b2b&&l.name&&l.company&&"n:"+JSON.stringify([l.name.toLowerCase(),l.company.toLowerCase()])].filter(Boolean);
+ const remember=(l,existing)=>{for(const k of keys(l)){if(!seen.has(k))seen.set(k,[]);seen.get(k).push({l,existing});}};
+ for(const part of chunks(ready,LOOKUP_CHUNK)){
+ const phones=part.flatMap(l=>l.phone?[digits(l.phone),"1"+digits(l.phone)]:[]);
  const {results=[]}=await db.prepare(`SELECT name,${company} AS company,email,phone FROM ${table}
   WHERE lower(trim(email)) IN (SELECT value FROM json_each(?)) OR ${plain} IN (SELECT value FROM json_each(?))
   ${b2b?"OR lower(trim(company)) IN (SELECT value FROM json_each(?))":""}`)
-  .bind(JSON.stringify(ready.map(l=>l.email).filter(Boolean)),JSON.stringify(phones),...(b2b?[JSON.stringify(ready.map(l=>l.company.toLowerCase()).filter(Boolean))]:[])).all();
- const seen=results.map(r=>({name:text(r.name),company:text(r.company),email:text(r.email).toLowerCase(),phone:r.phone||""}));
- const existing=seen.length;
+  .bind(JSON.stringify(part.map(l=>l.email).filter(Boolean)),JSON.stringify(phones),...(b2b?[JSON.stringify(part.map(l=>l.company.toLowerCase()).filter(Boolean))]:[])).all();
+ for(const x of results)remember({name:text(x.name),company:text(x.company),email:text(x.email).toLowerCase(),phone:x.phone||""},true);
+ }
  for(const l of ready){
-  const hit=seen.findIndex(s=>same(l,s,type));
-  if(hit<0){seen.push(l);continue;}
-  l.status="duplicate";l.notes.push(hit<existing?"already in your leads":"repeated in this list");
+  const hits=keys(l).flatMap(k=>(seen.get(k)||[]).filter(s=>same(l,s.l,type)));
+  if(!hits.length){remember(l,false);continue;}
+  l.status="duplicate";l.notes.push(hits.some(h=>h.existing)?"already in your leads":"repeated in this list");
  }
  return leads;
 }
@@ -134,21 +140,24 @@ async function rowId(batch,line){
  return [h.slice(0,8),h.slice(8,12),"4"+h.slice(13,16),"8"+h.slice(17,20),h.slice(20,32)].join("-");
 }
 export async function saveLeads(db,leads,type,batch){
- const rows=await Promise.all(leads.filter(l=>l.status==="ready").map(async l=>{
+ const toRow=async l=>{
   // Without a name, show the best thing we have. Greetings treat these as "there".
   const name=l.name||(l.company?"General business contact":l.email||l.phone),cut=l.name.indexOf(" ");
   return {id:await rowId(batch,l.line),name,company:l.company,email:l.email,phone:l.phone,
    first:cut<0?l.name:l.name.slice(0,cut),last:cut<0?"":l.name.slice(cut+1)};
- }));
- if(!rows.length)return 0;
+ };
  const col=k=>"json_extract(value,'$."+k+"')",cols=(...keys)=>keys.map(col).join(",");
  const sql=type==="b2b"
   ?`INSERT INTO practice_business_leads(id,name,company,email,phone) SELECT ${cols("id","name","company","email","phone")} FROM json_each(?) WHERE true ON CONFLICT(id) DO NOTHING`
   :`INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone,entry_cta,entry_plan,first_name,last_name)
    SELECT ${col("id")},'browse','',${cols("name","email","phone")},?,'browse',${cols("first","last")} FROM json_each(?) WHERE true ON CONFLICT(id) DO NOTHING`;
  const args=type==="b2b"?[]:[TYPES[type].source];
- const res=await db.prepare(sql).bind(...args,JSON.stringify(rows)).run();
- return Number(res.meta?.changes||0);
+ let added=0;
+ for(const part of chunks(leads.filter(l=>l.status==="ready"),SAVE_CHUNK)){
+  const rows=await Promise.all(part.map(toRow));
+  added+=Number((await db.prepare(sql).bind(...args,JSON.stringify(rows)).run()).meta?.changes||0);
+ }
+ return added;
 }
 
 export const leadImportScript=`(()=>{
@@ -159,7 +168,7 @@ file.addEventListener("change",async()=>{
  const f=file.files[0];if(!f)return;
  note.textContent="";
  if(/\\.(xlsx?|numbers|ods|pdf)$/i.test(f.name)){note.textContent="Save that file as CSV first, then choose it here.";file.value="";return;}
- if(f.size>${MAX_TEXT*2}){note.textContent="That file is too big. Split it into lists of ${IMPORT_LIMIT} leads or fewer.";file.value="";return;}
+ if(f.size>${MAX_TEXT*2}){note.textContent="That file is too big to load at once. Split it into smaller files.";file.value="";return;}
  try{
   const bytes=new Uint8Array(await f.arrayBuffer());
   let type=bytes[0]===255&&bytes[1]===254?"utf-16le":bytes[0]===254&&bytes[1]===255?"utf-16be":"utf-8",out;
@@ -182,13 +191,13 @@ export async function leadImportPage(req,{db,origin,phoneParser,render}){
    '<fieldset><legend>What kind of leads?</legend>'+Object.entries(TYPES).map(([k,t])=>'<label><input type="radio" name="type" value="'+k+'"'+(k===type?" checked":"")+'> '+e(t.label)+'</label>').join("")+'</fieldset>'+
    '<div data-import-picker hidden><label>CSV file <input type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" data-import-file></label><p role="status" data-import-note></p></div>'+
    '<label>Or paste rows, one lead per line <textarea name="rows" required data-import-text spellcheck="false" placeholder="Name, Phone, Email&#10;Pat Chen, 503-555-0125, pat@example.com&#10;Sam Lee, 503-555-0126&#10;lee@example.com">'+(d.rows?"\n"+e(d.rows):"")+'</textarea></label>'+
-   '<p>Each lead needs an email or a phone number. A name is optional. Up to '+IMPORT_LIMIT+' leads at a time.</p>'+
+   '<p>Each lead needs an email or a phone number. A name is optional.</p>'+
    '<button>Preview</button></form></section>'),status);
  };
  if(["GET","HEAD"].includes(req.method))return form({type:new URL(req.url).searchParams.get("type")});
  if(req.method!=="POST")return render(back+"<h1>Import leads</h1><p>Method not allowed.</p>",405);
  if(!safeAdminPost(req,origin))return render(back+"<h1>Import leads</h1><p>Form not available.</p>",403);
- const tooBig=()=>form({},"That list is too big. Split it into lists of "+IMPORT_LIMIT+" leads or fewer.",413);
+ const tooBig=()=>form({},"That list is too big to load at once. Split it into smaller lists.",413);
  if(Number(req.headers.get("Content-Length")||0)>MAX_BODY)return tooBig();
  const body=await req.text();
  if(body.length>MAX_BODY)return tooBig();
@@ -202,7 +211,6 @@ export async function leadImportPage(req,{db,origin,phoneParser,render}){
  if(confirm&&proof.hash!==hash)return form(d,"The list changed. Preview it again.",409);
  const {leads,ignored}=readLeads(rows,type,phoneParser);
  if(!leads.length)return form(d,"No leads found in that list.",400);
- if(leads.length>IMPORT_LIMIT)return form(d,"That list has "+leads.length+" leads. Split it into lists of "+IMPORT_LIMIT+" or fewer.",400);
  try{
   await markDuplicates(db,leads,type);
   const total=s=>leads.filter(l=>l.status===s).length,ready=total("ready"),dupes=total("duplicate"),bad=total("invalid"),home=TYPES[type].home;
@@ -214,15 +222,18 @@ export async function leadImportPage(req,{db,origin,phoneParser,render}){
   const names={ready:"Will import",duplicate:"Skip: duplicate",invalid:"Skip: can’t contact"};
   const signed=ready?await signAdminForm(req,{action:"lead-import",hash,batch:crypto.randomUUID()}):"";
   const b2b=type==="b2b";
+  // Skipped rows come first on a long list, since those are the ones to check.
+  const long=leads.length>PREVIEW_ROWS,shown=long?[...leads.filter(l=>l.status!=="ready"),...leads.filter(l=>l.status==="ready")].slice(0,PREVIEW_ROWS):leads;
   return render(wrap(back+'<h1>Check your import</h1><section><p>'+e(TYPES[type].label)+'. Nothing is saved yet.</p>'+
    '<ul class="import-counts"><li><strong>'+ready+'</strong> will import</li><li><strong>'+dupes+'</strong> duplicate'+(dupes===1?"":"s")+'</li><li><strong>'+bad+'</strong> can’t import</li></ul>'+
    (ignored.length?'<p>Columns not imported: '+e(ignored.slice(0,20).join(", "))+(ignored.length>20?" and "+(ignored.length-20)+" more":"")+'</p>':"")+
    '<div class="import-actions">'+(ready?'<form class="import-form" action="'+leadImportPath+'" method="post"><input type="hidden" name="proof" value="'+e(signed)+'"><input type="hidden" name="step" value="import"><input type="hidden" name="type" value="'+type+'"><textarea name="rows" hidden>\n'+e(rows)+'</textarea><button>Import '+plural(ready)+'</button></form>':"")+
    '<a href="'+leadImportPath+'?type='+type+'">Start over</a></div></section>'+
+   (long?'<p>Showing '+PREVIEW_ROWS+' of '+leads.length+' rows, skipped rows first. '+(ready?"All "+ready+" ready leads will import.":"")+'</p>':"")+
    '<div class="table-scroll" tabindex="0" aria-label="Import preview"><table><thead><tr>'+["Line","Name",...(b2b?["Company"]:[]),"Email","Phone","Result"].map(h=>'<th scope="col">'+h+'</th>').join("")+'</tr></thead><tbody>'+
-   leads.map(l=>'<tr'+(l.status==="ready"?"":' class="import-skip"')+'>'+[l.line,l.name,...(b2b?[l.company]:[]),l.email,l.phone].map(v=>'<td>'+(e(v)||"—")+'</td>').join("")+'<td>'+names[l.status]+(l.notes.length?'<br><small>'+e(l.notes.join("; "))+'</small>':"")+'</td></tr>').join("")+'</tbody></table></div>'),200);
+   shown.map(l=>'<tr'+(l.status==="ready"?"":' class="import-skip"')+'>'+[l.line,l.name,...(b2b?[l.company]:[]),l.email,l.phone].map(v=>'<td>'+(e(v)||"—")+'</td>').join("")+'<td>'+names[l.status]+(l.notes.length?'<br><small>'+e(l.notes.join("; "))+'</small>':"")+'</td></tr>').join("")+'</tbody></table></div>'),200);
  }catch{
   console.error("Lead import unavailable");
-  return form(d,confirm?"The import couldn’t be saved. Preview the list again to see what still needs importing.":"Your leads couldn’t be checked right now. Try again.",503);
+  return form(d,confirm?"The import didn’t finish. Preview the list again to see what still needs importing.":"Your leads couldn’t be checked right now. Try again.",503);
  }
 }
