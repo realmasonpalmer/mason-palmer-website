@@ -3353,7 +3353,7 @@ async function adminPageVerified(req,env,ctx) {
     catch{return reply({error:"Revenue actions are unavailable."},503);}
   }
   if(path===adminIntakePath||path===adminIntakePath+"/open")
-    return adminIntake(req,env,{when:adminWhen,render:(body,status)=>practiceHtml(body,status,"intake-form","",{css:adminIntakeCss,script:adminIntakeScript})});
+    return adminIntake(req,env,{when:adminWhen,loadContact,phone:bookingPhone,render:(body,status)=>practiceHtml(body,status,"intake-form","",{css:adminIntakeCss,script:adminIntakeScript})});
   if(path===gmailAdminPath||path.startsWith(gmailAdminPath+"/"))return gmailOwnerPage(req,env,body=>practiceHtml(body,200,"",""));
   if(path===legacyClientPath)return legacyClientAdmin(req,env.PRACTICE_DB,{origin:LIVE_ORIGIN,normalizePhone:dialPhone,render:(body,status)=>practiceHtml(body,status,"clients")});
   if(path===clientPhonePath){
