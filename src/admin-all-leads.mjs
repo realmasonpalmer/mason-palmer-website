@@ -6,7 +6,7 @@ import {leadTableStyles,mobileLeadSummary} from "./lead-table.mjs";
 // Every lead type on one page. Each lead stays in its own table; this is a view.
 import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
 import {contactLink} from "./admin-communications.mjs";
-import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFacebookLead,isInstagramLead,typeTabs,pipelineStyles,leadDmDraft,leadFacebookProfile,leadFinder} from "./admin-lead-pipelines.mjs";
+import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFacebookLead,isInstagramLead,typeTabs,leadPage,pipelineStyles,leadDmDraft,leadFacebookProfile,leadFinder} from "./admin-lead-pipelines.mjs";
 import {ensureInstagramTables,setInstagramStage,IG_STAGES,commentPairs} from "./instagram-leads.mjs";
 import {taskAttr,taskName} from "./next-task.mjs";
 import {leadPriorityMobileMarkup} from "./admin-lead-priority.mjs";
@@ -136,7 +136,7 @@ const visibleLeadFacts=values=>values.filter(value=>value&&!/^(?:undecided|detai
 export const allUrl=(view="kanban")=>"/admin/leads"+(view==="list"?"?view=list":"");
 
 async function loadAll(db,{consumers,pretty}){
- const b2b=await pipelineRows(db,"b2b",await businessLeads(db,1000));
+ const b2b=await pipelineRows(db,"b2b",await businessLeads(db,-1));
  const b2c=groupConsumerLeads(await pipelineRows(db,"b2c",consumers)).filter(r=>!r.activity.some(isInstagramLead));
  await ensureInstagramTables(db);
  const {results:ig=[]}=await db.prepare("SELECT handle,display_name,niche,stage,warm,phone,email,dm_draft,followup_draft,reply_draft,their_reply,comment_1,comment_1_post,comment_2,comment_2_post,notes,created_at,updated_at,last_touch_at FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 1000").bind().all();
@@ -177,6 +177,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
  }catch{bookingUnavailable=true;}
  const fits=await readPromoFits(db);
  rows=rows.map(r=>fits.has(r.clientId)?{...r,detail:[r.detail,"Promo: "+promoFitLevel(fits.get(r.clientId))].filter(Boolean).join(" · ")}:r);
+ const paged=leadPage(rows,req);rows=paged.rows;
  const archived=await leadArchiveBoard(req,db,rows,r=>r.bookingGroup&&r.clientId?{...r,kind:"client",id:r.clientId,source:"Client",stage:ALL_BOARD_GROUPS.find(([key])=>key===allBoardGroup(r))?.[1]||label(r.stage),back:allUrl(view)}:{...r,source:r.type,stage:label(r.stage),back:allUrl(view)});
  const {archive}=archived;rows=archived.rows;
  const move=async r=>{
@@ -249,5 +250,5 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
  }
  const activeCount=rows.filter(r=>allBoardGroup(r)!=="closed").length,closedCount=rows.length-activeCount;
  const views='<nav aria-label="Lead view" class="pipe-tabs">'+["list","kanban"].map(v=>'<a '+(v===view?'aria-current="page" ':"")+'href="'+allUrl(v)+'">'+(v==="list"?"List":"Kanban")+'</a>').join("")+'</nav>';
- return render('<style>'+pipelineStyles+'.all-board{grid-template-columns:repeat(6,minmax(202px,1fr))}.all-board[data-closed-view]{grid-template-columns:minmax(202px,1fr)}.all-board [data-board-group][hidden]{display:none!important}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+(view==="kanban"?activeCount+' active cards · '+closedCount+' not moving forward'+(visualDuplicates?' · '+visualDuplicates+' matching lead combined in view':''):rows.length+' leads · every type')+'</p></div>'+'</header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+'</div>'+leadFinder(view==="kanban"?ALL_BOARD_GROUPS.map(([id,title])=>[id,title]):ALL_STAGES)+body,200);
+ return render('<style>'+pipelineStyles+'.all-board{grid-template-columns:repeat(6,minmax(202px,1fr))}.all-board[data-closed-view]{grid-template-columns:minmax(202px,1fr)}.all-board [data-board-group][hidden]{display:none!important}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+(view==="kanban"?activeCount+' active cards · '+closedCount+' not moving forward'+(visualDuplicates?' · '+visualDuplicates+' matching lead combined in view':''):rows.length+' leads · every type')+'</p></div><a href="/admin/leads/import">Import leads</a></header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+paged.nav+'</div>'+leadFinder(view==="kanban"?ALL_BOARD_GROUPS.map(([id,title])=>[id,title]):ALL_STAGES)+body,200);
 }

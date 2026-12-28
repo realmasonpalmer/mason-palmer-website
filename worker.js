@@ -60,8 +60,9 @@ import { isProgramPortal, programPortal } from "./src/client-program-portal.mjs"
 import { portalTick } from "./src/portal-nudge.mjs";
 import { courseTick } from "./src/course-media.mjs";
 import { leadLogApi } from "./src/lead-log.mjs";
-import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
+import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,leadPage,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
 import {allLeadsPage} from "./src/admin-all-leads.mjs";
+import {leadImportPage,leadImportPath,leadImportScript} from "./src/admin-lead-import.mjs";
 import {reschedulePicker,reschedulePickerCSS,reschedulePickerScript} from "./src/admin-reschedule-picker.mjs";
 import {leadPriorityPath,leadPriorityApi,leadPriorityScript,leadPriorityMarkup,leadPriorityDialogMarkup,leadPriorityStyles} from "./src/admin-lead-priority.mjs";
 import {leadCardsFromBoard} from "./src/practice-events.mjs";
@@ -3167,17 +3168,18 @@ async function pipelinePage(req,env,u){
  }
  if(!["GET","HEAD"].includes(req.method))return page("Method not allowed.",405);
  try{
-   const raw=segment==="b2b"?await businessLeads(db,1000):leadCaptureReady(env)?await checkoutLeads(db,leadGateEnabled(env),true,1000):[];
+   const raw=segment==="b2b"?await businessLeads(db,-1):leadCaptureReady(env)?await checkoutLeads(db,leadGateEnabled(env),true,-1):[];
    let rows=await pipelineRows(db,segment,raw);
    if(segment==="b2b"&&communicationsOn(env)){
      try{await ensureCommunicationSchema(db);const sent=await coffeeStatuses(db);rows=rows.map(r=>({...r,coffee:sent.get(r.id)||""}));}catch{}
    }
    if(segment==="b2c")rows=groupConsumerLeads(rows).filter(row=>!row.activity.some(isInstagramLead)&&row.activity.some(isFacebookLead)===facebook);
+   const paged=leadPage(rows,req);rows=paged.rows;
    const stageNames={new:"New",past:"Past clients",engaged:"Engaged",contacted:"Contacted",conversation:"In conversation",checkout:"Checkout started",paid:"Paid",won:"Won",closed:"Not moving forward"};
    const board=await leadArchiveBoard(req,db,rows,r=>({...r,kind:segment,source:label,stage:stageNames[r.stage],back:home}));
    rows=board.rows;
    const auth=new Map(await Promise.all(rows.filter(r=>r.stage!=="paid").map(async r=>[r.id,await signAdminForm(req,{action:"lead-pipeline-move",segment,view,id:r.id,revision:r.revision,from:r.stage})])));
-   return practiceHtml(renderPipelines({segment,view,rows,auth,pretty:pipelinePretty,communication:communicationsOn(env),channel:facebook?"facebook":"",archiveLink:archiveLeadLink(board.archive,req),prepared:true}),200,active,"",{script:pipelineScript+(facebook?"\n"+draftCopyScript:""),leadTools:communicationsOn(env)});
+   return practiceHtml(renderPipelines({segment,view,rows,auth,pretty:pipelinePretty,communication:communicationsOn(env),channel:facebook?"facebook":"",archiveLink:archiveLeadLink(board.archive,req)+paged.nav,prepared:true}),200,active,"",{script:pipelineScript+(facebook?"\n"+draftCopyScript:""),leadTools:communicationsOn(env)});
  }catch{console.error("Lead pipelines unavailable");return page("Lead records are temporarily unavailable.",503);}
 }
 
@@ -3336,7 +3338,7 @@ async function bellLeadCards(req,env){
   if(!pipelinesOn(env))return [];
   const board=new Request(LIVE_ORIGIN+"/admin/leads",{headers:req.headers});
   return leadCardsFromBoard(await allLeadsPage(board,{db:env.PRACTICE_DB,origin:LIVE_ORIGIN,communication:communicationsOn(env),pretty:pipelinePretty,
-    consumers:leadCaptureReady(env)?await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env),true,1000):[],render:body=>body}));
+    consumers:leadCaptureReady(env)?await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env),true,-1):[],render:body=>body}));
 }
 
 async function adminPageVerified(req,env,ctx) {
@@ -3407,6 +3409,10 @@ async function adminPageVerified(req,env,ctx) {
     try{return practiceHtml(leadClicksHtml(await checkoutLeads(env.PRACTICE_DB,true,true,1000),pipelinePretty),200,"leads-all");}
     catch{console.error("Booking clicks unavailable");return practiceHtml("<h1>Booking clicks</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-all");}
   }
+  if(path===leadImportPath){
+    if(!pipelinesOn(env)||!leadGateEnabled(env))return practiceHtml("<h1>Import leads</h1><p>Lead storage isn’t available.</p>",503,"leads-all");
+    return leadImportPage(req,{db:env.PRACTICE_DB,origin:LIVE_ORIGIN,phoneParser:bookingPhone,render:(body,status)=>practiceHtml(body,status,"leads-all","",{script:leadImportScript})});
+  }
   if(path==="/admin/leads/facebook/messages"){
     if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"leads-facebook");
     return new Response(null,{status:302,headers:{Location:facebookUrl("list"),"Cache-Control":"no-store"}});
@@ -3421,7 +3427,7 @@ async function adminPageVerified(req,env,ctx) {
   }
   if(pipelinesOn(env)&&["/admin/leads","/admin/leads/"].includes(path)&&!new URL(req.url).searchParams.has("segment")){
     try{return await allLeadsPage(req,{db:env.PRACTICE_DB,origin:LIVE_ORIGIN,communication:communicationsOn(env),
-      pretty:pipelinePretty,consumers:leadCaptureReady(env)?await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env),true,1000):[],
+      pretty:pipelinePretty,consumers:leadCaptureReady(env)?await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env),true,-1):[],
       render:(body,status=200)=>practiceHtml(body,status,"leads-all","",{script:pipelineScript+"\n"+draftCopyScript+"\n"+leadTableScript,leadTools:communicationsOn(env)})});}
     catch{console.error("All leads unavailable");return practiceHtml("<h1>All leads</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-all");}
   }

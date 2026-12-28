@@ -416,7 +416,7 @@ export async function contactView(db,e,c,mode,when,sender="",draft=null){
  const voice=c.phone&&voiceReady(e), sms=c.phone&&smsReady(e), email=c.email&&Boolean(e.RESEND_API_KEY);
  const back=c.kind==="client"?"/admin/clients/"+encodeURIComponent(c.id)+"?tab=activity":"/admin/leads?segment="+c.kind;
  const tab=mode==="email"?"email":mode==="text"?"text":"call";
- const direct=c.kind==="b2c", firstName=String(c.name||"").trim().split(/\s+/)[0];
+ const direct=c.kind==="b2c", firstName=/@|^[+(]?\d|^unnamed lead$/i.test(String(c.name||"").trim())?"":String(c.name||"").trim().split(/\s+/)[0];
  const emailDraft=draft||(direct?{subject:"A note from Mason Palmer",body:(firstName?"Hi "+firstName+",":"Hi,")+"\n\nI wanted to check in and see if you have any questions about booking a massage. Happy to help.\n\nMason"}:null);
  const textDraft=direct?(firstName?"Hi "+firstName+", ":"Hi, ")+"it’s Mason. Just checking in to see if you have any questions about booking a massage. Happy to help.":"";
  const directAttrs=direct?' data-send-direct="true"':'';

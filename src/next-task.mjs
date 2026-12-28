@@ -4,7 +4,7 @@ import {outreachEligible,outreachIdentity,nextOutreachRow} from "./lead-outreach
 import {socialUrl} from "./social-url.mjs";
 // The next step for a lead, shown in a popup when the owner clicks a kanban card.
 // Order for everyone: message first (DM, email or text), then call, then follow up.
-const first=name=>{const n=String(name||"").trim().replace(/^@/,"").split(/\s+/)[0];return n&&!/^general$/i.test(n)?n:"there";};
+const first=name=>{const n=String(name||"").trim().replace(/^@/,"").split(/\s+/)[0];return n&&!/@|^[+(]?\d/.test(n)&&!/^general$/i.test(n)?n:"there";};
 const PROMO="https://masonpalmer.co/promo";
 const opener=name=>`Hey ${first(name)}! I'm starting my massage therapy practice back up and would love to fill my calendar with free sessions while I get it up and running again. Would you want to book a free 30 minute massage?`;
 const followup=name=>`Hey ${first(name)}, just checking back on the free 30 minute massage. Want me to hold a time for you? ${PROMO}`;
