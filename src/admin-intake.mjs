@@ -1,9 +1,9 @@
-import {readFullIntakes,readMatchedIntakes,renderFullIntakes} from "./public-full-intake.mjs";
+import {clientsWithFullIntake,readFullIntakes,readMatchedIntakes,renderFullIntakes,saveClientFullIntake} from "./public-full-intake.mjs";
 import {planOfCarePage} from "./plan-of-care-page.mjs";
 import {fullIntakeBlank} from "./admin-full-intake.mjs";
 import {findQuickClients} from "./admin-quick-booking.mjs";
 import {intakeMatchCss,intakeMatchMarkup,intakeMatchScript} from "./admin-intake-match.mjs";
-import {intakeReady,createIntakeToken} from "./booking-intake.mjs";
+import {intakeReady} from "./booking-intake.mjs";
 
 export const adminIntakePath="/admin/intake-form";
 const openPath=adminIntakePath+"/open";
@@ -27,6 +27,7 @@ async function availableKinds(db){
 const clientId=/^[A-Za-z0-9_-]{1,128}$/;
 const fullId=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const clientDeck=r=>"/admin/clients/"+encodeURIComponent(r.client_id)+"/plan-of-care/"+encodeURIComponent(r.id);
+const clientIntake=id=>"/admin/clients/"+encodeURIComponent(id)+"?tab=intake";
 const json=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
 // One owner-only endpoint: `q` searches clients, `intake` + `client` saves the
 // match the owner confirmed. The owner may match any client, whatever its email.
@@ -52,13 +53,12 @@ async function matchFullIntakeAction(req,db){
   return json({ok:true});
  }catch{return json({error:values.has("q")?"Search is temporarily unavailable.":"The match couldn’t be confirmed. Reload this page to check before trying again."},503);}
 }
-// Authorized by the owner-only /admin router. Only the separate browser tab
-// receives the short-lived fragment; no answers or access tokens in the index.
-export async function adminIntake(req,env,{render,when,now=Date.now()}){
+// Authorized by the owner-only /admin router.
+export async function adminIntake(req,env,{render,when,loadContact,phone,now=Date.now()}){
  const url=new URL(req.url);
  if(url.pathname===adminIntakePath&&!url.search&&req.method==="POST")return matchFullIntakeAction(req,env.PRACTICE_DB);
  const planId=url.pathname===adminIntakePath&&url.searchParams.get("plan");
- if(!["GET","HEAD",...(planId?["POST"]:[])].includes(req.method))return render("<h1>Method not allowed</h1>",405);
+ if(!["GET","HEAD",...(planId||url.pathname===openPath?["POST"]:[])].includes(req.method))return render("<h1>Method not allowed</h1>",405);
  if(url.pathname===adminIntakePath&&url.searchParams.get("form")==="full")return fullIntakeBlank(req);
  const db=env.PRACTICE_DB;
  if(planId&&db){
@@ -90,20 +90,32 @@ export async function adminIntake(req,env,{render,when,now=Date.now()}){
   if(url.pathname===openPath){
    const kind=url.searchParams.get("type"),id=url.searchParams.get("appointment");
    if(!kinds.includes(kind)||!idPattern.test(id||""))return render("<h1>Intake unavailable</h1><p>Choose a pending appointment from the <a href='/admin/intake-form'>intake list</a>.</p>",404);
-   const row=await db.prepare("SELECT a.id FROM "+sqlFor[kind]+" WHERE a.id=? AND "+stateFor[kind]+" AND a.cancelled_at IS NULL AND i.schema_version IS NULL AND datetime(a.starts_at)>=datetime(?)").bind(id,since).first();
+   const from="SELECT a.client_id FROM "+sqlFor[kind]+" WHERE a.id=? AND "+stateFor[kind]+" AND a.cancelled_at IS NULL";
+   // A form opened in time can still be submitted once the visit is under way.
+   if(req.method==="POST"){
+    const visit=await db.prepare(from).bind(id).first();
+    if(!visit)return json({error:"This appointment is no longer active. Your answers are still here."},409);
+    return saveClientFullIntake(req,db,{origin:url.origin,phone,clientId:visit.client_id});
+   }
+   const row=await db.prepare(from+" AND i.schema_version IS NULL AND datetime(a.starts_at)>=datetime(?)").bind(id,since).first();
    if(!row)return render("<h1>Intake unavailable</h1><p>This appointment is no longer pending intake. <a href='/admin/intake-form'>Back to intake</a></p>",409);
-   const proof=await createIntakeToken(env,id,now,now,kind==="manual"?"staff-manual-intake":"staff-intake");
-   if(!proof)return render("<h1>Intake unavailable</h1>",503);
-   return new Response(null,{status:302,headers:{Location:"/book/intake/#"+proof,"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"}});
+   if((await clientsWithFullIntake(db)).has(row.client_id))return new Response(null,{status:303,headers:{Location:clientIntake(row.client_id),"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"}});
+   const client=await loadContact(db,"client",row.client_id);
+   if(!client)return render("<h1>Intake unavailable</h1>",503);
+   return fullIntakeBlank(req,{client});
   }
   const results=await Promise.all(kinds.map(async kind=>{
-   const rows=await db.prepare("SELECT DISTINCT a.id,a.starts_at,c.name FROM "+sqlFor[kind]+" JOIN clients c ON c.id=a.client_id WHERE "+stateFor[kind]+" AND a.cancelled_at IS NULL AND i.schema_version IS NULL AND datetime(a.starts_at)>=datetime(?) ORDER BY a.starts_at,a.id LIMIT 60").bind(since).run();
+   const rows=await db.prepare("SELECT DISTINCT a.id,a.client_id,a.starts_at,c.name FROM "+sqlFor[kind]+" JOIN clients c ON c.id=a.client_id WHERE "+stateFor[kind]+" AND a.cancelled_at IS NULL AND i.schema_version IS NULL AND datetime(a.starts_at)>=datetime(?) ORDER BY a.starts_at,a.id LIMIT 60").bind(since).run();
    return (rows.results||[]).filter(r=>idPattern.test(r.id)).map(r=>({...r,kind}));
   }));
   const rows=results.flat().sort((a,b)=>a.starts_at.localeCompare(b.starts_at)||a.id.localeCompare(b.id)).slice(0,60);
-  const list=rows.length?'<ul class="record-list intake-queue">'+rows.map(r=>'<li><div><strong>'+esc(r.name)+'</strong><br><span class="muted">'+esc(when(r.starts_at))+'</span></div><a class="primary" target="_blank" rel="noopener noreferrer" href="'+openPath+'?type='+r.kind+'&amp;appointment='+r.id+'">Open form</a></li>').join("")+'</ul>':"<p>No upcoming appointments are waiting for intake.</p>";
+  const done=await clientsWithFullIntake(db);
+  const items=(rows,action)=>'<ul class="record-list intake-queue">'+rows.map(r=>'<li><div><strong>'+esc(r.name)+'</strong><br><span class="muted">'+esc(when(r.starts_at))+'</span></div>'+action(r)+'</li>').join("")+'</ul>';
+  const waiting=rows.filter(r=>!done.has(r.client_id)),received=rows.filter(r=>done.has(r.client_id));
+  const list=waiting.length?items(waiting,r=>'<a class="primary" target="_blank" rel="noopener noreferrer" href="'+openPath+'?type='+r.kind+'&amp;appointment='+r.id+'">Open form</a>'):"<p>No upcoming appointments are waiting for intake.</p>";
+  const receivedList=received.length?'<section><h2>Intake received</h2>'+items(received,r=>'<a class="primary" href="'+esc(clientIntake(r.client_id))+'">View intake</a>')+'</section>':"";
   if(!kinds.length)return render(pageHeading+review+"<p>Intake storage isn’t available right now.</p>",503);
-  return render(pageHeading+review+'<p>Open the blank form for the full intake, or choose an appointment to save the shorter preferences form to that client’s record.</p><section><h2>Waiting for intake</h2>'+list+'</section>',200);
+  return render(pageHeading+review+'<p>Choose an appointment to open the full intake form and save it to that client’s record, or open a blank form to print.</p><section><h2>Waiting for intake</h2>'+list+'</section>'+receivedList,200);
  }catch{return render(pageHeading+review+"<p>Appointments couldn’t be loaded. Try again.</p>",503);}
 }
 export const adminIntakeScript=intakeMatchScript(adminIntakePath);
