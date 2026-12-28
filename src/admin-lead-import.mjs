@@ -216,7 +216,7 @@ export async function leadImportPage(req,{db,origin,phoneParser,render}){
   const total=s=>leads.filter(l=>l.status===s).length,ready=total("ready"),dupes=total("duplicate"),bad=total("invalid"),home=TYPES[type].home;
   if(confirm){
    const added=await saveLeads(db,leads,type,proof.batch);
-   return render(wrap(back+'<h1>'+plural(added)+' imported</h1><section><p role="status">'+(added?"They’re in New on the "+e(TYPES[type].label)+" board. No messages were sent.":"Nothing new was added.")+
+   return render(wrap(back+'<h1>'+plural(added)+' imported</h1><section><p role="status">'+(added?"They’re in “New - warm website leads” on the "+e(TYPES[type].label)+" board. No messages were sent.":"Nothing new was added.")+
     (dupes+bad?" "+plural(dupes+bad,"row")+" skipped ("+dupes+" already in your leads or repeated, "+bad+" without a usable email or phone).":"")+'</p><p class="import-actions"><a class="primary" href="'+home+'">View leads</a><a href="'+leadImportPath+'">Import another list</a></p></section>'),200);
   }
   const names={ready:"Will import",duplicate:"Skip: duplicate",invalid:"Skip: can’t contact"};

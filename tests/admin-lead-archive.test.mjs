@@ -49,7 +49,7 @@ test("a real signed archive hides leads in all five List/Kanban views and restor
  const entries=[
   ["/admin/leads?segment=b2b","Studio Test Lead","In conversation"],
   ["/admin/leads?segment=b2c","Checkout Test Lead","Checkout started"],
-  ["/admin/leads/facebook","Facebook Test Lead","New"],
+  ["/admin/leads/facebook","Facebook Test Lead","New - warm website leads"],
   ["/admin/leads/instagram","Instagram Test Lead","Contacted"],
  ];
  for(const [path,name] of entries){
