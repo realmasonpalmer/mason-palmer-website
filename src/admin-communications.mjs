@@ -252,7 +252,7 @@ export async function communicationAction(req,e,c,sendMail,origin){
     const updated=await run(db,`INSERT INTO practice_lead_pipeline_stages(segment,lead_id,stage,revision)
      SELECT ?,l.id,'contacted',1 FROM ${table} l WHERE l.id=?${notCheckout}
      ON CONFLICT(segment,lead_id) DO UPDATE SET stage='contacted',revision=practice_lead_pipeline_stages.revision+1,updated_at=CURRENT_TIMESTAMP
-     WHERE practice_lead_pipeline_stages.stage='new'`,c.kind,c.id);
+     WHERE practice_lead_pipeline_stages.stage IN ('cold','new')`,c.kind,c.id);
     stageChanged=Number(updated.meta?.changes)===1;
    }catch{stagePending=a.advance===true;}
   }

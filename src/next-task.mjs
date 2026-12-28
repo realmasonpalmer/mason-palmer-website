@@ -10,7 +10,7 @@ const opener=name=>`Hey ${first(name)}! I'm starting my massage therapy practice
 const followup=name=>`Hey ${first(name)}, just checking back on the free 30 minute massage. Want me to hold a time for you? ${PROMO}`;
 const bookIt=name=>`Awesome ${first(name)}! Here's where to book your free 30 minute massage: ${PROMO}`;
 const contactUrl=(kind,id,email)=>"/admin/contact?kind="+kind+"&id="+encodeURIComponent(id)+(email?"&tab=email":"");
-const NEW=["new","engaged","liked","commented"],SENT=["contacted","dmed"],DONE=["paid","won","client","booked"];
+const NEW=["cold","new","engaged","liked","commented"],SENT=["contacted","dmed"],DONE=["paid","won","client","booked"];
 
 // lead: {kind:"b2b"|"b2c"|"instagram", id, name, stage, email, phone, handle,
 //        facebook (bool), dm_draft, followup_draft, reply_draft, their_reply, coffeeSent}

@@ -86,11 +86,11 @@ function copySocialDraft(ta,button,destination,feedback){
  const show=ok=>{feedback.textContent=ok?"Copied":"Select and copy the draft manually.";};
  if(result)result.then(()=>show(true),()=>show(fallback()));else show(fallback());
 }
-const stageNames={new:"New",engaged:"Engaged",contacted:"Contacted",liked:"Liked + followed",commented:"Commented",dmed:"Contacted",followed_up:"Followed up",replied:"Replied",checkout:"Checkout started",paid:"Paid",closed:"Not moving forward",not_now:"Not moving forward",booked:"Booked",client:"Client"};
+const stageNames={cold:"Cold leads",new:"New - warm website leads",engaged:"Engaged",contacted:"Contacted",liked:"Liked + followed",commented:"Commented",dmed:"Contacted",followed_up:"Followed up",replied:"Replied",checkout:"Checkout started",paid:"Paid",closed:"Not moving forward",not_now:"Not moving forward",booked:"Booked",client:"Client"};
 function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
  const myView=++socialView, isCurrent=()=>d.open&&myView===socialView;
  const right=el("div","","kanban-lead-details social-lead-details"),wrap=el("div","","kanban-drawer-layout");
- const badge=stageNames[t.stage];if(badge)bar.append(el("span",badge,"social-stage"),x);
+ const badge=t.kind==="instagram"&&t.stage==="new"?"New":stageNames[t.stage];if(badge)bar.append(el("span",badge,"social-stage"),x);
  right.append(bar,el("p",socialGroup(t),"social-network"));
  const slot=typeof window!=="undefined"?window.crmSlotOutreach:null;
  slot?.selected(t,right);

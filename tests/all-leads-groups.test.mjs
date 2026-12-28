@@ -4,10 +4,10 @@ import vm from "node:vm";
 import {ALL_STAGES,ALL_BOARD_GROUPS,allBoardGroup,applyClientBookingGroups,readClientBookingGroups} from "../src/admin-all-leads.mjs";
 import {pipelineScript} from "../src/admin-lead-pipelines.mjs";
 import {nextTask} from "../src/next-task.mjs";
-test("All Leads has six active lanes, every underlying stage remains represented once",()=>{
+test("All Leads has seven active lanes, every underlying stage remains represented once",()=>{
  const active=ALL_BOARD_GROUPS.filter(([id])=>id!=="closed");
- assert.equal(active.length,6);
- assert.deepEqual(active.map(([,title])=>title),["To Contact","Contacted","Engaged","Free 30-Minute Massage","Paid Bookings & Clients","Packages"]);
+ assert.equal(active.length,7);
+ assert.deepEqual(active.map(([,title])=>title),["Cold leads","To Contact","Contacted","Engaged","Free 30-Minute Massage","Paid Bookings & Clients","Packages"]);
  assert.deepEqual(ALL_BOARD_GROUPS.flatMap(([, ,stages])=>stages).sort(),ALL_STAGES.map(([id])=>id).sort());
  for(const state of ["checkout","booked","won","client"])assert.equal(allBoardGroup(state),"engaged_group");
  assert.equal(allBoardGroup("paid"),"paid_group");

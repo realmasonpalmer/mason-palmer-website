@@ -7,9 +7,10 @@ import {taskAttr,taskName,taskScript,taskStyles} from "./next-task.mjs";
 import {contactLink} from "./admin-communications.mjs";
 import {coffeeLink} from "./coffee-invite.mjs";
 import {socialUrl} from "./social-url.mjs";
+export const NEW_LABEL="New - warm website leads";
 const STAGES={
- b2b:[["new","New"],["contacted","Contacted"],["conversation","In conversation"],["won","Won"],["closed","Not moving forward"]],
- b2c:[["new","New"],["past","Past clients"],["engaged","Engaged"],["contacted","Contacted"],["checkout","Checkout started"],["paid","Paid"],["closed","Not moving forward"]],
+ b2b:[["cold","Cold leads"],["new",NEW_LABEL],["contacted","Contacted"],["conversation","In conversation"],["won","Won"],["closed","Not moving forward"]],
+ b2c:[["cold","Cold leads"],["new",NEW_LABEL],["past","Past clients"],["engaged","Engaged"],["contacted","Contacted"],["checkout","Checkout started"],["paid","Paid"],["closed","Not moving forward"]],
 };
 // Concrete boards share the stage catalog with draft sequence triggers.
 export const pipelineStages = segment => segment==="b2b" ? STAGES.b2b
@@ -64,7 +65,7 @@ export function leadPage(rows,req){
  const pages=Math.max(1,Math.ceil(rows.length/LEADS_PER_PAGE));
  if(pages===1)return {rows,nav:""};
  const u=new URL(req.url),page=Math.min(pages,Math.max(1,Number.parseInt(u.searchParams.get("page"),10)||1)),start=(page-1)*LEADS_PER_PAGE;
- const rank=r=>r.stage==="closed"?2:r.stage==="new"&&!r.bookingGroup?1:0;
+ const rank=r=>r.stage==="closed"?2:["cold","new"].includes(r.stage)&&!r.bookingGroup?1:0;
  const picked=new Set([...rows].sort((a,b)=>rank(a)-rank(b)).slice(start,start+LEADS_PER_PAGE));
  const link=(n,label)=>{const q=new URLSearchParams();for(const k of ["segment","view"])if(u.searchParams.has(k))q.set(k,u.searchParams.get(k));q.set("page",n);return '<a href="'+e(u.pathname+"?"+q)+'">'+label+'</a>';};
  return {rows:rows.filter(r=>picked.has(r)),nav:'<nav class="pipe-tabs" aria-label="Lead pages">'+(page>1?link(page-1,"Previous"):"")+'<span>Page '+page+' of '+pages+' · '+rows.length+' leads in all. Search covers this page.</span>'+(page<pages?link(page+1,"Next"):"")+'</nav>'};
@@ -191,7 +192,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  };
  const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:facebook?["Client name","Email","Phone number","DM draft","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
  const listRow=row=>{
-   const actions=move(row)+(row.archiveMarkup||''),mobile=mobileLeadSummary(stages.find(x=>x[0]===row.stage)?.[1]||"New",auth.has(row.id)&&row.stage!=="paid"?actions:"");
+   const actions=move(row)+(row.archiveMarkup||''),mobile=mobileLeadSummary(stages.find(x=>x[0]===row.stage)?.[1]||NEW_LABEL,auth.has(row.id)&&row.stage!=="paid"?actions:"");
    if(b2b)return '<tr'+task(row)+'><td>'+taskName(row.name)+(communication?'<span class="lead-desktop-only"><br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):"")+'</span>':"")+mobile+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+actions+'</td></tr>';
    const id="lead-activity-"+e(row.id);
    return '<tr class="pipe-lead-row" data-pipe-expand'+task(row)+'><td>'+taskName(row.name)+'<button class="pipe-expand lead-desktop-only" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><small>'+e(countLabel(row))+'</small></button>'+mobile+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+(facebook?'<td>'+dmDraftCard(leadDmDraft(row),row)+'</td>':"")+'<td>'+actions+'</td></tr>'
