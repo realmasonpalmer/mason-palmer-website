@@ -4,7 +4,7 @@ export const COFFEE_SUBJECT="Body Pros Coffee, Tuesdays 8am at Slow Pour";
 const clean=s=>String(s??"").replace(/\s+/g," ").trim();
 export function coffeeGreeting(name){
  const n=clean(name);
- if(!n||/^general business contact$/i.test(n)||/^b2b import test$/i.test(n))return "Hi there,";
+ if(!n||/@|^[+(]?\d/.test(n)||/^general business contact$/i.test(n)||/^b2b import test$/i.test(n))return "Hi there,";
  const first=n.split(" ")[0];
  return first.length>40?"Hi there,":"Hi "+first+",";
 }

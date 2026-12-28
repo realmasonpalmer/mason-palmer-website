@@ -192,7 +192,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
    return '<section class="pipe-lane" aria-label="'+e(label)+'"'+(derived(key)?"":' data-drop-stage="'+key+'"')+'><h2>'+e(label)+' <span class="pipe-count">'+column.length+'</span></h2>'+(column.length?column.map(card).join(""):'<p class="pipe-empty">No leads</p>')+'</section>';
  }).join("")+'</div>';
  const add=b2b?"/admin/leads/new?segment=b2b&view="+view:facebook?"/admin/leads/new?source=admin-facebook":"/admin/leads/new";
- const body='<style>'+pipelineStyles+leadTableStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":facebook?" · People from Facebook":" · Last 30 days")+'</p></div><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":facebook?"Add Facebook lead":"Add B2C lead")+'</a></header><div class="pipe-toolbar">'+controls+'</div>'+leadFinder(stages)+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
+ const body='<style>'+pipelineStyles+leadTableStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":facebook?" · People from Facebook":" · Last 30 days")+'</p></div><div class="pipe-actions"><a href="/admin/leads/import?type='+(facebook?"facebook":segment)+'">Import leads</a><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":facebook?"Add Facebook lead":"Add B2C lead")+'</a></div></header><div class="pipe-toolbar">'+controls+'</div>'+leadFinder(stages)+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
  return body;
 }
 export const pipelineStyles=taskStyles+`.pipe-dm{margin:6px 0}.pipe-dm .ig-draft textarea{width:100%;font:inherit;padding:8px;border:1px solid #ded7ca;border-radius:6px}.pipe-dm .ig-draft button{margin-top:4px}
@@ -213,6 +213,7 @@ export const pipelineStyles=taskStyles+`.pipe-dm{margin:6px 0}.pipe-dm .ig-draft
 .pipe-card-history summary{cursor:pointer;font-weight:650}
 
 .pipe-head,.pipe-toolbar,.pipe-tabs,.pipe-move{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
+.pipe-actions{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
 .pipe-head,.pipe-toolbar{justify-content:space-between}.pipe-head p{margin:.15rem 0 .7rem}.pipe-toolbar{margin:0 0 1.1rem;justify-content:flex-start;gap:.9rem}
 .pipe-tabs{border:1px solid #ded7ca;border-radius:9px;padding:3px;background:#fffdf8}
 .pipe-tabs a{padding:.45rem .85rem;text-decoration:none;color:#292723;border-radius:6px;font-size:.9rem;font-weight:600}

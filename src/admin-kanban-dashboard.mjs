@@ -100,7 +100,7 @@ export function rankOutreachCandidates(records) {
 export function slotOutreachDraft(name, start) {
  const when=new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",weekday:"long",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}).format(new Date(start));
  const first=String(name||"").trim().split(/\s+/)[0];
- const greeting=first&&!/^@|^(new|unnamed|general)$/i.test(first)?"Hey "+first+"!":"Hey!";
+ const greeting=first&&!/@|^[+(]?\d|^(new|unnamed|general)$/i.test(first)?"Hey "+first+"!":"Hey!";
  return greeting+" I have an opening "+when+" for a 90-minute massage. Would you like me to save that spot for you?";
 }
 

@@ -10,7 +10,9 @@ export const ADMIN_LEAD_SOURCES=Object.freeze([
  ["admin-past-client","Past client"],
 ]);
 export const SOCIAL_LEAD_SOURCES=Object.freeze(["admin-facebook","admin-instagram","admin-facebook-engaged","admin-instagram-engaged"]);
-export const adminSourceLabel=key=>ADMIN_LEAD_SOURCES.find(x=>x[0]===key)?.[1]||null;
+// Set only by the list importer, so it is not offered on the Add lead form.
+export const IMPORT_SOURCE="admin-import";
+export const adminSourceLabel=key=>key===IMPORT_SOURCE?"Imported list":ADMIN_LEAD_SOURCES.find(x=>x[0]===key)?.[1]||null;
 import {socialUrl} from "./social-url.mjs";
 const trim=(v,max)=>typeof v==="string"&&v.length<=max?v.trim().replace(/\s+/g," "):"";
 const EMAIL=/^([^\s@<>,;]+)@([^\s@<>,;]+)\.([^\s@<>,;]+)$/;

@@ -61,6 +61,7 @@ import { courseTick } from "./src/course-media.mjs";
 import { leadLogApi } from "./src/lead-log.mjs";
 import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
 import {allLeadsPage} from "./src/admin-all-leads.mjs";
+import {leadImportPage,leadImportPath,leadImportScript} from "./src/admin-lead-import.mjs";
 import {reschedulePicker,reschedulePickerCSS,reschedulePickerScript} from "./src/admin-reschedule-picker.mjs";
 import {leadPriorityPath,leadPriorityApi,leadPriorityScript,leadPriorityMarkup,leadPriorityDialogMarkup,leadPriorityStyles} from "./src/admin-lead-priority.mjs";
 import {leadCardsFromBoard} from "./src/practice-events.mjs";
@@ -3393,6 +3394,10 @@ async function adminPageVerified(req,env,ctx) {
     if(!leadCaptureReady(env)||!leadGateEnabled(env))return practiceHtml("<h1>Booking clicks</h1><p>Lead capture is off.</p>",503,"leads-all");
     try{return practiceHtml(leadClicksHtml(await checkoutLeads(env.PRACTICE_DB,true,true,1000),pipelinePretty),200,"leads-all");}
     catch{console.error("Booking clicks unavailable");return practiceHtml("<h1>Booking clicks</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-all");}
+  }
+  if(path===leadImportPath){
+    if(!pipelinesOn(env)||!leadGateEnabled(env))return practiceHtml("<h1>Import leads</h1><p>Lead storage isn’t available.</p>",503,"leads-all");
+    return leadImportPage(req,{db:env.PRACTICE_DB,origin:LIVE_ORIGIN,phoneParser:bookingPhone,render:(body,status)=>practiceHtml(body,status,"leads-all","",{script:leadImportScript})});
   }
   if(path==="/admin/leads/facebook/messages"){
     if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"leads-facebook");
