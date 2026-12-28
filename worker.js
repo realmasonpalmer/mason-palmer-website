@@ -2972,7 +2972,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   }
   const fullIntakeRows=["intake","plan"].includes(profileTab(req))?await readFullIntakes(db,id):[];
   const planHref=r=>base+"/plan-of-care/"+encodeURIComponent(r.id);
-  const fullIntakeCopies=profileTab(req)==="intake"?renderFullIntakes(fullIntakeRows,{esc,when:profileTime,planHref}):"";
+  const fullIntakeCopies=profileTab(req)==="intake"?renderFullIntakes(fullIntakeRows,{esc,when:profileTime,planHref,openNewest:true}):"";
   const promoFit=["overview","intake"].includes(profileTab(req))?promoFitHtml((await readPromoFits(db,id)).get(id)):"";
   const planOfCareLinks=profileTab(req)==="plan"?fullIntakeRows.map(r=>'<li><strong>Plan of Care</strong> · from intake '+esc(profileTime(r.submitted_at))+' · <a class="primary" target="_blank" rel="noopener" href="'+esc(planHref(r))+'">Open deck</a></li>').join(""):"";
   return renderClientProfile(req,client,{promoFit,checkoutForms,visitPaymentsById,fullIntakeCopies,planOfCareLinks,comm,commRows,textConsent,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),

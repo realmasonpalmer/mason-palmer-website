@@ -102,8 +102,8 @@ async function storeFullIntake(req,db,phone,findClient){
    .bind(data.id,clientId,data.version,data.name,data.email,data.phone,data.date,JSON.stringify(data.goals),JSON.stringify(data.signature)).run();
   return reply(null,200);
 }
-export function renderFullIntakes(rows,{esc,when,planHref,matchControl}){
- return rows.map(r=>{
+export function renderFullIntakes(rows,{esc,when,planHref,matchControl,openNewest=false}){
+ return rows.map((r,i)=>{
   const questions=[1,2,3].includes(r.version)?questionSets[r.version]:null;
   if(!questions)return "";
   const v3=r.version===3?readV3(r.answers):null;
@@ -111,7 +111,7 @@ export function renderFullIntakes(rows,{esc,when,planHref,matchControl}){
   let goals,s;try{goals=v3?v3.goals:JSON.parse(r.answers);s=JSON.parse(r.signature);}catch{return "";}
   if(!Array.isArray(goals)||goals.length!==questions.length||!s)return "";
   const signature=s.mode==="type"?esc(s.value):Array.isArray(s.value)?'<svg role="img" aria-label="Drawn signature" viewBox="0 0 1000 1000" preserveAspectRatio="none" width="230" height="105"><g fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">'+s.value.filter(Array.isArray).map(line=>'<polyline points="'+line.filter(p=>Array.isArray(p)&&p.length===2&&p.every(x=>Number.isInteger(x)&&x>=0&&x<=1000)).map(p=>p.join(",")).join(" ")+'"/>').join("")+'</g></svg>':"";
-  return '<li><details><summary>'+esc(r.name)+' · '+esc(when(r.submitted_at))+'</summary><p>'+esc(r.email)+' · '+esc(r.phone)+'</p>'+
+  return '<li><details'+(openNewest&&i===0?' open':'')+'><summary>Full intake form · '+esc(r.name)+' · '+esc(when(r.submitted_at))+'</summary><p>'+esc(r.email)+' · '+esc(r.phone)+'</p>'+
    (r.appointment_date?'<p>Appointment: '+esc(r.appointment_date)+'</p>':"")+'<dl class="intake-list">'+(v3?'<dt>'+esc(issueQuestion)+'</dt><dd>'+(v3.issues.map(x=>esc(x.area||"Area not named")+(x.score?' · <strong>'+x.score+'/10</strong>':"")).join("<br>")||"Not answered")+'</dd>':"")+goals.map((g,i)=>'<dt>'+esc(questions[i])+'</dt><dd>'+esc(g||"Not answered")+'</dd>').join("")+
    '</dl><p>Public intake · consent and limited release signed · form v'+r.version+'</p>'+'<div>'+signature+'</div></details>'+(planHref?'<p><a class="primary" target="_blank" rel="noopener" href="'+esc(planHref(r))+'">Open slide deck</a></p>':"")+(matchControl?matchControl(r):"")+'</li>';
  }).join("");
