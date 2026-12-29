@@ -86,7 +86,7 @@ function copySocialDraft(ta,button,destination,feedback){
  const show=ok=>{feedback.textContent=ok?"Copied":"Select and copy the draft manually.";};
  if(result)result.then(()=>show(true),()=>show(fallback()));else show(fallback());
 }
-const stageNames={cold:"Cold leads",new:"New - warm website leads",engaged:"Engaged",contacted:"Contacted",liked:"Liked + followed",commented:"Commented",dmed:"Contacted",followed_up:"Followed up",replied:"Replied",checkout:"Checkout started",paid:"Paid",closed:"Not moving forward",not_now:"Not moving forward",booked:"Booked",client:"Client"};
+const stageNames={cold:"Cold leads",new:"New - warm website leads",engaged:"Engaged",social:"Liked or commented",contacted:"Contacted",liked:"Liked + followed",commented:"Commented",dmed:"Contacted",followed_up:"Followed up",replied:"Replied",checkout:"Checkout started",paid:"Paid",closed:"Not moving forward",not_now:"Not moving forward",booked:"Booked",client:"Client"};
 function presentSocialDrawer(t,card,opener,{d,x,bar,fromList}){
  const myView=++socialView, isCurrent=()=>d.open&&myView===socialView;
  const right=el("div","","kanban-lead-details social-lead-details"),wrap=el("div","","kanban-drawer-layout");

@@ -87,7 +87,8 @@ test("new draft starts empty and requires name then trigger before saving",()=>{
  choose(x.panel().querySelectorAll("select")[1],"b2c");
  const stage=x.panel().querySelectorAll("select")[2];
  assert.equal(stage.value,"");
- assert.equal(stage.children.some(o=>o.value==="engaged"),false);
+ assert.equal(stage.children.some(o=>o.value==="engaged"),true);
+ assert.equal(stage.children.some(o=>o.value==="social"),false);
  choose(stage,"checkout");
  assert.equal(x.open("trigger").querySelector("small").textContent,"B2C → Checkout started");
  assert.equal(x.form.fire("submit"),false);

@@ -13,15 +13,15 @@ import {leadPriorityMobileMarkup} from "./admin-lead-priority.mjs";
 
 // The combined board maps Instagram DMed to Contacted and Not now to Closed.
 export const ALL_STAGES=Object.freeze([
- ["cold","Cold leads"],["new",NEW_LABEL],["past","Past clients"],["engaged","Engaged"],["liked","Liked + followed"],["commented","Commented"],["contacted","Contacted"],
+ ["cold","Cold leads"],["new",NEW_LABEL],["past","Past clients"],["engaged","Engaged"],["social","Liked or commented"],["liked","Liked + followed"],["commented","Commented"],["contacted","Contacted"],
  ["followed_up","Followed up"],["replied","Replied"],["conversation","In conversation"],
  ["checkout","Checkout started"],["booked","Booked"],["won","Won"],["paid","Paid"],["client","Client"],["closed","Not moving forward"]]);
 // Group only the All Leads presentation. Original stages remain authoritative.
 export const ALL_BOARD_GROUPS=Object.freeze([
  ["cold_group","Cold leads",["cold"],["cold"]],
- ["to_contact","To Contact",["new","past","engaged","liked","commented"],["new"]],
+ ["to_contact","To Contact",["new","past","social","liked","commented"],["new"]],
  ["contacted_group","Contacted",["contacted","followed_up"],["contacted"]],
- ["engaged_group","Engaged",["replied","conversation","checkout","booked","won","client"],["conversation","replied"]],
+ ["engaged_group","Engaged",["engaged","replied","conversation","checkout","booked","won","client"],["conversation","replied","engaged"]],
  ["free_group","Free 30-Minute Massage",[],[]],
  ["paid_group","Paid Bookings & Clients",["paid"],[]],
  ["packages_group","Packages",[],[]],
@@ -130,7 +130,7 @@ const label=(key,kind)=>key==="new"&&kind==="instagram"?"New":ALL_STAGES.find(x=
 // The stages each kind of lead can be moved to by hand.
 const MOVES={
  b2b:["cold","new","contacted","conversation","won","closed"],
- b2c:["cold","new","past","contacted","checkout","closed"],
+ b2c:["cold","new","past","contacted","engaged","checkout","closed"],
  instagram:IG_STAGES.map(([k])=>allInstagramStage(k)),
 };
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -244,7 +244,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
     const extra=facts.length?'<details><summary>Contact details</summary><p class="pipe-contact">'+facts.map(e).join("<br>")+'</p></details>':"";
     const history=r.history?.length?'<details data-kanban-booking><summary>Booking details</summary><ul class="kanban-timeline">'+r.history.map(x=>'<li>'+e(x)+'</li>').join("")+'</ul></details>':"";
     const stage=r.bookingGroup&&r.clientId?'<a href="/admin/clients/'+e(r.clientId)+'" data-client-name="'+e(r.name)+'">Open client profile</a>'+await move(r):r.stage==="paid"?await move(r):'<details><summary>Move to…</summary>'+await move(r)+'</details>';
-    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(r.stage==="paid"&&!r.bookingGroup?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail:[detail,r.bookingGroup?ALL_BOARD_GROUPS.find(([key])=>key===r.bookingGroup)?.[1]+(r.bookingGroup==="paid_group"&&Number(r.paymentRecorded)===0?" · Confirmed, no payment recorded":"")+(r.matchedByName?" · Name matched":"")+(r.manualBoardGroup?" · Board placement set manually":""):r.bookingMatchReview?"Possible booking match · verify contact":["engaged","liked","commented"].includes(r.stage)?"Warm activity: "+label(r.stage,r.kind):label(r.stage,r.kind)].filter(Boolean).join(" · "),content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
+    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(r.stage==="paid"&&!r.bookingGroup?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail:[detail,r.bookingGroup?ALL_BOARD_GROUPS.find(([key])=>key===r.bookingGroup)?.[1]+(r.bookingGroup==="paid_group"&&Number(r.paymentRecorded)===0?" · Confirmed, no payment recorded":"")+(r.matchedByName?" · Name matched":"")+(r.manualBoardGroup?" · Board placement set manually":""):r.bookingMatchReview?"Possible booking match · verify contact":["social","liked","commented"].includes(r.stage)?"Warm activity: "+label(r.stage,r.kind):label(r.stage,r.kind)].filter(Boolean).join(" · "),content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
    }));
    return '<section class="pipe-lane" data-board-group="'+e(key)+'" aria-label="'+e(title)+'"'+(key==="closed"?" hidden":"")+(dropStages.length?' data-drop-stages="'+e(dropStages.join(","))+'"':"")+'><h2>'+e(title)+' <span class="pipe-count">'+column.length+'</span></h2>'+(cards.join("")||'<p class="pipe-empty">No leads</p>')+'</section>';
   }));

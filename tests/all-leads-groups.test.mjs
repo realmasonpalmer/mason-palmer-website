@@ -11,7 +11,7 @@ test("All Leads has seven active lanes, every underlying stage remains represent
  assert.deepEqual(ALL_BOARD_GROUPS.flatMap(([, ,stages])=>stages).sort(),ALL_STAGES.map(([id])=>id).sort());
  for(const state of ["checkout","booked","won","client"])assert.equal(allBoardGroup(state),"engaged_group");
  assert.equal(allBoardGroup("paid"),"paid_group");
- assert.equal(allBoardGroup("past"),"to_contact");assert.equal(allBoardGroup("liked"),"to_contact");assert.equal(allBoardGroup("engaged"),"to_contact");assert.equal(allBoardGroup("conversation"),"engaged_group");assert.equal(allBoardGroup("closed"),"closed");
+ assert.equal(allBoardGroup("past"),"to_contact");assert.equal(allBoardGroup("liked"),"to_contact");assert.equal(allBoardGroup("social"),"to_contact");assert.equal(allBoardGroup("engaged"),"engaged_group");assert.equal(allBoardGroup("conversation"),"engaged_group");assert.equal(allBoardGroup("closed"),"closed");
  for(const name of ["free_group","paid_group","packages_group"])assert.equal(ALL_BOARD_GROUPS.find(([key])=>key===name)[3].length,0);
  const task=nextTask({kind:"b2c",id:"demo",name:"Demo",stage:"past",boardGroup:allBoardGroup("past")});
  assert.equal(task.stage,"past");assert.equal(task.boardGroup,"to_contact");

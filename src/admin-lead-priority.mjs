@@ -143,7 +143,7 @@ export function rankLeadPriorities(cards,signals,now,archives=[]){
    continue;
   }
   if(blocked||!contactable)continue;
-  if(lead.stage==="replied"&&(stageAt||added)>out){push(0,"Marked replied","Review reply",stageAt||added);continue;}
+  if((lead.stage==="replied"||lead.stage==="engaged")&&(stageAt||added)>out){push(0,"Marked replied","Review reply",stageAt||added);continue;}
   if(lead.stage==="checkout"){
    const at=timestamp(lead.priorityCheckoutAt)||stageAt||added;
    if(at&&now-at>=thirtyMinutes&&(out<at||now-out>=2*day))push(1,"Checkout started","Follow up",at);
@@ -155,7 +155,7 @@ export function rankLeadPriorities(cards,signals,now,archives=[]){
    if(at&&now-at>=delay)push(2,"Follow-up due","Review lead",at);
    continue;
   }
-  if(["engaged","liked","commented"].includes(lead.stage)||lead.stage==="new"&&lead.warm){
+  if(["social","liked","commented"].includes(lead.stage)||lead.stage==="new"&&lead.warm){
    const at=stageAt||added;
    if(at&&out<at)push(3,"Warm outreach","Review lead",at);
   }
