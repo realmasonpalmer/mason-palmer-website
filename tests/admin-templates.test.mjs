@@ -137,3 +137,25 @@ test("booking intake is editable, backfilled in old templates, and linkified onc
  assert.equal(rendered.text.split(url).length,2);
  assert.ok(rendered.html.includes('href="'+url+'"'));
 });
+
+test("first booking email preserves custom wording and adds missing studio and parking details once",async()=>{
+  const db=store();
+  const standard=await getEmailTemplate(db,ID);
+  const matchStudio=/second floor of the Waterborne Apartments/i;
+  const matchParking=/street parking is usually available nearby on SE Miller Street/i;
+  assert.match(standard.body,matchStudio);
+  assert.match(standard.body,matchParking);
+
+  const custom={...copy,body:"See you on the second level of the Waterborne Apartments.\n\nWhere: {{location}}\nWhen: {{appointment_date}}"};
+  db.rows.set(ID,custom);
+  const loaded=await getEmailTemplate(db,ID);
+  assert.equal(loaded.body.match(/Waterborne Apartments/g).length,1);
+  assert.match(loaded.body,matchParking);
+  const saved=await saveEmailTemplate(db,ID,loaded);
+  assert.equal(saved.body,loaded.body);
+  const {html,text}=await renderEmailTemplate(db,ID,{appointment_date:"Tuesday",location:"Portland"});
+  for(const version of [html,text]){
+    assert.match(version,matchParking);
+    assert.match(version,/second level of the Waterborne Apartments/);
+  }
+});
