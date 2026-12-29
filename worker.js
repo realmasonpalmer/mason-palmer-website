@@ -2022,7 +2022,7 @@ const quickPurchaseSelect=env=>{
 async function quickClientPanel(req,env,slot,q,durations,custom=false){
   const quickDurationSelect='<p><label>Session <select name="durationMinutes">'+
     (durations.includes(90)?'<option value="90">90-minute massage</option>':'')+
-    (durations.includes(60)?'<option value="60">60-minute imported credit</option>':'')+
+    (durations.includes(60)?'<option value="60">60-minute massage</option>':'')+
     (durations.includes(30)?'<option value="30">Complimentary 30-minute massage</option>':'')+'</select></label></p>';
   const [clients,leads]=q?await Promise.all([
     findQuickClients(env.PRACTICE_DB,q),findQuickLeads(env.PRACTICE_DB,q)
@@ -2043,9 +2043,9 @@ async function quickChangeAction(req,env,scope,f,a){
   const db=env.PRACTICE_DB,now=Date.now();
   if(scope==="quick-change-retry"){
     if(!bookingFormat.test(a.operationId||""))return ownerFailure("Booking change not found.",404);
-    const action=await db.prepare("SELECT id,visit_id,kind,expected_start,target_start FROM practice_manual_schedule_actions WHERE id=? AND state!='rejected'").bind(a.operationId).first();
+    const action=await db.prepare("SELECT * FROM practice_manual_schedule_actions WHERE id=? AND state!='rejected'").bind(a.operationId).first();
     if(!action)return ownerFailure("Booking change not found.",404);
-    a={operationId:action.id,visitId:action.visit_id,kind:action.kind,expectedStart:action.expected_start,targetStart:action.target_start};
+    a={operationId:action.id,visitId:action.visit_id,kind:action.kind,expectedStart:action.expected_start,targetStart:action.target_start,newMinutes:action.new_minutes??undefined};
   }
   if(!bookingFormat.test(a.visitId||""))return ownerFailure("Booking not found.",404);
   const visit=await loadManualVisit(db,a.visitId);
@@ -2060,6 +2060,11 @@ async function quickChangeAction(req,env,scope,f,a){
     const kind=scope==="quick-edit"?f.get("kind"):a.kind;
     if(kind!=="move"&&kind!=="cancel")return ownerFailure("Choose an appointment action.",400);
     if(scope==="quick-edit"&&kind==="move"){
+      const currentMinutes=manualVisitMinutes(visit),requested=Number(f.get("durationMinutes")||currentMinutes);
+      if(![30,60,90].includes(requested))return ownerFailure("Choose a valid session duration.",400);
+      const typeChange=requested!==currentMinutes;
+      if(typeChange&&!await staffVisitTypeChangeOk(db,visit))return ownerFailure("This appointment type can’t be changed while a package credit, gift card, or cash terms stay attached.",409);
+      const moveMinutes=typeChange?requested:currentMinutes,moveDuration=moveMinutes*60000;
       const from=now,end=now+DAYS*86400000;
       const blocked=await adminOccupied(env,from-LENGTH-BUFFER,end,visit.id,{exemptStart:visit.starts_at}),open=[];
       let pkg=null;
@@ -2069,21 +2074,34 @@ async function quickChangeAction(req,env,scope,f,a){
       }
       for(let t=Math.ceil(from/SLOT)*SLOT;t<end;t+=SLOT){
         const iso=new Date(t).toISOString();
-        if(iso!==visit.starts_at&&adminFlexibleSlot(t,blocked,now,duration)&&(!pkg||iso>pkg.first_visit&&iso.slice(0,10)<pkg.expires_on))open.push(iso);
+        if(iso!==visit.starts_at&&adminFlexibleSlot(t,blocked,now,moveDuration)&&(!pkg||iso>pkg.first_visit&&iso.slice(0,10)<pkg.expires_on))open.push(iso);
       }
       const signed=await signAdminForm(req,{action:"quick-change-review",visitId:visit.id,expectedStart:visit.starts_at,kind});
-      return practiceHtml('<h1>Move a staff booking</h1><p>'+esc(visit.name)+' · currently '+format(visit.starts_at)+'</p>'+
-        (open.length?ownerForm("quick-change-review",signed,reschedulePicker(open,"target",visit.starts_at)):reschedulePicker(open,"target",visit.starts_at))+
-        '<details class="reschedule-custom"'+(open.length?'':' open')+'><summary>Enter a custom date and time</summary>'+ownerForm("quick-change-review",signed,customTimeFields()+'<button>Review custom time</button>')+'</details><p>'+quickReturn()+'</p>',200,"today","",{css:reschedulePickerCSS,script:reschedulePickerScript});
+      const refresh=await signAdminForm(req,{action:"quick-edit",visitId:visit.id,expectedStart:visit.starts_at});
+      const typeField=await staffVisitTypeChangeOk(db,visit)
+        ?ownerForm("quick-edit",refresh,'<input type="hidden" name="kind" value="move"><p><label>Session <select name="durationMinutes">'+
+          [90,60,30].map(m=>'<option value="'+m+'"'+(m===moveMinutes?" selected":"")+'>'+(m===30?"Complimentary 30-minute massage":m+"-minute massage")+'</option>').join("")+
+          '</select></label> <button>Show times for this length</button></p><p class="muted">Keeping the current type is the default. Changing the length rechecks availability for the new duration.</p>')
+        :'<p>'+esc(moveMinutes===30?"Complimentary 30-minute massage":moveMinutes+"-minute massage")+'</p>';
+      const durationField='<input type="hidden" name="durationMinutes" value="'+moveMinutes+'">';
+      return practiceHtml('<h1>Move a staff booking</h1><p>'+esc(visit.name)+' · currently '+format(visit.starts_at)+' · '+(currentMinutes===30?"complimentary 30 minutes":currentMinutes+" minutes")+'</p>'+typeField+
+        (open.length?ownerForm("quick-change-review",signed,durationField+reschedulePicker(open,"target",visit.starts_at)):reschedulePicker(open,"target",visit.starts_at))+
+        '<details class="reschedule-custom"'+(open.length?'':' open')+'><summary>Enter a custom date and time</summary>'+ownerForm("quick-change-review",signed,durationField+customTimeFields()+'<button>Review custom time</button>')+'</details><p>'+quickReturn()+'</p>',200,"today","",{css:reschedulePickerCSS,script:reschedulePickerScript});
     }
+    const currentMinutes=manualVisitMinutes(visit),requested=kind==="move"?Number(f.get("durationMinutes")||a.newMinutes||currentMinutes):currentMinutes;
+    if(kind==="move"&&![30,60,90].includes(requested))return ownerFailure("Choose a valid session duration.",400);
+    if(kind==="move"&&requested!==currentMinutes&&!await staffVisitTypeChangeOk(db,visit))return ownerFailure("This appointment type can’t be changed while a package credit, gift card, or cash terms stay attached.",409);
     const target=kind==="move"?(customTimeSelected(f)?customStart(f):f.get("target")):null;
     if(kind==="move"&&!target)return ownerFailure("Enter a valid Pacific date and time.",400);
-    if(kind==="move"&&!await canMoveManualVisit(context,visit.id,target))return ownerFailure("That time is no longer available to this booking.",409);
+    if(kind==="move"&&!await canMoveManualVisit(context,visit.id,target,null,requested))return ownerFailure("That time is no longer available to this booking.",409);
     const operationId=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");
-    const signed=await signAdminForm(req,{action:"quick-change-apply",operationId,visitId:visit.id,expectedStart:visit.starts_at,kind,targetStart:target,reviewedEmail:visit.email,reviewedName:visit.name});
+    const signed=await signAdminForm(req,{action:"quick-change-apply",operationId,visitId:visit.id,expectedStart:visit.starts_at,kind,targetStart:target,reviewedEmail:visit.email,reviewedName:visit.name,newMinutes:kind==="move"?requested:undefined});
     const credit=kind==="cancel"&&visit.package_id?" One package credit will be restored.":kind==="move"&&visit.package_id?" The same package credit stays attached.":"";
+    const typeNote=kind==="move"&&requested!==currentMinutes?' Type changes from '+(currentMinutes===30?"complimentary 30-minute massage":currentMinutes+"-minute massage")+' to '+(requested===30?"complimentary 30-minute massage":requested+"-minute massage")+'.':'';
+    const owed=kind==="move"?' '+await staffVisitOwedAfter(db,visit,requested):'';
     return practiceHtml('<h1>Review '+(kind==="cancel"?"cancellation":"new time")+'</h1><p>'+esc(visit.name)+' · '+format(visit.starts_at)+(target?' → '+format(target):'')+
-      '</p><p>No payment is taken or refunded.'+credit+' Confirmation will be sent to '+esc(visit.email)+' with a copy to '+esc(SENDER)+' after Calendar updates.</p>'+
+      (kind==="move"?' · '+(requested===30?"complimentary 30 minutes":requested+" minutes"):'')+
+      '</p><p>No payment is taken or refunded.'+credit+typeNote+owed+' Confirmation will be sent to '+esc(visit.email)+' with a copy to '+esc(SENDER)+' after Calendar updates.</p>'+
       ownerForm("quick-change-apply",signed,'<button>'+ (kind==="cancel"?"Cancel visit and send notice":"Move visit and send notice")+'</button> <a href="/admin#quick-booking">Go back</a>'),200,"today");
   }
   const notice=(v,action)=>{
@@ -2105,8 +2123,9 @@ async function quickChangeAction(req,env,scope,f,a){
     const outcome=await changeManualVisit({...context,sendMail,emailFactory:notice,ownerCopies:true},a);
     const mail=outcome.stale?"A newer change exists. No old notice was sent.":outcome.action.mail_state==="accepted"?"The confirmation was accepted by Resend.":"The notice needs review; the Calendar change is saved.";
     const credit=a.kind==="cancel"&&outcome.visit.package_id?" One package credit was restored.":"";
+    const owed=a.kind==="move"?" "+await staffVisitOwedAfter(db,outcome.visit,manualVisitMinutes(outcome.visit)):"";
     return practiceHtml('<h1>Appointment '+(a.kind==="cancel"?"canceled":"rescheduled")+'</h1><p>No card was charged or refunded.'+
-      esc(credit)+' '+esc(mail)+'</p><p>'+quickReturn()+'</p>',200,"today");
+      esc(credit)+esc(owed)+' '+esc(mail)+'</p><p>'+quickReturn()+'</p>',200,"today");
   }catch(e){
     const known={slot_changed:"That time is unavailable. Choose another.",visit_changed:"That visit changed. Reopen it and review again.",
       change_pending:"A change is already pending. Use its Check change control before starting another.",client_changed:"The client’s contact details changed. Review the booking before retrying."};
@@ -2191,19 +2210,20 @@ async function quickAction(req,env,scope,f,a){
         ownerForm("quick-pay",proof,'<button>Prepare Stripe checkout</button>'),200,"today");
     }
     const packages=comped?[]:await quickPackages(db,client.id,slot,durationMinutes);
-    if(durationMinutes===60&&!packages.length)return ownerFailure("No imported 60-minute credit is available for this client.",400);
     const op=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");
     const proof=await signAdminForm(req,{action:"quick-confirm",operationId:op,slot,clientId:client.id||null,name:client.name,email:client.email,
       reviewedName:client.name,reviewedEmail:client.email,durationMinutes,custom,phone:phone||null,packages:packages.slice(0,20).map(p=>({id:p.id,remaining:p.remaining}))});
-    const choice=packages.slice(0,20).map((p,i)=>'<p><label><input type="radio" name="package" value="'+esc(p.id)+'"'+(i?"":" checked")+
-      '> Use a '+esc(p.sessions)+'-session package credit · '+esc(p.remaining)+' → '+esc(p.remaining-1)+' available <small>'+(['legacy-90','legacy-60'].includes(p.plan)?'(imported '+serviceMinutes(p.plan)+'-minute credit)':p.expires_on===NO_EXPIRY?'(expires 6 months after first use)':'(expires '+esc(p.expires_on)+')')+'</small></label></p>').join("");
+    const imported=p=>p.plan==="legacy-90"||p.plan==="legacy-60";
+    const auto=packages.find(p=>!imported(p));
+    const choice=packages.slice(0,20).map(p=>'<p><label><input type="radio" name="package" value="'+esc(p.id)+'"'+(auto&&p.id===auto.id?" checked":"")+
+      '> '+(imported(p)?'Use an imported '+serviceMinutes(p.plan)+'-minute credit':'Use a '+esc(p.sessions)+'-session package credit')+' · '+esc(p.remaining)+' → '+esc(p.remaining-1)+' available <small>'+(imported(p)?'(imported '+serviceMinutes(p.plan)+'-minute credit)':p.expires_on===NO_EXPIRY?'(expires 6 months after first use)':'(expires '+esc(p.expires_on)+')')+'</small></label></p>').join("");
     return practiceHtml('<h1>Review appointment</h1>'+(lead&&!client.id?'<p>This lead is not a client yet. Confirming will start a booking without taking a payment or using a package credit.</p>':'')+'<p><strong>'+esc(client.name)+'</strong> · '+esc(client.email)+(phone?' · '+esc(phone):'')+'<br>'+esc(adminWhen(slot))+(comped?' · Complimentary 30 minutes':' · '+durationMinutes+' minutes')+'</p>'+
-      ownerForm("quick-confirm",proof,(comped?'<input type="hidden" name="package" value="none">':'<fieldset><legend>How to reserve it</legend>'+choice+(durationMinutes===60?'':'<p><label><input type="radio" name="package" value="none"'+(packages.length?"":" checked")+'> Book without a package credit</label></p>')+'</fieldset>')+'<p>No card will be charged. A confirmation email will be sent to '+esc(client.email)+
+      ownerForm("quick-confirm",proof,(comped?'<input type="hidden" name="package" value="none">':'<fieldset><legend>How to reserve it</legend>'+choice+'<p><label><input type="radio" name="package" value="none"'+(auto?"":" checked")+'> Book without a package credit</label></p></fieldset>')+'<p>No card will be charged. A confirmation email will be sent to '+esc(client.email)+
       ' after the Calendar appointment is verified.</p><button>Book and send confirmation</button> <a href="/admin#quick-booking">Cancel</a>'),200,"today");
   }
   const durationMinutes=a.durationMinutes??90,comped=durationMinutes===30;
   const picked=f.get("package"),p=a.packages?.find(x=>x.id===picked);
-  if(!(durationMinutes===60?shortPackageId(picked)&&(scope==="quick-retry"||picked.startsWith("legacy-60:")):[30,90].includes(durationMinutes)&&!shortPackageId(picked))||(comped&&picked!=="none"))return ownerFailure("Complimentary 30-minute visits cannot use a package or payment.",400);
+  if(![30,60,90].includes(durationMinutes)||(comped&&picked!=="none")||(durationMinutes===60&&picked!=="none"&&!(shortPackageId(picked)&&(scope==="quick-retry"||picked.startsWith("legacy-60:"))))||(durationMinutes!==60&&shortPackageId(picked)))return ownerFailure(comped?"Complimentary 30-minute visits cannot use a package or payment.":"Choose a package shown in the review or book without a package.",400);
   if(picked!=="none"&&!p)return ownerFailure("Choose a package shown in the review or book without a package.",400);
   const guardedBusy=(e,from,to)=>adminOccupied(e,from,to,a.operationId);
   const attempt=()=>confirmQuickBooking({
@@ -2690,6 +2710,23 @@ function visitTypeFailure(req,a,message,status){
 }
 const editableVisitType=(v,payment,gift)=>v?.state==="confirmed"&&!v.cancelled_at&&!v.package_id&&!readInviteCash(v)
   &&!gift&&(!payment||payment.status==="expired");
+async function staffVisitTypeChangeOk(db,visit){
+  if(!visit||visit.package_id||readInviteCash(visit))return false;
+  return !(await giftCoveredVisits(db,visit.client_id)).has(visit.id);
+}
+async function staffVisitOwedAfter(db,visit,minutes){
+  if(visit.package_id)return "Nothing owed. The package credit stays attached.";
+  if((await giftCoveredVisits(db,visit.client_id)).has(visit.id))return "Nothing owed. This visit stays covered by a gift card.";
+  if(minutes===30)return "Nothing owed. This is a complimentary visit.";
+  const payment=await readAppointmentCheckout(db,visit.id,visit.client_id);
+  const price=planOption(minutes+"-1")?.cents??0,money=cents=>profileMoney(cents,"usd");
+  if(payment?.status==="paid"){
+    if(payment.amount_cents>price)return "The recorded "+money(payment.amount_cents)+" payment stays unchanged. The new visit price is "+money(price)+". No refund is issued.";
+    if(payment.amount_cents===price)return "Nothing more is owed. The recorded "+money(payment.amount_cents)+" payment stays unchanged.";
+    return money(price-payment.amount_cents)+" still owed after the recorded "+money(payment.amount_cents)+" payment. No charge or refund is made.";
+  }
+  return money(price)+" owed. No payment is taken or refunded.";
+}
 const typeOption=m=>m===30?"Complimentary 30-minute massage":m+"-minute massage";
 const typeBlockedMessage="Types on paid appointments, package credits, gift cards, cash bookings, and unfinished checkouts can’t be changed here.";
 async function visitEditAction(req,env,f,a){
