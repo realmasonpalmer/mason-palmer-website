@@ -3175,7 +3175,7 @@ async function pipelinePage(req,env,u){
    }
    if(segment==="b2c")rows=groupConsumerLeads(rows).filter(row=>!row.activity.some(isInstagramLead)&&row.activity.some(isFacebookLead)===facebook);
    const paged=leadPage(rows,req);rows=paged.rows;
-   const stageNames={cold:"Cold leads",new:NEW_LABEL,past:"Past clients",engaged:"Engaged",contacted:"Contacted",conversation:"In conversation",checkout:"Checkout started",paid:"Paid",won:"Won",closed:"Not moving forward"};
+   const stageNames={cold:"Cold leads",new:NEW_LABEL,past:"Past clients",social:"Liked or commented",engaged:"Engaged",contacted:"Contacted",conversation:"In conversation",checkout:"Checkout started",paid:"Paid",won:"Won",closed:"Not moving forward"};
    const board=await leadArchiveBoard(req,db,rows,r=>({...r,kind:segment,source:label,stage:stageNames[r.stage],back:home}));
    rows=board.rows;
    const auth=new Map(await Promise.all(rows.filter(r=>r.stage!=="paid").map(async r=>[r.id,await signAdminForm(req,{action:"lead-pipeline-move",segment,view,id:r.id,revision:r.revision,from:r.stage})])));

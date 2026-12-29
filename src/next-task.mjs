@@ -10,7 +10,7 @@ const opener=name=>`Hey ${first(name)}! I'm starting my massage therapy practice
 const followup=name=>`Hey ${first(name)}, just checking back on the free 30 minute massage. Want me to hold a time for you? ${PROMO}`;
 const bookIt=name=>`Awesome ${first(name)}! Here's where to book your free 30 minute massage: ${PROMO}`;
 const contactUrl=(kind,id,email)=>"/admin/contact?kind="+kind+"&id="+encodeURIComponent(id)+(email?"&tab=email":"");
-const NEW=["cold","new","engaged","liked","commented"],SENT=["contacted","dmed"],DONE=["paid","won","client","booked"];
+const NEW=["cold","new","social","liked","commented"],SENT=["contacted","dmed"],DONE=["paid","won","client","booked"];
 
 // lead: {kind:"b2b"|"b2c"|"instagram", id, name, stage, email, phone, handle,
 //        facebook (bool), dm_draft, followup_draft, reply_draft, their_reply, coffeeSent}
@@ -46,7 +46,7 @@ export function nextTask(lead){
   `Thanks again ${first(name)}! If you know anyone who'd love a massage, I give $25 for every 60 minute and $50 for every 90 minute session referred.`);
  if(stage==="checkout")return task(phone?"Text them to finish booking":"Email them to finish booking","They started checkout but didn't pay.",
   `Hey ${first(name)}, saw you started booking. Want me to hold a time for you? ${PROMO}`,"contacted");
- if(stage==="replied"||stage==="conversation")return task("Answer their reply and book them",lead.their_reply?"They said: "+lead.their_reply:"They replied. Get them on the calendar.",
+ if(stage==="replied"||stage==="conversation"||stage==="engaged")return task("Answer their reply and book them",lead.their_reply?"They said: "+lead.their_reply:"They replied. Get them on the calendar.",
   lead.reply_draft||bookIt(name),ig?"":"conversation");
 
  if(NEW.includes(stage)){

@@ -26,6 +26,7 @@ test("channels reject missing tools, ineligible stages and invalid endpoints",()
  assert.equal(outreachEligible(lead("0001",{email:"wrong"}),"email"),false);
  assert.equal(outreachEligible(lead("0001",{tools:""}),"email"),false);
  assert.equal(outreachEligible(lead("0001",{stage:"booked"}),"email"),false);
+ assert.equal(outreachEligible(lead("0001",{stage:"engaged"}),"text"),false);
 });
 test("shared drawer binds advancement to an accepted event and keeps the channel",()=>{
  assert.doesNotThrow(()=>new Function(taskScript));

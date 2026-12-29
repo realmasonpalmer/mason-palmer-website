@@ -27,22 +27,25 @@ test("social leads without email stay separate and stay listed after 30 days",as
  assert.ok(rows.some(r=>r.id===id(3)&&r.entry_cta==="admin-instagram"));
 });
 import {pipelineRows,movePipelineLead,renderPipelines} from "../src/admin-lead-pipelines.mjs";
-test("engagement leads land in Engaged, can move out, and Engaged is never a stored stage",async()=>{
+test("Facebook likes land in Liked or commented, and a reply can be stored as Engaged",async()=>{
  const sql=new DatabaseSync(":memory:");
- for(const p of ["0001_practice","0004_single_booking_admin","0013_checkout_leads","0018_public_booking_lead_gate","0021_lead_pipelines","0033_checkout_lead_social_urls","0036_facebook_lead_dm_draft","0034_business_lead_social_urls"])sql.exec(readFileSync(new URL("../migrations/"+p+".sql",import.meta.url),"utf8"));
+ for(const p of ["0001_practice","0004_single_booking_admin","0013_checkout_leads","0018_public_booking_lead_gate","0021_lead_pipelines","0033_checkout_lead_social_urls","0036_facebook_lead_dm_draft","0034_business_lead_social_urls","0047_past_clients","0049_cold_leads","0050_engaged_replied"])sql.exec(readFileSync(new URL("../migrations/"+p+".sql",import.meta.url),"utf8"));
  const db={prepare(q){const st=sql.prepare(q);const x=(...a)=>({all:async()=>({results:st.all(...a)}),run:async()=>({meta:{changes:st.run(...a).changes}}),first:async()=>st.get(...a)??null});return{...x(),bind:x};}};
  assert.equal(adminSourceLabel("admin-facebook-engaged"),"Facebook engagement");
  await insertBookingLead(db,parseAdminLead({id:id(7),source:"admin-facebook-engaged",first:"Ana",last:"Ruiz"},phone));
  await insertBookingLead(db,parseAdminLead({id:id(8),source:"admin-facebook",first:"Bo",last:"Kim"},phone));
  let rows=await pipelineRows(db,"b2c",await checkoutLeads(db,true,true));
- assert.equal(rows.find(r=>r.id===id(7)).stage,"engaged");
+ assert.equal(rows.find(r=>r.id===id(7)).stage,"social");
  assert.equal(rows.find(r=>r.id===id(8)).stage,"new");
- assert.equal(await movePipelineLead(db,{segment:"b2c",id:id(8),stage:"engaged",revision:0}),false);
+ assert.equal(await movePipelineLead(db,{segment:"b2c",id:id(8),stage:"engaged",revision:0}),true);
  assert.equal(await movePipelineLead(db,{segment:"b2c",id:id(7),stage:"contacted",revision:0}),true);
  rows=await pipelineRows(db,"b2c",await checkoutLeads(db,true,true));
  assert.equal(rows.find(r=>r.id===id(7)).stage,"contacted");
- const html=renderPipelines({segment:"b2c",view:"kanban",rows:rows.map(r=>r.id===id(8)?r:{...r,stage:"engaged"}),auth:new Map(rows.map(r=>[r.id,"t"])),pretty:{product:()=>"",source:()=>"",time:()=>"",activity:()=>""},channel:"facebook"});
- assert.match(html,/aria-label="Engaged"><h2>Engaged/);
- assert.doesNotMatch(html,/data-drop-stage="engaged"/);
- assert.doesNotMatch((html.match(/<select name="stage">[\s\S]*?<\/select>/g)||[]).join(""),/<option value="engaged"/);
+ assert.equal(rows.find(r=>r.id===id(8)).stage,"engaged");
+ const html=renderPipelines({segment:"b2c",view:"kanban",rows:rows.map(r=>r.id===id(7)?{...r,stage:"social"}:r),auth:new Map(rows.map(r=>[r.id,"t"])),pretty:{product:()=>"",source:()=>"",time:()=>"",activity:()=>""},channel:"facebook"});
+ assert.match(html,/aria-label="Liked or commented"/);
+ assert.match(html,/aria-label="Engaged"/);
+ assert.match(html,/data-drop-stage="engaged"/);
+ assert.doesNotMatch(html,/data-drop-stage="social"/);
+ assert.match((html.match(/<select name="stage">[\s\S]*?<\/select>/g)||[]).join(""),/<option value="engaged"/);
 });
