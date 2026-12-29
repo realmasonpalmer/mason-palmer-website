@@ -24,6 +24,7 @@ globalThis.fetch=async(url,init)=>{
  if(!String(url).startsWith("https://api.anthropic.com/"))return stub(url,init);
  const body=JSON.parse(init.body);await new Promise(r=>setTimeout(r,1500));
  if(body.tools)return body.messages.length===1?uses(["search_library",{query:"",kind:"script"}]):body.messages.length===3?uses(["write_week",{week_id:"N01",overview:"This week is about noticing. Nothing to fix, just a lighter way to reach.",practice:"Pick one movement a day. Two minutes is plenty.",checkin:"Hi, it’s Mason. When did your shoulders feel lightest this week?"}],["write_week",{week_id:"N02",overview:"Catch your shoulders on the way up."}]):said("I wrote weeks 1 and 2 for Neck & Shoulders, including a check-in message. Week 1 still needs a lesson video.");
+ if(JSON.stringify(body.system).includes("You sort video ideas"))return said({original:1,fit:"close",match_reason:"It shows one daily habit, then one small change.",program_id:"lower_back",method:"mobility",place_reason:"A gentle standing movement."});
  if(JSON.stringify(body.system).includes("You file videos")){const [role,week_number,sub_pillar,title]=places[filedCount++%places.length];return said({...filed,role,week_number,sub_pillar,title,sure:filedCount!==3});}
  return said(spun);
 };
