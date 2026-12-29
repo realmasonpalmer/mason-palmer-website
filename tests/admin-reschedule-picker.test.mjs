@@ -34,8 +34,8 @@ test("mobile picker pages dates and times, clears prior selection when changing 
 });
 test("both staff and paid owner rescheduling routes use shared picker while retaining signed review/apply checks",()=>{
  const worker=readFileSync(new URL("../worker.js",import.meta.url),"utf8");
- assert.match(worker,/ownerForm\("quick-change-review",signed,reschedulePicker\(open,"target",visit.starts_at\)\)/);
+ assert.match(worker,/ownerForm\("quick-change-review",signed,durationField\+reschedulePicker\(open,"target",visit.starts_at\)\)/);
  assert.match(worker,/reschedulePicker\(options,"nextStart",book.starts_at\)/);
- assert.match(worker,/canMoveManualVisit\(context,visit.id,target\)/);
+ assert.match(worker,/canMoveManualVisit\(context,visit.id,target,null,requested\)/);
  assert.match(worker,/staffSlotOk\(time,await adminOccupied/);
 });
