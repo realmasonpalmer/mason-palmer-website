@@ -278,13 +278,27 @@ async function verifyAppointmentCalendar(env, {id,starts_at}) {
   }
 }
 
+async function movingAppointmentWindow(db,id){
+  if(!db||!id)return null;
+  try{
+    const manual=await db.prepare("SELECT * FROM practice_manual_visits WHERE id=? AND state='confirmed'").bind(id).first();
+    if(manual?.starts_at){const start=Date.parse(manual.starts_at);return Number.isFinite(start)?[start,start+manualVisitMinutes(manual)*60000]:null;}
+  }catch{}
+  try{
+    const paid=await db.prepare("SELECT b.starts_at,p.plan FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id WHERE b.id=? AND b.calendar_status='confirmed'").bind(id).first();
+    if(paid?.starts_at){const start=Date.parse(paid.starts_at);return Number.isFinite(start)?[start,start+serviceMinutes(paid.plan)*60000]:null;}
+  }catch{}
+  return null;
+}
 async function busyTimes(env, from, to, options={}) {
   const id=env.GOOGLE_CALENDAR_ID||calendar,extra=await configuredConflictCalendar(env.PRACTICE_DB);
   const [busy,capacity]=await Promise.all([
     googleBusyWindows(env,googleToken,extra?[id,extra]:[id],from,to,{privateRead:Boolean(extra)}),
     options.capacity===false?[]:dailyCapacityWindows(env,from,to,gcal,options),
   ]);
-  return busy.concat(capacity);
+  // Free/busy includes this appointment's own calendar event. A move has to ignore that window.
+  const own=options.excludeId?await movingAppointmentWindow(env.PRACTICE_DB,options.excludeId):null;
+  return (own?subtractWindows(busy,[own]):busy).concat(capacity);
 }
 
 const partsFmt = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -2076,20 +2090,22 @@ async function quickChangeAction(req,env,scope,f,a){
         const iso=new Date(t).toISOString();
         if(iso!==visit.starts_at&&adminFlexibleSlot(t,blocked,now,moveDuration)&&(!pkg||iso>pkg.first_visit&&iso.slice(0,10)<pkg.expires_on))open.push(iso);
       }
-      const signed=await signAdminForm(req,{action:"quick-change-review",visitId:visit.id,expectedStart:visit.starts_at,kind});
+      const signed=await signAdminForm(req,{action:"quick-change-review",visitId:visit.id,expectedStart:visit.starts_at,kind,listedMinutes:moveMinutes});
       const refresh=await signAdminForm(req,{action:"quick-edit",visitId:visit.id,expectedStart:visit.starts_at});
+      const sessionSelect=minutes=>'<label>Session <select name="durationMinutes">'+
+          [90,60,30].map(m=>'<option value="'+m+'"'+(m===minutes?" selected":"")+'>'+(m===30?"Complimentary 30-minute massage":m+"-minute massage")+'</option>').join("")+
+          '</select></label>';
       const typeField=await staffVisitTypeChangeOk(db,visit)
-        ?ownerForm("quick-edit",refresh,'<input type="hidden" name="kind" value="move"><p><label>Session <select name="durationMinutes">'+
-          [90,60,30].map(m=>'<option value="'+m+'"'+(m===moveMinutes?" selected":"")+'>'+(m===30?"Complimentary 30-minute massage":m+"-minute massage")+'</option>').join("")+
-          '</select></label> <button>Show times for this length</button></p><p class="muted">Keeping the current type is the default. Changing the length rechecks availability for the new duration.</p>')
+        ?ownerForm("quick-edit",refresh,'<input type="hidden" name="kind" value="move"><p>'+sessionSelect(moveMinutes)+' <button>Show times for this length</button></p><p class="muted">Keeping the current type is the default. If you change the length, show times for that length before choosing a time. Review uses the session selected with the time.</p>')
         :'<p>'+esc(moveMinutes===30?"Complimentary 30-minute massage":moveMinutes+"-minute massage")+'</p>';
-      const durationField='<input type="hidden" name="durationMinutes" value="'+moveMinutes+'">';
+      const durationField=await staffVisitTypeChangeOk(db,visit)?'<p>'+sessionSelect(moveMinutes)+'</p>':'<input type="hidden" name="durationMinutes" value="'+moveMinutes+'">';
       return practiceHtml('<h1>Move a staff booking</h1><p>'+esc(visit.name)+' · currently '+format(visit.starts_at)+' · '+(currentMinutes===30?"complimentary 30 minutes":currentMinutes+" minutes")+'</p>'+typeField+
         (open.length?ownerForm("quick-change-review",signed,durationField+reschedulePicker(open,"target",visit.starts_at)):reschedulePicker(open,"target",visit.starts_at))+
         '<details class="reschedule-custom"'+(open.length?'':' open')+'><summary>Enter a custom date and time</summary>'+ownerForm("quick-change-review",signed,durationField+customTimeFields()+'<button>Review custom time</button>')+'</details><p>'+quickReturn()+'</p>',200,"today","",{css:reschedulePickerCSS,script:reschedulePickerScript});
     }
-    const currentMinutes=manualVisitMinutes(visit),requested=kind==="move"?Number(f.get("durationMinutes")||a.newMinutes||currentMinutes):currentMinutes;
+    const currentMinutes=manualVisitMinutes(visit),requested=kind==="move"?Number(f.get("durationMinutes")||a.newMinutes||""):currentMinutes;
     if(kind==="move"&&![30,60,90].includes(requested))return ownerFailure("Choose a valid session duration.",400);
+    if(kind==="move"&&a.listedMinutes&&requested!==Number(a.listedMinutes))return ownerFailure("These times are for a different length. Show times for the selected length, then choose a time.",409);
     if(kind==="move"&&requested!==currentMinutes&&!await staffVisitTypeChangeOk(db,visit))return ownerFailure("This appointment type can’t be changed while a package credit, gift card, or cash terms stay attached.",409);
     const target=kind==="move"?(customTimeSelected(f)?customStart(f):f.get("target")):null;
     if(kind==="move"&&!target)return ownerFailure("Enter a valid Pacific date and time.",400);

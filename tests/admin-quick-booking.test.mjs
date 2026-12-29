@@ -145,7 +145,7 @@ test("owner Worker route requires access and signed review before writing",async
  const edit=await post("quick-edit",{kind:"move",proof:await signed({action:"quick-edit",visitId,expectedStart:start})});
  assert.equal(edit.status,200);
  const ep=(await edit.text()).match(/action="\/admin\/actions\/quick-change-review"[^>]*><input type="hidden" name="proof" value="([^"]+)"/)[1];
- const preview=await post("quick-change-review",{target:second,proof:ep});
+ const preview=await post("quick-change-review",{target:second,durationMinutes:"90",proof:ep});
  assert.equal(preview.status,200);assert.equal(event.start.dateTime,start);assert.equal(sent,1);
  const mp=(await preview.text()).match(/name="proof" value="([^"]+)"/)[1];
  const mr=await post("quick-change-apply",{proof:mp});
@@ -207,7 +207,7 @@ test("owner Worker route requires access and signed review before writing",async
  assert.equal(sent,4);
  const startMove=await post("quick-edit",{kind:"move",proof:await signed({action:"quick-edit",visitId:shortId,expectedStart:flexibleStart})});
  const movProof=(await startMove.text()).match(/action="\/admin\/actions\/quick-change-review"[^>]*><input type="hidden" name="proof" value="([^"]+)"/)[1];
- const shortPreview=await post("quick-change-review",{target:second,proof:movProof});
+ const shortPreview=await post("quick-change-review",{target:second,durationMinutes:"30",proof:movProof});
  const shortMoveProof=(await shortPreview.text()).match(/name="proof" value="([^"]+)"/)[1];
  assert.match(await (await post("quick-change-apply",{proof:shortMoveProof})).text(),/Appointment rescheduled/);
  assert.equal(event.start.dateTime,second);assert.equal(Date.parse(event.end.dateTime)-Date.parse(second),30*60000);
