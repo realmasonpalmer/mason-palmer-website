@@ -8,7 +8,7 @@ export const MATCH_POOL=120;
 const text=v=>typeof v==="string"?v.trim():typeof v==="number"?String(v):"";
 const first=(rows,keys)=>{for(const r of rows)for(const k of keys)if(text(r?.[k]))return text(r[k]);return "";};
 const cut=(s,n)=>{const x=s.replace(/\s+/g," ");return x.length>n?x.slice(0,n-1)+"…":x;};
-const SPOKEN=["original_spoken_hook","original_hook"],SCRIPT=["original_script"];
+const SPOKEN=["original_spoken_hook","original_hook"],SCRIPT=["original_script","transcript","full_transcript","spoken_transcript"];
 
 // One entry per real original. A ready script stands for the hook it came from, so several scripts
 // from one reel count once. An entry needs a saved hook or script: a bare title is not a match.
@@ -20,7 +20,7 @@ export function originals({scripts,hooks,videos},{linkKey,stageOf}){
   if(old){old.ready||=ready;return;}
   const spoken=first(rows,SPOKEN),screen=first(rows,["original_on_screen_hook"]),script=first(rows,SCRIPT);
   if(!spoken&&!screen&&!script)return;
-  out.set(id,{type,row,ready,spoken,screen,script,
+  out.set(id,{type,row,ready,spoken,screen,script,url:first(rows,["source_url","direct_video_url"]),
    title:first(rows,["video_title","source_title","original_title"]),opening:first(rows,["visual_opening","original_visual_opening"]),
    beats:first(rows,["beats","story_beats","original_beats","source_beats"]),pattern:first(rows,["hook_pattern","hook_formula","hook_type","hook_category"]),
    outlier:parseFloat(first(rows,["outlier_ratio"]))||0,place:readCurriculum(row)});

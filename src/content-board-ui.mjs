@@ -358,10 +358,11 @@ window.contentDrawer=function(first,firstCard,opener,d,setExit,{message,after}={
   const box=el("div","","cb-spin"),idea=el("textarea"),go=btn("Spin up with AI",null,"cb-primary"),key=t.record+":"+t.id;
   // An idea survives a trip to another card. Its id makes a retry return the same card, so a changed idea needs a new one.
   const kept=ideas.get(key)||{text:"",id:crypto.randomUUID()};ideas.set(key,kept);
-  const saved=Object.fromEntries(t.board.original),known=saved["Full original script"]||saved["Spoken line"]||saved.Beats||t.board.mine.script;
+  const saved=Object.fromEntries(t.board.original),full=t.board.transcript==="full",summary=t.board.transcript==="summary";
   idea.rows=6;idea.maxLength=2000;idea.value=kept.text;idea.placeholder="Same video, but standing at the kitchen counter, for people who cook a lot.";
   idea.addEventListener("input",()=>{kept.text=idea.value;kept.id=crypto.randomUUID();});
-  box.append(el("h2","Make a new version"),el("p",known?"Keeps the original’s format, hooks and flow, and changes what you describe.":"No words were saved from this video, so describe what you want.","task-why"),field(known?"Your idea (optional)":"Your idea",idea),go);
+  const note=full?"Follows the original script beat for beat, and swaps in your idea.":summary?"Only a summary of this video was saved, not the full script. I’ll try to read the original transcript. If that fails, paste the transcript under Original words, then try again.":"No full transcript was saved from this video. I’ll try to read it from the original. If that fails, paste the transcript under Original words, then try again.";
+  box.append(el("h2","Make a new version"),el("p",note,"task-why"),field(full?"Your idea (optional)":"Your idea",idea),go);
   return {box,idea,go,run:()=>send(t,{op:"spin",draft_id:kept.id,idea:kept.text,m_program:C.target.program,m_pillar:C.target.program?C.target.pillar:"",m_state:C.target.program?"confirmed":"",m_role:"client_lesson",m_lock:C.target.program?"1":""})};
  }
 

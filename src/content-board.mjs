@@ -7,8 +7,9 @@ import {pipelineScript} from "./admin-lead-pipelines.mjs";
 import {loadEvery,readRecord,revisionOf,writeRecord} from "./job-record-store.mjs";
 import {PROGRAMS,PILLARS,SUB_PILLARS,ASSET_ROLES,CLASSIFICATION_STATES,CURRICULUM_FIELDS,OWNER_FIELDS,PLACEMENT_FIELDS,CONFIG,
  humanize,pillarOf,pillarForWeek,lessonId,lessonTitle,normalizeCurriculum,readCurriculum,programBucket,coverage,slotMissing,pickToFilm,configField,curriculumConfig} from "./content-curriculum.mjs";
-import {spinScript,IDEA_LIMIT} from "./content-spin.mjs";
+import {spinScript,IDEA_LIMIT,splitBeats} from "./content-spin.mjs";
 import {CAPTURE_LIMIT,originals,shortlist,matchIdea} from "./content-match.mjs";
+import {MISSING_TRANSCRIPT,resolveTranscript,transcriptState} from "./content-transcript.mjs";
 import {contentBoardCss,contentBoardScript} from "./content-board-ui.mjs";
 import {flowNav,flowNote,RESEARCH} from "./content-flow.mjs";
 import {courseUploadScript} from "./course-ui.mjs";
@@ -97,6 +98,7 @@ async function boardTask(req,r,raw,type,sources,kit){
  // A linked source always shows, whatever program it is filed under.
  const own=type==="script"?Object.fromEntries(Object.entries(r).filter(([k])=>/^(original_|source_|visual_opening$)/.test(k))):r;
  const orig=(...keys)=>{for(const from of [own,hook,video]){const k=firstField(from,keys);if(k)return text(from[k]);}return "";};
+ const heard=transcriptState(own,hook,video,r);
  const clip=kit.sourceClip(r,type,sources)||(video?kit.sourceClip(video,"video",sources):null);
  const source=clip?{...clip,trusted:trustedMedia(clip.url)}:null;
  const sections=kit.drawerSections(r,type,cfg,sources);
@@ -112,7 +114,8 @@ async function boardTask(req,r,raw,type,sources,kit){
   ["On-screen text",orig("original_on_screen_hook")],
   ["Beats",orig("beats","story_beats","original_beats","source_beats")],
   ["Source notes",orig("source_notes","psychological_mechanism",...(type==="script"?[]:["notes","rejection_reason"]))],
-  ["Full original script",sections.find(([k])=>k==="Original script")?.[1]||""],
+  ["Full original script",heard.state==="full"?heard.text:sections.find(([k])=>k==="Original script")?.[1]||heard.text],
+  ["Transcript note",heard.state==="full"?"":heard.state==="summary"?"Only a summary was saved, not the full spoken script. Paste the transcript before making a new version.":"No transcript was saved. Paste the original script before making a new version."],
  ];
  if(type!=="script")for(const k of ["creator","creator_handle","visual_opening","original_spoken_hook","original_on_screen_hook","hook_verification_method","source_notes","notes","psychological_mechanism","beats","views","outlier_ratio","source_url"])shown.add(k);
  const title=cfg.title(r);
@@ -120,7 +123,7 @@ async function boardTask(req,r,raw,type,sources,kit){
   revision:await revisionOf(raw),proof:await signAdminForm(req,{action:"record-script",key:r.key,rec:type}),
   stages:cfg.stages,original,mine,fields:fields.map(([k,l])=>[k,l]),place:placeText(m),badge:badge(m),
   map:{...Object.fromEntries([...PLACEMENT_FIELDS,"asset_role","classification_state","classification_reason"].map(k=>[k,m[k]??""])),locked:m.mapping_locked===true,invalid:m.invalid||""},
-  pattern:orig("hook_pattern","hook_formula","hook_type","hook_category"),pinned:r.film_pinned===true,
+  pattern:orig("hook_pattern","hook_formula","hook_type","hook_category"),pinned:r.film_pinned===true,transcript:heard.state,
   client:{url:text(r.client_asset_url),reviewed:r.client_asset_reviewed===true},
   links:[hook&&type!=="hook"?"Hook "+kit.linkKey(r.source_hook_id):"",video&&type!=="video"?"Video “"+kit.BOARDS.video.title({...video,key:videoKey})+"”":""].filter(Boolean),
   extra:[...Object.entries(r).filter(([k,v])=>!shown.has(k)&&text(v)).map(([k,v])=>[humanize(k),text(v)]),...(type==="video"?[["Video ID",r.key]]:[])],
@@ -353,10 +356,20 @@ async function repackage(f,db,source,type,kit,reply){
 const DRAFT_ID=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const NO_KEY="AI isn’t connected yet. Add ANTHROPIC_API_KEY as a secret in Cloudflare.";
 // What Claude is told about an original. Its creator is never named.
-const originalWords=(task,type)=>{
+const originalWords=(task,type,transcript="")=>{
  const b=task.board;
- return [...b.original.filter(([k,v])=>v&&k!=="Creator"&&k!=="Spoken line check"),...(b.pattern?[["Hook pattern",b.pattern]]:[]),...(type==="script"?[]:[["Title",task.name]])];
+ return [...b.original.filter(([k,v])=>v&&!["Creator","Spoken line check","Full original script","Transcript note"].includes(k)),...(transcript?[["Full original script",transcript]]:[]),...(b.pattern?[["Hook pattern",b.pattern]]:[]),...(type==="script"?[]:[["Title",task.name]])];
 };
+async function sourceBundle(db,row,type,kit){
+ const hook=type==="hook"?row:type==="script"&&kit.linkKey(row.source_hook_id)?await readRecord(db,"hook",kit.linkKey(row.source_hook_id)):null;
+ const videoKey=type==="video"?row.key:kit.linkKey(hook?.source_video_id)||kit.linkKey(hook?.video_id)||kit.linkKey(row.source_video_id)||kit.linkKey(row.video_id);
+ const video=type==="video"?row:videoKey?await readRecord(db,"video",videoKey):null;
+ return {rows:[row,hook,video].filter(Boolean),urls:[row.source_url,row.direct_video_url,hook?.source_url,video?.direct_video_url,video?.source_url].filter(Boolean)};
+}
+async function originalForSpin(db,row,type,kit,fetcher=fetch){
+ const bundle=await sourceBundle(db,row,type,kit);
+ return resolveTranscript({...bundle,fetcher});
+}
 // A dictated idea becomes a filed draft: match it to a saved original, then remake that original.
 async function capture(req,f,db,kit,env){
  const id=f.get("draft_id")||"",idea=(f.get("idea")||"").replace(/\r\n/g,"\n").trim();
@@ -375,11 +388,13 @@ async function capture(req,f,db,kit,env){
  const match=await matchIdea(env.ANTHROPIC_API_KEY,list,idea);
  if(match.error)return json(match.error.status,{error:"ai",message:match.error.message});
  const {type,row}=match.pick,task=await oneTask(req,db,row,type,kit);
+ const heard=await originalForSpin(db,row,type,kit);
+ if(heard.missing)return json(409,{error:"transcript",message:heard.message||MISSING_TRANSCRIPT});
  // Only the original goes along. An older script made from it is about something else.
- const {fields,error}=await spinScript(env.ANTHROPIC_API_KEY,{original:originalWords(task,type),current:[],idea,matched:true});
+ const {fields,error}=await spinScript(env.ANTHROPIC_API_KEY,{original:originalWords(task,type,heard.text),current:[],idea,matched:true,transcript:heard.text,beats:splitBeats(heard.text)});
  if(error)return json(error.status,{error:"ai",message:error.message});
  const note=`${match.fit==="close"?"Matched":"Closest match"}: ${match.reason||"the best fit in your saved videos."} Filed in ${match.where}.`;
- const record=Object.fromEntries(Object.entries({...fields,...linksTo(row,type,kit),...match.place,spin_idea:idea,match_note:note,status:"DRAFT",repackaged_from:type+":"+row.key}).filter(([,v])=>v!==null&&v!==""));
+ const record=Object.fromEntries(Object.entries({...fields,...linksTo(row,type,kit),...match.place,spin_idea:idea,match_note:note,original_script:heard.text,status:"DRAFT",repackaged_from:type+":"+row.key}).filter(([,v])=>v!==null&&v!==""));
  await writeRecord(db,"script",key,record,{revision:"new"});
  return reply(await readRecord(db,"script",key));
 }
@@ -391,16 +406,18 @@ async function spin(f,db,source,type,kit,reply,task,env){
  const key="SPIN-"+id,made=await readRecord(db,"script",key);
  if(made)return made.repackaged_from===from?reply(made,"script"):json(409,{error:"invalid",message:"Start again from the card."});
  if(!env.ANTHROPIC_API_KEY)return json(503,{error:"setup",message:NO_KEY});
- const b=task.board,original=originalWords(task,type);
+ const b=task.board;
+ const heard=await originalForSpin(db,source,type,kit);
+ if(heard.missing)return json(409,{error:"transcript",message:heard.message||MISSING_TRANSCRIPT});
+ const original=originalWords(task,type,heard.text);
  const current=type==="script"?b.fields.map(([k,l])=>[l,b.mine[k]]).filter(([,v])=>v):[];
- if(!idea&&!b.original.some(([k,v])=>v&&["Full original script","Spoken line","Beats"].includes(k))&&!b.mine.script)return json(400,{error:"invalid",message:"Nothing was saved about what this video says. Describe your idea and try again."});
- const {fields,error}=await spinScript(env.ANTHROPIC_API_KEY,{original,current,idea});
+ const {fields,error}=await spinScript(env.ANTHROPIC_API_KEY,{original,current,idea,transcript:heard.text,beats:splitBeats(heard.text)});
  if(error)return json(error.status,{error:"ai",message:error.message});
  // Filed where the owner already filed the source, or where the owner is looking now.
  const at=readCurriculum(source),sorted=at.classification_state==="confirmed"&&at.program_id;
  const place=sorted?Object.fromEntries(CURRICULUM_FIELDS.filter(k=>k!=="classification_reason"&&at[k]!==undefined).map(k=>[k,at[k]])):mappingPatch(f).patch||{};
  const filed=sorted||place.program_id?{...place,asset_role:"client_lesson",mapping_locked:true}:{};
- const record=Object.fromEntries(Object.entries({...fields,...linksTo(source,type,kit),...filed,...(idea?{spin_idea:idea}:{}),status:"DRAFT",repackaged_from:from}).filter(([,v])=>v!==null&&v!==""));
+ const record=Object.fromEntries(Object.entries({...fields,...linksTo(source,type,kit),...filed,...(idea?{spin_idea:idea}:{}),original_script:heard.text,status:"DRAFT",repackaged_from:from}).filter(([,v])=>v!==null&&v!==""));
  await writeRecord(db,"script",key,record,{revision:"new"});
  return reply(await readRecord(db,"script",key),"script");
 }

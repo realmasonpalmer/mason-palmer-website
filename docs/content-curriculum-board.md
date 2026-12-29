@@ -106,11 +106,13 @@ A hook links to its video through `source_video_id` or `video_id`.
 
 ## Spin up with AI
 
-The box at the bottom of every card asks Claude for a near twin of the original, changed by the owner's idea, and saves it as a new `DRAFT` script with a `SPIN-` key. The source card is never changed.
+The box at the bottom of every card remakes the original reel beat for beat, with the owner's idea as the subject, and saves it as a new `DRAFT` script with a `SPIN-` key. The source card is never changed.
 
 - Needs an `ANTHROPIC_API_KEY` secret on the Worker. Without it the button says so and nothing else changes.
-- Claude gets the saved transcript, hooks, beats and visual notes. It does not watch the clip.
-- One request per click. A retry after a dropped connection returns the card already made.
+- The full spoken transcript is required. A saved paraphrase or a one-line hook is not enough. If the saved text is only a summary, the site tries to read the YouTube captions. If that fails, it stops and asks for the transcript to be pasted. It does not write a generic script.
+- The transcript is split into beats first. Claude fills each beat in order, keeping the original line count, rhythm and turns. Mason's idea is the subject and is not rewritten into a different point.
+- The new card stores the transcript that was used. Existing saved scripts are left as they are.
+- One fill request per click, plus one retry if the beat check fails. A retry after a dropped connection returns the card already made.
 - Scheduled jobs are not involved. They see the result as an ordinary draft script.
 
 ## Make a card from an idea
@@ -118,7 +120,7 @@ The box at the bottom of every card asks Claude for a near twin of the original,
 The box at the top of Film and Scripts takes a spoken or typed idea and returns one finished `DRAFT` script (`src/content-match.mjs`).
 
 - Matching: up to 120 saved originals go to Claude, `READY TO FILM` first, then unrejected hooks and videos. Only items with a saved original hook or script count.
-- Claude picks by video format first, then hook, then body area, and names the program and method. It then rewrites that original around the idea.
+- Claude picks by video format first, then hook, then body area, and names the program and method. It then fills that original's beats with the idea.
 - Filing is saved as `proposed` with no week. The owner confirms it in the card. An unclear idea stays Unassigned.
 - `match_note` says why it matched and where it went. `spin_idea` keeps the idea. The original is linked and never changed.
 - Two Claude requests per card. A retry with the same words returns the card already made.

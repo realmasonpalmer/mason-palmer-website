@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import {contentPage} from "../src/job-records.mjs";
 import {fixtureDb,seed,origin,RECORDS} from "./fixtures/content-board.mjs";
 const headers={"Cf-Access-Jwt-Assertion":"x.y.z",Origin:origin};
-const good={title:"Counter stand",spoken_hook:"Watch your feet at the counter.",on_screen_hook:"Try this while you cook",script:"Watch your feet at the counter.\nShift side to side.",visual_direction:"Knee height, then wide",setup:"Kitchen",cta:"",caption:"While the kettle boils.",runtime_seconds:31};
+const good={title:"Counter stand",spoken_hook:"Watch your feet at the counter.",on_screen_hook:"Try this while you cook",script:"Watch your feet at the counter.\nMost people lock their knees and hold the edge.\nPause when the kettle starts to boil.\nThen shift side to side and stand tall.",visual_direction:"Feet at the counter\nKnees locked, hands on the edge\nPause as the kettle boils\nShift side to side, then stand",setup:"Kitchen",cta:"",caption:"While the kettle boils.",runtime_seconds:31};
 const answer=(out,more={})=>Response.json({stop_reason:"end_turn",content:[{type:"thinking",thinking:""},{type:"text",text:typeof out==="string"?out:JSON.stringify(out)}],...more});
-function setup(t,reply=()=>answer(good),env={ANTHROPIC_API_KEY:"test-key"}){
- const db=fixtureDb(),calls=[];seed(db,RECORDS);
+function setup(t,reply=()=>answer(good),env={ANTHROPIC_API_KEY:"test-key"},records=RECORDS){
+ const db=fixtureDb(),calls=[];seed(db,records);
  t.mock.method(console,"error",()=>{});
- t.mock.method(globalThis,"fetch",async(url,init)=>{if(!["follow","manual",undefined].includes(init.redirect))throw new TypeError("Invalid redirect value");calls.push({url,init,body:JSON.parse(init.body)});return reply();});
+ t.mock.method(globalThis,"fetch",async(url,init)=>{if(String(url).includes("youtube.com"))return new Response("",{status:404});if(!["follow","manual",undefined].includes(init.redirect))throw new TypeError("Invalid redirect value");calls.push({url,init,body:JSON.parse(init.body)});return reply();});
  const all={PRACTICE_DB:db,PRACTICE_CONTENT_CURRICULUM:"enabled",...env},render=(b,status=200)=>new Response(b,{status});
  const ask=(q,init={})=>contentPage(new Request(origin+"/admin/content"+q,{headers,...init}),all,origin,render);
  const task=async(kind,id)=>(await (await ask("?card="+kind+":"+id)).json()).task;
@@ -23,7 +23,7 @@ test("a spin sends the saved original and the idea, and creates one filed draft"
  const {url,init,body}=x.calls[0];
  assert.equal(url,"https://api.anthropic.com/v1/messages");assert.equal(init.headers["x-api-key"],"test-key");assert.equal(body.model,"claude-opus-5-6");
  const prompt=body.messages[0].content;
- for(const part of ["You are standing up wrong","Stop doing this","Feet on the floor, camera at knee height","Habit, pause, small change","Sit near the front of the chair","At the kitchen counter"])assert.ok(prompt.includes(part),part);
+ for(const part of ["You are standing up wrong","Stop doing this","Feet on the floor, camera at knee height","Habit, pause, small change","Sit near the front of the chair","At the kitchen counter","Most people rock back and throw their hands out","<beats>","exactly 4 spoken lines","Do not reinterpret, soften, embellish or replace"])assert.ok(prompt.includes(part)||body.system.includes(part),part);
  assert.doesNotMatch(prompt,/@movewell/);
  const [card]=x.made();
  assert.equal(card.status,"DRAFT");assert.equal(card.spoken_hook,good.spoken_hook);assert.equal(card.on_screen_hook,good.on_screen_hook);assert.equal(card.script,good.script);assert.equal(card.runtime,31);assert.equal(card.cta,undefined);
@@ -33,11 +33,11 @@ test("a spin sends the saved original and the idea, and creates one filed draft"
 
 test("hooks and videos work too, and a new card is filed where the owner is looking",async t=>{
  const x=setup(t);
- assert.equal((await x.spin(await x.task("hook","H-2"))).code,200);assert.equal(x.made()[0].program_id,undefined);assert.equal(x.made()[0].classification_state,undefined);
- assert.match(x.calls[0].body.messages[0].content,/no extra idea/);
+ const missing=await x.spin(await x.task("hook","H-2"));
+ assert.equal(missing.code,409);assert.match(missing.message,/full original script isn’t available/);assert.equal(x.made().length,0);assert.equal(x.calls.length,0);
  const v=await x.spin(await x.task("video","V-1"),{idea:"In a car park",m_program:"neck_shoulders",m_pillar:"listen",m_state:"confirmed",m_lock:"1"});
  assert.equal(v.code,200);const card=x.made().find(c=>c.source_video_id==="V-1");assert.equal(card.program_id,"neck_shoulders");assert.equal(card.pillar,"listen");
- assert.equal((await x.spin(await x.task("video","V-1"))).code,400,"nothing saved about the words and no idea");assert.equal(x.calls.length,2);
+ assert.match(x.calls[0].body.messages[0].content,/In a car park/);assert.match(x.calls[0].body.messages[0].content,/<beats>/);assert.equal(x.calls.length,1);
 });
 
 test("a retry returns the finished card without paying again",async t=>{
@@ -61,3 +61,17 @@ test("no key, bad input or a bad answer creates nothing and says why",async t=>{
  const x=setup(t),card=await x.task("hook","H-1");
  assert.equal((await x.spin(card,{idea:"x".repeat(2001)})).code,400);assert.equal((await x.spin(card,{draft_id:"nope"})).code,400);assert.equal((await x.spin({board:{proof:"bad"}})).code,403);assert.equal(x.calls.length,0);
 });
+
+test("a summary is not enough, a beat mismatch is retried, and a dropped idea is refused",async t=>{
+ const summary={...RECORDS,hook:RECORDS.hook.map(h=>h.key==="H-1"?{...h,original_script:"Beat breakdown (paraphrased, not word for word; full transcript is at the source URL):\n0:00 habit.\n0:08 change."}:h),video:RECORDS.video.map(({original_script,...v})=>v)};
+ const blocked=setup(t,undefined,{ANTHROPIC_API_KEY:"test-key"},summary);
+ const stop=await blocked.spin(await blocked.task("script","S-1"),{idea:"At the kitchen counter"});
+ assert.equal(stop.code,409);assert.match(stop.message,/full original script isn’t available/);assert.equal(blocked.calls.length,0);assert.equal(blocked.made().length,0);
+ const loose=setup(t,()=>answer({...good,script:"Stand tall.\nBreathe."}));
+ const miss=await loose.spin(await loose.task("script","S-1"),{idea:"At the kitchen counter"});
+ assert.equal(miss.code,502);assert.match(miss.message,/didn’t follow the original beats/);assert.equal(loose.calls.length,2);assert.equal(loose.made().length,0);
+ const drifted=setup(t,()=>answer({...good,script:"Try a gentle stretch today.\nKeep the room quiet and easy.\nPause and notice your breath.\nThen stand and drink some water."}));
+ const lost=await drifted.spin(await drifted.task("hook","H-1"),{idea:"At the kitchen counter"});
+ assert.equal(lost.code,502);assert.equal(drifted.made().length,0);
+});
+

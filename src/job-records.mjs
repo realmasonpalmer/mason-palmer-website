@@ -214,6 +214,9 @@ function drawerSections(r,type,cfg,sources){
   if(sourceHook)add("Original script","original_script",sourceHook);
   add("Original script","original_script");used.add("original_script");used.add("source_url");
  }
+ if(type==="hook"||type==="video"){
+  for(const key of ["original_script","transcript","full_transcript","spoken_transcript"])add("Original script",key);
+ }
  if(originalScript&&r.script_id!==r.key){
   const key=savedField(originalScript,["original_script",...SCRIPT_FIELDS]);
   if(key)add("Original script",key,originalScript);
