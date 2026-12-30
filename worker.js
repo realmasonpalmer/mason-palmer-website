@@ -11,7 +11,7 @@ import {promoReminderConsentVersion,reminderScope,remindersInternalUrl,reminders
 import {appointmentPaymentFlow,appointmentCheckoutEnabled,readAppointmentCheckout,readAppointmentCheckouts,giftCoveredVisits,appointmentCheckoutForm,beginAppointmentCheckout,acceptAppointmentCheckout,recordAppointmentRefund,appointmentCheckoutStatus,closeUnpaidAppointmentCheckout} from "./src/admin-appointment-checkout.mjs";
 import {resendConfirmationScope,confirmationResendForm,resendAppointmentConfirmation,confirmationResendStatus,confirmationResendCss,confirmationResendScript} from "./src/admin-resend-confirmation.mjs";
 import {fullIntakePublic,readFullIntakes,renderFullIntakes} from "./src/public-full-intake.mjs";
-import {parsePromoFit,savePromoFit,readPromoFits,promoFitHtml} from "./src/promo-fit.mjs";
+import {parsePromoFit,promoFitDeclined,savePromoFit,readPromoFits,promoFitHtml} from "./src/promo-fit.mjs";
 import {planOfCarePage} from "./src/plan-of-care-page.mjs";
 import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList,wallTime} from "./src/admin-calendar-blocks.mjs";
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows,conflictCalendarEvents,subtractWindows} from "./src/booking-conflict-calendar.mjs";
@@ -958,6 +958,7 @@ async function compedInviteRequest(req,env,u) {
   // Paid upgrades skip the questions; the free visit needs them.
   const fit=promo&&!chosen.cents?parsePromoFit(a.fit):null;
   if(promo&&!chosen.cents&&!visit&&!fit)return reply({error:"Reload this page and answer the quick questions to book your free visit."},400);
+  if(fit&&!visit&&promoFitDeclined(fit))return reply({error:"Sorry, you don’t qualify for a free 30-minute visit at this time. You can still book a 60- or 90-minute intro."},403);
   if(!visit&&!onlineNoticeOk(time,now,length))return reply({error:onlineNoticeError(time,now,length)},409);
   const client=await prepareQuickClient(db,{name,email});
   if(!client)return reply({error:"Check your contact details and try again."},400);

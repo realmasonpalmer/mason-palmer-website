@@ -329,3 +329,4 @@ button[data-jump]{cursor:pointer;font-family:inherit}
 .fit-options input:checked+span{background:#29251f;border-color:#29251f;color:#fffaf3}.fit-options input:focus-visible+span{outline:3px solid #8a6a4d;outline-offset:2px}
 #booking .fit-attend{display:flex;gap:.65rem;align-items:flex-start;font-weight:500}#booking .fit-attend input{width:20px;height:20px;min-height:0;flex:none;margin:.15rem 0 0;padding:0;accent-color:#29251f}
 @media(prefers-reduced-motion:reduce){#promo-progress-fill{transition:none}}
+.public-promo #step-declined h3{font-family:inherit;letter-spacing:-.01em;font-size:1.35rem;font-weight:650;line-height:1.3;margin:0}#step-declined p{margin:0}#declined-options{display:grid;gap:.6rem}#promo-progress[hidden],#declined-regular[hidden]{display:none}
