@@ -10,6 +10,7 @@ const labels=Object.freeze({
  'pricing-6':['Book Now · 6 sessions','6-choice'],
  'pricing-12':['Book Now · 12 sessions','12-choice'],
  'discovery-call':['Free discovery call','discovery-call'],
+ 'course-waitlist':['Course waitlist page','course-waitlist'],
  'gift-250':['Request a $250 gift card','gift-250'],
  'gift-500':['Request a $500 gift card','gift-500'],
  'gift-750':['Request a $750 gift card','gift-750'],
@@ -31,7 +32,7 @@ export function parseBookingLead(input,phoneParser){
 }
 export function bookingLeadInsertStatement(db,l){
  return db.prepare(`INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone,entry_cta,entry_plan,first_name,last_name,facebook_url,instagram_url)
- VALUES(?,?,'',?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(l.id,l.plan,l.first+" "+l.last,l.email,l.phone,l.source,l.plan,l.first,l.last,l.facebook_url||"",l.instagram_url||"");
+ VALUES(?,?,'',?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(l.id,l.plan,(l.first+" "+l.last).trim(),l.email,l.phone,l.source,l.plan,l.first,l.last,l.facebook_url||"",l.instagram_url||"");
 }
 export async function insertBookingLead(db,l){
  await bookingLeadInsertStatement(db,l).run();
