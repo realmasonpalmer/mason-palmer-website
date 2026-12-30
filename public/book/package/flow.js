@@ -72,21 +72,26 @@ async function buy(pack,button){
 }
 
 /* Calendar */
-// Times in the next 30 or 90 days, each with the credit it would spend.
+// Times in the next 30 days, or the full booking window, each with the credit it would spend.
+let horizonDays=182;
 async function readTimes(days){
  const usable=packages.filter(p=>p.minutes===minutes),next=new Map();let reason="",failed=false;
+ const full=days===90||days==="full";
  if(usable.length){
-  const views=await Promise.all(usable.map(p=>visit(p.proof,"view",days===90?{days}:{}).catch(()=>({status:0,data:{}}))));
+  const views=await Promise.all(usable.map(p=>visit(p.proof,"view",full?{days:90}:{}).catch(()=>({status:0,data:{}}))));
   // Packages arrive soonest-to-expire first, so each time spends the credit that would lapse first.
   views.forEach(({status,data},i)=>{
    usable[i].paused=status===409;
    if(status!==200){failed||=status!==409;reason=data.error||"Open times couldn’t be loaded. Please try again.";return;}
+   if(Number.isSafeInteger(data.horizonDays)&&data.horizonDays>=30)horizonDays=data.horizonDays;
    for(const s of data.slots)if(!next.has(s))next.set(s,usable[i]);
   });
  }else{
-  const r=await fetch("/api/booking/availability"+(days===90?"?days=90":""),{cache:"no-store"});
+  const r=await fetch("/api/booking/availability"+(full?"?days=full":""),{cache:"no-store"});
   if(!r.ok)throw Error();
-  for(const s of (await r.json()).slots)next.set(s,null);
+  const data=await r.json();
+  if(Number.isSafeInteger(data.horizonDays)&&data.horizonDays>=30)horizonDays=data.horizonDays;
+  for(const s of data.slots)next.set(s,null);
  }
  return {next:new Map([...next].sort(([a],[b])=>a<b?-1:1)),reason,failed};
 }
@@ -145,7 +150,7 @@ function choose(slot){
  $("#review").hidden=false;
  $("#review").scrollIntoView({block:"nearest"});
 }
-/* Full calendar: every open day in the next 90, one month at a time */
+/* Full calendar: every open day in the booking window, one month at a time */
 const full=$("#full"),monthTitle=new Intl.DateTimeFormat("en-US",{month:"long",year:"numeric",timeZone:"UTC"}),fullDate=new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric",timeZone:"UTC"});
 // Days are handled as Pacific calendar keys (MM/DD/YYYY); months as a running count.
 const monthOf=k=>+k.slice(6)*12+ +k.slice(0,2)-1,keyOf=(m,d)=>String(m%12+1).padStart(2,"0")+"/"+String(d).padStart(2,"0")+"/"+Math.floor(m/12),dateOf=(m,d)=>new Date(Date.UTC(Math.floor(m/12),m%12,d));
@@ -159,7 +164,7 @@ async function openFull(){
  if(far){drawFull();return;}
  drawMonth(true);agenda(true);
  try{
-  const {next,reason,failed}=await readTimes(90);
+  const {next,reason,failed}=await readTimes("full");
   if(turn!==generation)return;
   if(failed||!next.size&&reason)throw Error(reason);
   far=next;farDays=byDay(far);
@@ -174,7 +179,7 @@ async function openFull(){
 }
 function drawFull(){drawMonth();agenda();}
 function drawMonth(loading=false,direction=0){
- const today=dayKey.format(new Date()),first=monthOf(today),last=monthOf(dayKey.format(new Date(Date.now()+90*86400000)));
+ const today=dayKey.format(new Date()),first=monthOf(today),last=monthOf(dayKey.format(new Date(Date.now()+horizonDays*86400000)));
  $("#month-title").textContent=monthTitle.format(dateOf(shown,1));
  $("#month-back").disabled=loading||shown<=first;$("#month-next").disabled=loading||shown>=last;
  const grid=$("#month-grid"),length=dateOf(shown+1,0).getUTCDate(),cells=[];

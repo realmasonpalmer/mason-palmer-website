@@ -488,10 +488,10 @@ function selectAvailableDay(k){
   renderTimes();update();
 }
 async function fetchWiderDates(){
-  const r=await fetch("/api/booking/availability?days=90"+durationQuery(),{cache:"no-store"});
+  const r=await fetch("/api/booking/availability?days=full"+durationQuery(),{cache:"no-store"});
   if(!r.ok)throw Error();
   const d=await r.json();
-  if((state.minutes===60&&d.durationMinutes!==60)||d.horizonDays!==90||!Array.isArray(d.slots)||!Number.isFinite(Date.parse(d.windowStart))||!Number.isFinite(Date.parse(d.windowEnd)))throw Error();
+  if((state.minutes===60&&d.durationMinutes!==60)||!Number.isSafeInteger(d.horizonDays)||d.horizonDays<30||!Array.isArray(d.slots)||!Number.isFinite(Date.parse(d.windowStart))||!Number.isFinite(Date.parse(d.windowEnd)))throw Error();
   return d;
 }
 function drawMonth(){

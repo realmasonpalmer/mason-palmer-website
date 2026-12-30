@@ -69,7 +69,7 @@ for(const monthly of [false,true])test("private "+(monthly?"current installment"
  const valid=await worker.fetch(req(proof,{action:"view"}),env);
  const view=await valid.json();
  assert.equal(view.remaining,5);assert.ok(view.slots.includes(slot));assert.equal(view.expires,"2027-06-07");
- assert.deepEqual(Object.keys(view).sort(),["expires","remaining","slots"]);
+ assert.deepEqual(Object.keys(view).sort(),["expires","horizonDays","remaining","slots"]);
  const invalid=await selfPackageProof(env,other);
  assert.equal((await worker.fetch(req(invalid,{action:"view"}),env)).status,404);
  const cross=await worker.fetch(req(proof,{action:"view"},"https://other.invalid"),env);assert.equal(cross.status,404);

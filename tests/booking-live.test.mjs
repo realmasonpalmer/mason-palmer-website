@@ -63,7 +63,7 @@ test("a date past 30 days checks out once and an overlapping or out-of-range hol
     const lock=new BookingLock(null,env);
     assert.equal((await lock.fetch(req(0,"6-full"))).status,400);
     assert.equal((await lock.fetch(req(0,"single",""))).status,400);
-    assert.equal((await lock.fetch(req(56*86400000))).status,409);
+    assert.equal((await lock.fetch(req(200*86400000))).status,409);
     assert.equal(stripeSessions,0);
     const resp=await Promise.all([lock.fetch(req(0)),lock.fetch(req(0))]);
     assert.deepEqual(resp.map(r=>r.status),[200,409]);
