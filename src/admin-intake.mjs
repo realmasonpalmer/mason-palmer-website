@@ -54,7 +54,7 @@ async function matchFullIntakeAction(req,db){
  }catch{return json({error:values.has("q")?"Search is temporarily unavailable.":"The match couldn’t be confirmed. Reload this page to check before trying again."},503);}
 }
 // Authorized by the owner-only /admin router.
-export async function adminIntake(req,env,{render,when,loadContact,phone,now=Date.now()}){
+export async function adminIntake(req,env,{render,when,loadContact,phone,slides,slidesAccount,now=Date.now()}){
  const url=new URL(req.url);
  if(url.pathname===adminIntakePath&&!url.search&&req.method==="POST")return matchFullIntakeAction(req,env.PRACTICE_DB);
  const planId=url.pathname===adminIntakePath&&url.searchParams.get("plan");
@@ -66,9 +66,8 @@ export async function adminIntake(req,env,{render,when,loadContact,phone,now=Dat
    const row=(await readFullIntakes(db)).find(r=>r.id===planId);
    // Matched since this page loaded: the deck now lives on the client's record.
    const matched=!row&&fullId.test(planId)&&(await readMatchedIntakes(db)).find(r=>r.id===planId);
-   if(matched&&req.method==="POST")return json({error:"Not saved. This intake was just matched to a client. Copy your text, then reload."},409);
    if(matched)return new Response(null,{status:303,headers:{Location:clientDeck(matched),"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"}});
-   const page=row&&await planOfCarePage(req,db,row,{origin:url.origin,back:adminIntakePath});
+   const page=row&&await planOfCarePage(req,row,{origin:url.origin,back:adminIntakePath,slides,account:slidesAccount,render,when:t=>when(t.includes(" ")?t.replace(" ","T")+"Z":t)});
    return page||render("<h1>Slide deck not found</h1><p><a href='/admin/intake-form'>Back to intake</a></p>",404);
   }catch{return render("<h1>Slide deck</h1><p>Temporarily unavailable. Try again.</p>",503);}
  }

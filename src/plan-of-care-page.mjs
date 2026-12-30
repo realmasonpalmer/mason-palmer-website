@@ -1,56 +1,31 @@
-// Opens and saves one Plan of Care deck. Called only after the owner's identity is verified.
-// The signed intake is never changed: the owner's wording is kept beside it, by intake id,
-// so it stays with the deck when an unmatched intake is later matched to a client.
+// One intake's Google Slides decks: open one, or make a new one from the template.
+// Called only after the owner's identity is verified.
 import {safeAdminPost} from "./admin-action-forms.mjs";
-import {PROGRAMS} from "./content-curriculum.mjs";
-import {renderPlanOfCare,planOfCareHeaders,deckValues,DECK_FIELDS,DECK_LIMITS} from "./plan-of-care.mjs";
-import {loadPortalPreview} from "./plan-of-care-portal.mjs";
+import {deckTags} from "./plan-of-care.mjs";
+import {deckUrl} from "./plan-of-care-slides.mjs";
 
-const table=`CREATE TABLE IF NOT EXISTS practice_deck_edits(
- intake_id TEXT PRIMARY KEY,data TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>=1),updated_at TEXT NOT NULL)`;
-const missing=e=>/no such table: (?:\w+\.)?practice_deck_edits\b/i.test(String(e));
-const MAX=40000;
-
-export async function readDeckEdits(db,intakeId){
- try{
-  const r=await db.prepare("SELECT data,revision FROM practice_deck_edits WHERE intake_id=?").bind(intakeId).first();
-  return r?{edits:JSON.parse(r.data),revision:r.revision}:{edits:null,revision:0};
- }catch(e){if(missing(e))return {edits:null,revision:0};throw e;}
-}
-// Every known field must be present, as text, within its limit. Returns null otherwise.
-export function cleanDeck(values){
- if(!values||typeof values!=="object"||Array.isArray(values)||Object.keys(values).length!==DECK_FIELDS.length)return null;
- const out={};
- for(const k of DECK_FIELDS){
-  if(typeof values[k]!=="string")return null;
-  const x=values[k].replace(/\s+/g," ").trim();
-  if(k==="program"?x&&!Object.hasOwn(PROGRAMS,x):k.startsWith("score")?!/^(|[1-9]|10)$/.test(x):x.length>DECK_LIMITS[k])return null;
-  out[k]=x;
- }
- return out;
-}
-async function save(req,db,row,origin){
- const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
- if(!safeAdminPost(req,origin))return reply({error:"Not saved. Reload this page."},403);
- const raw=await req.text();
- if(raw.length>MAX)return reply({error:"Not saved. The text is too long."},413);
- const {revision:seen,...fields}=Object.fromEntries(new URLSearchParams(raw)),values=cleanDeck(fields),revision=Number(seen);
- if(!values||!/^\d{1,9}$/.test(seen||""))return reply({error:"Not saved. Reload this page."},400);
- await db.prepare(table).run();
- const data=JSON.stringify(values),now=new Date().toISOString();
- const r=revision===0
-  ?await db.prepare("INSERT INTO practice_deck_edits(intake_id,data,revision,updated_at) VALUES(?,?,1,?) ON CONFLICT DO NOTHING").bind(row.id,data,now).run()
-  :await db.prepare("UPDATE practice_deck_edits SET data=?,revision=revision+1,updated_at=? WHERE intake_id=? AND revision=?").bind(data,now,row.id,revision).run();
- return r.meta?.changes===1?reply({ok:true}):reply({error:"Not saved. This deck changed in another tab. Copy your text, then reload."},409);
-}
-// Returns null when this intake has no deck. GET, HEAD or POST only; the caller refuses the rest.
-export async function planOfCarePage(req,db,row,{origin,back,promo=null}){
- if(!deckValues(row))return null;
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const problems={
+ apis_off:"Turn on the Google Drive API and the Google Slides API in the site’s Google Cloud project, then reload.",
+ not_shared_drive:"Move the template into a shared drive, then reload. Google doesn’t let the site save new decks anywhere else.",
+ no_access:"The site can’t open the template. Add this address to the template’s shared drive as a Content manager, then reload:",
+};
+const link=(href,text,look="")=>`<a${look} target="_blank" rel="noopener noreferrer" href="${esc(href)}">${text}</a>`;
+// Returns null when this intake can't fill a deck. GET, HEAD or POST only; the caller refuses the rest.
+export async function planOfCarePage(req,row,{origin,back,slides,account="",render,when}){
+ const tags=deckTags(row);
+ if(!tags)return null;
+ const problem=e=>problems[e?.reason]?`<p>${problems[e.reason]}</p>`+(e.reason==="no_access"&&account?`<p><strong>${esc(account)}</strong></p>`:""):"<p>Google Slides didn’t answer. Try again in a minute.</p>";
+ const page=(body,status=200)=>render(`<p><a href="${esc(back)}">Back</a></p><h1>Plan of Care</h1><p>${esc(row.name)} · intake from ${esc(when(row.submitted_at))}</p>${body}<p>${link(deckUrl(slides.templateId),"Edit the template")}</p>`,status);
  if(req.method==="POST"){
-  try{return await save(req,db,row,origin);}
-  catch{return Response.json({error:"Not saved. Try again in a minute."},{status:503,headers:{"Cache-Control":"private, no-store"}});}
+  if(!safeAdminPost(req,origin))return page("<p>No deck was made. Reload this page and try again.</p>",403);
+  try{await slides.make(row,tags);}
+  catch(e){return page("<h2>No deck was made</h2>"+problem(e),503);}
+  return new Response(null,{status:303,headers:{Location:new URL(req.url).pathname+new URL(req.url).search,"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"}});
  }
- const {edits,revision}=await readDeckEdits(db,row.id),v=deckValues(row,edits);
- const page=renderPlanOfCare(row,{back,promo,edits,revision,portal:await loadPortalPreview(db,v)});
- return new Response(req.method==="HEAD"?null:page,{headers:planOfCareHeaders});
+ try{
+  const [decks]=await Promise.all([slides.decks(row.id),slides.check()]);
+  const list=decks.length?`<ul class="record-list">${decks.map(d=>`<li><strong>${esc(d.name)}</strong> · made ${esc(when(d.createdTime))} · ${link(deckUrl(d.id),"Open in Google Slides",' class="primary"')}</li>`).join("")}</ul>`:"<p>No deck yet.</p>";
+  return page(`${list}<form method="post"><button class="primary">${decks.length?"Make another deck":"Make the deck"}</button></form><p class="muted">Copies your template as it is now and fills in this intake form’s answers. Edits you make to a deck stay in Google Slides.</p>`);
+ }catch(e){return page("<h2>Google Slides isn’t ready</h2>"+problem(e),503);}
 }
