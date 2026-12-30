@@ -43,10 +43,10 @@ export function visitNotesView(clientId,visitId,notes){
  return field("visit","Notes about this appointment","Add a note")+field("client","Notes about this client","Shows on all of their appointments");
 }
 export const visitNotesCss=`
-.visit-note-field{margin-top:1.1rem}.visit-note-field label{display:block;margin-bottom:.35rem;color:#6b6b6b;font-size:.76rem;font-weight:600;letter-spacing:.07em;text-transform:uppercase}
-.visit-note-field textarea{display:block;width:100%;min-height:76px;padding:.6rem .7rem;border:1px solid #c4c4c4;border-radius:0;background:#fff;color:inherit;font:inherit;line-height:1.45;resize:vertical;field-sizing:content}
-.visit-note-field textarea:focus-visible{outline:2px solid #2b2b2b;outline-offset:1px}
-.visit-note-field small{display:block;min-height:1.3em;margin-top:.2rem;color:#6b6b6b}.visit-note-field small[data-error]{color:#9b2c1d}
+.visit-note-field{margin-top:1.1rem}.visit-note-field label{display:block;margin-bottom:.35rem;color:#655d51;font-size:.76rem;font-weight:600;letter-spacing:.07em;text-transform:uppercase}
+.visit-note-field textarea{display:block;width:100%;min-height:76px;padding:.6rem .7rem;border:1px solid #d8cbb9;border-radius:7px;background:#fff;color:inherit;font:inherit;line-height:1.45;resize:vertical;field-sizing:content}
+.visit-note-field textarea:focus-visible{outline:2px solid #755134;outline-offset:1px}
+.visit-note-field small{display:block;min-height:1.3em;margin-top:.2rem;color:#655d51}.visit-note-field small[data-error]{color:#9b2c1d}
 `;
 // Saves shortly after typing stops. data-note-unsaved keeps the drawer open until it has.
 export const visitNotesScript=`

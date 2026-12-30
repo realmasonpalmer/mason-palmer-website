@@ -2908,7 +2908,7 @@ async function renderSelectedAppointment(req,env,client,id,has,hasCancellation,r
     ${notes?visitBlock("Notes",visitNotesView(client.id,id,notes)):""}
     ${visitBlock("History",visitRows([["Previous appointment",visitLink(previous)],["Next appointment",visitLink(next)]])+(quickBookingEnabled(env)?'<a class="visit-new" href="/admin#quick-booking">Schedule new appointment</a>':""))}</article>`;
   return practiceHtml((panel?"":'<p><a href="/admin#quick-booking">← Calendar</a></p>')+content,200,"today","",
-    {embedded:panel,css:(panel?clientProfileEmbedCss+"body{background:#fff}":"")+appointmentCheckoutCss+planCheckoutCss+confirmationResendCss+visitDrawerCss+visitNotesCss,script:confirmationResendScript+visitDrawerScript+visitNotesScript});
+    {embedded:panel,css:(panel?clientProfileEmbedCss:"")+appointmentCheckoutCss+planCheckoutCss+confirmationResendCss+visitDrawerCss+visitNotesCss,script:confirmationResendScript+visitDrawerScript+visitNotesScript});
 }
 const isEmbeddedClient=req=>new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
 async function adminClientProfile(req, db, id, bookingId, env) {

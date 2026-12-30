@@ -1,6 +1,6 @@
 const tabs={activity:"Activity",overview:"Overview",appointments:"Appointments",intake:"Intake",billing:"Billing"};
 const channels={call:"Call",text:"Text",email:"Email"};
-export const clientDrawerMarkup='<dialog id="client-workspace" aria-labelledby="client-workspace-name"><div class="client-workspace-top"><header><strong id="client-workspace-name">Client</strong><div id="client-workspace-visit" hidden></div><button type="button" id="client-workspace-close" aria-label="Close client drawer">×</button></header><nav aria-label="Client sections">'+Object.entries(tabs).map(([key,label])=>'<button type="button" data-client-section="'+key+'">'+label+'</button>').join("")+'</nav><div id="client-workspace-channels" role="group" aria-label="Contact methods" hidden>'+Object.entries(channels).map(([key,label])=>'<button type="button" data-client-channel="'+key+'" aria-pressed="false">'+label+'</button>').join("")+'</div><p id="client-workspace-status" role="status" hidden></p></div><div id="client-workspace-scroll"><iframe title="Client details" allow="microphone \'self\'"></iframe></div><div id="client-workspace-payment" hidden></div></dialog>';
+export const clientDrawerMarkup='<dialog id="client-workspace" aria-labelledby="client-workspace-name"><div class="client-workspace-top"><header><strong id="client-workspace-name">Client</strong><div id="client-workspace-visit" hidden></div><button type="button" id="client-workspace-close" aria-label="Close client drawer">×</button></header><nav aria-label="Client sections"><button type="button" id="client-workspace-visit-tab" aria-pressed="false" hidden>This visit</button>'+Object.entries(tabs).map(([key,label])=>'<button type="button" data-client-section="'+key+'">'+label+'</button>').join("")+'</nav><div id="client-workspace-channels" role="group" aria-label="Contact methods" hidden>'+Object.entries(channels).map(([key,label])=>'<button type="button" data-client-channel="'+key+'" aria-pressed="false">'+label+'</button>').join("")+'</div><p id="client-workspace-status" role="status" hidden></p></div><div id="client-workspace-scroll"><iframe title="Client details" allow="microphone \'self\'"></iframe></div><div id="client-workspace-payment" hidden></div></dialog>';
 export const clientDrawerCss=`
 #client-workspace{position:fixed;inset:0 0 0 auto;margin:0;width:min(42rem,100vw);max-width:100vw;height:100dvh;max-height:100dvh;box-sizing:border-box;padding:0 1.15rem 1.15rem;border:1px solid #ded5c9;border-radius:14px 0 0 14px;background:#fffdf8;overflow:auto}
 #client-workspace[open]{display:flex;flex-direction:column;overflow:hidden}
@@ -10,12 +10,10 @@ export const clientDrawerCss=`
 #client-workspace::backdrop{background:#29241f42}
 #client-workspace .client-workspace-top{position:sticky;top:0;z-index:1;background:#fffdf8;padding:.5rem 0}
 #client-workspace header{display:flex;justify-content:space-between;align-items:center;gap:.5rem;font-size:1.2rem}
-#client-workspace[data-visit] nav{display:none}
-#client-workspace[data-visit]{width:min(36rem,100vw);background:#fff}
-#client-workspace[data-visit] .client-workspace-top{margin:0 -1.15rem;padding:.5rem 1.15rem;background:#fff;border-bottom:1px solid #e2e2e2}
+#client-workspace nav [hidden]{display:none}
+#client-workspace[data-visit] header{margin-bottom:.4rem}
 #client-workspace[data-visit] #client-workspace-name{display:none}#client-workspace-visit[hidden]{display:none}
-#client-workspace[data-visit] #client-workspace-close{order:-1;padding-inline:0;font-size:0;color:#2b2b2b}
-#client-workspace[data-visit] #client-workspace-close::after{content:"Close";font-size:.95rem}
+#client-workspace #client-workspace-close{margin-left:auto}
 #client-workspace nav{display:flex;gap:.25rem;flex-wrap:wrap;margin:0;border-bottom:1px solid #ded5c9}
 #client-workspace button{border:0;color:#493524;background:transparent;min-height:44px;padding:.4rem .55rem;font:inherit;cursor:pointer}
 #client-workspace button[aria-pressed=true]{background:#ede5d8;border-radius:7px;color:#292723;font-weight:700}
@@ -26,14 +24,13 @@ export const clientDrawerCss=`
 @media(max-width:680px){
  #client-workspace{border-radius:0;padding-inline:.75rem}
  #client-workspace .client-workspace-top{padding-top:max(.35rem,env(safe-area-inset-top))}
- #client-workspace[data-visit] nav{display:none}
-#client-workspace nav{gap:.15rem}
+ #client-workspace nav{gap:.15rem}
  #client-workspace nav button{padding-inline:.45rem;font-size:.84rem}
  #client-workspace-payment{padding-bottom:env(safe-area-inset-bottom)}
 }
 
 `;
-export const clientProfileEmbedCss=`html,body{overflow:hidden}main#admin-content{margin:0;padding:0;background:transparent;min-height:0}.booking-records tr[data-current-appointment]{background:#f1e7d9}`;
+export const clientProfileEmbedCss=`html,body{overflow:hidden;background:#fffdf8}main#admin-content{margin:0;padding:0;background:transparent;min-height:0}.booking-records tr[data-current-appointment]{background:#f1e7d9}`;
 export const clientDrawerScript=String.raw`
 (()=>{
  const box=document.getElementById("client-workspace");
@@ -47,7 +44,10 @@ export const clientDrawerScript=String.raw`
  };
  const footer=document.getElementById("client-workspace-payment"),scroll=document.getElementById("client-workspace-scroll")||box;
  const bar=document.getElementById("client-workspace-visit");
+ const visitTab=document.getElementById("client-workspace-visit-tab");
  const clearPayment=()=>{if(bar){bar.replaceChildren();bar.hidden=true;}if(footer){footer.replaceChildren();footer.hidden=true;}};
+ let visitUrl=null,person="";
+ const markVisit=on=>{if(visitTab){visitTab.hidden=!visitUrl;visitTab.setAttribute("aria-pressed",String(on));}};
  let id=null,originLink=null,observer=null,calendarRefresh=false;
  const drafts=new Map();
  const status=msg=>{note.textContent=msg;note.hidden=!msg;};
@@ -60,14 +60,25 @@ export const clientDrawerScript=String.raw`
   return "";
  };
  const currentForm=()=>frame.contentDocument?.querySelector("#contact-email,#contact-sms");
+ const keepDraft=()=>{const form=currentForm();if(form)drafts.set(form.id,{subject:form.elements.subject?.value||"",body:form.elements.body.value});};
+ const openVisit=url=>{
+  keepDraft();visitUrl=url;box.dataset.visit="";frame.title="Appointment details";
+  connected=box.dataset.communications==="enabled";
+  buttons.forEach(b=>b.setAttribute("aria-pressed","false"));markVisit(true);
+  name.textContent="Appointment";channelMenu(null);status("");clearPayment();scroll.scrollTop=0;frame.src=url;
+ };
  const clientRoute=/^\/admin\/clients\/([A-Za-z0-9_-]{1,128})(?:\/intake\/([A-Za-z0-9_-]{1,128}))?$/;
  const clientSections=["activity","overview","appointments","intake","billing"];
  let connected=false;
  const show=(section,mode="email",path)=> {
   if(!id||!buttons.some(b=>b.dataset.clientSection===section))return;
   const msg=blocked();if(msg){status(msg);return;}
-  const form=currentForm();
-  if(form)drafts.set(form.id,{subject:form.elements.subject?.value||"",body:form.elements.body.value});
+  if(box.dataset.visit!==undefined){
+   const edits=frame.contentDocument?.getElementById("visit-edit");
+   if(edits&&!edits.hidden){status("Save or cancel your edits first.");return;}
+   delete box.dataset.visit;frame.title="Client details";name.textContent=person||"Client";
+  }
+  keepDraft();markVisit(false);
   observer?.disconnect();observer=null;
   buttons.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.clientSection===section)));
   const clientPath="/admin/clients/"+encodeURIComponent(id);
@@ -92,6 +103,7 @@ export const clientDrawerScript=String.raw`
   if(typeof ResizeObserver!=="undefined"){observer=new ResizeObserver(measure);observer.observe(root);}measure();
   const focused=root.querySelector?.("[data-selected-appointment]");
   if(box.dataset.visit!==undefined){
+   person=focused?.querySelector?.("h1")?.textContent||person;
    clearPayment();
    if(focused?.querySelector?.("[data-appointment-type-saved]")){
     const calendar=new URL(location.href);
@@ -148,7 +160,8 @@ export const clientDrawerScript=String.raw`
     else if(/^\/admin\/?$/.test(u.pathname))a.target="_top";
     else if(u.pathname==="/admin/contact"||u.pathname===clientPath)follow(e,a);
     return;}
-   if(u.pathname==="/admin/contact"&&u.searchParams.get("id")===id){e.preventDefault();if(a.getAttribute("aria-current")!=="page")show("activity",u.searchParams.get("tab")||"call");}
+   if(u.pathname===clientPath&&u.searchParams.has("appointment"))follow(e,a);
+   else if(u.pathname==="/admin/contact"&&u.searchParams.get("id")===id){e.preventDefault();if(a.getAttribute("aria-current")!=="page")show("activity",u.searchParams.get("tab")||"call");}
    else if(u.pathname===clientPath||u.pathname.startsWith(clientPath+"/intake/")){
     e.preventDefault();const section=u.pathname.startsWith(clientPath+"/intake/")?"intake":u.searchParams.get("tab")||"overview";show(clientSections.includes(section)?section:"overview","email",u);
    }
@@ -158,11 +171,15 @@ export const clientDrawerScript=String.raw`
  close.onclick=requestClose;
  box.addEventListener("cancel",e=>{e.preventDefault();requestClose();});
  box.addEventListener("close",()=>{
-  id=null;channelMenu(null);delete box.dataset.visit;observer?.disconnect();observer=null;drafts.clear();clearPayment();frame.removeAttribute("src");
+  id=null;visitUrl=null;person="";markVisit(false);channelMenu(null);delete box.dataset.visit;observer?.disconnect();observer=null;drafts.clear();clearPayment();frame.removeAttribute("src");
   originLink?.focus({preventScroll:true});originLink=null;
   if(calendarRefresh){calendarRefresh=false;location.reload();}
  });
  buttons.forEach(b=>b.addEventListener("click",()=>show(b.dataset.clientSection)));
+ visitTab?.addEventListener("click",()=>{
+  if(!visitUrl||box.dataset.visit!==undefined)return;
+  const msg=blocked();if(msg)status(msg);else openVisit(visitUrl);
+ });
  methodButtons.forEach(b=>b.addEventListener("click",()=>{
   if(!methods.hidden&&b.getAttribute("aria-pressed")!=="true")show("activity",b.dataset.clientChannel);
  }));
@@ -178,9 +195,9 @@ export const clientDrawerScript=String.raw`
   const visit=u.searchParams.get("appointment");
   if(visit&&match&&!match[2]&&/^[0-9a-f]{32}$/.test(visit)){
    e.preventDefault();if(box.open&&blocked()){status(blocked());return;}
-   id=key;if(!box.open)originLink=a;box.dataset.visit="";frame.title="Appointment details";
-   name.textContent="Appointment";channelMenu(null);status("");clearPayment();scroll.scrollTop=0;
-   u.searchParams.set("panel","client");frame.src=u.href;
+   if(id!==key){drafts.clear();person="";}
+   id=key;if(!box.open)originLink=a;person=a.dataset?.clientName||person;
+   u.searchParams.set("panel","client");openVisit(u.href);
    if(!box.open)box.showModal();close.focus({preventScroll:true});return;
   }
   const requested=u.searchParams.get("tab");
@@ -189,6 +206,7 @@ export const clientDrawerScript=String.raw`
   if(section==="appointments"&&/^[A-Za-z0-9_-]{1,128}$/.test(appointment||""))u.hash="client-appointment-"+appointment;
   e.preventDefault();
   if(box.open){const msg=blocked();if(msg){status(msg);return;}}
+  if(id!==key)visitUrl=null;
   id=key;delete box.dataset.visit;frame.title="Client details";if(!box.open)originLink=a;connected=contact||box.dataset.communications==="enabled";
   const context=a.closest?.("tr")?.querySelector("th[scope=row]")?.textContent;
   const label=a.dataset?.clientName||context||(!contact&&!requested&&!match?.[2]?a.textContent:"")||"Client";
