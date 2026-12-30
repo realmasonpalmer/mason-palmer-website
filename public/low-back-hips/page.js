@@ -13,7 +13,6 @@ $("#waitlist").onsubmit=async e=>{
     const d=await r.json();
     if(r.ok&&d.ok){
       form.hidden=true;$("#done").hidden=false;
-      $("#done-text").textContent=d.emailed?"Your free guide is on its way by email. You can also open it now.":"Your free guide is ready. Open it now and save a copy.";
       $("#done-title").focus();
       return;
     }
