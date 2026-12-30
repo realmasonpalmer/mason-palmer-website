@@ -83,12 +83,18 @@ function fitAnswers(){
   for(const k of fitKeys)out[k]=fitValue(k);
   return out.attend&&fitKeys.every(k=>out[k])?out:null;
 }
+// Same rule as promoFitDeclined in src/promo-fit.mjs; the server has the final say.
+const lowFit=()=>fitValue("rhythm")==="free"||fitValue("want")==="curious"||(fitValue("timing")==="unsure"&&fitValue("rhythm")==="sometimes");
+const declinedStore="practice-massage-promo-declined";
+let declined=false;
+if(promo)try{declined=localStorage.getItem(declinedStore)==="1";}catch{}
 let step="length", lengthPicked=false, picking=null, byPointer=false, slide=0;
-const stepList=()=>["length",...(fitNeeded()?fitKeys:[]),"when","contact"];
+const stepList=()=>fitNeeded()&&declined?["length","declined"]:["length",...(fitNeeded()?fitKeys:[]),"when","contact"];
 const stepDone=name=>name==="length"?lengthPicked&&dates.size>0&&!submit.disabled:name==="when"?Boolean($("time").value):name!=="contact"&&Boolean(fitValue(name));
 function updateSteps(){
   const list=stepList(),at=list.indexOf(step);
   $("promo-step-bar").hidden=at===0;
+  $("promo-progress").hidden=step==="declined";
   $("promo-progress").setAttribute("aria-valuemax",String(list.length));
   $("promo-progress").setAttribute("aria-valuenow",String(at+1));
   if($("promo-progress-fill").style)$("promo-progress-fill").style.transform="scaleX("+(at+1)/list.length+")";
@@ -113,7 +119,7 @@ async function goStep(name){
     out.cancel();
     if(id!==slide)return;
   }
-  for(const key of ["length",...fitKeys,"when","contact"])$("step-"+key).hidden=key!==step;
+  for(const key of ["length",...fitKeys,"declined","when","contact"])$("step-"+key).hidden=key!==step;
   updateSteps();
   if(form.hidden)return;
   if(step==="when")updateDayArrows();
@@ -125,8 +131,11 @@ async function goStep(name){
 }
 function nextStep(from=step){
   if(from!==step)return;
-  const list=stepList();
+  // Remembered on this device so going back to change an answer doesn't reopen the free visit.
+  if(from==="rhythm"&&fitNeeded()&&lowFit()){declined=true;try{localStorage.setItem(declinedStore,"1");}catch{}}
   notice.textContent="";
+  if(from==="rhythm"&&declined){goStep("declined");return;}
+  const list=stepList();
   goStep(list[list.indexOf(step)+1]);
 }
 // A short beat lets the guest see their choice before it slides away.
@@ -257,6 +266,15 @@ function choices(offers){
     return label;
   });
   $("invite-choices").replaceChildren(...elements);
+  if(!promo)return;
+  const paid=offers.filter(x=>x.cents);
+  $("declined-options").replaceChildren(...paid.map(({minutes,cents})=>{
+    const b=document.createElement("button");
+    b.type="button";b.textContent="Book "+minutes+" minutes · "+dollars(cents);
+    b.onclick=()=>pickLength(minutes,true);
+    return b;
+  }));
+  $("declined-regular").hidden=paid.length>0;
 }
 function renderView(data){
   $("resume").hidden=true;

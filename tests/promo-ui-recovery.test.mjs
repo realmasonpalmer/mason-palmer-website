@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 const script=await readFile(new URL('../public/book/invite/flow.js',import.meta.url),'utf8');
-function launch({stored=new Map(),fetchData,seed=1,mount=async()=>()=>{}}){
+function launch({stored=new Map(),kept=new Map(),fetchData,seed=1,mount=async()=>()=>{}}){
  const ids=new Map();
  const node=(value='')=>({value,hidden:false,disabled:false,checked:false,dataset:{},classList:{add(){}},children:[],attrs:{},clientWidth:310,scrollWidth:310,scrollLeft:0,setAttribute(k,v){this.attrs[k]=v},append(...els){this.children.push(...els)},replaceChildren(...els){this.children=els},addEventListener(){},focus(){},scrollIntoView(){},reset(){}});
  const el=id=>{if(!ids.has(id))ids.set(id,node());return ids.get(id);};
@@ -15,6 +15,7 @@ function launch({stored=new Map(),fetchData,seed=1,mount=async()=>()=>{}}){
    document:{getElementById:el,createElement:()=>node(),createElementNS:()=>node(),querySelectorAll:()=>[]},
    window:{mountPracticeCheckout:mount}, location:{pathname:'/promo',search:'',hash:''},
    sessionStorage:{getItem:k=>stored.get(k)||null,setItem:(k,v)=>stored.set(k,v),removeItem:k=>stored.delete(k)},
+   localStorage:{getItem:k=>kept.get(k)||null,setItem:(k,v)=>kept.set(k,v)},
    setTimeout:fn=>setImmediate(fn),
    Option:function(label,value){return {label,value}}, Intl, URLSearchParams,
    crypto:{getRandomValues:b=>b.fill(seed)}, matchMedia:()=>({matches:false,addEventListener(){}}),
@@ -146,4 +147,30 @@ test('the free promo shows one step at a time and paid upgrades skip the questio
  assert.equal(free.el('fit-attend').required,true);
  const paid=start();await paid.paint();for(const n of names.slice(1))paid.el('step-'+n).hidden=true;
  await tap(paid,'session-length','60');assert.deepEqual(shown(paid),['when']);assert.equal(paid.el('fit-attend').required,false);
+});
+
+test('a poor fit cannot reach the free times, stays declined after reload, and can still book paid',async()=>{
+ const names=['length','want','timing','rhythm','declined','when','contact'],kept=new Map(),answers={};
+ const start=async()=>{
+  const x=launch({kept,fetchData:async(body,view)=>({...view,minutes:body.minutes??30})});
+  await x.paint();
+  const base=x.form.querySelector;
+  x.form.querySelector=q=>{const k=q.match(/fit-(\w+)/)?.[1];return k?(answers[k]?{value:answers[k]}:null):base(q);};
+  for(const n of names.slice(1))x.el('step-'+n).hidden=true;
+  return x;
+ };
+ const settle=async x=>{for(let i=0;i<5;i++)await x.paint();};
+ const shown=x=>names.filter(n=>!x.el('step-'+n).hidden);
+ const tap=async(x,name,value)=>{x.form.onpointerdown();if(name!=='session-length')answers[name.slice(4)]=value;x.form.onclick({target:{type:'radio',name,value}});await settle(x);};
+ const x=await start();
+ await tap(x,'session-length','30');await tap(x,'fit-want','move');await tap(x,'fit-timing','now');await tap(x,'fit-rhythm','free');
+ assert.deepEqual(shown(x),['declined']);assert.equal(x.el('step-next').hidden,true);
+ x.el('step-back').onclick();assert.deepEqual(shown(x),['length']);
+ await tap(x,'session-length','30');assert.deepEqual(shown(x),['declined']);
+ const again=await start();
+ await tap(again,'session-length','30');assert.deepEqual(shown(again),['declined']);
+ const options=again.el('declined-options').children;
+ assert.deepEqual(options.map(b=>b.textContent),['Book 60 minutes · $75','Book 90 minutes · $150']);
+ options[0].onclick();await settle(again);
+ assert.deepEqual(shown(again),['when']);assert.equal(again.el('fit-attend').required,false);
 });

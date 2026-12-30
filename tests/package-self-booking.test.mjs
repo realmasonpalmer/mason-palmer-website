@@ -407,7 +407,9 @@ for(const removed of [false,true])test(removed?"a deleted promo never retries it
  const request=(extra={})=>req(null,{action:"book",access:"1".repeat(64),minutes:30,start:slot,first:"Fixture",last:"Client",
     email:"promo@example.invalid",phone:"5035550123",fit:promoFit,...extra},origin,"/api/booking/promo");
  // The free visit can't be booked around the questions.
- for(const fit of [undefined,{...promoFit,attend:false},{...promoFit,budget:"constructor"}])assert.equal((await worker.fetch(request({fit}),env)).status,400);
+ for(const fit of [undefined,{...promoFit,attend:false},{...promoFit,rhythm:"constructor"}])assert.equal((await worker.fetch(request({fit}),env)).status,400);
+ // Nor by someone whose answers rule out the free visit.
+ for(const change of [{rhythm:"free"},{want:"curious"},{timing:"unsure",rhythm:"sometimes"}])assert.equal((await worker.fetch(request({fit:{...promoFit,...change}}),env)).status,403);
  assert.equal(events.size,0);
  const first=await worker.fetch(request(),env);
  assert.equal(first.status,200,await first.clone().text());

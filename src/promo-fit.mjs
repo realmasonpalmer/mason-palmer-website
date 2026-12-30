@@ -15,9 +15,12 @@ export function parsePromoFit(input){
  }
  return out;
 }
+// "Low fit" can't book the free visit; paid intros stay open to everyone.
+// flow.js mirrors these answers so the page can say so before asking for details.
+export const promoFitDeclined=a=>a.rhythm==="free"||a.want==="curious"||(a.timing==="unsure"&&a.rhythm==="sometimes");
 export function promoFitLevel(a){
- if(a.rhythm==="free"||a.budget==="no")return "Low fit";
- return a.want!=="curious"&&a.timing!=="unsure"&&["often","monthly"].includes(a.rhythm)?"Strong fit":"Possible fit";
+ if(promoFitDeclined(a)||a.budget==="no")return "Low fit";
+ return a.timing!=="unsure"&&["often","monthly"].includes(a.rhythm)?"Strong fit":"Possible fit";
 }
 export async function savePromoFit(db,visitId,answers){
  await db.prepare(`CREATE TABLE IF NOT EXISTS practice_promo_fit(visit_id TEXT PRIMARY KEY NOT NULL,answers TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`).bind().run();
