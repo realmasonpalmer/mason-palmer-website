@@ -85,19 +85,10 @@ export const visitDrawerCss=visitBarCss+`
 .visit-collect>summary::-webkit-details-marker{display:none}.visit-collect>summary::after{content:"";width:.5em;height:.5em;border:solid;border-width:0 2px 2px 0;transform:translateY(-25%) rotate(45deg)}
 .visit-collect[open]>summary::after{transform:translateY(25%) rotate(225deg)}
 [data-selected-appointment] section[data-plan-checkout]{margin-top:1rem}
-<<<<<<< HEAD
-[data-selected-appointment] .plan-length{background:#ececec}[data-selected-appointment] .plan-length button[aria-pressed=true]{background:#fff;color:#111}
-[data-selected-appointment] .plan-price span{border-color:#cfcfcf;border-radius:6px}[data-selected-appointment] .plan-price b{color:#1d1d1d}
-[data-selected-appointment] .plan-price input:checked+span{border-color:#111;background:#f3f3f3;box-shadow:inset 0 0 0 1px #111}
-[data-selected-appointment] .plan-actions button{border-color:#111;border-radius:4px;background:#111}[data-selected-appointment] .plan-actions button.plan-quiet{background:#fff;color:#111}
-[data-selected-appointment] .plan-actions button:disabled{background:#e4e4e4;border-color:#e4e4e4;color:#666}
-[data-selected-appointment] .plan-link{color:#2b2b2b}[data-selected-appointment] .plan-cover input{accent-color:#111}
 .visit-cash form{display:flex;align-items:end;gap:.6rem;margin:1rem 0 0}.visit-cash label{display:grid;gap:.25rem;font-size:.88rem}
 .visit-cash input[name=amount]{width:8rem;min-height:44px;padding:.4rem .7rem;border:1px solid #d8cbb9;border-radius:7px;background:#fff;color:inherit;font:inherit}
 .visit-cash button{min-height:44px;padding:.4rem 1rem;border:1px solid #4b3526;border-radius:10px;background:#fffdf8;color:#4b3526;font:inherit;font-weight:600;cursor:pointer}
 .visit-cash .visit-cash-undo{border:0;padding:0;font-size:.88rem;font-weight:400;text-decoration:underline;text-underline-offset:.2em}
-=======
->>>>>>> origin/main
 .visit-new{display:inline-block;margin-top:.9rem;font-weight:600}
 `;
 export const visitDrawerScript=`
