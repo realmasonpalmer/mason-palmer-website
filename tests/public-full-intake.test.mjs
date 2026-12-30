@@ -109,7 +109,7 @@ test("plan of care deck is prefilled from intake answers and escapes them",async
  assert.match(html,/Can’t sit at work/);assert.match(html,/Hike Dog Mountain/);assert.match(html,/Keep up with my kids/);
  assert.match(html,/Strengthen/);assert.match(html,/Threshold/);
  // One recommended program with two ways to pay. The massage packages are gone.
- assert.match(html,/\$3,950/);assert.match(html,/Save \$550/);assert.match(html,/\$750<small> a month/);assert.match(html,/Six payments<\/b><br>\$4,500 total/);
+ assert.match(html,/\$3,950/);assert.match(html,/Save \$550/);assert.match(html,/Save \$225/);assert.match(html,/5 payments of \$750<br>\$4,500 total/);
  assert.doesNotMatch(html,/\$250|\$1,350|\$2,400|60-minute/);
  assert.equal(planOfCareFields({version:1,name:"A",answers:JSON.stringify(["Neck","x","","Run","Family"])}).priority,"Neck");
  assert.equal(renderPlanOfCare({version:9,name:"A",answers:"[]"}),null);

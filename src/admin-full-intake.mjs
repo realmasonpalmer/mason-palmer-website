@@ -191,11 +191,19 @@ function publicHtml(){
   .replace('$("print").onclick=()=>window.print();',publicScript);
 
 }
-export function fullIntakeBlank(req,{publicForm=false}={}) {
- return new Response(req.method==="HEAD"?null:publicForm?publicHtml():html,{headers:{
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+// The same form clients get, filled with the contact details on file. It posts
+// back to its own admin URL, which names the appointment.
+function clientHtml(client){
+ const fill=(page,id,value)=>page.replace('<input id="'+id+'"',()=>'<input id="'+id+'" value="'+esc(value)+'"');
+ return fill(fill(fill(publicHtml(),"client-name",client.name),"client-email",client.email),"client-phone",client.phone)
+  .replace('fetch("/api/intake",{method:"POST",credentials:"omit"','fetch(location.href,{method:"POST",credentials:"same-origin"');
+}
+export function fullIntakeBlank(req,{publicForm=false,client=null}={}) {
+ return new Response(req.method==="HEAD"?null:client?clientHtml(client):publicForm?publicHtml():html,{headers:{
   "Content-Type":"text/html; charset=utf-8",
   "Cache-Control":"private, no-store",
-  "Content-Security-Policy":(publicForm?"connect-src 'self'; ":"")+"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+  "Content-Security-Policy":(publicForm||client?"connect-src 'self'; ":"")+"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
   "X-Content-Type-Options":"nosniff",
   "Referrer-Policy":"no-referrer",
   "X-Robots-Tag":"noindex, nofollow",

@@ -4,7 +4,7 @@ import {DatabaseSync} from "node:sqlite";
 import {communicationAction} from "../src/admin-communications.mjs";
 test("accepted B2C text advances an exact Past Client once, never advances failed or closed leads",async t=>{
  const sql=new DatabaseSync(":memory:");
- sql.exec("CREATE TABLE practice_checkout_leads(id TEXT PRIMARY KEY);CREATE TABLE practice_lead_pipeline_stages(segment TEXT,lead_id TEXT,stage TEXT,revision INT,updated_at TEXT);CREATE TABLE practice_contact_sms_consent(phone TEXT,revoked_at INT);CREATE TABLE practice_communications(id TEXT PRIMARY KEY,kind TEXT,contact_id TEXT,channel TEXT,destination TEXT,subject TEXT,body TEXT,status TEXT,created_at INT,provider_id TEXT);INSERT INTO practice_checkout_leads VALUES('past'),('closed'),('failure');INSERT INTO practice_lead_pipeline_stages VALUES('b2c','past','past',2,'old'),('b2c','closed','closed',3,'old'),('b2c','failure','past',1,'old')");
+ sql.exec("CREATE TABLE practice_checkout_leads(id TEXT PRIMARY KEY);CREATE TABLE practice_lead_pipeline_stages(segment TEXT,lead_id TEXT,stage TEXT,revision INT,updated_at TEXT);CREATE TABLE practice_contact_sms_consent(phone TEXT,revoked_at INT);CREATE TABLE practice_communications(id TEXT PRIMARY KEY,kind TEXT,contact_id TEXT,channel TEXT,destination TEXT,subject TEXT,body TEXT,status TEXT,created_at INT,provider_id TEXT);INSERT INTO practice_checkout_leads VALUES('past'),('closed'),('failure'),('engaged');INSERT INTO practice_lead_pipeline_stages VALUES('b2c','past','past',2,'old'),('b2c','closed','closed',3,'old'),('b2c','failure','past',1,'old'),('b2c','engaged','engaged',4,'old')");
  const wrap=(q,args=[])=>({bind:(...a)=>wrap(q,a),first:async()=>sql.prepare(q).get(...args),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...args).changes)}})});
  const env={PRACTICE_DB:{prepare:wrap},PRACTICE_TWILIO_SMS:"enabled",TWILIO_ACCOUNT_SID:"AC"+"a".repeat(32),TWILIO_AUTH_TOKEN:"fixture",TWILIO_MESSAGING_SERVICE_SID:"MG"+"a".repeat(32),TWILIO_FROM_NUMBER:"+15035550101"};
  let success=true,requests=0;
@@ -15,8 +15,10 @@ test("accepted B2C text advances an exact Past Client once, never advances faile
  assert.deepEqual({...sql.prepare("SELECT stage,revision FROM practice_lead_pipeline_stages WHERE lead_id='past'").get()},{stage:"contacted",revision:3});
  assert.equal((await send("past",p)).status,409);assert.equal(requests,1);
  assert.equal((await (await send("closed")).json()).stageChanged,false);
+ assert.equal((await (await send("engaged")).json()).stageChanged,false);
+ assert.equal(sql.prepare("SELECT stage FROM practice_lead_pipeline_stages WHERE lead_id='engaged'").get().stage,"engaged");
  success=false;assert.equal((await send("failure")).status,503);
  assert.equal(sql.prepare("SELECT stage FROM practice_lead_pipeline_stages WHERE lead_id='closed'").get().stage,"closed");
  assert.equal(sql.prepare("SELECT stage FROM practice_lead_pipeline_stages WHERE lead_id='failure'").get().stage,"past");
- assert.equal(sql.prepare("SELECT COUNT(*) n FROM practice_communications WHERE status='accepted'").get().n,2);
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM practice_communications WHERE status='accepted'").get().n,3);
 });

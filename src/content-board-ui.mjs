@@ -43,7 +43,10 @@ main .cb-lessons{max-width:44rem;padding:0;margin:0 0 1.6rem;border:0;background
 .cb-prompter{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border:0;padding:0;background:#111;color:#fff}.cb-prompter[open]{display:flex;flex-direction:column}
 .cb-prompter-text{flex:1;overflow:auto;padding:35vh 7vw 70vh;font-size:clamp(2rem,7vw,4.2rem);line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere}.cb-prompter-bar{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;padding:.7rem 1rem calc(.7rem + env(safe-area-inset-bottom));background:#222}.cb-prompter-bar button{min-height:46px;padding:.4rem 1rem;font:inherit;border:1px solid #777;border-radius:8px;background:#333;color:#fff}.cb-prompter-bar label{display:flex;gap:.5rem;align-items:center;flex:1;min-width:9rem}.cb-prompter-bar input{flex:1;min-width:0}
 @media(max-width:680px){.cb-scroll{padding-inline:1.1rem}.cb-foot{padding-inline:1.1rem}}
-.cb-drawer .cb-plain{border:0;background:none;color:#625951;font:inherit;text-decoration:underline;min-height:44px;padding:0;cursor:pointer}${flowCss}`;
+.cb-drawer .cb-plain{border:0;background:none;color:#625951;font:inherit;text-decoration:underline;min-height:44px;padding:0;cursor:pointer}
+.cb-capture{box-sizing:border-box;max-width:44rem;margin:0 0 1.3rem;padding:1rem;background:#fffdf8;border:1px solid #ded5c9;border-radius:18px}.cb-capture label{display:block;margin:0 0 .5rem;font-size:1.1rem;font-weight:650}.cb-capture textarea{display:block;width:100%;box-sizing:border-box;margin:0;padding:.7rem .8rem;border:1px solid #cabcab;border-radius:10px;background:#fff;color:inherit;font:inherit;font-size:16px;line-height:1.5;resize:vertical;field-sizing:content;min-height:5.6rem;max-height:45vh}
+.cb-capture-row{display:flex;gap:.6rem;margin:.7rem 0 0}.cb-capture-row button{flex:1;margin:0;min-height:50px;border-radius:10px;font:inherit;font-weight:650;cursor:pointer}.cb-capture [data-capture-talk]{border:1px solid #cabcab;background:#fffdf8;color:#292723}.cb-capture [data-capture-talk][aria-pressed=true]{border-color:#8a2b18;background:#8a2b18;color:#fff}.cb-capture button:disabled{opacity:.5;cursor:default}.cb-capture [hidden]{display:none}.cb-capture p{margin:.7rem 0 0;font-size:.92rem}.cb-capture p:empty{display:none}.cb-capture p[data-tone=bad]{color:#8a2b18;font-weight:650}
+${flowCss}`;
 
 export const contentBoardScript=String.raw`
 (()=>{
@@ -140,15 +143,15 @@ function mapper(map,roleDefault){
   const p=C.programs[program.value],at=all[pillar];
   rest.hidden=!p;grid.hidden=!at;for(const b of buttons)b.setAttribute("aria-pressed",String(b.dataset.pillar===pillar));
   fill(sub,(at?.subs||[]).map(x=>[x,human(x)]),"Choose a method",s);
-  fill(week,(at?.weeks||[]).map(i=>[String(i),"Week "+i+(p?": "+p.titles[i-1]:"")]),"Choose a week",w);
+  fill(week,(at?.weeks||[]).map(i=>[String(i),"Lesson "+i+(p?": "+p.titles[i-1]:"")]),"Choose a lesson",w);
  };
  const change=()=>{touched=true;pending.hidden=true;paint();box.dispatchEvent(new Event("change",{bubbles:true}));};
  paint(map.sub_pillar||"",String(map.week_number||""));
  for(const x of [program,sub,week])x.addEventListener("change",()=>{touched=true;pending.hidden=true;paint();});
- grid.append(field("Method",sub),field("Week",week));
+ grid.append(field("Method",sub),field("Lesson",week));
  rest.append(el("p","Sub-pillar","cb-label"),seg,grid);
  pending.hidden=!(map.program_id&&["","proposed","review"].includes(map.classification_state||""))||Boolean(map.invalid);
- pending.append("Suggested by a job. ",btn("Looks right",change));
+ pending.append("Suggested, not confirmed. ",btn("Looks right",change));
  box.append(pending,field("Program",program),rest);
  const value=()=>{
   const p=C.programs[program.value]?program.value:"",both=program.value==="universal",old=map.asset_role||"";
@@ -164,15 +167,15 @@ function nextCard(current,id){
  const all=[...root.querySelectorAll("[data-film]"),...root.querySelectorAll('.pipe-lane[data-drop-stage="READY TO FILM"] [data-task]')];
  return all.find(c=>{const t=readTask(c);return c!==current&&t&&t.id!==id&&t.stage==="READY TO FILM";})||null;
 }
-window.contentDrawer=function(first,firstCard,opener,d,setExit){
+window.contentDrawer=function(first,firstCard,opener,d,setExit,{message,after}={}){
  d.className="task-dialog lead-drawer kanban-details-dialog";
  const leave=()=>{
   if(guard())return;
   guard=unsaved=()=>false;d.close();d.replaceChildren();opener?.focus?.({preventScroll:true});
-  if(changed)location.reload();
+  if(after)after();else if(changed)location.reload();
  };
  exitNow=leave;setExit(leave);
- show(first,firstCard);
+ show(first,firstCard,message);
  if(!d.open)d.showModal();
  d.querySelector("[data-cb-close]")?.focus();
 
@@ -318,7 +321,7 @@ window.contentDrawer=function(first,firstCard,opener,d,setExit){
     busy=scroll.inert=true;refresh();say("Adding your video…");let failed="",item=null;
     try{item=(await window.coursePost({op:"youtube",id:crypto.randomUUID(),url:link,card:t.id})).item;}catch(err){failed=err.message;}
     busy=scroll.inert=false;refresh();if(failed){say(failed,true);return;}
-    const words=item?.where?"Added to "+item.where+". Publish that week in Course when it’s ready.":"Added. It’s going into your Course portal.",fresh=await getCard(t.record,t.id);changed=true;if(fresh){putTask(fresh);show(fresh,card,words);}else say(words);
+    const words=item?.where?"Added to "+item.where+". Publish that lesson in Course when it’s ready.":"Added. It’s going into your Course portal.",fresh=await getCard(t.record,t.id);changed=true;if(fresh){putTask(fresh);show(fresh,card,words);}else say(words);
    };
    const pick=el("input"),up=btn("Upload a file instead",()=>{if(dirty()){say("Save your edits first.",true);return;}pick.click();},"cb-plain");pick.type="file";pick.accept="video/*";pick.hidden=true;buttons.push(up);
    pick.onchange=async()=>{
@@ -390,6 +393,66 @@ window.contentDrawer=function(first,firstCard,opener,d,setExit){
   row.append(btn("Back",()=>{if(!guard())show(t,card);}),create);foot.append(row);
  }
 };
+
+// ---- say an idea, get a card
+(()=>{
+ const form=root.querySelector("[data-capture]");if(!form)return;
+ const idea=form.querySelector("textarea"),go=form.querySelector("[data-capture-go]"),talk=form.querySelector("[data-capture-talk]"),status=form.querySelector("[role=status]"),KEPT="content-capture";
+ let proof=form.dataset.proof,id=crypto.randomUUID(),busy=false,hearing=null;
+ const say=(msg,bad)=>{status.textContent=msg||"";status.dataset.tone=bad?"bad":"";};
+ // Phones drop pages in the background. The words and their id survive, so trying again finds a card already made.
+ const keep=()=>{try{if(idea.value.trim())localStorage.setItem(KEPT,JSON.stringify({text:idea.value,id}));else localStorage.removeItem(KEPT);}catch{}};
+ try{const x=JSON.parse(localStorage.getItem(KEPT)||"null");if(x?.text&&x.id){idea.value=x.text;id=x.id;}}catch{}
+ const edited=()=>{id=crypto.randomUUID();keep();};
+ idea.addEventListener("input",()=>{edited();if(!busy)say("");});
+ const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+ const quiet=()=>{hearing=null;talk.textContent="Talk";talk.setAttribute("aria-pressed","false");};
+ if(Speech){
+  talk.hidden=false;quiet();
+  talk.onclick=()=>{
+   if(hearing){hearing.stop();return;}
+   const before=idea.value.trim(),ear=new Speech();
+   ear.lang="en-US";ear.continuous=true;ear.interimResults=true;
+   ear.onresult=ev=>{
+    if(busy)return;
+    let heard="";
+    // Some Android phones resend everything so far with each result, so a longer copy replaces the shorter one.
+    for(const r of ev.results){const part=r[0].transcript.trim();heard=part.toLowerCase().startsWith(heard.toLowerCase())?part:heard+" "+part;}
+    idea.value=((before?before+" ":"")+heard.trim()).slice(0,idea.maxLength);idea.scrollTop=idea.scrollHeight;edited();
+   };
+   ear.onerror=ev=>{if(!["no-speech","aborted"].includes(ev.error))say("The mic isn’t available here. Tap the box and use your keyboard’s mic.",true);};
+   ear.onend=()=>{if(hearing===ear)quiet();};
+   try{ear.start();hearing=ear;talk.textContent="Stop";talk.setAttribute("aria-pressed","true");say("Listening…");}catch{quiet();say("The mic isn’t available here. Tap the box and use your keyboard’s mic.",true);}
+  };
+ }
+ async function ask(again=true){
+  let r,data;
+  try{
+   r=await fetch(ADDRESS,{method:"POST",redirect:"error",headers:{"Content-Type":"application/x-www-form-urlencoded",Accept:"application/json"},body:new URLSearchParams({op:"capture",proof,draft_id:id,idea:idea.value})});
+   data=await r.json();
+   if(r.status===403&&data?.error==="expired"&&again){
+    const x=await (await fetch(ADDRESS+"?capture=1",{redirect:"error"})).json();
+    if(x.proof){proof=x.proof;return ask(false);}
+   }
+  }catch{return {message:"The connection dropped. Tap again to pick it up."};}
+  return r.ok&&data?.ok===true&&data.task?data:{message:data?.message||"That didn’t work. Try again."};
+ }
+ form.addEventListener("submit",async ev=>{
+  ev.preventDefault();if(busy)return;
+  if(!idea.value.trim()){say("Say or type your idea first.",true);idea.focus();return;}
+  busy=true;hearing?.stop();idea.readOnly=true;go.disabled=talk.disabled=true;go.textContent="Making it…";keep();
+  say("Finding your best match, then writing the script. This can take a minute or two.");
+  const r=await ask();
+  busy=false;idea.readOnly=false;go.disabled=talk.disabled=false;go.textContent="Make my card";
+  if(!r.ok){say(r.message,true);return;}
+  idea.value="";keep();id=crypto.randomUUID();say("");
+  const d=el("dialog"),m=r.task.board.map;let exit=()=>d.close();
+  d.addEventListener("cancel",x=>{x.preventDefault();exit();});document.body.append(d);
+  // Closing it lands on the board column where the new card now sits.
+  window.contentDrawer(r.task,null,idea,d,run=>{exit=run;},{message:r.note,after:()=>location.assign(ADDRESS+"?"+new URLSearchParams({tab:"scripts",program:m.program_id||"unassigned",...(m.pillar?{pillar:m.pillar}:{})}))});
+ });
+ window.addEventListener("beforeunload",ev=>{if(busy)ev.preventDefault();});
+})();
 window.addEventListener("beforeunload",ev=>{if(unsaved())ev.preventDefault();});
 })();
 `;

@@ -38,10 +38,10 @@ export async function leadArchiveBoard(req,db,rows,info){
  const keyed=await Promise.all(rows.map(async row=>{const fields=info(row);return {row,fields,key:await identity(fields)};}));
  const allKeys=[...new Set(keyed.map(item=>item.key).filter(Boolean))],archived=new Set();
  try{
-  for(let i=0;i<Math.max(1,allKeys.length);i+=70){
-   const keys=allKeys.slice(i,i+70);
-   const q="SELECT archive_key FROM practice_lead_archive "+(keys.length?"WHERE archive_key IN ("+keys.map(()=>"?").join(",")+")":"LIMIT 0");
-   const {results=[]}=await db.prepare(q).bind(...keys).all();
+  for(let i=0;i<Math.max(1,allKeys.length);i+=5000){
+   const keys=allKeys.slice(i,i+5000);
+   const q="SELECT archive_key FROM practice_lead_archive WHERE archive_key IN (SELECT value FROM json_each(?))";
+   const {results=[]}=await db.prepare(q).bind(JSON.stringify(keys)).all();
    for(const row of results)archived.add(row.archive_key);
   }
  }catch(err){

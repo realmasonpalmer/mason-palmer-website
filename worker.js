@@ -15,6 +15,8 @@ import {parsePromoFit,savePromoFit,readPromoFits,promoFitHtml} from "./src/promo
 import {planOfCarePage} from "./src/plan-of-care-page.mjs";
 import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList,wallTime} from "./src/admin-calendar-blocks.mjs";
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows,conflictCalendarEvents,subtractWindows} from "./src/booking-conflict-calendar.mjs";
+import {joinWaitlist,waitlistPath} from "./src/course-waitlist.mjs";
+import {discoveryCallPath,callAvailability,bookCall,discoveryCallEvents} from "./src/discovery-call.mjs";
 import {dailyCapacityWindows,capacityWindow,capacityBlocks} from "./src/booking-daily-capacity.mjs";
 import {revenueActionsPath,revenueActionsApi} from "./src/admin-revenue-actions.mjs";
 import { adminIntake, adminIntakePath, adminIntakeCss, adminIntakeScript } from "./src/admin-intake.mjs";
@@ -56,10 +58,12 @@ import { leadsApi } from "./src/leads-api.mjs";
 import { contentPage } from "./src/job-records.mjs";
 import { coursePage, coursePath } from "./src/course-page.mjs";
 import { isProgramPortal, programPortal } from "./src/client-program-portal.mjs";
+import { portalTick } from "./src/portal-nudge.mjs";
 import { courseTick } from "./src/course-media.mjs";
 import { leadLogApi } from "./src/lead-log.mjs";
-import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
+import { segmentOf,viewOf,leadUrl,parseBusinessLead,addBusinessLead,businessLeads,pipelineRows,movePipelineLead,renderPipelines,pipelineScript,draftCopyScript,leadPage,NEW_LABEL,facebookUrl,FACEBOOK_SOURCES,groupConsumerLeads,isFacebookLead,isInstagramLead } from "./src/admin-lead-pipelines.mjs";
 import {allLeadsPage} from "./src/admin-all-leads.mjs";
+import {leadImportPage,leadImportPath,leadImportScript} from "./src/admin-lead-import.mjs";
 import {reschedulePicker,reschedulePickerCSS,reschedulePickerScript} from "./src/admin-reschedule-picker.mjs";
 import {leadPriorityPath,leadPriorityApi,leadPriorityScript,leadPriorityMarkup,leadPriorityDialogMarkup,leadPriorityStyles} from "./src/admin-lead-priority.mjs";
 import {leadCardsFromBoard} from "./src/practice-events.mjs";
@@ -275,13 +279,27 @@ async function verifyAppointmentCalendar(env, {id,starts_at}) {
   }
 }
 
+async function movingAppointmentWindow(db,id){
+  if(!db||!id)return null;
+  try{
+    const manual=await db.prepare("SELECT * FROM practice_manual_visits WHERE id=? AND state='confirmed'").bind(id).first();
+    if(manual?.starts_at){const start=Date.parse(manual.starts_at);return Number.isFinite(start)?[start,start+manualVisitMinutes(manual)*60000]:null;}
+  }catch{}
+  try{
+    const paid=await db.prepare("SELECT b.starts_at,p.plan FROM practice_bookings b JOIN purchases p ON p.id=b.purchase_id WHERE b.id=? AND b.calendar_status='confirmed'").bind(id).first();
+    if(paid?.starts_at){const start=Date.parse(paid.starts_at);return Number.isFinite(start)?[start,start+serviceMinutes(paid.plan)*60000]:null;}
+  }catch{}
+  return null;
+}
 async function busyTimes(env, from, to, options={}) {
   const id=env.GOOGLE_CALENDAR_ID||calendar,extra=await configuredConflictCalendar(env.PRACTICE_DB);
   const [busy,capacity]=await Promise.all([
     googleBusyWindows(env,googleToken,extra?[id,extra]:[id],from,to,{privateRead:Boolean(extra)}),
     options.capacity===false?[]:dailyCapacityWindows(env,from,to,gcal,options),
   ]);
-  return busy.concat(capacity);
+  // Free/busy includes this appointment's own calendar event. A move has to ignore that window.
+  const own=options.excludeId?await movingAppointmentWindow(env.PRACTICE_DB,options.excludeId):null;
+  return (own?subtractWindows(busy,[own]):busy).concat(capacity);
 }
 
 const partsFmt = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -427,7 +445,8 @@ async function giftLedgerReady(env){
   try{return (await env.PRACTICE_DB.prepare("SELECT count(*) AS ready FROM sqlite_schema WHERE name IN ('practice_gift_cards','practice_gift_redemptions') AND type='table'").first())?.ready===2;}
   catch{return false;}
 }
-const giftCheckoutReady=async env=>env.PRACTICE_GIFT_PURCHASE==="enabled"&&/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET||"")&&await giftLedgerReady(env);
+// Gift card sales ended December 26, 2026. Cards already sold still redeem.
+const giftCheckoutReady=async env=>env.PRACTICE_GIFT_SALES==="enabled"&&/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET||"")&&await giftLedgerReady(env);
 const giftRedemptionReady=async env=>env.PRACTICE_GIFT_REDEMPTION==="enabled"&&Boolean(env.BOOKING_LOCK)&&await giftLedgerReady(env);
 async function fulfillGift(env,session,serviceCents=0){
   const gift=verifiedGift(session,{live:true,serviceCents});
@@ -1330,7 +1349,26 @@ async function launchCheck(req, env, u) {
 }
 
 const referralsOn=env=>env.PRACTICE_REFERRALS==="enabled"&&Boolean(env.PRACTICE_DB);
+const callOccupied=(env,from,to)=>adminOccupied(env,from,to,null,{capacity:false});
 const routes = {
+  ["GET "+discoveryCallPath]:async(_req,env)=>callAvailability(env,{occupied:callOccupied,reply}),
+  ["POST "+discoveryCallPath]:async(req,env,u)=>{
+    const input=await selfPayload(req,u);
+    if(!input)return reply({error:"Open the booking page and try again."},403);
+    const ip=req.headers.get("CF-Connecting-IP");
+    if(env.FULL_INTAKE_RATE&&ip&&!(await env.FULL_INTAKE_RATE.limit({key:"discovery-call:"+ip})).success)
+      return reply({error:"Too many tries. Please wait a minute and try again."},429);
+    return bookCall(env,input,{occupied:callOccupied,gcal,sendMail,sender:SENDER,parsePhone:bookingPhone,reply});
+  },
+  ["POST "+waitlistPath]:async(req,env,u)=>{
+    const input=await selfPayload(req,u);
+    if(!input)return reply({error:"Open the waitlist page and try again."},403);
+    const ip=req.headers.get("CF-Connecting-IP");
+    if(env.FULL_INTAKE_RATE&&ip&&!(await env.FULL_INTAKE_RATE.limit({key:"waitlist:"+ip})).success)
+      return reply({error:"Too many tries. Please wait a minute and try again."},429);
+    try{return await joinWaitlist(env,input,{sendMail,reply,origin:LIVE_ORIGIN});}
+    catch{return reply({error:"That didn’t go through. Please try again in a minute."},503);}
+  },
   "POST /api/booking/invite":compedInviteRequest,
   "POST /api/booking/promo":compedInviteRequest,
   "POST /api/booking/package":packageRequest,
@@ -1962,7 +2000,8 @@ async function formatQuickCalendar(req,env){
     const reserved=appointments.map(a=>[Date.parse(a.start),Date.parse(a.end)]);
     // An appointment that was also invited to the conflict calendar is drawn once.
     const booked=new Set(appointments.flatMap(a=>[a.appointmentId,a.appointmentId+"@google.com"]));
-    const events=(conflict?.events||[]).filter(e=>!booked.has(e.id)&&!booked.has(e.uid));
+    const calls=await discoveryCallEvents(env.PRACTICE_DB,range.from,range.to,busy);
+    const events=[...calls,...(conflict?.events||[]).filter(e=>!booked.has(e.id)&&!booked.has(e.uid))];
     const external=subtractWindows(busy.filter(r=>!capacityWindow(r)),[...reserved,...events.filter(e=>e.blocks).map(e=>[e.start,e.end])]);
     const blockResult=query.get("block"),notice=blockResult==="saved"?'<p role="status">Time blocked.</p>':blockResult==="removed"?'<p role="status">Block removed.</p>':"";
     const blockControl=actionsEnabled(env)?'<style>'+timeBlockStyles+'</style>'+notice+await timeBlockControl(req,range):"";
@@ -2007,7 +2046,7 @@ const quickPurchaseSelect=env=>{
 async function quickClientPanel(req,env,slot,q,durations,custom=false){
   const quickDurationSelect='<p><label>Session <select name="durationMinutes">'+
     (durations.includes(90)?'<option value="90">90-minute massage</option>':'')+
-    (durations.includes(60)?'<option value="60">60-minute imported credit</option>':'')+
+    (durations.includes(60)?'<option value="60">60-minute massage</option>':'')+
     (durations.includes(30)?'<option value="30">Complimentary 30-minute massage</option>':'')+'</select></label></p>';
   const [clients,leads]=q?await Promise.all([
     findQuickClients(env.PRACTICE_DB,q),findQuickLeads(env.PRACTICE_DB,q)
@@ -2028,9 +2067,9 @@ async function quickChangeAction(req,env,scope,f,a){
   const db=env.PRACTICE_DB,now=Date.now();
   if(scope==="quick-change-retry"){
     if(!bookingFormat.test(a.operationId||""))return ownerFailure("Booking change not found.",404);
-    const action=await db.prepare("SELECT id,visit_id,kind,expected_start,target_start FROM practice_manual_schedule_actions WHERE id=? AND state!='rejected'").bind(a.operationId).first();
+    const action=await db.prepare("SELECT * FROM practice_manual_schedule_actions WHERE id=? AND state!='rejected'").bind(a.operationId).first();
     if(!action)return ownerFailure("Booking change not found.",404);
-    a={operationId:action.id,visitId:action.visit_id,kind:action.kind,expectedStart:action.expected_start,targetStart:action.target_start};
+    a={operationId:action.id,visitId:action.visit_id,kind:action.kind,expectedStart:action.expected_start,targetStart:action.target_start,newMinutes:action.new_minutes??undefined};
   }
   if(!bookingFormat.test(a.visitId||""))return ownerFailure("Booking not found.",404);
   const visit=await loadManualVisit(db,a.visitId);
@@ -2045,6 +2084,11 @@ async function quickChangeAction(req,env,scope,f,a){
     const kind=scope==="quick-edit"?f.get("kind"):a.kind;
     if(kind!=="move"&&kind!=="cancel")return ownerFailure("Choose an appointment action.",400);
     if(scope==="quick-edit"&&kind==="move"){
+      const currentMinutes=manualVisitMinutes(visit),requested=Number(f.get("durationMinutes")||currentMinutes);
+      if(![30,60,90].includes(requested))return ownerFailure("Choose a valid session duration.",400);
+      const typeChange=requested!==currentMinutes;
+      if(typeChange&&!await staffVisitTypeChangeOk(db,visit))return ownerFailure("This appointment type can’t be changed while a package credit, gift card, or cash terms stay attached.",409);
+      const moveMinutes=typeChange?requested:currentMinutes,moveDuration=moveMinutes*60000;
       const from=now,end=now+DAYS*86400000;
       const blocked=await adminOccupied(env,from-LENGTH-BUFFER,end,visit.id,{exemptStart:visit.starts_at}),open=[];
       let pkg=null;
@@ -2054,21 +2098,36 @@ async function quickChangeAction(req,env,scope,f,a){
       }
       for(let t=Math.ceil(from/SLOT)*SLOT;t<end;t+=SLOT){
         const iso=new Date(t).toISOString();
-        if(iso!==visit.starts_at&&adminFlexibleSlot(t,blocked,now,duration)&&(!pkg||iso>pkg.first_visit&&iso.slice(0,10)<pkg.expires_on))open.push(iso);
+        if(iso!==visit.starts_at&&adminFlexibleSlot(t,blocked,now,moveDuration)&&(!pkg||iso>pkg.first_visit&&iso.slice(0,10)<pkg.expires_on))open.push(iso);
       }
-      const signed=await signAdminForm(req,{action:"quick-change-review",visitId:visit.id,expectedStart:visit.starts_at,kind});
-      return practiceHtml('<h1>Move a staff booking</h1><p>'+esc(visit.name)+' · currently '+format(visit.starts_at)+'</p>'+
-        (open.length?ownerForm("quick-change-review",signed,reschedulePicker(open,"target",visit.starts_at)):reschedulePicker(open,"target",visit.starts_at))+
-        '<details class="reschedule-custom"'+(open.length?'':' open')+'><summary>Enter a custom date and time</summary>'+ownerForm("quick-change-review",signed,customTimeFields()+'<button>Review custom time</button>')+'</details><p>'+quickReturn()+'</p>',200,"today","",{css:reschedulePickerCSS,script:reschedulePickerScript});
+      const signed=await signAdminForm(req,{action:"quick-change-review",visitId:visit.id,expectedStart:visit.starts_at,kind,listedMinutes:moveMinutes});
+      const refresh=await signAdminForm(req,{action:"quick-edit",visitId:visit.id,expectedStart:visit.starts_at});
+      const sessionSelect=minutes=>'<label>Session <select name="durationMinutes">'+
+          [90,60,30].map(m=>'<option value="'+m+'"'+(m===minutes?" selected":"")+'>'+(m===30?"Complimentary 30-minute massage":m+"-minute massage")+'</option>').join("")+
+          '</select></label>';
+      const typeField=await staffVisitTypeChangeOk(db,visit)
+        ?ownerForm("quick-edit",refresh,'<input type="hidden" name="kind" value="move"><p>'+sessionSelect(moveMinutes)+' <button>Show times for this length</button></p><p class="muted">Keeping the current type is the default. If you change the length, show times for that length before choosing a time. Review uses the session selected with the time.</p>')
+        :'<p>'+esc(moveMinutes===30?"Complimentary 30-minute massage":moveMinutes+"-minute massage")+'</p>';
+      const durationField=await staffVisitTypeChangeOk(db,visit)?'<p>'+sessionSelect(moveMinutes)+'</p>':'<input type="hidden" name="durationMinutes" value="'+moveMinutes+'">';
+      return practiceHtml('<h1>Move a staff booking</h1><p>'+esc(visit.name)+' · currently '+format(visit.starts_at)+' · '+(currentMinutes===30?"complimentary 30 minutes":currentMinutes+" minutes")+'</p>'+typeField+
+        (open.length?ownerForm("quick-change-review",signed,durationField+reschedulePicker(open,"target",visit.starts_at)):reschedulePicker(open,"target",visit.starts_at))+
+        '<details class="reschedule-custom"'+(open.length?'':' open')+'><summary>Enter a custom date and time</summary>'+ownerForm("quick-change-review",signed,durationField+customTimeFields()+'<button>Review custom time</button>')+'</details><p>'+quickReturn()+'</p>',200,"today","",{css:reschedulePickerCSS,script:reschedulePickerScript});
     }
+    const currentMinutes=manualVisitMinutes(visit),requested=kind==="move"?Number(f.get("durationMinutes")||a.newMinutes||""):currentMinutes;
+    if(kind==="move"&&![30,60,90].includes(requested))return ownerFailure("Choose a valid session duration.",400);
+    if(kind==="move"&&a.listedMinutes&&requested!==Number(a.listedMinutes))return ownerFailure("These times are for a different length. Show times for the selected length, then choose a time.",409);
+    if(kind==="move"&&requested!==currentMinutes&&!await staffVisitTypeChangeOk(db,visit))return ownerFailure("This appointment type can’t be changed while a package credit, gift card, or cash terms stay attached.",409);
     const target=kind==="move"?(customTimeSelected(f)?customStart(f):f.get("target")):null;
     if(kind==="move"&&!target)return ownerFailure("Enter a valid Pacific date and time.",400);
-    if(kind==="move"&&!await canMoveManualVisit(context,visit.id,target))return ownerFailure("That time is no longer available to this booking.",409);
+    if(kind==="move"&&!await canMoveManualVisit(context,visit.id,target,null,requested))return ownerFailure("That time is no longer available to this booking.",409);
     const operationId=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");
-    const signed=await signAdminForm(req,{action:"quick-change-apply",operationId,visitId:visit.id,expectedStart:visit.starts_at,kind,targetStart:target,reviewedEmail:visit.email,reviewedName:visit.name});
+    const signed=await signAdminForm(req,{action:"quick-change-apply",operationId,visitId:visit.id,expectedStart:visit.starts_at,kind,targetStart:target,reviewedEmail:visit.email,reviewedName:visit.name,newMinutes:kind==="move"?requested:undefined});
     const credit=kind==="cancel"&&visit.package_id?" One package credit will be restored.":kind==="move"&&visit.package_id?" The same package credit stays attached.":"";
+    const typeNote=kind==="move"&&requested!==currentMinutes?' Type changes from '+(currentMinutes===30?"complimentary 30-minute massage":currentMinutes+"-minute massage")+' to '+(requested===30?"complimentary 30-minute massage":requested+"-minute massage")+'.':'';
+    const owed=kind==="move"?' '+await staffVisitOwedAfter(db,visit,requested):'';
     return practiceHtml('<h1>Review '+(kind==="cancel"?"cancellation":"new time")+'</h1><p>'+esc(visit.name)+' · '+format(visit.starts_at)+(target?' → '+format(target):'')+
-      '</p><p>No payment is taken or refunded.'+credit+' Confirmation will be sent to '+esc(visit.email)+' with a copy to '+esc(SENDER)+' after Calendar updates.</p>'+
+      (kind==="move"?' · '+(requested===30?"complimentary 30 minutes":requested+" minutes"):'')+
+      '</p><p>No payment is taken or refunded.'+credit+typeNote+owed+' Confirmation will be sent to '+esc(visit.email)+' with a copy to '+esc(SENDER)+' after Calendar updates.</p>'+
       ownerForm("quick-change-apply",signed,'<button>'+ (kind==="cancel"?"Cancel visit and send notice":"Move visit and send notice")+'</button> <a href="/admin#quick-booking">Go back</a>'),200,"today");
   }
   const notice=(v,action)=>{
@@ -2090,8 +2149,9 @@ async function quickChangeAction(req,env,scope,f,a){
     const outcome=await changeManualVisit({...context,sendMail,emailFactory:notice,ownerCopies:true},a);
     const mail=outcome.stale?"A newer change exists. No old notice was sent.":outcome.action.mail_state==="accepted"?"The confirmation was accepted by Resend.":"The notice needs review; the Calendar change is saved.";
     const credit=a.kind==="cancel"&&outcome.visit.package_id?" One package credit was restored.":"";
+    const owed=a.kind==="move"?" "+await staffVisitOwedAfter(db,outcome.visit,manualVisitMinutes(outcome.visit)):"";
     return practiceHtml('<h1>Appointment '+(a.kind==="cancel"?"canceled":"rescheduled")+'</h1><p>No card was charged or refunded.'+
-      esc(credit)+' '+esc(mail)+'</p><p>'+quickReturn()+'</p>',200,"today");
+      esc(credit)+esc(owed)+' '+esc(mail)+'</p><p>'+quickReturn()+'</p>',200,"today");
   }catch(e){
     const known={slot_changed:"That time is unavailable. Choose another.",visit_changed:"That visit changed. Reopen it and review again.",
       change_pending:"A change is already pending. Use its Check change control before starting another.",client_changed:"The client’s contact details changed. Review the booking before retrying."};
@@ -2176,19 +2236,20 @@ async function quickAction(req,env,scope,f,a){
         ownerForm("quick-pay",proof,'<button>Prepare Stripe checkout</button>'),200,"today");
     }
     const packages=comped?[]:await quickPackages(db,client.id,slot,durationMinutes);
-    if(durationMinutes===60&&!packages.length)return ownerFailure("No imported 60-minute credit is available for this client.",400);
     const op=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");
     const proof=await signAdminForm(req,{action:"quick-confirm",operationId:op,slot,clientId:client.id||null,name:client.name,email:client.email,
       reviewedName:client.name,reviewedEmail:client.email,durationMinutes,custom,phone:phone||null,packages:packages.slice(0,20).map(p=>({id:p.id,remaining:p.remaining}))});
-    const choice=packages.slice(0,20).map((p,i)=>'<p><label><input type="radio" name="package" value="'+esc(p.id)+'"'+(i?"":" checked")+
-      '> Use a '+esc(p.sessions)+'-session package credit · '+esc(p.remaining)+' → '+esc(p.remaining-1)+' available <small>'+(['legacy-90','legacy-60'].includes(p.plan)?'(imported '+serviceMinutes(p.plan)+'-minute credit)':p.expires_on===NO_EXPIRY?'(expires 6 months after first use)':'(expires '+esc(p.expires_on)+')')+'</small></label></p>').join("");
+    const imported=p=>p.plan==="legacy-90"||p.plan==="legacy-60";
+    const auto=packages.find(p=>!imported(p));
+    const choice=packages.slice(0,20).map(p=>'<p><label><input type="radio" name="package" value="'+esc(p.id)+'"'+(auto&&p.id===auto.id?" checked":"")+
+      '> '+(imported(p)?'Use an imported '+serviceMinutes(p.plan)+'-minute credit':'Use a '+esc(p.sessions)+'-session package credit')+' · '+esc(p.remaining)+' → '+esc(p.remaining-1)+' available <small>'+(imported(p)?'(imported '+serviceMinutes(p.plan)+'-minute credit)':p.expires_on===NO_EXPIRY?'(expires 6 months after first use)':'(expires '+esc(p.expires_on)+')')+'</small></label></p>').join("");
     return practiceHtml('<h1>Review appointment</h1>'+(lead&&!client.id?'<p>This lead is not a client yet. Confirming will start a booking without taking a payment or using a package credit.</p>':'')+'<p><strong>'+esc(client.name)+'</strong> · '+esc(client.email)+(phone?' · '+esc(phone):'')+'<br>'+esc(adminWhen(slot))+(comped?' · Complimentary 30 minutes':' · '+durationMinutes+' minutes')+'</p>'+
-      ownerForm("quick-confirm",proof,(comped?'<input type="hidden" name="package" value="none">':'<fieldset><legend>How to reserve it</legend>'+choice+(durationMinutes===60?'':'<p><label><input type="radio" name="package" value="none"'+(packages.length?"":" checked")+'> Book without a package credit</label></p>')+'</fieldset>')+'<p>No card will be charged. A confirmation email will be sent to '+esc(client.email)+
+      ownerForm("quick-confirm",proof,(comped?'<input type="hidden" name="package" value="none">':'<fieldset><legend>How to reserve it</legend>'+choice+'<p><label><input type="radio" name="package" value="none"'+(auto?"":" checked")+'> Book without a package credit</label></p></fieldset>')+'<p>No card will be charged. A confirmation email will be sent to '+esc(client.email)+
       ' after the Calendar appointment is verified.</p><button>Book and send confirmation</button> <a href="/admin#quick-booking">Cancel</a>'),200,"today");
   }
   const durationMinutes=a.durationMinutes??90,comped=durationMinutes===30;
   const picked=f.get("package"),p=a.packages?.find(x=>x.id===picked);
-  if(!(durationMinutes===60?shortPackageId(picked)&&(scope==="quick-retry"||picked.startsWith("legacy-60:")):[30,90].includes(durationMinutes)&&!shortPackageId(picked))||(comped&&picked!=="none"))return ownerFailure("Complimentary 30-minute visits cannot use a package or payment.",400);
+  if(![30,60,90].includes(durationMinutes)||(comped&&picked!=="none")||(durationMinutes===60&&picked!=="none"&&!(shortPackageId(picked)&&(scope==="quick-retry"||picked.startsWith("legacy-60:"))))||(durationMinutes!==60&&shortPackageId(picked)))return ownerFailure(comped?"Complimentary 30-minute visits cannot use a package or payment.":"Choose a package shown in the review or book without a package.",400);
   if(picked!=="none"&&!p)return ownerFailure("Choose a package shown in the review or book without a package.",400);
   const guardedBusy=(e,from,to)=>adminOccupied(e,from,to,a.operationId);
   const attempt=()=>confirmQuickBooking({
@@ -2675,6 +2736,23 @@ function visitTypeFailure(req,a,message,status){
 }
 const editableVisitType=(v,payment,gift)=>v?.state==="confirmed"&&!v.cancelled_at&&!v.package_id&&!readInviteCash(v)
   &&!gift&&(!payment||payment.status==="expired");
+async function staffVisitTypeChangeOk(db,visit){
+  if(!visit||visit.package_id||readInviteCash(visit))return false;
+  return !(await giftCoveredVisits(db,visit.client_id)).has(visit.id);
+}
+async function staffVisitOwedAfter(db,visit,minutes){
+  if(visit.package_id)return "Nothing owed. The package credit stays attached.";
+  if((await giftCoveredVisits(db,visit.client_id)).has(visit.id))return "Nothing owed. This visit stays covered by a gift card.";
+  if(minutes===30)return "Nothing owed. This is a complimentary visit.";
+  const payment=await readAppointmentCheckout(db,visit.id,visit.client_id);
+  const price=planOption(minutes+"-1")?.cents??0,money=cents=>profileMoney(cents,"usd");
+  if(payment?.status==="paid"){
+    if(payment.amount_cents>price)return "The recorded "+money(payment.amount_cents)+" payment stays unchanged. The new visit price is "+money(price)+". No refund is issued.";
+    if(payment.amount_cents===price)return "Nothing more is owed. The recorded "+money(payment.amount_cents)+" payment stays unchanged.";
+    return money(price-payment.amount_cents)+" still owed after the recorded "+money(payment.amount_cents)+" payment. No charge or refund is made.";
+  }
+  return money(price)+" owed. No payment is taken or refunded.";
+}
 const typeOption=m=>m===30?"Complimentary 30-minute massage":m+"-minute massage";
 const typeBlockedMessage="Types on paid appointments, package credits, gift cards, cash bookings, and unfinished checkouts can’t be changed here.";
 async function visitEditAction(req,env,f,a){
@@ -2957,7 +3035,7 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   }
   const fullIntakeRows=["intake","plan"].includes(profileTab(req))?await readFullIntakes(db,id):[];
   const planHref=r=>base+"/plan-of-care/"+encodeURIComponent(r.id);
-  const fullIntakeCopies=profileTab(req)==="intake"?renderFullIntakes(fullIntakeRows,{esc,when:profileTime,planHref}):"";
+  const fullIntakeCopies=profileTab(req)==="intake"?renderFullIntakes(fullIntakeRows,{esc,when:profileTime,planHref,openNewest:true}):"";
   const promoFit=["overview","intake"].includes(profileTab(req))?promoFitHtml((await readPromoFits(db,id)).get(id)):"";
   const planOfCareLinks=profileTab(req)==="plan"?fullIntakeRows.map(r=>'<li><strong>Plan of Care</strong> · from intake '+esc(profileTime(r.submitted_at))+' · <a class="primary" target="_blank" rel="noopener" href="'+esc(planHref(r))+'">Open deck</a></li>').join(""):"";
   return renderClientProfile(req,client,{promoFit,checkoutForms,visitPaymentsById,fullIntakeCopies,planOfCareLinks,comm,commRows,textConsent,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
@@ -3108,7 +3186,7 @@ async function adminAddLead(req,env){
 }
 const pipelinesOn=env=>env.PRACTICE_LEAD_PIPELINES==="enabled"&&Boolean(env.PRACTICE_DB);
 const pipelinePretty={
-     product:l=>{const p=Object.hasOwn(PLANS,l.plan)?PLANS[l.plan]:null;return p? p.name+" · "+p.label+" · "+p.amount+(p.installments>1?" each":""):({"browse":"Undecided","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;},
+     product:l=>{const p=Object.hasOwn(PLANS,l.plan)?PLANS[l.plan]:null;return p? p.name+" · "+p.label+" · "+p.amount+(p.installments>1?" each":""):({"browse":"Undecided","discovery-call":"Free 15-minute discovery call","course-waitlist":"Low back and hip course waitlist","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;},
      source:l=>adminSourceLabel(l.entry_cta)||entryOption(l.entry_cta)?.[0]||"Checkout form",
      time:l=>l.starts_at?adminWhen(l.starts_at):"Not selected",
      activity:l=>{const stamp=String(l.created_at||"").replace(" ","T");return stamp?adminWhen(/Z|[+-]\d\d:\d\d$/.test(stamp)?stamp:stamp+"Z"):"";},
@@ -3153,17 +3231,18 @@ async function pipelinePage(req,env,u){
  }
  if(!["GET","HEAD"].includes(req.method))return page("Method not allowed.",405);
  try{
-   const raw=segment==="b2b"?await businessLeads(db,1000):leadCaptureReady(env)?await checkoutLeads(db,leadGateEnabled(env),true,1000):[];
+   const raw=segment==="b2b"?await businessLeads(db,-1):leadCaptureReady(env)?await checkoutLeads(db,leadGateEnabled(env),true,-1):[];
    let rows=await pipelineRows(db,segment,raw);
    if(segment==="b2b"&&communicationsOn(env)){
      try{await ensureCommunicationSchema(db);const sent=await coffeeStatuses(db);rows=rows.map(r=>({...r,coffee:sent.get(r.id)||""}));}catch{}
    }
    if(segment==="b2c")rows=groupConsumerLeads(rows).filter(row=>!row.activity.some(isInstagramLead)&&row.activity.some(isFacebookLead)===facebook);
-   const stageNames={new:"New",past:"Past clients",engaged:"Engaged",contacted:"Contacted",conversation:"In conversation",checkout:"Checkout started",paid:"Paid",won:"Won",closed:"Not moving forward"};
+   const paged=leadPage(rows,req);rows=paged.rows;
+   const stageNames={cold:"Cold leads",new:NEW_LABEL,past:"Past clients",social:"Liked or commented",engaged:"Engaged",contacted:"Contacted",conversation:"In conversation",checkout:"Checkout started",paid:"Paid",won:"Won",closed:"Not moving forward"};
    const board=await leadArchiveBoard(req,db,rows,r=>({...r,kind:segment,source:label,stage:stageNames[r.stage],back:home}));
    rows=board.rows;
    const auth=new Map(await Promise.all(rows.filter(r=>r.stage!=="paid").map(async r=>[r.id,await signAdminForm(req,{action:"lead-pipeline-move",segment,view,id:r.id,revision:r.revision,from:r.stage})])));
-   return practiceHtml(renderPipelines({segment,view,rows,auth,pretty:pipelinePretty,communication:communicationsOn(env),channel:facebook?"facebook":"",archiveLink:archiveLeadLink(board.archive,req),prepared:true}),200,active,"",{script:pipelineScript+(facebook?"\n"+draftCopyScript:""),leadTools:communicationsOn(env)});
+   return practiceHtml(renderPipelines({segment,view,rows,auth,pretty:pipelinePretty,communication:communicationsOn(env),channel:facebook?"facebook":"",archiveLink:archiveLeadLink(board.archive,req)+paged.nav,prepared:true}),200,active,"",{script:pipelineScript+(facebook?"\n"+draftCopyScript:""),leadTools:communicationsOn(env)});
  }catch{console.error("Lead pipelines unavailable");return page("Lead records are temporarily unavailable.",503);}
 }
 
@@ -3173,7 +3252,7 @@ async function checkoutLeadsPage(req,env) {
   try {
     const format=(l)=>{
       const p=Object.hasOwn(PLANS,l.plan)?PLANS[l.plan]:null;
-      return p?`${p.name} · ${p.label} · ${p.amount}${p.installments>1?" each":""}`:({"browse":"Undecided","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;
+      return p?`${p.name} · ${p.label} · ${p.amount}${p.installments>1?" each":""}`:({"browse":"Undecided","discovery-call":"Free 15-minute discovery call","course-waitlist":"Low back and hip course waitlist","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;
     };
     const leads=await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env));
     const rows=leads.map(l=>`<tr><td>${esc(l.name)}</td><td>${esc(l.email)}</td><td class="money">${esc(l.phone)}</td><td>${esc(format(l))}</td><td>${esc(adminSourceLabel(l.entry_cta)||entryOption(l.entry_cta)?.[0]||"Checkout form")}</td><td>${esc(l.starts_at?adminWhen(l.starts_at):"Not selected")}</td><td>${esc(l.status)}</td></tr>`).join("");
@@ -3322,7 +3401,7 @@ async function bellLeadCards(req,env){
   if(!pipelinesOn(env))return [];
   const board=new Request(LIVE_ORIGIN+"/admin/leads",{headers:req.headers});
   return leadCardsFromBoard(await allLeadsPage(board,{db:env.PRACTICE_DB,origin:LIVE_ORIGIN,communication:communicationsOn(env),pretty:pipelinePretty,
-    consumers:leadCaptureReady(env)?await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env),true,1000):[],render:body=>body}));
+    consumers:leadCaptureReady(env)?await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env),true,-1):[],render:body=>body}));
 }
 
 async function adminPageVerified(req,env,ctx) {
@@ -3339,7 +3418,7 @@ async function adminPageVerified(req,env,ctx) {
     catch{return reply({error:"Revenue actions are unavailable."},503);}
   }
   if(path===adminIntakePath||path===adminIntakePath+"/open")
-    return adminIntake(req,env,{when:adminWhen,render:(body,status)=>practiceHtml(body,status,"intake-form","",{css:adminIntakeCss,script:adminIntakeScript})});
+    return adminIntake(req,env,{when:adminWhen,loadContact,phone:bookingPhone,render:(body,status)=>practiceHtml(body,status,"intake-form","",{css:adminIntakeCss,script:adminIntakeScript})});
   if(path===gmailAdminPath||path.startsWith(gmailAdminPath+"/"))return gmailOwnerPage(req,env,body=>practiceHtml(body,200,"",""));
   if(path===legacyClientPath)return legacyClientAdmin(req,env.PRACTICE_DB,{origin:LIVE_ORIGIN,normalizePhone:dialPhone,render:(body,status)=>practiceHtml(body,status,"clients")});
   if(path===clientPhonePath){
@@ -3393,6 +3472,10 @@ async function adminPageVerified(req,env,ctx) {
     try{return practiceHtml(leadClicksHtml(await checkoutLeads(env.PRACTICE_DB,true,true,1000),pipelinePretty),200,"leads-all");}
     catch{console.error("Booking clicks unavailable");return practiceHtml("<h1>Booking clicks</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-all");}
   }
+  if(path===leadImportPath){
+    if(!pipelinesOn(env)||!leadGateEnabled(env))return practiceHtml("<h1>Import leads</h1><p>Lead storage isn’t available.</p>",503,"leads-all");
+    return leadImportPage(req,{db:env.PRACTICE_DB,origin:LIVE_ORIGIN,phoneParser:bookingPhone,render:(body,status)=>practiceHtml(body,status,"leads-all","",{script:leadImportScript})});
+  }
   if(path==="/admin/leads/facebook/messages"){
     if(!["GET","HEAD"].includes(req.method))return practiceHtml("<h1>Method not allowed</h1>",405,"leads-facebook");
     return new Response(null,{status:302,headers:{Location:facebookUrl("list"),"Cache-Control":"no-store"}});
@@ -3407,7 +3490,7 @@ async function adminPageVerified(req,env,ctx) {
   }
   if(pipelinesOn(env)&&["/admin/leads","/admin/leads/"].includes(path)&&!new URL(req.url).searchParams.has("segment")){
     try{return await allLeadsPage(req,{db:env.PRACTICE_DB,origin:LIVE_ORIGIN,communication:communicationsOn(env),
-      pretty:pipelinePretty,consumers:leadCaptureReady(env)?await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env),true,1000):[],
+      pretty:pipelinePretty,consumers:leadCaptureReady(env)?await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env),true,-1):[],
       render:(body,status=200)=>practiceHtml(body,status,"leads-all","",{script:pipelineScript+"\n"+draftCopyScript+"\n"+leadTableScript,leadTools:communicationsOn(env)})});}
     catch{console.error("All leads unavailable");return practiceHtml("<h1>All leads</h1><p>Temporarily unavailable. Try again.</p>",503,"leads-all");}
   }
@@ -3523,6 +3606,7 @@ export default {
     ctx.waitUntil(syncBusinessGmail(env).catch(()=>console.error("Gmail sync unavailable")));
     ctx.waitUntil(sendCampaigns(env));
     ctx.waitUntil(courseTick(env).catch(()=>console.error("Course uploads could not be finished")));
+    ctx.waitUntil(portalTick(env,{sendMail,origin:LIVE_ORIGIN}).catch(()=>console.error("Portal reminders unavailable")));
     if(feedbackFollowupEnabled(env)&&env.BOOKING_LOCK&&Number.isSafeInteger(event?.scheduledTime))ctx.waitUntil((async()=>{
       const r=await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(new Request(feedbackFollowupInternal+"?at="+event.scheduledTime,{method:"POST"}));
       if(!r.ok)throw new Error("Visit feedback follow-up unavailable");
@@ -3601,7 +3685,7 @@ export default {
     const route = routes[`${req.method} ${u.pathname}`];
     if (!route) return reply({ error: "Not found" }, 404);
     try {
-      if (["/api/booking/checkout", "/api/booking/confirm", "/api/booking/release", "/api/booking/reschedule", "/api/gift-card/redeem", "/api/stripe/webhook"].includes(u.pathname)) {
+      if (["/api/booking/checkout", "/api/booking/confirm", ...(req.method==="POST"?[discoveryCallPath]:[]), "/api/booking/release", "/api/booking/reschedule", "/api/gift-card/redeem", "/api/stripe/webhook"].includes(u.pathname)) {
         if (u.origin !== LIVE_ORIGIN || !env.BOOKING_LOCK) throw new Fail("booking_runtime_not_available");
         if (u.pathname === "/api/booking/checkout" && !checkoutConfig(env)) throw new Fail("checkout_not_configured");
         return await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(req);

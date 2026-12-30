@@ -6,21 +6,22 @@ import {leadTableStyles,mobileLeadSummary} from "./lead-table.mjs";
 // Every lead type on one page. Each lead stays in its own table; this is a view.
 import {signAdminForm,verifyAdminForm,safeAdminPost} from "./admin-action-forms.mjs";
 import {contactLink} from "./admin-communications.mjs";
-import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFacebookLead,isInstagramLead,typeTabs,pipelineStyles,leadDmDraft,leadFacebookProfile,leadFinder} from "./admin-lead-pipelines.mjs";
+import {pipelineRows,movePipelineLead,groupConsumerLeads,businessLeads,isFacebookLead,isInstagramLead,typeTabs,leadPage,NEW_LABEL,pipelineStyles,leadDmDraft,leadFacebookProfile,leadFinder} from "./admin-lead-pipelines.mjs";
 import {ensureInstagramTables,setInstagramStage,IG_STAGES,commentPairs} from "./instagram-leads.mjs";
 import {taskAttr,taskName} from "./next-task.mjs";
 import {leadPriorityMobileMarkup} from "./admin-lead-priority.mjs";
 
 // The combined board maps Instagram DMed to Contacted and Not now to Closed.
 export const ALL_STAGES=Object.freeze([
- ["new","New"],["past","Past clients"],["engaged","Engaged"],["liked","Liked + followed"],["commented","Commented"],["contacted","Contacted"],
+ ["cold","Cold leads"],["new",NEW_LABEL],["past","Past clients"],["engaged","Engaged"],["social","Liked or commented"],["liked","Liked + followed"],["commented","Commented"],["contacted","Contacted"],
  ["followed_up","Followed up"],["replied","Replied"],["conversation","In conversation"],
  ["checkout","Checkout started"],["booked","Booked"],["won","Won"],["paid","Paid"],["client","Client"],["closed","Not moving forward"]]);
 // Group only the All Leads presentation. Original stages remain authoritative.
 export const ALL_BOARD_GROUPS=Object.freeze([
- ["to_contact","To Contact",["new","past","engaged","liked","commented"],["new"]],
+ ["cold_group","Cold leads",["cold"],["cold"]],
+ ["to_contact","To Contact",["new","past","social","liked","commented"],["new"]],
  ["contacted_group","Contacted",["contacted","followed_up"],["contacted"]],
- ["engaged_group","Engaged",["replied","conversation","checkout","booked","won","client"],["conversation","replied"]],
+ ["engaged_group","Engaged",["engaged","replied","conversation","checkout","booked","won","client"],["conversation","replied","engaged"]],
  ["free_group","Free 30-Minute Massage",[],[]],
  ["paid_group","Paid Bookings & Clients",["paid"],[]],
  ["packages_group","Packages",[],[]],
@@ -124,11 +125,12 @@ export function applyClientBookingGroups(rows,clients){
 }
 const allInstagramStage=key=>key==="not_now"?"closed":key==="dmed"?"contacted":key;
 const storedInstagramStage=key=>key==="closed"?"not_now":key==="contacted"?"dmed":key;
-const label=key=>ALL_STAGES.find(x=>x[0]===key)?.[1]||key;
+// Instagram has its own funnel, where New does not mean a website lead.
+const label=(key,kind)=>key==="new"&&kind==="instagram"?"New":ALL_STAGES.find(x=>x[0]===key)?.[1]||key;
 // The stages each kind of lead can be moved to by hand.
 const MOVES={
- b2b:["new","contacted","conversation","won","closed"],
- b2c:["new","past","contacted","checkout","closed"],
+ b2b:["cold","new","contacted","conversation","won","closed"],
+ b2c:["cold","new","past","contacted","engaged","checkout","closed"],
  instagram:IG_STAGES.map(([k])=>allInstagramStage(k)),
 };
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -136,7 +138,7 @@ const visibleLeadFacts=values=>values.filter(value=>value&&!/^(?:undecided|detai
 export const allUrl=(view="kanban")=>"/admin/leads"+(view==="list"?"?view=list":"");
 
 async function loadAll(db,{consumers,pretty}){
- const b2b=await pipelineRows(db,"b2b",await businessLeads(db,1000));
+ const b2b=await pipelineRows(db,"b2b",await businessLeads(db,-1));
  const b2c=groupConsumerLeads(await pipelineRows(db,"b2c",consumers)).filter(r=>!r.activity.some(isInstagramLead));
  await ensureInstagramTables(db);
  const {results:ig=[]}=await db.prepare("SELECT handle,display_name,niche,stage,warm,phone,email,dm_draft,followup_draft,reply_draft,their_reply,comment_1,comment_1_post,comment_2,comment_2_post,notes,created_at,updated_at,last_touch_at FROM practice_instagram_leads ORDER BY created_at DESC,handle LIMIT 1000").bind().all();
@@ -177,7 +179,8 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
  }catch{bookingUnavailable=true;}
  const fits=await readPromoFits(db);
  rows=rows.map(r=>fits.has(r.clientId)?{...r,detail:[r.detail,"Promo: "+promoFitLevel(fits.get(r.clientId))].filter(Boolean).join(" · ")}:r);
- const archived=await leadArchiveBoard(req,db,rows,r=>r.bookingGroup&&r.clientId?{...r,kind:"client",id:r.clientId,source:"Client",stage:ALL_BOARD_GROUPS.find(([key])=>key===allBoardGroup(r))?.[1]||label(r.stage),back:allUrl(view)}:{...r,source:r.type,stage:label(r.stage),back:allUrl(view)});
+ const paged=leadPage(rows,req);rows=paged.rows;
+ const archived=await leadArchiveBoard(req,db,rows,r=>r.bookingGroup&&r.clientId?{...r,kind:"client",id:r.clientId,source:"Client",stage:ALL_BOARD_GROUPS.find(([key])=>key===allBoardGroup(r))?.[1]||label(r.stage,r.kind),back:allUrl(view)}:{...r,source:r.type,stage:label(r.stage,r.kind),back:allUrl(view)});
  const {archive}=archived;rows=archived.rows;
  const move=async r=>{
   if(r.bookingGroup&&r.clientId){
@@ -187,8 +190,8 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
   }
   if(r.stage==="paid")return '<span class="pipe-tag">Paid</span>';
   const proof=await signAdminForm(req,{action:"lead-all-move",kind:r.kind,id:r.id,revision:r.revision??0,from:r.stage});
-  const current=MOVES[r.kind].includes(r.stage)?"":'<option value="" selected disabled>'+e(label(r.stage))+'</option>';
-  return '<form class="pipe-move" data-lead-move-ref="'+e(leadMoveRef(r.kind,r.id,r.stage,r.revision??0))+'" method="post" action="'+allUrl(view)+'"><input type="hidden" name="proof" value="'+e(proof)+'"><label><span class="pipe-sr">Stage for '+e(r.name)+'</span><select name="stage">'+current+MOVES[r.kind].map(k=>'<option value="'+k+'"'+(k===r.stage?" selected":"")+'>'+e(label(k))+'</option>').join("")+'</select></label><button>Move</button></form>';
+  const current=MOVES[r.kind].includes(r.stage)?"":'<option value="" selected disabled>'+e(label(r.stage,r.kind))+'</option>';
+  return '<form class="pipe-move" data-lead-move-ref="'+e(leadMoveRef(r.kind,r.id,r.stage,r.revision??0))+'" method="post" action="'+allUrl(view)+'"><input type="hidden" name="proof" value="'+e(proof)+'"><label><span class="pipe-sr">Stage for '+e(r.name)+'</span><select name="stage">'+current+MOVES[r.kind].map(k=>'<option value="'+k+'"'+(k===r.stage?" selected":"")+'>'+e(label(k,r.kind))+'</option>').join("")+'</select></label><button>Move</button></form>';
  };
  const task=r=>taskAttr({...r,communication,facebook:r.type==="Facebook",boardGroup:allBoardGroup(r),filterStage:r.bookingGroup&&r.stage!=="closed"?"booked":r.stage,stage:r.bookingGroup&&r.stage!=="closed"?"booked":r.kind==="instagram"?storedInstagramStage(r.stage):r.stage});
  let body;
@@ -213,7 +216,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
     return url?[url.pathname+url.search,link(url,"Open profile")]:["",""];
    }
    if(key==="name")return [r.name,taskName(r.name)];
-   if(key==="stage"){const title=r.bookingGroup?ALL_BOARD_GROUPS.find(([key])=>key===allBoardGroup(r))?.[1]||label(r.stage):label(r.stage);return [title,'<span class="pipe-tag">'+e(title)+'</span>'];}
+   if(key==="stage"){const title=r.bookingGroup?ALL_BOARD_GROUPS.find(([key])=>key===allBoardGroup(r))?.[1]||label(r.stage,r.kind):label(r.stage,r.kind);return [title,'<span class="pipe-tag">'+e(title)+'</span>'];}
    if(key==="added"){
     const added=r.added||"",d=new Date(/^\d{4}-\d\d-\d\d \d/.test(added)?added.replace(" ","T")+"Z":added);
     return [Number.isFinite(d.getTime())?d.toISOString():"",Number.isFinite(d.getTime())?formatAdded.format(d):""];
@@ -225,7 +228,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
    const actions=r.bookingGroup||r.stage!=="paid"?await move(r)+(r.archiveMarkup||""):"";
    return '<tr'+task(r)+'>'+columns.map(([k])=>{
    const [value,html]=field(r,k);
-   return '<td'+colAttr(k)+' data-sort-value="'+e(value)+'">'+(k==="stage"&&(r.bookingGroup||r.stage!=="paid")?'<details class="lead-stage-control"><summary>'+html+'</summary>'+actions+'</details>':html||'<span aria-label="Not recorded">—</span>')+(k==="name"?mobileLeadSummary(label(r.stage),actions):"")+'</td>';
+   return '<td'+colAttr(k)+' data-sort-value="'+e(value)+'">'+(k==="stage"&&(r.bookingGroup||r.stage!=="paid")?'<details class="lead-stage-control"><summary>'+html+'</summary>'+actions+'</details>':html||'<span aria-label="Not recorded">—</span>')+(k==="name"?mobileLeadSummary(label(r.stage,r.kind),actions):"")+'</td>';
    }).join("")+'</tr>';
   }));
   const count=columns.length;
@@ -241,7 +244,7 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
     const extra=facts.length?'<details><summary>Contact details</summary><p class="pipe-contact">'+facts.map(e).join("<br>")+'</p></details>':"";
     const history=r.history?.length?'<details data-kanban-booking><summary>Booking details</summary><ul class="kanban-timeline">'+r.history.map(x=>'<li>'+e(x)+'</li>').join("")+'</ul></details>':"";
     const stage=r.bookingGroup&&r.clientId?'<a href="/admin/clients/'+e(r.clientId)+'" data-client-name="'+e(r.name)+'">Open client profile</a>'+await move(r):r.stage==="paid"?await move(r):'<details><summary>Move to…</summary>'+await move(r)+'</details>';
-    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(r.stage==="paid"&&!r.bookingGroup?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail:[detail,r.bookingGroup?ALL_BOARD_GROUPS.find(([key])=>key===r.bookingGroup)?.[1]+(r.bookingGroup==="paid_group"&&Number(r.paymentRecorded)===0?" · Confirmed, no payment recorded":"")+(r.matchedByName?" · Name matched":"")+(r.manualBoardGroup?" · Board placement set manually":""):r.bookingMatchReview?"Possible booking match · verify contact":["engaged","liked","commented"].includes(r.stage)?"Warm activity: "+label(r.stage):label(r.stage)].filter(Boolean).join(" · "),content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
+    return '<article class="pipe-card" data-lead-card data-kanban-inline'+task({...r,name})+(r.stage==="paid"&&!r.bookingGroup?"":' draggable="true"')+'>'+kanbanCard({key:r.kind+"-"+r.id,name,detail:[detail,r.bookingGroup?ALL_BOARD_GROUPS.find(([key])=>key===r.bookingGroup)?.[1]+(r.bookingGroup==="paid_group"&&Number(r.paymentRecorded)===0?" · Confirmed, no payment recorded":"")+(r.matchedByName?" · Name matched":"")+(r.manualBoardGroup?" · Board placement set manually":""):r.bookingMatchReview?"Possible booking match · verify contact":["social","liked","commented"].includes(r.stage)?"Warm activity: "+label(r.stage,r.kind):label(r.stage,r.kind)].filter(Boolean).join(" · "),content:history+extra+stage+(r.archiveMarkup||"")})+'</article>';
    }));
    return '<section class="pipe-lane" data-board-group="'+e(key)+'" aria-label="'+e(title)+'"'+(key==="closed"?" hidden":"")+(dropStages.length?' data-drop-stages="'+e(dropStages.join(","))+'"':"")+'><h2>'+e(title)+' <span class="pipe-count">'+column.length+'</span></h2>'+(cards.join("")||'<p class="pipe-empty">No leads</p>')+'</section>';
   }));
@@ -249,5 +252,5 @@ export async function allLeadsPage(req,{db,origin,consumers,pretty,communication
  }
  const activeCount=rows.filter(r=>allBoardGroup(r)!=="closed").length,closedCount=rows.length-activeCount;
  const views='<nav aria-label="Lead view" class="pipe-tabs">'+["list","kanban"].map(v=>'<a '+(v===view?'aria-current="page" ':"")+'href="'+allUrl(v)+'">'+(v==="list"?"List":"Kanban")+'</a>').join("")+'</nav>';
- return render('<style>'+pipelineStyles+'.all-board{grid-template-columns:repeat(6,minmax(202px,1fr))}.all-board[data-closed-view]{grid-template-columns:minmax(202px,1fr)}.all-board [data-board-group][hidden]{display:none!important}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+(view==="kanban"?activeCount+' active cards · '+closedCount+' not moving forward'+(visualDuplicates?' · '+visualDuplicates+' matching lead combined in view':''):rows.length+' leads · every type')+'</p></div>'+'</header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+'</div>'+leadFinder(view==="kanban"?ALL_BOARD_GROUPS.map(([id,title])=>[id,title]):ALL_STAGES)+body,200);
+ return render('<style>'+pipelineStyles+'.all-board{grid-template-columns:repeat(7,minmax(202px,1fr))}.all-board[data-closed-view]{grid-template-columns:minmax(202px,1fr)}.all-board [data-board-group][hidden]{display:none!important}</style><header class="pipe-head"><div><h1>All leads</h1><p>'+(view==="kanban"?activeCount+' active cards · '+closedCount+' not moving forward'+(visualDuplicates?' · '+visualDuplicates+' matching lead combined in view':''):rows.length+' leads · every type')+'</p></div><a href="/admin/leads/import">Import leads</a></header><div class="pipe-toolbar">'+typeTabs("all",view)+views+archiveLeadLink(archive,req)+paged.nav+'</div>'+leadFinder(view==="kanban"?ALL_BOARD_GROUPS.map(([id,title])=>[id,title]):ALL_STAGES)+body,200);
 }

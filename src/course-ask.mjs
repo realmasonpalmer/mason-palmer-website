@@ -3,7 +3,8 @@
 // everything it changes in one answer can be undone together.
 import {PROGRAMS,PILLARS,SUB_PILLARS,CURRICULUM_FIELDS,readCurriculum} from "./content-curriculum.mjs";
 import {loadEvery,readRecord,writeRecord} from "./job-record-store.mjs";
-import {RHYTHM,WEEKS,WEEK_TEXT,placeOf,weekItems,filmNext,hasSession,hasAssessment} from "./course-plan.mjs";
+import {RHYTHM,WEEKS,WEEK_TEXT,placeOf,weekItems,filmNext,hasAssessment} from "./course-plan.mjs";
+import {RELEASE} from "./portal-rules.mjs";
 import {ITEM,WEEK,CHANGE} from "./course-media.mjs";
 import {callClaude,replyText} from "./claude-api.mjs";
 
@@ -18,28 +19,28 @@ const TOOLS=[
  tool("search_library","Search every saved script, hook and original video by words. All words must appear. Leave query empty to list. Returns 40 at a time, best matches first.",{query:str("Words to look for"),kind:{type:"string",enum:["any",...KINDS]},page:{type:"integer",minimum:1,description:"1 for the first 40"}},["query","kind"]),
  tool("read_card","Read everything saved on one library card.",{kind:{type:"string",enum:KINDS},id:str("The card id")}),
  tool("read_upload","Read one uploaded course video or photo, with its transcript.",{id:str("The upload id")}),
- tool("write_week","Write or replace the text of one week. Send only the parts you are changing.",{week_id:str("For example N01 or B12"),title:str("Short week title"),overview:str("Two to four sentences to the client about this week"),practice:str("How to use this week's movements, 3 to 5 times across the week"),checkin:str("A short, warm check-in message, under 300 characters, that asks one easy question"),assessment:str("Weeks 4, 8 and 12 only: a simple monthly look at what has changed")},["week_id"]),
- tool("update_upload","Change the title, description, place, type or order of an uploaded video, photo or written guide. To move it, send program_id, week_number and sub_pillar together.",{id:str("The upload id"),title:str("Title"),description:str("Description for the client"),...place,role:{type:"string",enum:["lesson","practice","extra"]},position:{type:"integer",minimum:1,maximum:99,description:"Order within the week"}},["id"]),
+ tool("write_week","Write or replace the text of one lesson. Send only the parts you are changing.",{week_id:str("For example N01 or B12"),title:str("Short lesson title"),overview:str("Two to four sentences to the client about this lesson"),practice:str("How to use this lesson's movements, a little each day"),checkin:str("A short, warm check-in message, under 300 characters, that asks one easy question"),assessment:str("Lessons 4, 8 and 12 only: a simple monthly look at what has changed")},["week_id"]),
+ tool("update_upload","Change the title, description, place, type or order of an uploaded video, photo or written guide. To move it, send program_id, week_number and sub_pillar together.",{id:str("The upload id"),title:str("Title"),description:str("Description for the client"),...place,role:{type:"string",enum:["lesson","practice","extra"]},position:{type:"integer",minimum:1,maximum:99,description:"Order within the lesson"}},["id"]),
  tool("file_script","Put an existing script card into a place in the course. Only for cards Mason asked about, or that clearly fill a gap he asked you to fill.",{id:str("The script id"),...place,role:{type:"string",enum:["lesson","practice","extra"]}}),
  tool("draft_script","Create a new draft script card that Mason can film to fill a gap.",{...place,role:{type:"string",enum:["lesson","practice","extra"]},title:str("Working title"),spoken_hook:str("First line said on camera. Also the first line of script"),on_screen_hook:str("Text on screen at the start"),script:str("Everything said on camera, one beat per line"),visual_direction:str("What the viewer sees"),setup:str("Where to film and any props"),runtime_seconds:{type:"integer",minimum:5,maximum:3600},based_on:str("id of the library card it draws on, or empty text")}),
 ];
 const SYSTEM=`You help Mason build an online course and its client portal. Mason is a massage therapist who films movement and body-awareness lessons for people with neck, shoulder or low back tension.
 
-The course has two programs of twelve weeks: neck_shoulders (weeks N01 to N12) and lower_back (B01 to B12). Weeks 1 to 4 are Listen, 5 to 8 Lengthen, 9 to 12 Strengthen, and each method belongs to one of those:
+The course has two programs of twelve lessons: neck_shoulders (N01 to N12) and lower_back (B01 to B12). In the tools, week_number and week_id mean the lesson, 1 to 12. They are not calendar weeks: the twelve lessons are spread over a 24-week program, usually opening in weeks ${RELEASE.join(", ")}. Say "lesson 6", never "week 6", for a place in the course. Lessons 1 to 4 are Listen, 5 to 8 Lengthen, 9 to 12 Strengthen, and each method belongs to one of those:
 ${Object.values(PILLARS).map(p=>`- ${p.label}: ${p.subs.join(", ")}`).join("\n")}
 
 What a client gets:
 ${RHYTHM.map(r=>`- ${r.label}: ${r.often}`).join("\n")}
-In this plan sessions fall in odd weeks and assessments in weeks 4, 8 and 12.
+Progress assessment words are written on lessons 4, 8 and 12. Each lesson's movements become the daily practice for everyone in the program until the next lesson opens.
 
 How to work:
 - Do what Mason asks, using your tools. If he asks a question, answer it and change nothing. If he asks you to build, fill in or reorganize, do it now and do not ask permission first, because he can undo the whole answer.
 - Stay within what he asked. Text he has already written stays unless he asks you to change it.
 - Look in the library before writing something new. Reuse what is there when it fits.
-- Send several tool calls in one step when they do not depend on each other. Write at most six weeks or three scripts per step.
+- Send several tool calls in one step when they do not depend on each other. Write at most six lessons or three scripts per step.
 - To say what to film next, start from <film_next>. It is already in order of value.
 - Only an uploaded video counts as being in the course. A script is not a video yet, so say so plainly.
-- Everything you change is a draft. Clients see it only after Mason presses Publish on that week, so never say something is live.
+- Everything you change is a draft. Clients see it only after Mason presses Publish on that lesson, so never say something is live.
 - You cannot delete anything, send anything to clients, or change prices, bookings or client records. If asked, say so.
 
 Writing for clients: plain, warm and short, the way a person talks. No jargon. Do not promise to cure, fix or diagnose anything. Do not invent studies, numbers, credentials or client results. Keep movements gentle and easy to stop.
@@ -57,10 +58,10 @@ function overview(items,weeks,cards,next){
  const by=new Map(weeks.map(w=>[w.key,w]));
  const rows=WEEKS.map(w=>{
   const t=by.get(w.id)||{},list=weekItems(items,w.id);
-  return `${w.id} | ${w.program} week ${w.week} | ${flat(t.title||w.title,120)} | written: ${["overview","practice","checkin","assessment"].filter(k=>t[k]).join(", ")||"nothing"}${hasSession(w.week)?" | session week":""}${hasAssessment(w.week)?" | assessment week":""}${list.map(x=>`\n   ${x.key} | ${x.media} | ${x.role} | ${x.sub_pillar} | ${flat(x.title,120)}`).join("")}`;
+  return `${w.id} | ${w.program} lesson ${w.week} | ${flat(t.title||w.title,120)} | written: ${["overview","practice","checkin","assessment"].filter(k=>t[k]).join(", ")||"nothing"}${hasAssessment(w.week)?" | has assessment words":""}${list.map(x=>`\n   ${x.key} | ${x.media} | ${x.role} | ${x.sub_pillar} | ${flat(x.title,120)}`).join("")}`;
  });
  const count=k=>cards.filter(c=>c.stage===k).length;
- return `<course>\n${rows.join("\n")}\n</course>\n\n<film_next>\n${next.map((n,i)=>`${i+1}. ${n.program_id} week ${n.week_number}, ${n.role}, ${n.sub_pillar}: ${n.why}${n.card?` Card: ${n.card.key} "${flat(n.card.title,100)}" (${n.card.stage})`:" No card yet."}`).join("\n")}\n</film_next>\n\n<library>${cards.length} scripts: ${count("DRAFT")+count("NEEDS REVISION")} drafts, ${count("READY TO FILM")} ready to film, ${count("FILMED")+count("PUBLISHED")} filmed or posted. Hooks and original videos are searchable too.</library>`;
+ return `<course>\n${rows.join("\n")}\n</course>\n\n<film_next>\n${next.map((n,i)=>`${i+1}. ${n.program_id} lesson ${n.week_number}, ${n.role}, ${n.sub_pillar}: ${n.why}${n.card?` Card: ${n.card.key} "${flat(n.card.title,100)}" (${n.card.stage})`:" No card yet."}`).join("\n")}\n</film_next>\n\n<library>${cards.length} scripts: ${count("DRAFT")+count("NEEDS REVISION")} drafts, ${count("READY TO FILM")} ready to film, ${count("FILMED")+count("PUBLISHED")} filmed or posted. Hooks and original videos are searchable too.</library>`;
 }
 
 // Runs the whole answer. say(event) receives {step}, then one {done} or {error}.
@@ -98,10 +99,10 @@ export async function askCourse(db,env,{id,question,earlier=[],stageOf,focus=""}
   },
   async write_week({week_id,...text}){
    const w=WEEKS.find(w=>w.id===week_id);if(!w)throw Error("Unknown week_id");
-   if(text.assessment&&!hasAssessment(w.week))throw Error("Assessments belong in weeks 4, 8 and 12");
+   if(text.assessment&&!hasAssessment(w.week))throw Error("Assessments belong in lessons 4, 8 and 12");
    const fields=Object.fromEntries(Object.entries(WEEK_TEXT).filter(([k])=>typeof text[k]==="string"&&text[k].trim()).map(([k,[,max]])=>[k,cut(text[k],max)]));
    if(!Object.keys(fields).length)throw Error("Nothing to write");
-   await change(WEEK,w.id,fields,`Wrote ${PROGRAMS[w.program].label}, week ${w.week}`);return "Saved";
+   await change(WEEK,w.id,fields,`Wrote ${PROGRAMS[w.program].label}, lesson ${w.week}`);return "Saved";
   },
   async update_upload({id,title,description,program_id,week_number,sub_pillar,role,position}){
    const r=await readRecord(db,ITEM,cut(id,60));if(!r||r.state==="removed")throw Error("No upload with that id");

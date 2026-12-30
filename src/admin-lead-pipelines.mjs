@@ -7,13 +7,15 @@ import {taskAttr,taskName,taskScript,taskStyles} from "./next-task.mjs";
 import {contactLink} from "./admin-communications.mjs";
 import {coffeeLink} from "./coffee-invite.mjs";
 import {socialUrl} from "./social-url.mjs";
+export const NEW_LABEL="New - warm website leads";
 const STAGES={
- b2b:[["new","New"],["contacted","Contacted"],["conversation","In conversation"],["won","Won"],["closed","Not moving forward"]],
- b2c:[["new","New"],["past","Past clients"],["engaged","Engaged"],["contacted","Contacted"],["checkout","Checkout started"],["paid","Paid"],["closed","Not moving forward"]],
+ b2b:[["cold","Cold leads"],["new",NEW_LABEL],["contacted","Contacted"],["conversation","In conversation"],["won","Won"],["closed","Not moving forward"]],
+ // social is Facebook-only display for likes/comments/shares. engaged means they replied.
+ b2c:[["cold","Cold leads"],["new",NEW_LABEL],["past","Past clients"],["social","Liked or commented"],["contacted","Contacted"],["engaged","Engaged"],["checkout","Checkout started"],["paid","Paid"],["closed","Not moving forward"]],
 };
 // Concrete boards share the stage catalog with draft sequence triggers.
 export const pipelineStages = segment => segment==="b2b" ? STAGES.b2b
- : segment==="b2c" ? STAGES.b2c.filter(([key])=>key!=="engaged")
+ : segment==="b2c" ? STAGES.b2c.filter(([key])=>key!=="social")
  : segment==="facebook" ? STAGES.b2c : [];
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 export const segmentOf=x=>x==="b2b"?"b2b":"b2c";
@@ -30,9 +32,11 @@ export const INSTAGRAM_SOURCES=Object.freeze(["admin-instagram","admin-instagram
 // 0035 copied them); an Instagram-source record with no URL stays on B2C.
 export const isInstagramLead=row=>INSTAGRAM_SOURCES.includes(row.entry_cta)&&/instagram\.com\/[a-z0-9._]{1,30}\/?(?:\?|$)/i.test(String(row.instagram_url||""));
 export const facebookUrl=(view="kanban")=>"/admin/leads/facebook?view="+viewOf(view);
-// Paid and Engaged are derived (from checkout and from the lead source), never stored.
-const derived=stage=>stage==="paid"||stage==="engaged";
+// Paid follows checkout. Liked or commented follows the Facebook engagement source.
+// Engaged is a stored stage: the person replied.
+const derived=stage=>stage==="paid"||stage==="social";
 export const ENGAGED_SOURCES=Object.freeze(["admin-facebook-engaged","admin-instagram-engaged"]);
+export const SOCIAL_STAGE_LABEL="Liked or commented";
 const allowed=(segment,stage)=>typeof stage==="string"&&!derived(stage)&&STAGES[segment]?.some(x=>x[0]===stage);
 const leadId=x=>typeof x==="string"&&/^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(x);
 const clean=(v,max)=>typeof v==="string"&&!/[\u0000-\u001f\u007f]/u.test(v)&&v.trim().length<=max?v.trim().replace(/\s+/g," "):null;
@@ -55,15 +59,27 @@ function stageFor(segment,row,stored){
  if(segment==="b2c"&&row.status==="Paid")return "paid";
  if(stored&&allowed(segment,stored.stage))return stored.stage;
  if(segment==="b2c"&&row.status==="Checkout created")return "checkout";
- return segment==="b2c"&&ENGAGED_SOURCES.includes(row.entry_cta)?"engaged":"new";
+ // Likes, comments and shares are not a reply. Keep them findable without marking Engaged.
+ return segment==="b2c"&&row.entry_cta==="admin-facebook-engaged"?"social":"new";
+}
+// Every lead loads, but one page draws at most this many cards. Leads already in
+// progress come first and closed ones last, so a big import can't bury active work.
+export const LEADS_PER_PAGE=1000;
+export function leadPage(rows,req){
+ const pages=Math.max(1,Math.ceil(rows.length/LEADS_PER_PAGE));
+ if(pages===1)return {rows,nav:""};
+ const u=new URL(req.url),page=Math.min(pages,Math.max(1,Number.parseInt(u.searchParams.get("page"),10)||1)),start=(page-1)*LEADS_PER_PAGE;
+ const rank=r=>r.stage==="closed"?2:["cold","new"].includes(r.stage)&&!r.bookingGroup?1:0;
+ const picked=new Set([...rows].sort((a,b)=>rank(a)-rank(b)).slice(start,start+LEADS_PER_PAGE));
+ const link=(n,label)=>{const q=new URLSearchParams();for(const k of ["segment","view"])if(u.searchParams.has(k))q.set(k,u.searchParams.get(k));q.set("page",n);return '<a href="'+e(u.pathname+"?"+q)+'">'+label+'</a>';};
+ return {rows:rows.filter(r=>picked.has(r)),nav:'<nav class="pipe-tabs" aria-label="Lead pages">'+(page>1?link(page-1,"Previous"):"")+'<span>Page '+page+' of '+pages+' · '+rows.length+' leads in all. Search covers this page.</span>'+(page<pages?link(page+1,"Next"):"")+'</nav>'};
 }
 export async function pipelineRows(db,segment,rows){
  if(rows.length===0)return [];
  const states=new Map();
- for(let offset=0;offset<rows.length;offset+=75){
-   const ids=rows.slice(offset,offset+75).map(r=>r.id);
-   const marks=ids.map(()=>"?").join(",");
-   const {results=[]}=await db.prepare("SELECT lead_id,stage,revision,updated_at FROM practice_lead_pipeline_stages WHERE segment=? AND lead_id IN ("+marks+")").bind(segment,...ids).all();
+ for(let offset=0;offset<rows.length;offset+=5000){
+   const ids=rows.slice(offset,offset+5000).map(r=>r.id);
+   const {results=[]}=await db.prepare("SELECT lead_id,stage,revision,updated_at FROM practice_lead_pipeline_stages WHERE segment=? AND lead_id IN (SELECT value FROM json_each(?))").bind(segment,JSON.stringify(ids)).all();
    for(const x of results)states.set(x.lead_id,x);
  }
  return rows.map(row=>({...row,stage:stageFor(segment,row,states.get(row.id)),revision:states.get(row.id)?.revision||0,stageUpdated:states.get(row.id)?.updated_at||""}));
@@ -157,7 +173,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  const controls=choice+views+archiveLink;
  const move=row=>{
    const token=auth.get(row.id);if(!token||row.stage==="paid")return '<span class="pipe-tag" aria-label="Stage">'+e(stages.find(x=>x[0]===row.stage)?.[1]||"Paid")+'</span>';
-   return '<form class="pipe-move" data-lead-move-ref="'+e(leadMoveRef(segment,row.id,row.stage,row.revision))+'" action="'+here+'" method="post">'+hidden("proof",token)+'<label><span class="pipe-sr">Stage for '+e(row.name)+'</span><select name="stage">'+(row.stage==="engaged"?'<option value="" selected disabled>Engaged</option>':"")+stages.filter(x=>!derived(x[0])).map(([key,label])=>'<option value="'+e(key)+'"'+(row.stage===key?" selected":"")+'>'+e(label)+'</option>').join("")+'</select></label><button type="submit">Move</button></form>';
+   return '<form class="pipe-move" data-lead-move-ref="'+e(leadMoveRef(segment,row.id,row.stage,row.revision))+'" action="'+here+'" method="post">'+hidden("proof",token)+'<label><span class="pipe-sr">Stage for '+e(row.name)+'</span><select name="stage">'+(row.stage==="social"?'<option value="" selected disabled>'+SOCIAL_STAGE_LABEL+'</option>':"")+stages.filter(x=>!derived(x[0])).map(([key,label])=>'<option value="'+e(key)+'"'+(row.stage===key?" selected":"")+'>'+e(label)+'</option>').join("")+'</select></label><button type="submit">Move</button></form>';
  };
  const b2b=segment==="b2b", facts=row=>b2b?[row.company,row.email,row.phone]:facebook?[row.email,row.phone]:[row.email,row.phone,pretty.product(row),pretty.source(row),pretty.time(row),row.status];
  const contact=(row,mode,label)=>communication?contactLink(segment,row.id,row[mode],mode,label):e(label||"—");
@@ -180,7 +196,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
  };
  const titles=b2b?["Contact name","Company","Email","Phone number","Stage"]:facebook?["Client name","Email","Phone number","DM draft","Stage"]:["Client name","Email","Phone number","Selected product","Entry point","Selected time","Checkout status","Stage"];
  const listRow=row=>{
-   const actions=move(row)+(row.archiveMarkup||''),mobile=mobileLeadSummary(stages.find(x=>x[0]===row.stage)?.[1]||"New",auth.has(row.id)&&row.stage!=="paid"?actions:"");
+   const actions=move(row)+(row.archiveMarkup||''),mobile=mobileLeadSummary(stages.find(x=>x[0]===row.stage)?.[1]||NEW_LABEL,auth.has(row.id)&&row.stage!=="paid"?actions:"");
    if(b2b)return '<tr'+task(row)+'><td>'+taskName(row.name)+(communication?'<span class="lead-desktop-only"><br>'+comm(row)+(coffee(row)?"<br>"+coffee(row):"")+'</span>':"")+mobile+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+'<td>'+actions+'</td></tr>';
    const id="lead-activity-"+e(row.id);
    return '<tr class="pipe-lead-row" data-pipe-expand'+task(row)+'><td>'+taskName(row.name)+'<button class="pipe-expand lead-desktop-only" type="button" aria-expanded="false" aria-controls="'+id+'"><span aria-hidden="true" class="pipe-chevron">›</span><small>'+e(countLabel(row))+'</small></button>'+mobile+'</td>'+facts(row).map((x,i)=>'<td>'+cell(row,x,i)+'</td>').join("")+(facebook?'<td>'+dmDraftCard(leadDmDraft(row),row)+'</td>':"")+'<td>'+actions+'</td></tr>'
@@ -192,7 +208,7 @@ export function renderPipelines({segment,view,rows,auth,pretty,notice="",communi
    return '<section class="pipe-lane" aria-label="'+e(label)+'"'+(derived(key)?"":' data-drop-stage="'+key+'"')+'><h2>'+e(label)+' <span class="pipe-count">'+column.length+'</span></h2>'+(column.length?column.map(card).join(""):'<p class="pipe-empty">No leads</p>')+'</section>';
  }).join("")+'</div>';
  const add=b2b?"/admin/leads/new?segment=b2b&view="+view:facebook?"/admin/leads/new?source=admin-facebook":"/admin/leads/new";
- const body='<style>'+pipelineStyles+leadTableStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":facebook?" · People from Facebook":" · Last 30 days")+'</p></div><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":facebook?"Add Facebook lead":"Add B2C lead")+'</a></header><div class="pipe-toolbar">'+controls+'</div>'+leadFinder(stages)+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":"Paid follows checkout automatically.")+'</p>'+board:list);
+ const body='<style>'+pipelineStyles+leadTableStyles+'</style><header class="pipe-head"><div><h1>Leads</h1><p>'+e(count)+' '+noun+' lead'+(count===1?"":"s")+(b2b?"":facebook?" · People from Facebook":" · Last 30 days")+'</p></div><div class="pipe-actions"><a href="/admin/leads/import?type='+(facebook?"facebook":segment)+'">Import leads</a><a class="primary" href="'+add+'">'+(b2b?"Add B2B lead":facebook?"Add Facebook lead":"Add B2C lead")+'</a></div></header><div class="pipe-toolbar">'+controls+'</div>'+leadFinder(stages)+(notice?'<p role="status">'+e(notice)+'</p>':"")+(view==="kanban"?'<p class="pipe-help">Drag a card, or choose a stage and select Move. '+(b2b?"Stages are for your pipeline only.":facebook?"Paid follows checkout automatically. Liked or commented follows the lead source. Engaged means they replied.":"Paid follows checkout automatically. Engaged means they replied.")+'</p>'+board:list);
  return body;
 }
 export const pipelineStyles=taskStyles+`.pipe-dm{margin:6px 0}.pipe-dm .ig-draft textarea{width:100%;font:inherit;padding:8px;border:1px solid #ded7ca;border-radius:6px}.pipe-dm .ig-draft button{margin-top:4px}
@@ -213,6 +229,7 @@ export const pipelineStyles=taskStyles+`.pipe-dm{margin:6px 0}.pipe-dm .ig-draft
 .pipe-card-history summary{cursor:pointer;font-weight:650}
 
 .pipe-head,.pipe-toolbar,.pipe-tabs,.pipe-move{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
+.pipe-actions{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
 .pipe-head,.pipe-toolbar{justify-content:space-between}.pipe-head p{margin:.15rem 0 .7rem}.pipe-toolbar{margin:0 0 1.1rem;justify-content:flex-start;gap:.9rem}
 .pipe-tabs{border:1px solid #ded7ca;border-radius:9px;padding:3px;background:#fffdf8}
 .pipe-tabs a{padding:.45rem .85rem;text-decoration:none;color:#292723;border-radius:6px;font-size:.9rem;font-weight:600}

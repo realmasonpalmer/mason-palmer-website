@@ -2,6 +2,7 @@ import {ensureScheduleOwnerCopies,scheduleOwnerCopyReceipt,scheduleOwnerCopy} fr
 import { approvedBookingGuest, inviteBookingGuest } from "./booking-calendar-invite.mjs";
 import {shortPackageId} from "./short-booking.mjs";
 import {encodeInviteCash,manualVisitMinutes} from "./invite-cash.mjs";
+import {ensureDurationOverride,storedVisitDuration} from "./admin-appointment-type.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./practice-hours.mjs";
 const ID = /^[A-Za-z0-9-]{1,128}$/;
 const OP = /^[a-f0-9]{32}$/;
@@ -358,8 +359,9 @@ export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,b
   assert(phone===null||/^\+[1-9][0-9]{7,14}$/.test(phone),"invalid");
   const minutes=input.durationMinutes??90, cash=input.inviteCashTerms??null;
   const validCash=cash!==null&&cash===encodeInviteCash(minutes)&&!selectedPackage;
-  assert(OP.test(operationId||"")&&Number.isFinite(t)&&(cash===null?(shortPackageId(selectedPackage)?minutes===60:(minutes===90||minutes===30&&!selectedPackage)):validCash),"invalid");
+  assert(OP.test(operationId||"")&&Number.isFinite(t)&&(cash===null?([30,60,90].includes(minutes)&&(!selectedPackage||(minutes===60?shortPackageId(selectedPackage):!shortPackageId(selectedPackage)))):validCash),"invalid");
   if(minutes!==90)length=minutes*60000;
+  if(minutes===60&&!selectedPackage&&!validCash)await ensureDurationOverride(db);
   const existing=await loadVisit(db,operationId);
   const client=await prepareQuickClient(db,input);
   assert(client&&client.email===input.reviewedEmail&&client.name===input.reviewedName,"client_changed");
@@ -376,10 +378,15 @@ export async function confirmQuickBooking({db,env,gcal,busyTimes,slotOk,length,b
       assert(packages.some(p=>p.id===selectedPackage&&p.remaining===creditsBefore),"package_changed");
     }
     try{
+      const unpaidSixty=minutes===60&&!selectedPackage&&!validCash;
       const createVisit=validCash
         ?db.prepare(`INSERT INTO practice_manual_visits(id,client_id,starts_at,package_id,credits_before,created_at,duration_minutes,phone_e164,invite_cash_terms)
           SELECT ?,c.id,?,NULL,NULL,?,90,?,? FROM clients c WHERE c.email=? AND c.name=? ON CONFLICT(id) DO NOTHING`)
           .bind(operationId,slot,new Date(now).toISOString(),phone,cash,client.email,client.name)
+        :unpaidSixty
+        ?db.prepare(`INSERT INTO practice_manual_visits(id,client_id,starts_at,package_id,credits_before,created_at,duration_minutes,phone_e164,appointment_duration_override)
+          SELECT ?,c.id,?,NULL,NULL,?,90,?,60 FROM clients c WHERE c.email=? AND c.name=? ON CONFLICT(id) DO NOTHING`)
+          .bind(operationId,slot,new Date(now).toISOString(),phone,client.email,client.name)
         :(minutes===30||phone)
         ?db.prepare(`INSERT INTO practice_manual_visits(id,client_id,starts_at,package_id,credits_before,created_at,duration_minutes,phone_e164)
           SELECT ?,c.id,?,?,?,?,?,? FROM clients c WHERE c.email=? AND c.name=? ON CONFLICT(id) DO NOTHING`)
@@ -453,6 +460,13 @@ export const quickChangesEnabled=env=>quickBookingEnabled(env)&&env.PRACTICE_QUI
 export const loadManualVisit=loadVisit;
 export const manualEventMatches=(event,visit,length)=>matchesEvent(event,visit,canonical(visit.starts_at),visitLength(visit,length));
 const loadManualChange=(db,id)=>db.prepare("SELECT * FROM practice_manual_schedule_actions WHERE id=?").bind(id).first();
+async function ensureMoveMinutes(db){
+  const stmt=db.prepare("PRAGMA table_info(practice_manual_schedule_actions)"),ready=typeof stmt.all==="function"?stmt:stmt.bind();
+  const cols=(await ready.all()).results||[];
+  if(cols.some(x=>x.name==="new_minutes"))return;
+  const alter=db.prepare("ALTER TABLE practice_manual_schedule_actions ADD COLUMN new_minutes INTEGER");
+  await (typeof alter.run==="function"?alter:alter.bind()).run();
+}
 export async function manualChangesForAdmin(db,from){
   const {results=[]}=await db.prepare(`SELECT id,visit_id,kind,state,mail_state,target_start FROM practice_manual_schedule_actions
     WHERE state='pending' OR (state='applied' AND mail_state IN ('unsent','pending') AND started_at>=?) ORDER BY started_at DESC LIMIT 100`).bind(from).all();
@@ -464,17 +478,17 @@ export async function manualMoveTargets(db,from,to,except){
     .bind(new Date(from).toISOString(),new Date(to).toISOString(),except||null).all();
   return results.map(x=>Date.parse(x.target_start));
 }
-export async function canMoveManualVisit({db,env,gcal,busyTimes,slotOk,length,buffer,now},visitId,target,operationId){
+export async function canMoveManualVisit({db,env,gcal,busyTimes,slotOk,length,buffer,now},visitId,target,operationId,minutes){
   const v=await loadVisit(db,visitId),to=canonical(target);
   if(!v||v.state!=="confirmed"||!Number.isFinite(to)||canonical(v.starts_at)===to)return false;
-  const fromMs=to-length-buffer,toMs=to+length+buffer;
-  const duration=visitLength(v,length);
+  const duration=(minutes??manualVisitMinutes(v))*60000;
+  const fromMs=to-Math.max(length,duration)-buffer,toMs=to+Math.max(length,duration)+buffer;
   const [calendar,manual]=await Promise.all([
     busyTimes(env,fromMs,toMs),manualBlockedWindows(db,fromMs,toMs,{excludeVisit:visitId,excludeMove:operationId,includeMoves:true})
   ]);
   const occupied=[...calendar,...manual];
   if(!slotOk(to,occupied,now,duration))return false;
-  if(!v.package_id)return true;
+  if(!v.package_id||minutes&&minutes!==manualVisitMinutes(v))return !v.package_id;
   // A move preserves the debit, so an exhausted balance isn't an obstacle; expiry still applies.
   const normal=await db.prepare(`SELECT 1 AS eligible FROM practice_quick_book_packages
        WHERE id=? AND client_id=? AND first_visit<? AND date(?)<expires_on`).bind(v.package_id,v.client_id,target,target).first();
@@ -491,19 +505,24 @@ export async function changeManualVisit({db,env,gcal,busyTimes,slotOk,length,buf
     (kind==="cancel"||kind==="move"&&Number.isFinite(canonical(target))&&target!==expectedStart),"invalid");
   let v=await loadVisit(db,visitId),a=await loadManualChange(db,operationId);
   assert(v,"not_found");
-  const duration=visitLength(v,length);
+  if(kind==="move"){await ensureDurationOverride(db);v=await loadVisit(db,visitId);a=await loadManualChange(db,operationId);}
+  const currentMinutes=manualVisitMinutes(v);
+  const newMinutes=kind==="move"?(a?.new_minutes??input.newMinutes??currentMinutes):currentMinutes;
+  assert([30,60,90].includes(newMinutes)&&(newMinutes===currentMinutes||!v.package_id),"invalid");
+  const duration=newMinutes*60000,oldDuration=currentMinutes*60000;
   const toEmail=a?.recipient_email||input.reviewedEmail,toName=a?.recipient_name||input.reviewedName;
   assert(toEmail===v.email&&toName===v.name,"client_changed");
   if(a){
-    assert(a.visit_id===visitId&&a.kind===kind&&a.expected_start===expectedStart&&a.target_start===target,"invalid");
+    assert(a.visit_id===visitId&&a.kind===kind&&a.expected_start===expectedStart&&a.target_start===target&&(kind!=="move"||(a.new_minutes??currentMinutes)===newMinutes),"invalid");
     assert(a.state!=="rejected","slot_changed");
   }else{
     assert(v.state==="confirmed"&&v.starts_at===expectedStart&&old>now,"visit_changed");
-    if(kind==="move")assert(await canMoveManualVisit({db,env,gcal,busyTimes,slotOk,length,buffer,now},visitId,target),"slot_changed");
+    if(kind==="move")assert(await canMoveManualVisit({db,env,gcal,busyTimes,slotOk,length,buffer,now},visitId,target,null,newMinutes),"slot_changed");
     try{
-      const create=db.prepare(`INSERT INTO practice_manual_schedule_actions(id,visit_id,kind,expected_start,target_start,started_at,recipient_email,recipient_name)
-       SELECT ?,v.id,?,?,?,?,?,? FROM practice_manual_visits v WHERE v.id=? AND v.state='confirmed' AND v.starts_at=?
-       ON CONFLICT(id) DO NOTHING`).bind(operationId,kind,expectedStart,target,new Date(now).toISOString(),toEmail,toName,visitId,expectedStart);
+      await ensureMoveMinutes(db);
+      const create=db.prepare(`INSERT INTO practice_manual_schedule_actions(id,visit_id,kind,expected_start,target_start,started_at,recipient_email,recipient_name,new_minutes)
+       SELECT ?,v.id,?,?,?,?,?,?,? FROM practice_manual_visits v WHERE v.id=? AND v.state='confirmed' AND v.starts_at=?
+       ON CONFLICT(id) DO NOTHING`).bind(operationId,kind,expectedStart,target,new Date(now).toISOString(),toEmail,toName,kind==="move"?newMinutes:null,visitId,expectedStart);
       if(ownerCopies){await ensureScheduleOwnerCopies(db);await db.batch([create,scheduleOwnerCopyReceipt(db,"manual",operationId)]);}else await create.run();
     }catch(e){
       if(/UNIQUE constraint failed: practice_manual_schedule_actions/.test(e?.message||""))assert(false,"change_pending");
@@ -517,9 +536,9 @@ export async function changeManualVisit({db,env,gcal,busyTimes,slotOk,length,buf
     const moved=e=>matchesEvent(e,v,canonical(target),duration)&&e.extendedProperties?.private?.manualAction===operationId;
     let verified=kind==="cancel"?Boolean(a.calendar_attempted_at&&(!event||event.status==="cancelled")):moved(event);
     if(!verified){
-      assert(matchesEvent(event,v,old,duration)&&typeof event.etag==="string"&&event.etag.length,"calendar_pending");
+      assert(matchesEvent(event,v,old,oldDuration)&&typeof event.etag==="string"&&event.etag.length,"calendar_pending");
       if(kind==="move"){
-        const free=await canMoveManualVisit({db,env,gcal,busyTimes,slotOk,length,buffer,now},visitId,target,operationId);
+        const free=await canMoveManualVisit({db,env,gcal,busyTimes,slotOk,length,buffer,now},visitId,target,operationId,newMinutes);
         if(!free){
           if(!a.calendar_attempted_at)await db.prepare("UPDATE practice_manual_schedule_actions SET state='rejected' WHERE id=? AND state='pending'").bind(operationId).run();
           assert(false,a.calendar_attempted_at?"calendar_pending":"slot_changed");
@@ -533,6 +552,7 @@ export async function changeManualVisit({db,env,gcal,busyTimes,slotOk,length,buf
       if(kind==="move"){
         try{
           const body={start:{dateTime:target,timeZone:"America/Los_Angeles"},end:{dateTime:new Date(canonical(target)+duration).toISOString(),timeZone:"America/Los_Angeles"},
+           ...(newMinutes!==currentMinutes?{summary:(newMinutes===30?"Complimentary 30-minute massage":newMinutes+"-minute massage")+" · "+v.name}:{}),
            extendedProperties:{private:{...event.extendedProperties.private,manualAction:operationId}}};
           event=await gcal(env,eventPath,"PATCH",body,writeOptions);
           verified=moved(event);
@@ -549,8 +569,11 @@ export async function changeManualVisit({db,env,gcal,busyTimes,slotOk,length,buf
     const setVisit=kind==="cancel"
       ? db.prepare("UPDATE practice_manual_visits SET state='released',cancelled_at=?,last_change_id=? WHERE id=? AND state='confirmed' AND starts_at=?")
           .bind(a.started_at,operationId,visitId,expectedStart)
-      : db.prepare("UPDATE practice_manual_visits SET starts_at=?,last_change_id=? WHERE id=? AND state='confirmed' AND starts_at=?")
-          .bind(target,operationId,visitId,expectedStart);
+      : newMinutes===currentMinutes
+        ? db.prepare("UPDATE practice_manual_visits SET starts_at=?,last_change_id=? WHERE id=? AND state='confirmed' AND starts_at=?")
+          .bind(target,operationId,visitId,expectedStart)
+        : db.prepare("UPDATE practice_manual_visits SET starts_at=?,last_change_id=?,duration_minutes=?,appointment_duration_override=? WHERE id=? AND state='confirmed' AND starts_at=? AND package_id IS NULL")
+          .bind(target,operationId,storedVisitDuration(newMinutes).duration,storedVisitDuration(newMinutes).override,visitId,expectedStart);
     await db.batch([setVisit,db.prepare(`UPDATE practice_manual_schedule_actions SET state='applied'
       WHERE id=? AND state='pending' AND EXISTS(SELECT 1 FROM practice_manual_visits v WHERE
        v.id=practice_manual_schedule_actions.visit_id AND v.last_change_id=practice_manual_schedule_actions.id)`).bind(operationId)]);

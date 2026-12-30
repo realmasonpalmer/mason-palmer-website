@@ -24,4 +24,11 @@ export async function demoCourse(db,now=Date.now()){
  await add("07","lesson","lower_back",1,"body_scan","Stand after sitting");await add("08","lesson","neck_shoulders",2,"anatomy","A short guide",{media:"text",role:"extra",youtube:null,duration:null});
  await writeRecord(db,"course_week","N01",{overview:"This week is about noticing. There is nothing to fix.",practice:"Pick one movement a day. Two minutes is plenty.",checkin:"How did reaching feel this week?"});
  for(const id of ["N01","N02","B01"])await publishWeek(db,id,now);
+ // Two made-up clients who started 9 days ago: one has checked in, one has gone quiet.
+ const {ensurePortalTables,saveClient,saveCheckin,setMark}=await import("../../src/portal-store.mjs"),{addDays,localDay,scheduleFrom,trialEnd,HOME_ZONE}=await import("../../src/portal-rules.mjs"),{checkinDue,didMark}=await import("../../src/portal-coach.mjs");
+ await ensurePortalTables(db);const today=localDay(now,HOME_ZONE),start=addDays(today,-9);
+ for(const [n,name,email] of [["91","Sam Sample","sam@example.test"],["92","Quinn Quiet","quinn@example.test"]]){
+  const id="00000000-0000-4000-8000-0000000000"+n;await saveClient(db,id,{email,name,program_id:"neck_shoulders",stage:"trial",starts_on:start,ends_on:trialEnd(start),dates:scheduleFrom(start),time_zone:HOME_ZONE},now);
+  if(n==="91"){for(const back of [1,2,4,5])await setMark(db,id,didMark(addDays(today,-back),1,"00000000-0000-4000-8000-000000000002"),now-back*86400000);await saveCheckin(db,id,checkinDue({starts_on:start},today),{feel:"easy",week:"better",block:"none",talk:"yes"},now);}
+ }
 }

@@ -8,6 +8,7 @@ import {loadEvery,readRecord,revisionOf,writeRecord} from "./job-record-store.mj
 import {PROGRAMS,PILLARS,SUB_PILLARS,ASSET_ROLES,CLASSIFICATION_STATES,CURRICULUM_FIELDS,OWNER_FIELDS,PLACEMENT_FIELDS,CONFIG,
  humanize,pillarOf,pillarForWeek,lessonId,lessonTitle,normalizeCurriculum,readCurriculum,programBucket,coverage,slotMissing,pickToFilm,configField,curriculumConfig} from "./content-curriculum.mjs";
 import {spinScript,IDEA_LIMIT} from "./content-spin.mjs";
+import {CAPTURE_LIMIT,originals,shortlist,matchIdea} from "./content-match.mjs";
 import {contentBoardCss,contentBoardScript} from "./content-board-ui.mjs";
 import {flowNav,flowNote,RESEARCH} from "./content-flow.mjs";
 import {courseUploadScript} from "./course-ui.mjs";
@@ -86,7 +87,7 @@ function runtimeText(v){
  return !s?"":/^\d+(\.\d+)?$/.test(s)?s+" sec":s;
 }
 const badge=m=>m.classification_state==="universal"?"Universal":m.classification_state==="review"?"Needs review":m.classification_state==="proposed"?"Proposed":m.classification_state==="confirmed"?"":m.program_id?"Not confirmed":"Unassigned";
-const placeText=m=>[m.week_number?"Week "+m.week_number:"",m.sub_pillar?humanize(m.sub_pillar):m.pillar?PILLARS[m.pillar].label:""].filter(Boolean).join(" · ")||(PROGRAMS[m.program_id]?.label||"");
+const placeText=m=>[m.week_number?"Lesson "+m.week_number:"",m.sub_pillar?humanize(m.sub_pillar):m.pillar?PILLARS[m.pillar].label:""].filter(Boolean).join(" · ")||(PROGRAMS[m.program_id]?.label||"");
 
 async function boardTask(req,r,raw,type,sources,kit){
  const cfg=kit.BOARDS[type],stage=kit.stageOf(r,cfg),m=readCurriculum(r);
@@ -171,7 +172,7 @@ const methodPick=s=>`<nav class="cb-methods" aria-label="Method">${[["","All met
 const pillarList=Object.entries(PILLARS).map(([k,p])=>[k,p.label]);
 // Only a link from a lesson, or a search, narrows further. It always says so and clears in one tap.
 function narrowed(s,stages){
- const names=[s.area&&humanize(s.area),s.week&&"Week "+s.week,s.role&&humanize(s.role),s.status&&stages.find(([k])=>k===s.status)?.[1],s.q&&"“"+s.q+"”"].filter(Boolean);
+ const names=[s.area&&humanize(s.area),s.week&&"Lesson "+s.week,s.role&&humanize(s.role),s.status&&stages.find(([k])=>k===s.status)?.[1],s.q&&"“"+s.q+"”"].filter(Boolean);
  if(s.program==="universal")names.unshift("Works for both programs");
  return names.length?`<p class="cb-narrowed">Showing ${names.map(e).join(", ")} <a href="${e(stateUrl(base(s),s.program==="universal"?{program:"all"}:{}))}">Clear</a></p>`:"";
 }
@@ -189,15 +190,20 @@ function lessonsPage(slots,s){
  const tabs=pillarTabs(s,pillar,pillarList,k=>{const list=mine.filter(x=>x.pillar===k);return `<span>${done(list)} of ${list.length} filmed</span>`;});
  const week=x=>{
   const extra=x.proposed?x.proposed+" suggested, not counted":"";
-  return `<li data-slot="${x.slot_id}" data-state="${x.state}"><a href="${e(stateUrl({tab:"scripts",program:x.program_id},{week:String(x.week_number),sub:x.sub_pillar}))}"><span><b>${e(x.title||lessonTitle(x.program_id,x.week_number))}</b><small>Week ${x.week_number}${extra?" · "+extra:""}</small></span><span class="cb-state" data-state="${x.state}">${x.clientReady?"Client-ready":STATE_LABEL[x.state]}</span></a>${x.sources?`<a class="cb-hooks" href="${e(stateUrl({tab:"hooks",program:x.program_id},{week:String(x.week_number),sub:x.sub_pillar}))}">${x.sources} source${x.sources===1?"":"s"}</a>`:""}</li>`;
+  return `<li data-slot="${x.slot_id}" data-state="${x.state}"><a href="${e(stateUrl({tab:"scripts",program:x.program_id},{week:String(x.week_number),sub:x.sub_pillar}))}"><span><b>${e(x.title||lessonTitle(x.program_id,x.week_number))}</b><small>Lesson ${x.week_number}${extra?" · "+extra:""}</small></span><span class="cb-state" data-state="${x.state}">${x.clientReady?"Client-ready":STATE_LABEL[x.state]}</span></a>${x.sources?`<a class="cb-hooks" href="${e(stateUrl({tab:"hooks",program:x.program_id},{week:String(x.week_number),sub:x.sub_pillar}))}">${x.sources} source${x.sources===1?"":"s"}</a>`:""}</li>`;
  };
  return `${tabs}<section class="cb-lessons" aria-label="${e(PROGRAMS[program].label)} lessons">${PILLARS[pillar].subs.map(sub=>{
   const list=mine.filter(x=>x.sub_pillar===sub).sort((a,b)=>a.week_number-b.week_number);
   return `<details${sub===s.sub?" open":""}><summary><b>${e(humanize(sub))}</b><span>${done(list)} of ${list.length}</span></summary><ul>${list.map(week).join("")}</ul></details>`;
  }).join("")}</section>`;
 }
+// Say it, get a card. It sits first on Film and Scripts, so it is there the moment Content opens.
+const captureProof=req=>signAdminForm(req,{action:"content-capture"});
+const captureBox=proof=>`<form class="cb-capture" data-capture data-proof="${e(proof)}"><label for="cb-capture-idea">What do you want to film?</label><textarea id="cb-capture-idea" rows="3" maxlength="${CAPTURE_LIMIT}" placeholder="Talk it out: the video style, the move, and who it’s for."></textarea><div class="cb-capture-row"><button type="button" data-capture-talk hidden>Talk</button><button class="cb-primary" data-capture-go>Make my card</button></div><p role="status"></p></form>`;
 export async function boardGet(req,db,render,kit){
  const u=new URL(req.url),wanted=u.searchParams.get("card");
+ // Signed forms last ten minutes, and this box can sit open far longer.
+ if(u.searchParams.has("capture"))return json(200,{ok:true,proof:await captureProof(req)});
  if(wanted!==null){
   const at=wanted.indexOf(":"),type=wanted.slice(0,at),row=Object.values(FILTERED).includes(type)?await readRecord(db,type,wanted.slice(at+1)):null;
   return row?json(200,{ok:true,task:await oneTask(req,db,row,type,kit)}):json(404,{error:"missing"});
@@ -243,7 +249,7 @@ export async function boardGet(req,db,render,kit){
    main+=`<div class="pipe-board rec-board" style="grid-template-columns:repeat(${cfg.stages.length},minmax(230px,1fr))" tabindex="0" aria-label="${e(cfg.label)} board">${cols.join("")}</div>${exports}`;
   }
  }
- const top=`<h1>Content</h1><div class="cb-bar">${boardNav(s.tab,s)}${programPick(s)}</div>${boardSub(s.tab,s)}${s.view==="coverage"||s.program==="unassigned"?"":pillarTabs(s,s.pillar,[["","All"],...pillarList])+methodPick(s)}${s.view==="coverage"?"":narrowed(s,cfg.stages)}${s.tab==="scripts"?"":searchBox(s)}`;
+ const top=`<h1>Content</h1>${s.tab==="scripts"&&s.view!=="coverage"?captureBox(await captureProof(req)):""}<div class="cb-bar">${boardNav(s.tab,s)}${programPick(s)}</div>${boardSub(s.tab,s)}${s.view==="coverage"||s.program==="unassigned"?"":pillarTabs(s,s.pillar,[["","All"],...pillarList])+methodPick(s)}${s.view==="coverage"?"":narrowed(s,cfg.stages)}${s.tab==="scripts"?"":searchBox(s)}`;
  const contract={programs:PROGRAMS,pillars:PILLARS,roles:ASSET_ROLES,states:CLASSIFICATION_STATES,target:{program:PROGRAMS[s.program]?s.program:"",pillar:s.pillar,week:s.week,sub:s.sub}};
  const page=render(`${kit.css}<style>${contentBoardCss}</style><div class="cb-page" data-content-board="${e(JSON.stringify(contract))}">${top}${main}</div>`,200,{script:pipelineScript+"\n"+courseUploadScript+"\n"+contentBoardScript,youtube:true,stream:true});
  // Remembered in this owner's browser only. Looking around never writes a record or a job setting.
@@ -286,6 +292,10 @@ export async function boardPost(req,db,origin,kit,env={}){
   }
   return new Response(null,{status:303,headers:{Location:"/admin/content?tab=settings","Cache-Control":"no-store"}});
  }
+ if(op==="capture"){
+  if(!await verifyAdminForm(req,f.get("proof"),"content-capture"))return json(403,{error:"expired"});
+  return capture(req,f,db,kit,env);
+ }
  const p=await verifyAdminForm(req,f.get("proof"),"record-script"),type=p?.rec;
  if(!p||!Object.values(FILTERED).includes(type))return json(403,{error:"expired"});
  const row=await readRecord(db,type,p.key);
@@ -323,7 +333,7 @@ export async function boardPost(req,db,origin,kit,env={}){
 const linksTo=(source,type,kit)=>type==="hook"?{source_hook_id:source.key}:type==="video"?{source_video_id:source.key,source_url:text(source.direct_video_url)}:{source_hook_id:kit.linkKey(source.source_hook_id),script_id:source.key};
 async function repackage(f,db,source,type,kit,reply){
  const id=f.get("draft_id")||"";
- if(!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))return json(400,{error:"invalid",message:"Start the draft again."});
+ if(!DRAFT_ID.test(id))return json(400,{error:"invalid",message:"Start the draft again."});
  const get=k=>(f.get(k)||"").replace(/\r\n/g,"\n").trim();
  const words={title:get("title"),spoken_hook:get("opening"),on_screen_hook:get("on_screen"),hook_pattern:get("pattern"),adaptation_note:get("note")};
  if(!words.title||!words.spoken_hook)return json(400,{error:"invalid",message:"Add a title and an opening line."});
@@ -340,15 +350,48 @@ async function repackage(f,db,source,type,kit,reply){
  return reply(row,"script");
 }
 
+const DRAFT_ID=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const NO_KEY="AI isn’t connected yet. Add ANTHROPIC_API_KEY as a secret in Cloudflare.";
+// What Claude is told about an original. Its creator is never named.
+const originalWords=(task,type)=>{
+ const b=task.board;
+ return [...b.original.filter(([k,v])=>v&&k!=="Creator"&&k!=="Spoken line check"),...(b.pattern?[["Hook pattern",b.pattern]]:[]),...(type==="script"?[]:[["Title",task.name]])];
+};
+// A dictated idea becomes a filed draft: match it to a saved original, then remake that original.
+async function capture(req,f,db,kit,env){
+ const id=f.get("draft_id")||"",idea=(f.get("idea")||"").replace(/\r\n/g,"\n").trim();
+ if(!DRAFT_ID.test(id))return json(400,{error:"invalid",message:"Reload the page and try again."});
+ if(!idea)return json(400,{error:"invalid",message:"Say or type your idea first."});
+ if(idea.length>CAPTURE_LIMIT)return json(400,{error:"invalid",message:"That’s a lot. Keep it under 4,000 characters."});
+ const key="SPIN-"+id;
+ const reply=async row=>json(200,{ok:true,task:await oneTask(req,db,row,"script",kit),note:text(row.match_note)});
+ // A retry after a lost reply finds the finished card instead of paying for another.
+ const made=await readRecord(db,"script",key);
+ if(made)return made.spin_idea===idea?reply(made):json(409,{error:"invalid",message:"Reload the page and try again."});
+ if(!env.ANTHROPIC_API_KEY)return json(503,{error:"setup",message:NO_KEY});
+ const [scripts,hooks,videos]=await Promise.all(["script","hook","video"].map(k=>loadEvery(db,k)));
+ const list=shortlist(originals({scripts,hooks,videos},{linkKey:kit.linkKey,stageOf:(r,type)=>kit.stageOf(r,kit.BOARDS[type])}),idea);
+ if(!list.length)return json(409,{error:"empty",message:"No saved video has its hook or script yet. Add one under Research first."});
+ const match=await matchIdea(env.ANTHROPIC_API_KEY,list,idea);
+ if(match.error)return json(match.error.status,{error:"ai",message:match.error.message});
+ const {type,row}=match.pick,task=await oneTask(req,db,row,type,kit);
+ // Only the original goes along. An older script made from it is about something else.
+ const {fields,error}=await spinScript(env.ANTHROPIC_API_KEY,{original:originalWords(task,type),current:[],idea,matched:true});
+ if(error)return json(error.status,{error:"ai",message:error.message});
+ const note=`${match.fit==="close"?"Matched":"Closest match"}: ${match.reason||"the best fit in your saved videos."} Filed in ${match.where}.`;
+ const record=Object.fromEntries(Object.entries({...fields,...linksTo(row,type,kit),...match.place,spin_idea:idea,match_note:note,status:"DRAFT",repackaged_from:type+":"+row.key}).filter(([,v])=>v!==null&&v!==""));
+ await writeRecord(db,"script",key,record,{revision:"new"});
+ return reply(await readRecord(db,"script",key));
+}
 async function spin(f,db,source,type,kit,reply,task,env){
  const id=f.get("draft_id")||"",idea=(f.get("idea")||"").replace(/\r\n/g,"\n").trim(),from=type+":"+source.key;
- if(!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))return json(400,{error:"invalid",message:"Start again from the card."});
+ if(!DRAFT_ID.test(id))return json(400,{error:"invalid",message:"Start again from the card."});
  if(idea.length>IDEA_LIMIT)return json(400,{error:"invalid",message:"Keep your idea under 2,000 characters."});
  // A retry after a lost reply finds the finished card instead of paying for another.
  const key="SPIN-"+id,made=await readRecord(db,"script",key);
  if(made)return made.repackaged_from===from?reply(made,"script"):json(409,{error:"invalid",message:"Start again from the card."});
- if(!env.ANTHROPIC_API_KEY)return json(503,{error:"setup",message:"AI isn’t connected yet. Add ANTHROPIC_API_KEY as a secret in Cloudflare."});
- const b=task.board,original=[...b.original.filter(([k,v])=>v&&k!=="Creator"&&k!=="Spoken line check"),...(b.pattern?[["Hook pattern",b.pattern]]:[]),...(type==="script"?[]:[["Title",task.name]])];
+ if(!env.ANTHROPIC_API_KEY)return json(503,{error:"setup",message:NO_KEY});
+ const b=task.board,original=originalWords(task,type);
  const current=type==="script"?b.fields.map(([k,l])=>[l,b.mine[k]]).filter(([,v])=>v):[];
  if(!idea&&!b.original.some(([k,v])=>v&&["Full original script","Spoken line","Beats"].includes(k))&&!b.mine.script)return json(400,{error:"invalid",message:"Nothing was saved about what this video says. Describe your idea and try again."});
  const {fields,error}=await spinScript(env.ANTHROPIC_API_KEY,{original,current,idea});

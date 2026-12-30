@@ -3,7 +3,7 @@
 // so it stays with the deck when an unmatched intake is later matched to a client.
 import {safeAdminPost} from "./admin-action-forms.mjs";
 import {PROGRAMS} from "./content-curriculum.mjs";
-import {renderPlanOfCare,planOfCareHeaders,deckValues,DECK_FIELDS,DECK_LIMITS} from "./plan-of-care.mjs";
+import {renderPlanOfCare,planOfCareHeaders,deckValues,DECK_FIELDS,DECK_LIMITS,PLANS} from "./plan-of-care.mjs";
 import {loadPortalPreview} from "./plan-of-care-portal.mjs";
 
 const table=`CREATE TABLE IF NOT EXISTS practice_deck_edits(
@@ -24,7 +24,7 @@ export function cleanDeck(values){
  for(const k of DECK_FIELDS){
   if(typeof values[k]!=="string")return null;
   const x=values[k].replace(/\s+/g," ").trim();
-  if(k==="program"?x&&!Object.hasOwn(PROGRAMS,x):k.startsWith("score")?!/^(|[1-9]|10)$/.test(x):x.length>DECK_LIMITS[k])return null;
+  if(k==="program"?x&&!Object.hasOwn(PROGRAMS,x):k==="length"?x&&!Object.hasOwn(PLANS,x):k.startsWith("score")?!/^(|[1-9]|10)$/.test(x):x.length>DECK_LIMITS[k])return null;
   out[k]=x;
  }
  return out;

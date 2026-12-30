@@ -6,7 +6,8 @@ import {ensureRecordTables} from "./job-record-store.mjs";
 import {readPhoto,readFile,fileReply,playerFor,isId} from "./course-media.mjs";
 import {loadLive,filesOf} from "./course-publish.mjs";
 import {accessFor,REMOVED} from "./portal-rules.mjs";
-import {ensurePortalTables,clientByEmail,cleanEmail,isEmail,makeKey,dropKey,readSettings,spendLink,sessionClient,underLimit,clearLimits,readMarks,setMark,clearMark,hashOf} from "./portal-store.mjs";
+import {ensurePortalTables,clientByEmail,cleanEmail,isEmail,makeKey,dropKey,readSettings,spendLink,sessionClient,underLimit,clearLimits,readMarks,setMark,clearMark,readCoach,saveCheckin,hashOf} from "./portal-store.mjs";
+import {checkinDue,didMark,planFor,readAnswers} from "./portal-coach.mjs";
 import {upcomingVisits} from "./portal-visits.mjs";
 import {clientScreen,clientFrame,canOpen,playScript,portalPage,portalBar,portalHeaders,HELP_EMAIL} from "./portal-view.mjs";
 
@@ -63,10 +64,11 @@ const enter=req=>page(req,"Open your program",card(`<h1 class="mp-title">Welcome
 async function show(req,env,ctx,db,u,now){
  const q=u.searchParams,client=await sessionClient(db,cookieOf(req),now),media=q.has("play")||q.has("photo")||q.has("file");
  if(!client)return q.has("play")?json(401,{ok:false}):media?new Response("Sign in first",{status:401,headers:base}):signIn(req,cookieOf(req)?{note:"Please sign in again.",headers:{"Set-Cookie":cookie("",0)}}:{});
- const [{items,texts},marks,settings]=await Promise.all([loadLive(db),readMarks(db,client.id),readSettings(db)]),a=accessFor(client,now);
+ const [{items,texts},marks,settings,coach]=await Promise.all([loadLive(db),readMarks(db,client.id),readSettings(db),media?null:readCoach(db,client.id)]),a=accessFor(client,now);
  // A calendar problem must never lock someone out of their program.
  const visits=settings.appointments==="on"&&!media&&["open","soon"].includes(a.state)?await upcomingVisits(db,client.email,now).catch(()=>{console.error("Portal appointments unavailable");return null;}):null;
- const m={client,a,items,texts,marks,visits,preview:false,to:link,photo:x=>link({photo:x.key}),file:(x,f)=>link({item:x.key,file:f.id})};
+ const due=checkinDue(client,a.today),check=due?{sunday:due,answers:coach?.checkins.find(c=>c.sunday===due)?.answers||null}:null;
+ const m={client,a,items,texts,marks,visits,plan:coach?.plan||null,check,preview:false,to:link,photo:x=>link({photo:x.key}),file:(x,f)=>link({item:x.key,file:f.id})};
  if(media){
   const id=q.get("play")||q.get("photo")||q.get("item"),x=items.find(x=>x.key===id),no=()=>q.has("play")?json(404,{ok:false}):new Response("Not available",{status:404,headers:base});
   if(!x||!canOpen(m,x))return no();
@@ -106,6 +108,16 @@ async function post(req,env,ctx,db,u,{origin,sendMail,now}){
  if(a.state!=="open")return go(programPortalPath);
  const mark=async name=>f.get("on")==="1"?setMark(db,client.id,name,now):clearMark(db,client.id,name);
  if(op==="day"){await mark("day:"+a.today);return go(back+"#movements");}
+ if(op==="did"&&isId(f.get("id"))){
+  const [{items},coach]=await Promise.all([loadLive(db),readCoach(db,client.id)]),p=planFor({client,a,items,plan:coach.plan}).list.find(p=>p.x.key===f.get("id")),slot=Number(f.get("slot"));
+  if(p&&(slot===1||slot===2&&p.times===2))await mark(didMark(a.today,slot,p.x.key));
+  return go(back+"#i-"+f.get("id"));
+ }
+ if(op==="checkin"){
+  const answers=readAnswers(f),due=checkinDue(client,a.today);
+  if(answers&&due&&f.get("sunday")===due)await saveCheckin(db,client.id,due,answers,now);
+  return go(programPortalPath+"#checkin");
+ }
  if(op==="done"&&isId(f.get("id"))){
   const {items,texts}=await loadLive(db),x=items.find(x=>x.key===f.get("id"));
   if(x&&canOpen({client,a,items,texts},x))await mark("done:"+x.key);

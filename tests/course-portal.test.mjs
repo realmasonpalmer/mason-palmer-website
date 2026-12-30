@@ -29,7 +29,7 @@ const put=(x,role,program,week,sub,more={})=>{const id=uuid();x.db.sql.prepare("
 test("an upload is transcribed, seen and filed into the course",async t=>{
  const x=setup(t),{id,start,end}=await x.upload({note:"For desk people"});
  assert.equal(start.url,"https://upload.videodelivery.net/one-time");assert.equal(start.mode,"basic");assert.equal(x.stream.uploads[0].requireSignedURLs,true);
- assert.equal(end.item.state,"placed");assert.match(end.item.where,/Neck & Shoulders · Week 1 · Body scan/);assert.deepEqual(x.stream.generated,["vid1"]);
+ assert.equal(end.item.state,"placed");assert.match(end.item.where,/Neck & Shoulders · Lesson 1 · Body scan/);assert.deepEqual(x.stream.generated,["vid1"]);
  const saved=x.row(ITEM,id);assert.equal(saved.transcript,"Let your shoulders be heavy.\nNow roll one slowly.");assert.equal(saved.slot_id,"N01-body_scan");
  const content=x.claude()[0].body.messages[0].content;assert.equal(content.filter(c=>c.type==="image").length,4);
  for(const part of ["Let your shoulders be heavy.","For desk people","S-2 | Morning back scan"])assert.ok(content.at(-1).text.includes(part),part);
@@ -104,13 +104,14 @@ test("film next goes week by week, picks the missing method and uses cards that 
  const fresh=filmNext([],cards);assert.equal(fresh[0].week_number,1);assert.equal(fresh[0].role,"lesson");assert.deepEqual(new Set(fresh.slice(0,2).map(x=>x.program_id)).size,2);assert.equal(fresh[2].role,"practice");
  assert.ok(fresh.some(x=>x.card?.key==="S-5"&&x.card.stage==="FILMED"));assert.equal(new Set(fresh.map(x=>x.card?.key).filter(Boolean)).size,fresh.filter(x=>x.card).length);
  const some=[mk("lesson","neck_shoulders",1,"somatic_awareness"),mk("practice","neck_shoulders",1,"breathwork")],n=filmNext(some,[],{program:"neck_shoulders"})[0];
- assert.equal(n.week_number,2);assert.ok(!["somatic_awareness","breathwork"].includes(n.sub_pillar));assert.match(n.why,/Week 2 has no lesson yet, and Listen has no/);
+ assert.equal(n.week_number,2);assert.ok(!["somatic_awareness","breathwork"].includes(n.sub_pillar));assert.match(n.why,/Lesson 2 has no lesson video yet, and Listen has no/);
  assert.equal(filmNext(some,[],{focus:"lower_back"})[0].program_id,"lower_back");
  assert.ok(fresh.filter(x=>x.role==="practice").every(x=>!["anatomy","self_assessment"].includes(x.sub_pillar)));
  // A full course asks for nothing it already has.
  const full=[];for(let i=0;i<400;i++){const x=filmNext(full,[],{count:1})[0];if(!x)break;full.push(mk(x.role,x.program_id,x.week_number,x.sub_pillar));}
- assert.equal(filmNext(full,[]).length,0);assert.ok(WEEKS.every(w=>full.filter(x=>x.lesson_id===w.id&&x.role==="practice").length>=3));
- assert.deepEqual(weekMovements([...some,mk("practice","neck_shoulders",2,"body_scan")],"neck_shoulders",2).map(x=>Boolean(x.repeat)),[false,true]);
+ assert.equal(filmNext(full,[]).length,0);assert.ok(WEEKS.every(w=>full.filter(x=>x.lesson_id===w.id&&x.role==="practice").length===1),"one movement is enough");
+ // Only what a lesson includes: nothing borrowed from earlier lessons, nothing left out.
+ assert.equal(weekMovements(some,"neck_shoulders",2).length,0);assert.equal(weekMovements([...some,...Array.from({length:7},()=>mk("practice","neck_shoulders",2,"body_scan"))],"neck_shoulders",2).length,7);
 });
 test("the client preview never shows private notes, and says nothing is saved",async t=>{
  const x=setup(t);put(x,"lesson","neck_shoulders",1,"body_scan",{title:"Lesson <one>",note:"PRIVATE",transcript:"PRIVATE",reason:"PRIVATE"});put(x,"practice","neck_shoulders",1,"breathwork",{title:"Slow breath"});put(x,"lesson","neck_shoulders",1,"anatomy",{title:"Hidden",state:"filing"});

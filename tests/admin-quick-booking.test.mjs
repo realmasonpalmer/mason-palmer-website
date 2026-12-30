@@ -144,8 +144,8 @@ test("owner Worker route requires access and signed review before writing",async
  const visitId=event.id;
  const edit=await post("quick-edit",{kind:"move",proof:await signed({action:"quick-edit",visitId,expectedStart:start})});
  assert.equal(edit.status,200);
- const ep=(await edit.text()).match(/name="proof" value="([^"]+)"/)[1];
- const preview=await post("quick-change-review",{target:second,proof:ep});
+ const ep=(await edit.text()).match(/action="\/admin\/actions\/quick-change-review"[^>]*><input type="hidden" name="proof" value="([^"]+)"/)[1];
+ const preview=await post("quick-change-review",{target:second,durationMinutes:"90",proof:ep});
  assert.equal(preview.status,200);assert.equal(event.start.dateTime,start);assert.equal(sent,1);
  const mp=(await preview.text()).match(/name="proof" value="([^"]+)"/)[1];
  const mr=await post("quick-change-apply",{proof:mp});
@@ -179,7 +179,7 @@ test("owner Worker route requires access and signed review before writing",async
  assert.match(lastHourHtml,/<option value="30">Complimentary 30-minute massage<\/option>/);
  assert.doesNotMatch(lastHourHtml,/<option value="90">/);
  const compProof=await signed({action:"quick-review",slot:flexibleStart});
- assert.equal((await post("quick-review",{clientId:"alpha",proof:compProof,durationMinutes:"60"})).status,400);
+ assert.equal((await post("quick-review",{clientId:"alpha",proof:compProof,durationMinutes:"60"})).status,200);
  assert.equal((await post("quick-review",{clientId:"alpha",proof:compProof,durationMinutes:"30",plan:"single"})).status,400);
  const shortReview=await post("quick-review",{name:"Jordan Sample",email:"jordan@example.test",phone:"5035550123",proof:compProof,durationMinutes:"30"});
  assert.equal(shortReview.status,200);
@@ -206,8 +206,8 @@ test("owner Worker route requires access and signed review before writing",async
  assert.equal((await post("quick-confirm",{proof:shortProof,package:"none"})).status,200);
  assert.equal(sent,4);
  const startMove=await post("quick-edit",{kind:"move",proof:await signed({action:"quick-edit",visitId:shortId,expectedStart:flexibleStart})});
- const movProof=(await startMove.text()).match(/name="proof" value="([^"]+)"/)[1];
- const shortPreview=await post("quick-change-review",{target:second,proof:movProof});
+ const movProof=(await startMove.text()).match(/action="\/admin\/actions\/quick-change-review"[^>]*><input type="hidden" name="proof" value="([^"]+)"/)[1];
+ const shortPreview=await post("quick-change-review",{target:second,durationMinutes:"30",proof:movProof});
  const shortMoveProof=(await shortPreview.text()).match(/name="proof" value="([^"]+)"/)[1];
  assert.match(await (await post("quick-change-apply",{proof:shortMoveProof})).text(),/Appointment rescheduled/);
  assert.equal(event.start.dateTime,second);assert.equal(Date.parse(event.end.dateTime)-Date.parse(second),30*60000);
@@ -298,9 +298,8 @@ test("owner Worker route requires access and signed review before writing",async
  await saveLegacyClient(db,{id:legacyClient,first:"Short",last:"Legacy",email:"short-legacy@example.test",phone:"+15035550222",minutes:60,credits:1});
  const legacyStart="2026-12-21T18:00:00.000Z";
  const staffReview=await post("quick-review",{clientId:legacyClient,durationMinutes:"60",proof:await signed({action:"quick-review",slot:legacyStart})});
- assert.equal(staffReview.status,200);const legacyPage=await staffReview.text();assert.match(legacyPage,/60 minutes/);assert.match(legacyPage,/imported 60-minute credit/);assert.doesNotMatch(legacyPage,/value="none"/);
+ assert.equal(staffReview.status,200);const legacyPage=await staffReview.text();assert.match(legacyPage,/60 minutes/);assert.match(legacyPage,/imported 60-minute credit/);assert.match(legacyPage,/value="none"[^>]*checked/);
  const legacyProof=legacyPage.match(/name="proof" value="([^"]+)"/)[1];
- assert.equal((await post("quick-confirm",{proof:legacyProof,package:"none"})).status,400);
  const legacyConfirm=await post("quick-confirm",{proof:legacyProof,package:legacyId});assert.equal(legacyConfirm.status,200,await legacyConfirm.clone().text());
  assert.equal(Date.parse(event.end.dateTime)-Date.parse(event.start.dateTime),3600000);
  assert.equal(sql.prepare("SELECT remaining FROM practice_quick_book_packages WHERE id=?").get(legacyId).remaining,0);

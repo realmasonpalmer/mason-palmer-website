@@ -112,3 +112,14 @@ The box at the bottom of every card asks Claude for a near twin of the original,
 - Claude gets the saved transcript, hooks, beats and visual notes. It does not watch the clip.
 - One request per click. A retry after a dropped connection returns the card already made.
 - Scheduled jobs are not involved. They see the result as an ordinary draft script.
+
+## Make a card from an idea
+
+The box at the top of Film and Scripts takes a spoken or typed idea and returns one finished `DRAFT` script (`src/content-match.mjs`).
+
+- Matching: up to 120 saved originals go to Claude, `READY TO FILM` first, then unrejected hooks and videos. Only items with a saved original hook or script count.
+- Claude picks by video format first, then hook, then body area, and names the program and method. It then rewrites that original around the idea.
+- Filing is saved as `proposed` with no week. The owner confirms it in the card. An unclear idea stays Unassigned.
+- `match_note` says why it matched and where it went. `spin_idea` keeps the idea. The original is linked and never changed.
+- Two Claude requests per card. A retry with the same words returns the card already made.
+- The Talk button shows only where the browser supports speech input. The phone keyboard's mic always works.

@@ -11,12 +11,12 @@ export async function checkoutLeads(db,gate=false,allActivity=false,limit=150){
  const {results=[]}=await db.prepare(`WITH latest AS (
  SELECT l.*,CASE WHEN p.stripe_session_id IS NOT NULL AND (payment.booking_id IS NOT NULL OR p.id LIKE 'topup:%') THEN 'Paid'
  WHEN l.stripe_session_id IS NOT NULL THEN 'Checkout created'
- ${gate?"WHEN l.entry_cta LIKE 'gift-%' THEN 'Gift card requested'":""}
+ ${gate?"WHEN l.entry_cta LIKE 'gift-%' THEN 'Gift card requested' WHEN l.entry_cta='discovery-call' THEN 'Call booked' WHEN l.entry_cta='course-waitlist' THEN 'Joined waitlist'":""}
  ELSE 'Details submitted' END status
  FROM practice_checkout_leads l LEFT JOIN purchases p ON p.stripe_session_id=l.stripe_session_id
  LEFT JOIN practice_bookings b ON b.purchase_id=p.id
  LEFT JOIN practice_payments payment ON payment.booking_id=b.id
- WHERE (l.created_at>=datetime('now','-30 days')${gate?" OR l.entry_cta IN ('admin-past-client','admin-facebook','admin-instagram','admin-facebook-engaged','admin-instagram-engaged')":""})
+ WHERE (l.created_at>=datetime('now','-30 days')${gate?" OR l.entry_cta IN ('course-waitlist','admin-import','admin-past-client','admin-facebook','admin-instagram','admin-facebook-engaged','admin-instagram-engaged')":""})
  ), dedup AS (
  SELECT *, row_number() OVER(PARTITION BY CASE WHEN email='' THEN id ELSE email END,plan,starts_at${gate?",entry_cta":""} ORDER BY (status='Paid') DESC,
  (status='Checkout created') DESC, created_at DESC,id DESC) AS rk FROM latest

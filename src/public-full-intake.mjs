@@ -52,16 +52,33 @@ export async function readMatchedIntakes(db){
  return results||[];
 }
 const reply=(error,status)=>Response.json(error?{error}:{ok:true},{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
+const unavailable="The form couldn’t be saved. Your answers are still here. Please try again.";
+const sameOriginJson=(req,origin)=>req.headers.get("Origin")===origin&&!["same-site","cross-site"].includes(req.headers.get("Sec-Fetch-Site"))&&/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||"");
+// Which of these clients already have a full intake on their record.
+export async function clientsWithFullIntake(db){
+ if(!(await existing(db))?.present)return new Set();
+ const {results}=await db.prepare("SELECT DISTINCT client_id FROM practice_full_intakes WHERE client_id IS NOT NULL").bind().all();
+ return new Set((results||[]).map(r=>r.client_id));
+}
+// Staff opened this form from an appointment, so the client is already known:
+// save to that record even when the client corrects their contact details.
+export async function saveClientFullIntake(req,db,{origin,phone,clientId}){
+ if(!sameOriginJson(req,origin))return reply("Not found.",404);
+ try{return await storeFullIntake(req,db,phone,()=>clientId);}catch{return reply(unavailable,503);}
+}
 export async function fullIntakePublic(req,env,{origin,phone,loadContact}){
  const url=new URL(req.url);
  if(url.origin!==origin)return reply("Not found.",404);
  if(["GET","HEAD"].includes(req.method)&&/^\/intake\/?$/.test(url.pathname))return fullIntakeBlank(req,{publicForm:true});
  if(url.pathname!=="/api/intake"||req.method!=="POST")return reply("Not found.",404);
- if(req.headers.get("Origin")!==origin||["same-site","cross-site"].includes(req.headers.get("Sec-Fetch-Site"))||!/^application\/json(?:;|$)/i.test(req.headers.get("Content-Type")||""))return reply("Not found.",404);
- const unavailable="The form couldn’t be saved. Your answers are still here. Please try again.";
+ if(!sameOriginJson(req,origin))return reply("Not found.",404);
  try{
   if(!env.PRACTICE_DB||!env.FULL_INTAKE_RATE)return reply(unavailable,503);
   if(!(await env.FULL_INTAKE_RATE.limit({key:req.headers.get("CF-Connecting-IP")||"unknown"})).success)return reply("Too many tries. Please wait a minute and try again.",429);
+  return await storeFullIntake(req,env.PRACTICE_DB,phone,data=>matchFullIntake(env.PRACTICE_DB,data,loadContact));
+ }catch{return reply(unavailable,503);}
+}
+async function storeFullIntake(req,db,phone,findClient){
   if(!req.body)return reply("Invalid form.",400);
   const reader=req.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
   let size=0,text="";
@@ -78,17 +95,15 @@ export async function fullIntakePublic(req,env,{origin,phone,loadContact}){
   let b;try{b=JSON.parse(text);}catch{return reply("Invalid form.",400);}
   const data=parseFullIntake(b,phone);
   if(!data||b.company)return reply("Check your contact details and add your signature.",400);
-  const db=env.PRACTICE_DB;
-  const clientId=await matchFullIntake(db,data,loadContact);
+  const clientId=await findClient(data);
   if(!(await existing(db))?.present)await db.prepare(createFullIntakeTable).run();
   await db.prepare(`INSERT INTO practice_full_intakes(id,client_id,version,name,email,phone,appointment_date,answers,signature)
     VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`)
    .bind(data.id,clientId,data.version,data.name,data.email,data.phone,data.date,JSON.stringify(data.goals),JSON.stringify(data.signature)).run();
   return reply(null,200);
- }catch{return reply(unavailable,503);}
 }
-export function renderFullIntakes(rows,{esc,when,planHref,matchControl}){
- return rows.map(r=>{
+export function renderFullIntakes(rows,{esc,when,planHref,matchControl,openNewest=false}){
+ return rows.map((r,i)=>{
   const questions=[1,2,3].includes(r.version)?questionSets[r.version]:null;
   if(!questions)return "";
   const v3=r.version===3?readV3(r.answers):null;
@@ -96,7 +111,7 @@ export function renderFullIntakes(rows,{esc,when,planHref,matchControl}){
   let goals,s;try{goals=v3?v3.goals:JSON.parse(r.answers);s=JSON.parse(r.signature);}catch{return "";}
   if(!Array.isArray(goals)||goals.length!==questions.length||!s)return "";
   const signature=s.mode==="type"?esc(s.value):Array.isArray(s.value)?'<svg role="img" aria-label="Drawn signature" viewBox="0 0 1000 1000" preserveAspectRatio="none" width="230" height="105"><g fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">'+s.value.filter(Array.isArray).map(line=>'<polyline points="'+line.filter(p=>Array.isArray(p)&&p.length===2&&p.every(x=>Number.isInteger(x)&&x>=0&&x<=1000)).map(p=>p.join(",")).join(" ")+'"/>').join("")+'</g></svg>':"";
-  return '<li><details><summary>'+esc(r.name)+' · '+esc(when(r.submitted_at))+'</summary><p>'+esc(r.email)+' · '+esc(r.phone)+'</p>'+
+  return '<li><details'+(openNewest&&i===0?' open':'')+'><summary>Full intake form · '+esc(r.name)+' · '+esc(when(r.submitted_at))+'</summary><p>'+esc(r.email)+' · '+esc(r.phone)+'</p>'+
    (r.appointment_date?'<p>Appointment: '+esc(r.appointment_date)+'</p>':"")+'<dl class="intake-list">'+(v3?'<dt>'+esc(issueQuestion)+'</dt><dd>'+(v3.issues.map(x=>esc(x.area||"Area not named")+(x.score?' · <strong>'+x.score+'/10</strong>':"")).join("<br>")||"Not answered")+'</dd>':"")+goals.map((g,i)=>'<dt>'+esc(questions[i])+'</dt><dd>'+esc(g||"Not answered")+'</dd>').join("")+
    '</dl><p>Public intake · consent and limited release signed · form v'+r.version+'</p>'+'<div>'+signature+'</div></details>'+(planHref?'<p><a class="primary" target="_blank" rel="noopener" href="'+esc(planHref(r))+'">Open slide deck</a></p>':"")+(matchControl?matchControl(r):"")+'</li>';
  }).join("");

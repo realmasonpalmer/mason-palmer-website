@@ -39,7 +39,7 @@ test("only concrete boards and a stage on that board are accepted",()=>{
   for(const [pipeline,{stages}] of Object.entries(sequencePipelines))
     for(const [stage] of stages)
       assert.deepEqual(read({...d,trigger,pipeline,stage}),canonical({...d,trigger,pipeline,stage}));
-  for(const [pipeline,stage] of [["all","new"],["b2b","paid"],["b2c","engaged"],["instagram","closed"],
+  for(const [pipeline,stage] of [["all","new"],["b2b","paid"],["b2c","social"],["instagram","closed"],
      ["facebook","followed_up"],["constructor","new"],[[], "new"], [{toString:null}, "new"]])
     assert.equal(read({...d,trigger,pipeline,stage}),null);
   assert.equal(read({...d,trigger,pipeline:"b2b"}),null);

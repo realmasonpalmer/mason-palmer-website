@@ -1,16 +1,19 @@
 // Every client screen. The signed-in portal and the owner's preview both draw from here, so the
 // preview can't drift from the real thing. It only receives course text and media for one client.
 //
-// m: {client,a,items,texts,marks,visits,preview,to(params),photo(x),file(x,f),toggle(fields)}
+// m: {client,a,items,texts,marks,visits,plan,check,preview,to(params),photo(x),file(x,f),toggle(fields)}
 //   a       accessFor(client,now)
 //   items   what may be shown, already limited to placed work
 //   visits  confirmed appointment times, or null when the portal doesn't show them
+//   plan    the daily plan Mason set, or null to follow the program
+//   check   {sunday,answers} for the open weekly check-in, or null
 //   to      builds a link to another screen
 //   toggle  preview only: a link that pretends to press a button. Nothing is saved.
 import {PROGRAMS,PILLARS,humanize} from "./content-curriculum.mjs";
 import {WEEKS,weekItems,weekMovements,hasSession,hasAssessment} from "./course-plan.mjs";
 import {filesOf} from "./course-publish.mjs";
-import {niceDay,practiceDays,PRACTICE_GOAL,PROGRAM_WEEKS} from "./portal-rules.mjs";
+import {CHECKIN,didMark,isConcern,planFor} from "./portal-coach.mjs";
+import {niceDay,practiceDays,practicedSince,LESSONS} from "./portal-rules.mjs";
 import {visitTime} from "./portal-visits.mjs";
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const paras=x=>String(x||"").split(/\n{2,}/).filter(Boolean).map(p=>`<p>${e(p).replace(/\n/g,"<br>")}</p>`).join("");
@@ -22,10 +25,12 @@ export const HELP_EMAIL="hello@masonpalmer.co";
 export function weekView({program,week,items,texts}){
  const w=WEEKS.find(w=>w.program===program&&w.week===week),t=texts.get(w.id)||{},list=weekItems(items,w.id);
  return {...w,title:t.title||w.title,overview:t.overview||"",practice:t.practice||"",checkin:t.checkin||"",assessment:hasAssessment(week)?t.assessment||"":"",ready:texts.has(w.id),
-  lessons:list.filter(x=>x.role==="lesson"&&x.media!=="photo"),movements:weekMovements(items,program,week),extras:list.filter(x=>x.role==="extra"||x.media==="photo"||x.role==="practice"&&x.media==="text"),session:hasSession(week),assess:hasAssessment(week)};
+  lessons:list.filter(x=>x.role==="lesson"&&x.media!=="photo"),movements:weekMovements(items,program,week),extras:list.filter(x=>x.role==="extra"||x.media==="photo"||x.role==="practice"&&x.media==="text")};
 }
 export const canOpen=(m,x)=>m.a.canOpen(x);
 const isDone=(m,x)=>m.marks.has("done:"+x.key);
+const isHeld=(m,x)=>Boolean(m.plan?.paused?.includes(x.key));
+const HELD="Mason paused this one for you. Leave it out until he says it’s okay.";
 const nothing=v=>!v.lessons.length&&!v.movements.length;
 function weekState(m,v){
  if(nothing(v))return "Being prepared";
@@ -34,95 +39,113 @@ function weekState(m,v){
  return v.lessons.some(x=>isDone(m,x)||m.marks.has("seen:"+x.key))||practiceDays(m.marks,m.client,v.week)?"In progress":"Not started";
 }
 const viewOf=(m,week)=>weekView({program:m.client.program_id,week,items:m.items,texts:m.texts});
-const allWeeks=m=>Array.from({length:m.a.weeks},(_,i)=>viewOf(m,i+1));
+const allWeeks=m=>Array.from({length:m.a.lessons},(_,i)=>viewOf(m,i+1));
 const first=m=>m.client.name?m.client.name.split(/\s+/)[0]:"";
 
 const tag=x=>x.draft?'<span class="mp-draft">Draft</span>':"";
 const media=(m,x)=>x.media==="text"?"":x.media==="photo"?`<img class="mp-shot" src="${e(m.photo(x))}" alt="${e(x.title)}" loading="lazy">`:`<button type="button" class="mp-shot" data-play="${e(x.key)}" aria-label="Play ${e(x.title)}"><span class="mp-play" aria-hidden="true"></span></button>`;
 const itemLink=(m,x,from)=>e(m.to({item:x.key,...from}));
 const spot=x=>"i-"+x.key;
-const tile=(m,x,from)=>`<a class="mp-tile" id="${e(spot(x))}" href="${itemLink(m,x,from)}">${x.media==="photo"?`<img class="mp-shot" src="${e(m.photo(x))}" alt="" loading="lazy">`:x.media==="text"?'<span class="mp-shot mp-text" aria-hidden="true">Read</span>':`<span class="mp-shot" data-poster="${e(x.key)}" aria-hidden="true"><span class="mp-play"></span></span>`}<b>${e(x.title)}</b>${tag(x)}<small>${e([humanize(x.sub_pillar),minutes(x.duration),isDone(m,x)?"Done":""].filter(Boolean).join(" · "))}</small></a>`;
+const tile=(m,x,from)=>`<a class="mp-tile" id="${e(spot(x))}" href="${itemLink(m,x,from)}">${x.media==="photo"?`<img class="mp-shot" src="${e(m.photo(x))}" alt="" loading="lazy">`:x.media==="text"?'<span class="mp-shot mp-text" aria-hidden="true">Read</span>':`<span class="mp-shot" data-poster="${e(x.key)}" aria-hidden="true"><span class="mp-play"></span></span>`}<b>${e(x.title)}</b>${tag(x)}<small>${e([humanize(x.sub_pillar),minutes(x.duration),isHeld(m,x)?"Paused":isDone(m,x)?"Done":""].filter(Boolean).join(" · "))}</small></a>`;
 // In the preview a button only pretends: it reloads the made-up client with that change.
-const button=(m,fields,label,look="mp-button")=>m.preview?`<a class="${look}" href="${e(m.toggle(fields))}">${e(label)}</a>`
- :`<form method="post">${Object.entries(fields).map(([k,v])=>`<input type="hidden" name="${k}" value="${e(v)}">`).join("")}<button class="${look}">${e(label)}</button></form>`;
+const button=(m,fields,label,look="mp-button",about="")=>m.preview?`<a class="${look}" href="${e(m.toggle(fields))}"${about?` aria-label="${e(about)}"`:""}>${e(label)}</a>`
+ :`<form method="post">${Object.entries(fields).map(([k,v])=>`<input type="hidden" name="${k}" value="${e(v)}">`).join("")}<button class="${look}"${about?` aria-label="${e(about)}"`:""}>${e(label)}</button></form>`;
 const doneButton=(m,x,back)=>isDone(m,x)?`<div class="mp-row"><span class="mp-done">Done</span>${button(m,{op:"done",id:x.key,on:"",back},"Mark as not done","mp-quiet")}</div>`:button(m,{op:"done",id:x.key,on:"1",back},"Mark as done");
 const fileList=(m,x)=>{const list=filesOf(x);return list.length?`<section class="mp-card"><h2>Files</h2><ul class="mp-list">${list.map(f=>`<li><a href="${e(m.file(x,f))}"><b>${e(f.name)}</b><small>${size(f.size)}</small></a></li>`).join("")}</ul></section>`:"";};
 const soon=text=>`<p class="mp-soon">${e(text)}</p>`;
 
-// What is coming: the next appointment, the next week, and the end of access.
+// What is coming: the next appointment, the next lesson, and the end of access.
 function comingUp(m){
  const {a,client,visits}=m,next=a.next,rows=[];
  if(visits?.length)rows.push(["Your next appointment",visitTime(visits[0],client.time_zone)]);
- if(next)rows.push([`Week ${next}: ${viewOf(m,next).title}`,"Opens "+niceDay(a.opensOn(next))]);
+ if(next)rows.push([`Lesson ${next}: ${viewOf(m,next).title}`,"Opens "+niceDay(a.opensOn(next))]);
  if(client.ends_on)rows.push(["Your access","Through "+niceDay(client.ends_on)]);
  return rows.length?`<section class="mp-card"><h2>Coming up</h2><dl>${rows.map(([k,v])=>`<div><dt>${e(k)}</dt><dd>${e(v)}</dd></div>`).join("")}</dl></section>`:"";
 }
 function progressCard(m){
  const views=allWeeks(m),open=views.filter(v=>m.a.isOpen(v.week)).flatMap(v=>v.lessons),done=open.filter(x=>isDone(m,x)).length;
- return `<section class="mp-card"><h2>Your progress</h2><p>${open.length?`<b>${done} of ${open.length}</b> open ${open.length===1?"lesson":"lessons"} done`:"Your first lesson will show here."}</p><ol class="mp-steps">${views.map(v=>{const on=m.a.isOpen(v.week),st=on?weekState(m,v)||"Open":"Opens "+niceDay(m.a.opensOn(v.week),true);return `<li data-on="${on?st==="Complete"?"done":"open":""}"${v.week===m.a.current?' aria-current="step"':""}>${on?`<a href="${e(m.to(v.week===m.a.current?{}:{week:v.week}))}">Week ${v.week}</a>`:`<span>Week ${v.week}</span>`}<small>${e(st)}</small></li>`;}).join("")}</ol></section>`;
+ return `<section class="mp-card"><h2>Your progress</h2><p>${open.length?`<b>${done} of ${open.length}</b> open ${open.length===1?"lesson":"lessons"} done`:"Your first lesson will show here."}</p><ol class="mp-steps">${views.map(v=>{const on=m.a.isOpen(v.week),st=on?weekState(m,v)||"Open":"Opens "+niceDay(m.a.opensOn(v.week),true);return `<li data-on="${on?st==="Complete"?"done":"open":""}"${v.week===m.a.current?' aria-current="step"':""}>${on?`<a href="${e(m.to(v.week===m.a.current?{}:{week:v.week}))}">Lesson ${v.week}</a>`:`<span>Lesson ${v.week}</span>`}<small>${e(st)}</small></li>`;}).join("")}</ol></section>`;
 }
 const helpCard=()=>`<section class="mp-card"><h2>Need a hand?</h2><p>Ask about a movement, your schedule or anything that feels off.</p><p><a href="mailto:${HELP_EMAIL}">Email Mason</a></p></section>`;
 
+const moveCard=(m,x,from,more="")=>`<article class="mp-move" id="${e(spot(x))}">${media(m,x)}<div><h3><a href="${itemLink(m,x,from)}">${e(x.title)}</a>${tag(x)}</h3>${more||(x.description?`<p>${e(x.description)}</p>`:"")}</div></article>`;
+const didIt=(m,p,slot)=>m.marks.has(didMark(m.a.today,slot,p.x.key));
+const slots=p=>p.times===2?[1,2]:[1];
+// One button for once a day, two for morning and evening.
+function planRow(m,p,from,back){
+ const checks=slots(p).map(n=>{const on=didIt(m,p,n),name=p.times===2?["Morning","Evening"][n-1]:on?"Done today":"Check off";
+  return button(m,{op:"did",id:p.x.key,slot:n,on:on?"":"1",back},(on?"✓ ":"")+name,on?"mp-quiet mp-ticked":"mp-quiet",`${p.x.title}, ${p.times===2?name.toLowerCase():"today"}: ${on?"done, tap to undo":"check off"}`);}).join("");
+ return moveCard(m,p.x,from,`${p.amount?`<p><b>${e(p.amount)}</b></p>`:p.x.description?`<p>${e(p.x.description)}</p>`:""}<div class="mp-checks">${checks}</div>`);
+}
+function checkinCard(m){
+ const c=m.check;if(!c)return "";
+ if(c.answers)return `<section class="mp-note" id="checkin"><b>Thanks for checking in</b><p>${isConcern(c.answers)?`Leave out anything that doesn’t feel good, and <a href="mailto:${HELP_EMAIL}">email Mason</a> before you try it again. If you’re worried about it, check with your doctor.`:"Mason reads these on Mondays."}</p></section>`;
+ const intro=m.texts.get(WEEKS.find(w=>w.program===m.client.program_id&&w.week===m.a.current)?.id)?.checkin;
+ return `<section class="mp-next" id="checkin"><p class="mp-eyebrow">Four quick taps</p><h2>Your weekly check-in</h2>${paras(intro)}<form method="post" class="mp-asks"><input type="hidden" name="op" value="checkin"><input type="hidden" name="sunday" value="${e(c.sunday)}">${CHECKIN.map(q=>`<fieldset><legend>${e(q.ask)}</legend><div>${Object.entries(q.options).map(([v,l])=>`<label><input type="radio" name="${q.id}" value="${v}" required><span>${e(l)}</span></label>`).join("")}</div></fieldset>`).join("")}<button class="mp-button"${m.preview?" disabled":""}>${m.preview?"Clients send it here":"Send to Mason"}</button></form><p class="mp-soon">Want to say more? <a href="mailto:${HELP_EMAIL}">Email Mason</a>.</p></section>`;
+}
 function weekScreen(m,week){
  const v=viewOf(m,week),{a,client}=m,now=week===a.current,from={from:"week",...(now?{}:{week})},back=m.to(now?{}:{week});
- const days=practiceDays(m.marks,client,week),today=m.marks.has("day:"+a.today),empty=nothing(v);
- const hero={eyebrow:`${PROGRAMS[client.program_id].label} · Week ${week} of ${a.weeks}`,title:v.title,tall:now,back:now?null:[m.to({screen:"program"}),"Program"],
-  text:now?m.marks.size?`Welcome back${first(m)?", "+first(m):""}.`:`Welcome${first(m)?", "+first(m):""}. A new week opens on a schedule. Start with this week’s lesson, then practice a little.`:week<a.current?`You’re looking back at week ${week}. Everything here is still yours to use.`:`Week ${week} is open too. Start it whenever you like.`};
+ const days=now?practicedSince(m.marks,a.weekFrom):practiceDays(m.marks,client,week),fresh=now&&a.opensOn(week)>=a.weekFrom,plan=now?planFor(m):{own:false,all:[],list:[],note:""},total=plan.list.reduce((n,p)=>n+p.times,0),did=plan.list.reduce((n,p)=>n+slots(p).filter(s=>didIt(m,p,s)).length,0),empty=nothing(v)&&!plan.list.length;
+ const hero={eyebrow:`${PROGRAMS[client.program_id].label} · ${now?`Week ${a.programWeek} of ${a.programWeeks} · ${a.focus}`:`Lesson ${week} of ${a.lessons}`}`,title:v.title,tall:now,back:now?null:[m.to({screen:"program"}),"Program"],
+  text:now?m.marks.size?`Welcome back${first(m)?", "+first(m):""}.`:`Welcome${first(m)?", "+first(m):""}. Lessons open on a schedule. Start with this one, then practice a little each day.`:week<a.current?`You’re looking back at lesson ${week}. Everything here is still yours to use.`:`Lesson ${week} is open too. Start it whenever you like.`};
  const side=progressCard(m)+comingUp(m)+helpCard();
  const behind=now?allWeeks(m).find(w=>w.week!==week&&a.isOpen(w.week)&&w.lessons.some(x=>!isDone(m,x))):null,ahead=behind?.week>week;
  const todo=v.lessons.find(x=>!isDone(m,x)),resume=todo&&m.marks.has("seen:"+todo.key);
- const catchUp=behind?`<p class="mp-catch">${empty?"In the meantime, you can":ahead?"Want more?":"Fell behind? No rush."} <a href="${e(m.to({week:behind.week}))}">${ahead?empty?"start":"Start":empty?"pick up":"Pick up"} week ${behind.week}</a>${empty?".":" when you like."}</p>`:"";
- // An unfinished week never says the client is done. There was nothing for them to do.
+ const catchUp=behind?`<p class="mp-catch">${empty?"In the meantime, you can":ahead?"Want more?":"Fell behind? No rush."} <a href="${e(m.to({week:behind.week}))}">${ahead?empty?"start":"Start":empty?"pick up":"Pick up"} lesson ${behind.week}</a>${empty?".":" when you like."}</p>`:"";
+ // An unfinished lesson never says the client is done. There was nothing for them to do.
  if(empty){
   const library=m.items.some(x=>canOpen(m,x));
-  return {hero,side,main:`${paras(v.overview)}<section class="mp-next"><h2>Week ${week} isn’t ready yet</h2><p>Mason is still putting this week together. There’s nothing you need to do for it right now.</p>${library?`<a class="mp-button" href="${e(m.to({screen:"library"}))}">Browse your library</a>`:`<a class="mp-button" href="mailto:${HELP_EMAIL}">Email Mason</a>`}</section>${catchUp}${extras(m,v,from)}${notes(m,v,now)}`};
+  return {hero,side,main:`${now?checkinCard(m):""}${paras(v.overview)}<section class="mp-next"><h2>Lesson ${week} isn’t ready yet</h2><p>Mason is still putting this lesson together. There’s nothing you need to do for it right now.</p>${library?`<a class="mp-button" href="${e(m.to({screen:"library"}))}">Browse your library</a>`:`<a class="mp-button" href="mailto:${HELP_EMAIL}">Email Mason</a>`}</section>${catchUp}${extras(m,v,from)}${notes(m,v,now)}`};
  }
- let next="";
- if(now)next=todo?`<p class="mp-eyebrow">${resume?"Pick up where you left off":"Next"}</p><h2>${e(todo.title)}</h2><p>${resume?"You opened this lesson and haven’t marked it done.":"Start with this week’s lesson."}</p><a class="mp-button" href="${itemLink(m,todo,from)}">${resume?"Resume lesson":"Open lesson"}</a>`
-  :v.movements.length&&!today&&days<5?`<p class="mp-eyebrow">Next</p><h2>Pick one movement for today</h2><p>${days?`You’ve practiced ${days} ${days===1?"day":"days"} this week.`:"A few minutes is plenty."}</p><a class="mp-button" href="#movements">See movements</a>`
-  :`<h2>You’re all set for today</h2><p>${a.next?`Week ${a.next} opens ${e(niceDay(a.opensOn(a.next)))}.`:"Revisit anything you like in your library."}</p>`;
- return {hero,side,main:`${next?`<section class="mp-next">${next}</section>`:""}${catchUp}${paras(v.overview)}
-<h2 class="mp-head">${now?"This week’s lesson":"Lesson"}</h2>${v.lessons.map(x=>`<article class="mp-lesson" id="${e(spot(x))}">${media(m,x)}<h3><a href="${itemLink(m,x,from)}">${e(x.title)}</a>${tag(x)}</h3>${x.media==="text"?`<p>${e(x.description?.split("\n")[0]?.slice(0,200))}</p>`:paras(x.description)}${doneButton(m,x,back)}</article>`).join("")||soon("This week’s lesson isn’t ready yet. The movements below are.")}
-<h2 class="mp-head" id="movements">${now?"Your movements":"Movements"} <span>3 to 5 times ${now?"this":"a"} week</span></h2>${paras(v.practice)}
-${v.movements.map(x=>`<article class="mp-move" id="${e(spot(x))}">${media(m,x)}<div><h3><a href="${itemLink(m,x,from)}">${e(x.title)}</a>${tag(x)}</h3>${x.description?`<p>${e(x.description)}</p>`:""}${x.repeat?`<small>From week ${x.week_number}</small>`:""}</div></article>`).join("")||soon("No movements for this week yet.")}
-${v.movements.length&&now?`<div class="mp-row mp-practice"><span>Practiced ${days} ${days===1?"day":"days"} this week. Aim for ${PRACTICE_GOAL} to 5.</span>${today?button(m,{op:"day",on:"",back},"Practiced today. Undo","mp-quiet"):button(m,{op:"day",on:"1",back},"I practiced today")}</div>`:v.movements.length&&days?`<p class="mp-practice">You practiced ${days} ${days===1?"day":"days"} that week.</p>`:""}
+ const more=v.movements.filter(x=>!isHeld(m,x)&&!plan.list.some(p=>p.x.key===x.key)),held=plan.all.filter(p=>isHeld(m,p.x)).map(p=>p.x.title);let next="";
+ if(now)next=todo?`<p class="mp-eyebrow">${resume?"Pick up where you left off":"Next"}</p><h2>${e(todo.title)}</h2><p>${resume?"You opened this lesson and haven’t marked it done.":"Watch this first."}</p><a class="mp-button" href="${itemLink(m,todo,from)}">${resume?"Resume lesson":"Open lesson"}</a>`
+  :did<total?`<p class="mp-eyebrow">Today</p><h2>${did?`${did} of ${total} done`:"Your practice is ready"}</h2><p>${did?"Finish the rest whenever you like.":"A few minutes is plenty."}</p><a class="mp-button" href="#movements">${did?"Keep going":"Start today’s practice"}</a>`
+  :`<h2>You’re all set for today</h2><p>${a.next?`Lesson ${a.next} opens ${e(niceDay(a.opensOn(a.next)))}.`:"Revisit anything you like in your library."}</p>`;
+ return {hero,side,main:`${now?checkinCard(m):""}${next?`<section class="mp-next">${next}</section>`:""}${catchUp}${paras(v.overview)}
+<h2 class="mp-head">${fresh?"This week’s lesson":now?"Your current lesson":"Lesson"}</h2>${v.lessons.map(x=>`<article class="mp-lesson" id="${e(spot(x))}">${media(m,x)}<h3><a href="${itemLink(m,x,from)}">${e(x.title)}</a>${tag(x)}</h3>${x.media==="text"?`<p>${e(x.description?.split("\n")[0]?.slice(0,200))}</p>`:paras(x.description)}${doneButton(m,x,back)}</article>`).join("")||soon("This lesson’s video isn’t ready yet.")}
+${now?`<h2 class="mp-head" id="movements">Today’s practice${total?` <span>${did} of ${total} done</span>`:""}</h2>${plan.note?`<div class="mp-note mp-from"><b>From Mason</b>${paras(plan.note)}</div>`:""}${paras(v.practice)}
+${plan.list.map(p=>planRow(m,p,from,back)).join("")||(held.length?"":soon("This lesson has no daily practice."))}${held.length?`<p class="mp-soon">Paused for now: ${e(held.join(", "))}. Leave ${held.length===1?"it":"them"} out until Mason says it’s okay.</p>`:""}${total?`<p class="mp-practice">Practiced ${days} ${days===1?"day":"days"} this week. If something hurts, stop and tell Mason.</p>`:""}
+${more.length?`<h2 class="mp-head">${total?"More from this lesson":"Movements in this lesson"}</h2>${more.map(x=>moveCard(m,x,from)).join("")}`:""}`
+ :`<h2 class="mp-head" id="movements">Movements</h2>${paras(v.practice)}${v.movements.map(x=>moveCard(m,x,from,isHeld(m,x)?`<p>${HELD}</p>`:"")).join("")||soon("No movements in this lesson yet.")}${v.movements.length&&days?`<p class="mp-practice">You practiced ${days} ${days===1?"day":"days"} during this lesson.</p>`:""}`}
 ${extras(m,v,from)}${notes(m,v,now)}`};
 }
-const extras=(m,v,from)=>v.extras.length?`<h2 class="mp-head">Also this week</h2><div class="mp-grid">${v.extras.filter(x=>canOpen(m,x)).map(x=>tile(m,x,from)).join("")}</div>`:"";
-const notes=(m,v,now)=>(v.session&&now?`<div class="mp-note"><b>Massage and movement session</b><p>${m.visits?.length?`Your next appointment is ${e(visitTime(m.visits[0],m.client.time_zone))}.`:"This is a session week. Mason will confirm the time with you."}</p></div>`:"")
- +(v.assess?`<div class="mp-note"><b>Monthly progress check</b>${paras(v.assessment)||"<p>Look at what has changed this month.</p>"}</div>`:"");
+const extras=(m,v,from)=>v.extras.length?`<h2 class="mp-head">Also in this lesson</h2><div class="mp-grid">${v.extras.filter(x=>canOpen(m,x)).map(x=>tile(m,x,from)).join("")}</div>`:"";
+// The newest assessment words among the lessons that are open.
+const checkText=m=>{for(let w=m.a.current;w;w--){const t=viewOf(m,w).assessment;if(t)return t;}return "";};
+const notes=(m,v,now)=>(now&&!m.a.over&&hasSession(m.a.programWeek)?`<div class="mp-note"><b>Massage and movement session</b><p>${m.visits?.length?`Your next appointment is ${e(visitTime(m.visits[0],m.client.time_zone))}.`:"This is a session week. Mason will confirm the time with you."}</p></div>`:"")
+ +(now&&!m.a.over&&hasAssessment(m.a.programWeek)?`<div class="mp-note"><b>Monthly progress check</b>${paras(checkText(m))||"<p>Look at what has changed this month.</p>"}</div>`:"");
 
 function programScreen(m){
  const {a,client}=m,views=allWeeks(m);
- const inside=v=>[...v.lessons,...v.movements.filter(x=>!x.repeat)].map(x=>`<li><a href="${itemLink(m,x,{from:"program",week:v.week})}"><b>${e(x.title)}</b>${tag(x)}<small>${e([x.role==="lesson"?"Lesson":"Movement",minutes(x.duration),isDone(m,x)?"Done":""].filter(Boolean).join(" · "))}</small></a></li>`).join("");
+ const inside=v=>[...v.lessons,...v.movements].map(x=>`<li><a href="${itemLink(m,x,{from:"program",week:v.week})}"><b>${e(x.title)}</b>${tag(x)}<small>${e([x.role==="lesson"?"Lesson":"Movement",minutes(x.duration),isHeld(m,x)?"Paused":isDone(m,x)?"Done":""].filter(Boolean).join(" · "))}</small></a></li>`).join("");
  const row=v=>{
-  if(!a.isOpen(v.week))return `<li class="mp-week mp-locked"><b>Week ${v.week}. ${e(v.title)}</b><small>Opens ${e(niceDay(a.opensOn(v.week)))}</small></li>`;
+  if(!a.isOpen(v.week))return `<li class="mp-week mp-locked"><b>Lesson ${v.week}. ${e(v.title)}</b><small>Opens ${e(niceDay(a.opensOn(v.week)))}</small></li>`;
   const st=weekState(m,v),here=v.week===a.current,list=inside(v);
-  return `<li class="mp-week" id="week-${v.week}"><details${here?" open":""}><summary><b>Week ${v.week}. ${e(v.title)}</b><small>${e([here?"This week":"",st||"Open"].filter(Boolean).join(" · "))}</small></summary>${list?`<ul class="mp-list">${list}</ul>`:soon("Mason is still putting this week together.")}<p><a href="${e(m.to(here?{}:{week:v.week}))}">Open week ${v.week}</a></p></details></li>`;
+  return `<li class="mp-week" id="week-${v.week}"><details${here?" open":""}><summary><b>Lesson ${v.week}. ${e(v.title)}</b><small>${e([here?"Current":"",st||"Open"].filter(Boolean).join(" · "))}</small></summary>${list?`<ul class="mp-list">${list}</ul>`:soon("Mason is still putting this lesson together.")}<p><a href="${e(m.to(here?{}:{week:v.week}))}">Open lesson ${v.week}</a></p></details></li>`;
  };
- return {hero:{eyebrow:"Your program",title:PROGRAMS[client.program_id].label,text:`${a.weeks} weeks. Weeks open on a schedule, so you never have to rush.`},side:progressCard(m)+comingUp(m)+helpCard(),
-  main:`${Object.values(PILLARS).map(p=>{const list=views.filter(v=>p.weeks.includes(v.week));return list.length?`<h2 class="mp-head">${e(p.label)}</h2><ol class="mp-weeks">${list.map(row).join("")}</ol>`:"";}).join("")}${a.weeks<PROGRAM_WEEKS?soon(`Your trial covers weeks 1 to ${a.weeks}. If you’d like to keep going after that, talk with Mason. Nothing continues or charges on its own.`):""}`};
+ return {hero:{eyebrow:"Your program",title:PROGRAMS[client.program_id].label,text:a.lessons<LESSONS?`${a.programWeeks} weeks, ${a.lessons} lessons. A new one opens each week.`:`${a.programWeeks} weeks, ${a.lessons} lessons. They come weekly at first, then further apart, so you have more time to practice.`},side:progressCard(m)+comingUp(m)+helpCard(),
+  main:`${Object.values(PILLARS).map(p=>{const list=views.filter(v=>p.weeks.includes(v.week));return list.length?`<h2 class="mp-head">${e(p.label)}</h2><ol class="mp-weeks">${list.map(row).join("")}</ol>`:"";}).join("")}${a.lessons<LESSONS?soon(`Your trial is the first ${a.programWeeks} weeks of the full program, lessons 1 to ${a.lessons}. If you’d like to keep going after that, talk with Mason. Nothing continues or charges on its own.`):""}`};
 }
 function libraryScreen(m,q,pillar){
  const words=q.toLowerCase().split(/\s+/).filter(Boolean),from={from:"library",...(q?{q}:{}),...(pillar?{pillar}:{})};
- const mine=m.items.filter(x=>x.program_id===m.client.program_id),all=mine.filter(x=>canOpen(m,x)),later=mine.some(x=>!canOpen(m,x)&&x.week_number<=m.a.weeks);
+ const mine=m.items.filter(x=>x.program_id===m.client.program_id),all=mine.filter(x=>canOpen(m,x)),later=mine.some(x=>!canOpen(m,x)&&x.week_number<=m.a.lessons);
  const hit=all.filter(x=>{const t=[x.title,x.description,humanize(x.sub_pillar),PILLARS[x.pillar].label].join(" ").toLowerCase();return(!pillar||x.pillar===pillar)&&words.every(w=>t.includes(w));});
  const body=Object.entries(PILLARS).map(([k,x])=>{const list=hit.filter(i=>i.pillar===k).sort((a,b)=>a.week_number-b.week_number||(a.position??99)-(b.position??99));return list.length?`<h2 class="mp-head">${e(x.label)}</h2><div class="mp-grid">${list.map(i=>tile(m,i,from)).join("")}</div>`:"";}).join("");
  const chips=Object.entries(PILLARS).filter(([k])=>all.some(x=>x.pillar===k)),chip=(k,l)=>`<a ${k===pillar?'aria-current="true" ':""}href="${e(m.to({screen:"library",...(q?{q}:{}),...(k?{pillar:k}:{})}))}">${e(l)}</a>`;
  const form=`<form class="mp-search" role="search" method="get" action="${e(m.to({}).split("?")[0])}">${[...new URLSearchParams(m.to({screen:"library",...(pillar?{pillar}:{})}).split("?")[1])].map(([k,v])=>`<input type="hidden" name="${e(k)}" value="${e(v)}">`).join("")}<input type="search" name="q" value="${e(q)}" maxlength="80" aria-label="Search your library" placeholder="Search your library"><button class="mp-button">Search</button></form>`;
  return {hero:{eyebrow:PROGRAMS[m.client.program_id].label,title:"Library",text:"Come back to anything that helped."},
-  main:`${form}${chips.length>1?`<nav class="mp-chips" aria-label="Show">${chip("","Everything")}${chips.map(([k,x])=>chip(k,x.label)).join("")}</nav>`:""}${body||(q||pillar?`<p class="mp-soon">${q?`Nothing matches “${e(q)}”. Try fewer words.`:"Nothing here yet."} <a href="${e(m.to({screen:"library"}))}">Show everything</a></p>`:soon("Your videos will show here as Mason adds them."))}${later&&!q?soon("More opens with each new week."):""}`};
+  main:`${form}${chips.length>1?`<nav class="mp-chips" aria-label="Show">${chip("","Everything")}${chips.map(([k,x])=>chip(k,x.label)).join("")}</nav>`:""}${body||(q||pillar?`<p class="mp-soon">${q?`Nothing matches “${e(q)}”. Try fewer words.`:"Nothing here yet."} <a href="${e(m.to({screen:"library"}))}">Show everything</a></p>`:soon("Your videos will show here as Mason adds them."))}${later&&!q?soon("More opens with each new lesson."):""}`};
 }
 function itemScreen(m,x,from){
  const back=from.from==="library"?{screen:"library",...(from.q?{q:from.q}:{}),...(from.pillar?{pillar:from.pillar}:{})}:from.from==="program"?{screen:"program"}:from.week?{week:from.week}:{};
- const label=from.from==="library"?"Library":from.from==="program"?"Program":from.week?"Week "+from.week:"This week",hash=from.from==="program"?"#week-"+from.week:"#"+spot(x);
+ const label=from.from==="library"?"Library":from.from==="program"?"Program":from.week?"Lesson "+from.week:"This week",hash=from.from==="program"?"#week-"+from.week:"#"+spot(x);
  const v=m.a.isOpen(x.week_number)?viewOf(m,x.week_number):null,line=v?[...v.lessons,...v.movements]:[],after=line[line.findIndex(i=>i.key===x.key)+1];
- const next=v&&line.some(i=>i.key===x.key)&&after?`<section class="mp-card"><h2>Next in week ${v.week}</h2><p><a href="${itemLink(m,after,from)}">${e(after.title)}</a><br><small>${after.role==="lesson"?"Lesson":"Movement"}</small></p></section>`:"";
+ const next=v&&line.some(i=>i.key===x.key)&&after?`<section class="mp-card"><h2>Next in lesson ${v.week}</h2><p><a href="${itemLink(m,after,from)}">${e(after.title)}</a><br><small>${after.role==="lesson"?"Lesson":"Movement"}</small></p></section>`:"";
  return {plain:true,side:fileList(m,x)+next+helpCard(),
-  main:`<a class="mp-back" href="${e(m.to(back)+hash)}">‹ ${e(label)}</a>${media(m,x)}<h1 class="mp-title">${e(x.title)}</h1>${tag(x)}<p class="mp-meta">${e([`Week ${x.week_number}`,x.role==="practice"?"Movement":x.role==="lesson"?"Lesson":"Extra",humanize(x.sub_pillar),minutes(x.duration)].filter(Boolean).join(" · "))}</p><div class="mp-words">${paras(x.description)}</div><div class="mp-after">${doneButton(m,x,m.to({item:x.key,...from}))}</div>`};
+  main:`<a class="mp-back" href="${e(m.to(back)+hash)}">‹ ${e(label)}</a>${media(m,x)}<h1 class="mp-title">${e(x.title)}</h1>${tag(x)}<p class="mp-meta">${e([`Lesson ${x.week_number}`,x.role==="practice"?"Movement":x.role==="lesson"?"":"Extra",humanize(x.sub_pillar),minutes(x.duration)].filter(Boolean).join(" · "))}</p><div class="mp-words">${paras(x.description)}</div><div class="mp-after">${isHeld(m,x)?`<div class="mp-note"><b>Paused</b><p>${HELD}</p></div>`:doneButton(m,x,m.to({item:x.key,...from}))}</div>`};
 }
 const helpScreen=m=>({hero:{eyebrow:"Help",title:"Ask Mason",text:"Questions about a movement, your schedule or getting in? Send an email and he’ll get back to you."},
- main:`<p><a class="mp-button" href="mailto:${HELP_EMAIL}">Email Mason</a></p><h2 class="mp-head">If something hurts</h2><p>Stop, and tell Mason before you try it again.</p><h2 class="mp-head">Where do I start?</h2><p>Open This week and do the lesson first. Then pick a movement and practice it a few times before the next week opens.</p><h2 class="mp-head">I missed a week</h2><p>Nothing disappears. Open Program, choose the week you missed, and carry on from there.</p><h2 class="mp-head">I need to change an appointment</h2><p>Email Mason. Appointments can’t be changed here.</p>${m.preview?"":`<div class="mp-after">${button(m,{op:"signout"},"Sign out","mp-quiet")}</div>`}`});
+ main:`<p><a class="mp-button" href="mailto:${HELP_EMAIL}">Email Mason</a></p><h2 class="mp-head">If something hurts</h2><p>Stop, and tell Mason before you try it again.</p><h2 class="mp-head">Where do I start?</h2><p>Open This week and do the lesson first. Then do today’s practice and check off each movement.</p><h2 class="mp-head">I missed a week</h2><p>Nothing disappears. Open Program, choose the lesson you missed, and carry on from there.</p><h2 class="mp-head">I need to change an appointment</h2><p>Email Mason. Appointments can’t be changed here.</p>${m.preview?"":`<div class="mp-after">${button(m,{op:"signout"},"Sign out","mp-quiet")}</div>`}`});
 const message=(title,text,m,kind)=>({hero:{eyebrow:PROGRAMS[m.client.program_id].label,title,text},main:`<p><a class="mp-button" href="mailto:${HELP_EMAIL}">Email Mason</a></p>${kind==="soon"&&m.visits?.length?`<div class="mp-note"><b>Your next appointment</b><p>${e(visitTime(m.visits[0],m.client.time_zone))}</p></div>`:""}`});
 const refuse=(title,text,m)=>({plain:true,main:`<h1 class="mp-title">${e(title)}</h1><p>${e(text)}</p><p><a class="mp-button" href="${e(m.to({}))}">Go to this week</a></p>`});
 
@@ -131,23 +154,23 @@ export function clientScreen(m,q){
  const {a,client}=m,ask=q.get("screen"),item=q.get("item"),week=q.get("week"),pillar=PILLARS[q.get("pillar")]?q.get("pillar"):"";
  const out=(screen,x,status=200)=>({screen,status,...x});
  if(ask==="help")return out("help",helpScreen(m));
- if(a.state==="soon")return out("week",message("Almost time",`Your program opens ${niceDay(client.starts_on)}. Come back then and week 1 will be here.`,m,"soon"));
+ if(a.state==="soon")return out("week",message("Almost time",`Your program opens ${niceDay(client.starts_on)}. Come back then and lesson 1 will be here.`,m,"soon"));
  if(a.state==="ended")return out("week",message("Your access has ended",`It ran through ${niceDay(client.ends_on)}. Your progress is saved. To keep going, talk with Mason.`,m));
  if(a.state!=="open")return out("week",message("Your access is paused","Your progress is saved. Email Mason and he’ll sort it out.",m));
  if(item!==null){
   const x=m.items.find(x=>x.key===item),from={from:["library","program"].includes(q.get("from"))?q.get("from"):"week",...(q.get("q")?{q:q.get("q").slice(0,80)}:{}),...(pillar?{pillar}:{}),...(/^([1-9]|1[0-2])$/.test(week||"")?{week:Number(week)}:{})};
   if(x&&canOpen(m,x))return {...out(from.from,itemScreen(m,x,from)),item:x};
-  const later=x&&x.program_id===client.program_id&&x.week_number<=a.weeks;
-  return out("week",later?refuse("Not open yet",`This opens with week ${x.week_number}, on ${niceDay(a.opensOn(x.week_number))}.`,m):refuse("Not available","This isn’t part of what’s open for you right now.",m),404);
+  const later=x&&x.program_id===client.program_id&&x.week_number<=a.lessons;
+  return out("week",later?refuse("Not open yet",`This opens with lesson ${x.week_number}, on ${niceDay(a.opensOn(x.week_number))}.`,m):refuse("Not available","This isn’t part of what’s open for you right now.",m),404);
  }
  if(ask==="program")return out("program",programScreen(m));
  if(ask==="library")return out("library",libraryScreen(m,(q.get("q")||"").trim().slice(0,80),pillar));
  if(week!==null){
   const w=Number(week);
   if(a.isOpen(w)&&Number.isInteger(w))return out(w===a.current?"week":"program",weekScreen(m,w));
-  return out("program",refuse("Not open yet",Number.isInteger(w)&&w>=1&&w<=a.weeks?`Week ${w} opens ${niceDay(a.opensOn(w))}.`:"That week isn’t part of what’s open for you right now.",m),404);
+  return out("program",refuse("Not open yet",Number.isInteger(w)&&w>=1&&w<=a.lessons?`Lesson ${w} opens ${niceDay(a.opensOn(w))}.`:"That lesson isn’t part of what’s open for you right now.",m),404);
  }
- if(!a.current)return out("week",message("Almost time",`Week 1 opens ${niceDay(a.opensOn(1))}.`,m,"soon"));
+ if(!a.current)return out("week",message("Almost time",`Lesson 1 opens ${niceDay(a.opensOn(1))}.`,m,"soon"));
  return out("week",weekScreen(m,a.current));
 }
 const heroOf=h=>`<header class="mp-hero"${h.tall?" data-tall":""}><div>${h.back?`<a class="mp-back" href="${e(h.back[0])}">‹ ${e(h.back[1])}</a>`:""}<p class="mp-eyebrow">${e(h.eyebrow)}</p><h1 class="mp-title">${e(h.title)}</h1>${h.text?`<p>${e(h.text)}</p>`:""}</div></header>`;
@@ -163,10 +186,10 @@ export function portalPage(req,title,body,{status=200,script="",headers={},css="
 }
 export const portalHeaders=Object.freeze({"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow","Referrer-Policy":"same-origin"});
 
-// The weekly email, for the owner to read. Nothing sends it yet.
+// The new-lesson email, for the owner to read. Nothing sends it yet.
 export function weeklyEmail(v,name="there"){
  const lesson=v.lessons[0];
- return {subject:`Week ${v.week}: ${v.title}`,html:`<p>Hi ${e(name)},</p>${paras(v.overview)||`<p>Here is your week.</p>`}<p><b>This week’s lesson</b><br>${lesson?e(lesson.title):"Not filmed yet"}</p><p><b>Your movements, 3 to 5 times this week</b></p>${v.movements.length?`<ul>${v.movements.map(x=>`<li>${e(x.title)}</li>`).join("")}</ul>`:"<p>Not filmed yet</p>"}<p><span class="mp-button">Open week ${v.week}</span></p><p>Mason</p>`,checkin:v.checkin};
+ return {subject:`Lesson ${v.week}: ${v.title}`,html:`<p>Hi ${e(name)},</p>${paras(v.overview)||`<p>Your next lesson is open.</p>`}<p><b>The lesson</b><br>${lesson?e(lesson.title):"Not filmed yet"}</p><p><b>New movements to explore</b></p>${v.movements.length?`<ul>${v.movements.map(x=>`<li>${e(x.title)}</li>`).join("")}</ul>`:"<p>Not filmed yet</p>"}<p><span class="mp-button">Open lesson ${v.week}</span></p><p>Mason</p>`,checkin:v.checkin};
 }
 // Tiles fetch a playable link only when they are on screen or tapped.
 export const playScript=page=>String.raw`
@@ -208,6 +231,8 @@ html{background:#f5efe6;scroll-padding-top:5rem}body{margin:0;font-family:var(--
 ${shotCss}.mp-lesson h3{margin:.9rem 0 .2rem;font-size:1.25rem;font-family:inherit;font-weight:650}.mp :is(.mp-lesson,.mp-move) h3 a{color:inherit;text-decoration-color:#cabcab;text-underline-offset:.2em}.mp-lesson+.mp-lesson{margin-top:2.2rem}.mp-lesson :is(form,.mp-row,.mp-button){margin-top:.9rem}
 .mp-move{display:grid;grid-template-columns:minmax(7rem,14rem) 1fr;gap:1.2rem;padding:1.2rem 0;border-top:1px solid #e3d9cb;align-items:start}.mp-move:has(iframe){grid-template-columns:1fr}.mp-move h3{margin:0;font-size:1.08rem;font-family:inherit;font-weight:650}.mp-move p{margin:.2rem 0;color:#4c453e}.mp small{color:#5f574e;font-size:.9rem}
 .mp-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.7rem 1rem}.mp-practice{padding:1.1rem 0 0;border-top:1px solid #e3d9cb}.mp-done{font-weight:650;color:#3f6140}
+.mp-checks{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:.7rem}.mp-ticked{border-color:#3f6140;background:#e9efe4;color:#2f4a30}.mp-from{margin:0 0 1rem}
+.mp-asks fieldset{margin:1.2rem 0 0;padding:0;border:0}.mp-asks legend{padding:0;font-weight:650}.mp-asks fieldset>div{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.5rem}.mp-asks label{position:relative;display:inline-flex}.mp-asks input[type=radio]{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}.mp-asks label span{display:flex;align-items:center;min-height:46px;padding:.3rem 1.1rem;border:1px solid #bba890;border-radius:4px}.mp-asks input:checked+span{border-color:#784e3a;background:#784e3a;color:#fff;font-weight:600}.mp-asks input:focus-visible+span{outline:3px solid #b0683f;outline-offset:3px}.mp-asks .mp-button{margin-top:1.4rem}.mp-asks .mp-button[disabled]{opacity:.6;cursor:default}
 .mp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15rem),1fr));gap:1.8rem 1.4rem}.mp-tile{color:inherit;text-decoration:none}.mp-tile b,.mp-tile small{display:block}.mp-tile b{margin-top:.6rem;font-weight:600;line-height:1.35}.mp-tile:hover b{text-decoration:underline}
 .mp-list,.mp-weeks{list-style:none;margin:.4rem 0;padding:0}.mp-list li{border-top:1px solid #e9e1d5}.mp-list li>a{display:block;padding:.8rem 0;color:inherit!important;text-decoration:none}.mp :is(.mp-list,.mp-week) :is(b,small){display:block}.mp-list b{font-weight:600}.mp-list a b{text-decoration:underline;text-decoration-color:#cabcab;text-underline-offset:.2em}
 .mp-week{border-top:1px solid #d9cebf}.mp-weeks{border-bottom:1px solid #d9cebf}.mp-week summary{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0 1rem;min-height:60px;padding:.7rem 0;cursor:pointer;list-style:none}.mp-week summary::-webkit-details-marker{display:none}.mp-week summary b{flex:1 1 14rem;font-size:1.08rem;font-weight:650}.mp-week summary small::after{content:"+";display:inline-block;width:1rem;margin-left:.8rem;text-align:center;font-size:1.1rem}.mp-week details[open] summary small::after{content:"–"}.mp-week details{padding-bottom:.1rem}.mp-week details>:not(summary){margin-left:1rem}.mp-locked{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0 1rem;min-height:60px;padding:.7rem 0}.mp-locked b{color:#5f574e;font-weight:600}

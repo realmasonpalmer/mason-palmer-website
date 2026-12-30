@@ -14,8 +14,8 @@ export function deckEditor(v,revision){
 ${group("client","Client and program","",line("first","First name")+pick("program","Portal program to show",[["","Not chosen (shows Neck &amp; Shoulders)"],...Object.entries(PROGRAMS).map(([k,p])=>[k,esc(p.label)])])+line("title","Program title"))}
 ${group("goal","What they want to get back to","From their intake form, in their own words.",box("goal","Goal")+box("impact","What it has made harder")+box("why","Why it matters")+line("goalShort","Goal in a few words, for later slides","Hiking with my kids"))}
 ${group("told","What they told you","From their intake form. Change it only to fix wording or something they corrected.",each(i=>`<div class="pair">${line("area"+i,i===1?"Top priority":"Also "+(i-1))}${pick("score"+i,"Discomfort",[["","None given"],...Array.from({length:10},(_,n)=>[String(n+1),n+1+"/10"])])}</div>`)+box("pattern","When it started and what affects it"))}
-${group("roadmap","Roadmap","One personal line under each phase. Optional.",line("listen","Listen, months 1–2")+line("lengthen","Lengthen, months 3–4")+line("strengthen","Strengthen, months 5–6"))}
-${group("program","Program","",box("promise","Your promise. Leave empty to leave it off the price slide."))}
+${group("roadmap","Roadmap","One personal line under each phase. Optional.",line("listen","Listen")+line("lengthen","Lengthen")+line("strengthen","Strengthen"))}
+${group("program","Program","Everyone starts with the trial. Show one program when you already know which fits.",pick("length","Programs to show",[["","3 months and 6 months"],["3","3 months only"],["6","6 months only"]])+box("promise","Your promise. It gets its own slide at the end. Leave empty to skip it."))}
 </div><footer><small role="status"></small><button type="button" data-close class="quiet">Cancel</button><button type="submit">Save</button></footer></form></dialog>`;
 }
 export const deckEditorCss=`
@@ -29,7 +29,7 @@ export const deckEditorCss=`
 export const deckScript=String.raw`
 (()=>{
 const $=(q,from=document)=>from.querySelector(q),all=(q,from=document)=>[...from.querySelectorAll(q)],body=document.body;
-const editor=$(".editor"),form=$("form",editor),note=$("footer small",editor),optional=all("[data-optional]"),stage=$(".stage"),count=$("output",stage);
+const editor=$(".editor"),form=$("form",editor),note=$("footer small",editor),stage=$(".stage"),count=$("output",stage);
 const values=()=>Object.fromEntries(new FormData(form)),original=JSON.stringify(values());
 const changed=()=>JSON.stringify(values())!==original;
 let saving=false,leaving=false,at=0;
@@ -79,20 +79,12 @@ const stop=()=>{
 $("#present").onclick=start;$("#leave").onclick=stop;
 document.addEventListener("fullscreenchange",()=>{if(!document.fullscreenElement)stop();});
 for(const b of all("[data-go]",stage))b.onclick=()=>show(at+Number(b.dataset.go));
-const toggleOptional=()=>{
- const on=optional[0].hidden;for(const s of optional)s.hidden=!on;
- for(const b of all("[data-reveal]"))b.setAttribute("aria-pressed",String(on));
- $(".bar [data-reveal]").textContent=on?"Hide 30-Day Trial":"Show 30-Day Trial";
- if(presenting())show(on?deck().indexOf(optional[0]):at);else if(on)optional[0].scrollIntoView({block:"center"});
-};
-for(const b of all("[data-reveal]"))b.onclick=toggleOptional;
 document.addEventListener("keydown",e=>{
  if(!presenting()||e.metaKey||e.ctrlKey||e.altKey)return;
  if((e.key===" "||e.key==="Enter")&&e.target.closest("button"))return;
  const go={ArrowRight:at+1,ArrowDown:at+1,PageDown:at+1," ":at+1,ArrowLeft:at-1,ArrowUp:at-1,PageUp:at-1,Home:0,End:Infinity}[e.key];
  if(go!==undefined){e.preventDefault();show(go);}
  else if(e.key==="Escape")stop();
- else if(e.key.toLowerCase()==="i")toggleOptional();
 });
 let from=null;
 addEventListener("touchstart",e=>{from=e.touches.length===1?[e.touches[0].clientX,e.touches[0].clientY]:null;},{passive:true});

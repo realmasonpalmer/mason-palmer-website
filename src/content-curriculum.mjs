@@ -127,8 +127,8 @@ export const CONFIG=Object.freeze({
  curriculum_mode:{label:"Job classification",options:[["off","Off"],["shadow","Shadow: report only"],["live","Live: save new fields"]],fallback:"live"},
  curriculum_backfill:{label:"Tag older records",options:[["off","Off"],["on","On"]],fallback:"off"},
  curriculum_focus:{label:"Research priority",options:[["balanced","Balanced"],["neck_shoulders","Neck & Shoulders"],["lower_back","Lower Back"]],fallback:"balanced"},
- curriculum_week_n:{label:"Neck & Shoulders production week",options:Array.from({length:12},(_,i)=>[String(i+1),"Week "+(i+1)]),fallback:"1"},
- curriculum_week_b:{label:"Lower Back production week",options:Array.from({length:12},(_,i)=>[String(i+1),"Week "+(i+1)]),fallback:"1"},
+ curriculum_week_n:{label:"Neck & Shoulders next lesson to make",options:Array.from({length:12},(_,i)=>[String(i+1),"Lesson "+(i+1)]),fallback:"1"},
+ curriculum_week_b:{label:"Lower Back next lesson to make",options:Array.from({length:12},(_,i)=>[String(i+1),"Lesson "+(i+1)]),fallback:"1"},
 });
 export const configField=row=>["value","setting_value","setting"].find(k=>row?.[k]!==undefined)||"value";
 export function curriculumConfig(rows){
