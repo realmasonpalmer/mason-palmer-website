@@ -22,13 +22,13 @@ function fixture(){
 }
 const part=(html,slide)=>html.match(new RegExp('<section class="[^"]*" id="'+slide+'"[^]*?</section>'))[0];
 
-test("slides follow the six-month sequence and the 30-Day Intensive starts hidden",()=>{
+test("slides follow the six-month sequence and the 30-Day Trial starts hidden",()=>{
  const html=renderPlanOfCare(row);
- assert.deepEqual([...html.matchAll(/<section class="[^"]*" id="(\w+)"/g)].map(m=>m[1]),["cover","goal","told","threshold","roadmap","together","portal","measure","program","intensive","weeks","onward"]);
- for(const id of ["intensive","weeks","onward"])assert.match(html,new RegExp('id="'+id+'" data-optional hidden>'));
- assert.match(part(html,"intensive"),/The 30-Day Movement Intensive[^]*\$750[^]*Two 90-minute/);
+ assert.deepEqual([...html.matchAll(/<section class="[^"]*" id="(\w+)"/g)].map(m=>m[1]),["cover","goal","told","threshold","roadmap","together","portal","measure","program","trial","weeks","onward"]);
+ for(const id of ["trial","weeks","onward"])assert.match(html,new RegExp('id="'+id+'" data-optional hidden>'));
+ assert.match(part(html,"trial"),/The 30-Day Trial[^]*\$750[^]*Two 90-minute/);
  assert.match(part(html,"onward"),/\$3,200<small> left[^]*Save \$550[^]*\$3,950 total[^]*\$3,750<small> left[^]*No discount[^]*5 payments of \$750<br>\$4,500 total/);
- assert.doesNotMatch(html.replace(/srcdoc="[^"]*"/g,""),/trial/i);
+ assert.doesNotMatch(html,/intensive/i);
  assert.match(part(html,"threshold"),/Most people stop here/);
  assert.match(part(html,"together"),/12 visits in all/);
 });
@@ -79,7 +79,7 @@ test("every slide reads at a 5th grade level or below",()=>{
   const blocks=body.replace(/<button[^]*?<\/button>/g,"").split(/<\/(?:p|h\d|li|div|blockquote)>|<br>(?=\$|\d)/).map(x=>x.replace(/<[^>]*>/g," ").replace(/&amp;/g,"and").trim()).filter(x=>/[a-z]/i.test(x));
   all.push(...blocks);if(process.env.SHOW_GRADES)console.log(slide,grade(blocks).toFixed(1));
   // The cover carries the practice and program names, and the optional offer its own name.
-  if(!["cover","intensive"].includes(slide))assert.ok(grade(blocks)<6,slide+" "+grade(blocks));
+  if(!["cover","trial"].includes(slide))assert.ok(grade(blocks)<6,slide+" "+grade(blocks));
  }
  if(process.env.SHOW_GRADES)console.log("whole deck",grade(all).toFixed(1));
  assert.ok(grade(all)<6);

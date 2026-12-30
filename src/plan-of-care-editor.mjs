@@ -82,7 +82,7 @@ for(const b of all("[data-go]",stage))b.onclick=()=>show(at+Number(b.dataset.go)
 const toggleOptional=()=>{
  const on=optional[0].hidden;for(const s of optional)s.hidden=!on;
  for(const b of all("[data-reveal]"))b.setAttribute("aria-pressed",String(on));
- $(".bar [data-reveal]").textContent=on?"Hide 30-Day Intensive":"Show 30-Day Intensive";
+ $(".bar [data-reveal]").textContent=on?"Hide 30-Day Trial":"Show 30-Day Trial";
  if(presenting())show(on?deck().indexOf(optional[0]):at);else if(on)optional[0].scrollIntoView({block:"center"});
 };
 for(const b of all("[data-reveal]"))b.onclick=toggleOptional;
