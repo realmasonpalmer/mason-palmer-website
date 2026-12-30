@@ -11,7 +11,8 @@ function fixture(connected=true){
   showModal(){this.open=true},close(){this.open=false;boxEvents.close()}};
  const node=()=>({focus(opts){active={node:this,opts}}});
  const close=node(),title=node(),note=node();
- const doc={getElementById:k=>({"client-workspace":box,"client-workspace-close":close,"client-workspace-name":title,"client-workspace-status":note,"client-workspace-payment":footer,"client-workspace-channels":methods})[k],addEventListener:(k,f)=>docEvents[k]=f};
+ const visitTab={hidden:true,addEventListener(_,cb){this.click=cb},setAttribute(k,v){this[k]=v}};
+ const doc={getElementById:k=>({"client-workspace":box,"client-workspace-visit-tab":visitTab,"client-workspace-close":close,"client-workspace-name":title,"client-workspace-status":note,"client-workspace-payment":footer,"client-workspace-channels":methods})[k],addEventListener:(k,f)=>docEvents[k]=f};
  runInNewContext(clientDrawerScript,{document:doc,location:{origin:"https://masonpalmer.co",href:"https://masonpalmer.co/admin?quickDate=2026-12-28#quick-booking",reload(){reloads++;}},URL,URLSearchParams});
  const click=(href,extra={})=>{
   const {data,...flags}=extra;
@@ -20,7 +21,7 @@ function fixture(connected=true){
   docEvents.click({target:{closest:()=>link},button:0,preventDefault:()=>result.prevented=true,...flags});
   return result;
  };
- return {frame,box,close,buttons,click,title,footer,methods,methodButtons,load:()=>frameEvents.load(),active:()=>active,reloads:()=>reloads};
+ return {frame,box,visitTab,note,close,buttons,click,title,footer,methods,methodButtons,load:()=>frameEvents.load(),active:()=>active,reloads:()=>reloads};
 }
 test("client name, email and phone open a single in-place workspace",()=>{
  const t=fixture(),base="https://masonpalmer.co";
@@ -158,4 +159,36 @@ test("channel buttons do not navigate away during an active call or send",()=>{
  t.frame.contentDocument={getElementById:key=>key==="contact-send"?{disabled:true}:null};
  t.methodButtons.find(b=>b.dataset.clientChannel==="email").click();
  assert.equal(t.frame.src,href);
+});
+
+test("an appointment opens with the client tabs and can be returned to",()=>{
+ const t=fixture(),origin="https://masonpalmer.co",id="b".repeat(32),tab=key=>t.buttons.find(b=>b.dataset.clientSection===key);
+ assert.doesNotMatch(clientDrawerCss,/\[data-visit\] nav\{display:none/);
+ t.click(origin+"/admin/clients/ex?appointment="+id,{data:{clientName:"Calendar Guest"}});
+ const visit=t.frame.src;
+ assert.equal(t.visitTab.hidden,false);assert.equal(t.visitTab["aria-pressed"],"true");
+ assert.ok(t.buttons.every(b=>b["aria-pressed"]==="false"));
+ for(const key of ["overview","appointments","intake","billing","activity"]){
+  tab(key).click();
+  const u=new URL(t.frame.src);
+  assert.equal(u.searchParams.get("appointment"),null);
+  assert.equal(u.pathname,key==="activity"?"/admin/contact":"/admin/clients/ex");
+  assert.equal(t.box.dataset.visit,undefined);assert.equal(t.title.textContent,"Calendar Guest");
+  assert.equal(tab(key)["aria-pressed"],"true");assert.equal(t.visitTab["aria-pressed"],"false");
+  t.visitTab.click();
+  assert.equal(t.frame.src,visit);assert.equal(t.box.dataset.visit,"");assert.equal(t.methods.hidden,true);
+ }
+ t.close.onclick();assert.equal(t.visitTab.hidden,true);
+ t.click(origin+"/admin/clients/ex");assert.equal(t.visitTab.hidden,true);
+});
+
+test("tabs do not discard open appointment edits",()=>{
+ const t=fixture(),edits={hidden:false};
+ t.click("https://masonpalmer.co/admin/clients/ex?appointment="+"b".repeat(32));
+ const visit=t.frame.src;
+ t.frame.contentDocument={getElementById:k=>k==="visit-edit"?edits:null,querySelector:()=>null};
+ t.buttons.find(b=>b.dataset.clientSection==="billing").click();
+ assert.equal(t.frame.src,visit);assert.match(t.note.textContent,/Save or cancel your edits/);
+ edits.hidden=true;t.buttons.find(b=>b.dataset.clientSection==="billing").click();
+ assert.notEqual(t.frame.src,visit);
 });

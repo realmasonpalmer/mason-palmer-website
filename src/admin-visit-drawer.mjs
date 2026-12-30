@@ -54,37 +54,38 @@ export async function saveVisitDetails(db,a,f,normalizePhone){
 // The bar is written in the appointment page and mirrored into the drawer's pinned header.
 const bar=".visit-bar";
 export const visitBarCss=`
-${bar}{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.4rem}${bar} [hidden]{display:none!important}
+${bar}{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:.4rem}${bar} [hidden]{display:none!important}
 ${bar}>span,${bar} form{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:0}
-#client-workspace ${bar} button,#client-workspace ${bar} a,${bar} button,${bar} a{display:inline-flex;align-items:center;min-height:40px;margin:0;padding:.3rem .75rem;border:0;border-radius:5px;background:#ececec;color:#2b2b2b;font:inherit;font-size:.95rem;font-weight:600;text-decoration:none;cursor:pointer}
-#client-workspace ${bar} button:hover,#client-workspace ${bar} a:hover,${bar} button:hover,${bar} a:hover{background:#dfdfdf}
-#client-workspace ${bar} .visit-cancel,${bar} .visit-cancel{background:none;color:#c62f2f}
-#client-workspace ${bar} .visit-save,${bar} .visit-save{background:#2b2b2b;color:#fff}
+#client-workspace ${bar} button,#client-workspace ${bar} a,${bar} button,${bar} a{display:inline-flex;align-items:center;min-height:40px;margin:0;padding:.3rem .75rem;border:0;border-radius:7px;background:#f0e9de;color:#493524;font:inherit;font-size:.95rem;font-weight:600;text-decoration:none;cursor:pointer}
+#client-workspace ${bar} button:hover,#client-workspace ${bar} a:hover,${bar} button:hover,${bar} a:hover{background:#e6dccd}
+#client-workspace ${bar} .visit-cancel,${bar} .visit-cancel{background:none;color:#9b2c1d}
+#client-workspace ${bar} .visit-save,${bar} .visit-save{background:#4b3526;color:#fffdf8}
 #client-workspace ${bar} .visit-plain,${bar} .visit-plain{background:none}
-@media(max-width:680px){${bar},${bar}>span,${bar} form{gap:.22rem}#client-workspace ${bar} button,#client-workspace ${bar} a{padding:.3rem .42rem;font-size:.84rem}#client-workspace[data-visit] header{gap:.25rem}#client-workspace[data-visit] #client-workspace-close::after{font-size:.84rem}}
+@media(max-width:680px){${bar},${bar}>span,${bar} form{gap:.22rem}#client-workspace ${bar} button,#client-workspace ${bar} a{padding:.3rem .42rem;font-size:.84rem}#client-workspace[data-visit] header{gap:.25rem}}
 `;
 export const visitDrawerCss=visitBarCss+`
-[data-selected-appointment]{color:#2b2b2b;padding:1.25rem .25rem 2rem;border:0;font-size:1rem}
+[data-selected-appointment]{color:#292723;padding:1.25rem .25rem 2rem;border:0;font-size:1rem}
 [data-selected-appointment] [hidden],[data-in-drawer] ${bar}{display:none!important}
-[data-selected-appointment] a{color:inherit}
-[data-selected-appointment] h1{font-size:1.6rem;font-weight:650;margin:0 0 .8rem}
-[data-selected-appointment] h2{font-size:1.2rem;font-weight:650;margin:0 0 .4rem}
+[data-selected-appointment] a{color:#69452e}
+[data-selected-appointment] h1{font-family:Georgia,serif;font-size:1.75rem;font-weight:600;margin:0 0 .8rem}
+[data-selected-appointment] h2{font-family:Georgia,serif;font-size:1.25rem;font-weight:600;margin:0 0 .4rem}
 .visit-when{margin:0 0 .8rem;font-size:1.08rem;font-weight:600;line-height:1.45}
 .visit-service{margin:0 0 .8rem;font-size:1.08rem;font-weight:600}
 .visit-state{display:inline-block;margin:0 0 .3rem;padding:.2rem .8rem;border-radius:99px;background:#e6f0e7;color:#23562f;font-size:.88rem;font-weight:600}
 .visit-state[data-off]{background:#f9e6e4;color:#9b2c1d}
-.visit-rows{margin:0}.visit-rows>div{display:flex;justify-content:space-between;align-items:center;gap:1rem;min-height:48px;padding:.35rem 0;border-bottom:1px solid #e2e2e2}
+.visit-rows{margin:0}.visit-rows>div{display:flex;justify-content:space-between;align-items:center;gap:1rem;min-height:48px;padding:.35rem 0;border-bottom:1px solid #ded5c9}
 .visit-rows dt{flex:none}.visit-rows dd{margin:0;text-align:right;min-width:0;overflow-wrap:anywhere}
-.visit-rows input,.visit-rows select{width:min(17rem,46vw);min-height:44px;padding:.4rem .7rem;border:1px solid #c4c4c4;border-radius:0;background:#fff;color:inherit;font:inherit}
-.visit-note{margin:.6rem 0 0;color:#6b6b6b;font-size:.88rem}
+.visit-rows input,.visit-rows select{width:min(17rem,46vw);min-height:44px;padding:.4rem .7rem;border:1px solid #d8cbb9;border-radius:7px;background:#fff;color:inherit;font:inherit}
+.visit-note{margin:.6rem 0 0;color:#655d51;font-size:.88rem}
 .visit-note form,.visit-note .confirmation-resend-disabled{display:block}
-[data-selected-appointment] .visit-note button{border:0;background:none;padding:.35rem 0;min-height:36px;color:#2b2b2b;font:inherit;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
-[data-selected-appointment] .visit-note button:disabled{color:#767676;text-decoration:none;cursor:default}.visit-note small{display:block}
+[data-selected-appointment] .visit-note button{border:0;background:none;padding:.35rem 0;min-height:36px;color:#69452e;font:inherit;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
+[data-selected-appointment] .visit-note button:disabled{color:#6b6155;text-decoration:none;cursor:default}.visit-note small{display:block}
 .visit-block{margin:2rem 0 0;padding:0;border:0;background:none;border-radius:0}
-.visit-collect>summary{display:inline-flex;align-items:center;gap:.7rem;margin-top:1rem;min-height:50px;padding:.5rem 1.4rem;background:#111;color:#fff;font-weight:600;letter-spacing:.02em;text-transform:uppercase;font-size:.92rem;cursor:pointer;list-style:none}
+.visit-collect>summary{display:inline-flex;align-items:center;gap:.7rem;margin-top:1rem;min-height:50px;padding:.5rem 1.4rem;border-radius:10px;background:#4b3526;color:#fffdf8;font-weight:650;cursor:pointer;list-style:none}.visit-collect>summary:hover{background:#69452e}
 .visit-collect>summary::-webkit-details-marker{display:none}.visit-collect>summary::after{content:"";width:.5em;height:.5em;border:solid;border-width:0 2px 2px 0;transform:translateY(-25%) rotate(45deg)}
 .visit-collect[open]>summary::after{transform:translateY(25%) rotate(225deg)}
 [data-selected-appointment] section[data-plan-checkout]{margin-top:1rem}
+<<<<<<< HEAD
 [data-selected-appointment] .plan-length{background:#ececec}[data-selected-appointment] .plan-length button[aria-pressed=true]{background:#fff;color:#111}
 [data-selected-appointment] .plan-price span{border-color:#cfcfcf;border-radius:6px}[data-selected-appointment] .plan-price b{color:#1d1d1d}
 [data-selected-appointment] .plan-price input:checked+span{border-color:#111;background:#f3f3f3;box-shadow:inset 0 0 0 1px #111}
@@ -92,9 +93,11 @@ export const visitDrawerCss=visitBarCss+`
 [data-selected-appointment] .plan-actions button:disabled{background:#e4e4e4;border-color:#e4e4e4;color:#666}
 [data-selected-appointment] .plan-link{color:#2b2b2b}[data-selected-appointment] .plan-cover input{accent-color:#111}
 .visit-cash form{display:flex;align-items:end;gap:.6rem;margin:1rem 0 0}.visit-cash label{display:grid;gap:.25rem;font-size:.88rem}
-.visit-cash input[name=amount]{width:8rem;min-height:44px;padding:.4rem .7rem;border:1px solid #c4c4c4;background:#fff;color:inherit;font:inherit}
-.visit-cash button{min-height:44px;padding:.4rem 1rem;border:1px solid #111;border-radius:4px;background:#fff;color:#111;font:inherit;font-weight:600;cursor:pointer}
+.visit-cash input[name=amount]{width:8rem;min-height:44px;padding:.4rem .7rem;border:1px solid #d8cbb9;border-radius:7px;background:#fff;color:inherit;font:inherit}
+.visit-cash button{min-height:44px;padding:.4rem 1rem;border:1px solid #4b3526;border-radius:10px;background:#fffdf8;color:#4b3526;font:inherit;font-weight:600;cursor:pointer}
 .visit-cash .visit-cash-undo{border:0;padding:0;font-size:.88rem;font-weight:400;text-decoration:underline;text-underline-offset:.2em}
+=======
+>>>>>>> origin/main
 .visit-new{display:inline-block;margin-top:.9rem;font-weight:600}
 `;
 export const visitDrawerScript=`
