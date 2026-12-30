@@ -31,6 +31,7 @@ import {gmailPush,gmailPushPath} from "./src/gmail-push.mjs";
 import {gmailAdminPath,gmailOwnerPage,syncBusinessGmail} from "./src/admin-gmail-oauth.mjs";
 import {attachIncomingVoiceUi} from "./src/admin-incoming-ui.mjs";
 import {inboundVoicePaths,inboundVoiceMediaPath,inboundVoiceCallback,inboundVoiceMedia,inboundVoiceTokenPath,inboundVoiceReady,inboundVoiceLogPath,renderInboundVoiceLog} from "./src/admin-inbound-voice.mjs";
+import {missedCallPath,missedCallApi,runMissedCallMaintenance,markCallHandled,saveMissedCallTextbackMessage,ensureMissedCallSchema} from "./src/admin-missed-call.mjs";
 import {adminResumeScript,clientResumeScript} from "./src/admin-resume.mjs";
 import {leadTableScript} from "./src/lead-table.mjs";
 import {INVITE_PLANS,invitePlan,validInviteSession,prepareInviteStripe} from "./src/invite-stripe.mjs";
@@ -3413,6 +3414,7 @@ async function adminPageVerified(req,env,ctx) {
     catch{return practiceHtml('<h1>Conflict calendar</h1><p>Settings are temporarily unavailable.</p><p><a href="/admin">Back to Calendar</a></p>',503,"today");}
   }
   if(path===leadPriorityPath)return leadPriorityApi(req,env.PRACTICE_DB,LIVE_ORIGIN,()=>bellLeadCards(req,env));
+  if(path===missedCallPath)return missedCallApi(req,env.PRACTICE_DB,LIVE_ORIGIN);
   if(path===revenueActionsPath){
     try{return await revenueActionsApi(req,env.PRACTICE_DB,LIVE_ORIGIN,Date.now(),range=>readAnnualDashboardCash({range,listStripe:path=>{if(!isLiveKey(env.STRIPE_SECRET_KEY))throw new Error("Live Stripe ledger required");return stripe(env,path);}}));}
     catch{return reply({error:"Revenue actions are unavailable."},503);}
@@ -3440,6 +3442,16 @@ async function adminPageVerified(req,env,ctx) {
   }
   if(path===inboundVoiceLogPath){
     if(!communicationsOn(env)||!inboundVoiceReady(env))return reply({error:"Not found."},404);
+    if(req.method==="POST"){
+      if(req.headers.get("Origin")!==LIVE_ORIGIN||["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site")))return reply({error:"Forbidden."},403);
+      try{
+        await ensureMissedCallSchema(env.PRACTICE_DB);
+        const form=await req.formData();
+        if(form.get("save_textback"))await saveMissedCallTextbackMessage(env.PRACTICE_DB,form.get("textback"));
+        if(form.get("handled"))await markCallHandled(env.PRACTICE_DB,String(form.get("handled")));
+        return new Response(null,{status:303,headers:{Location:inboundVoiceLogPath,"Cache-Control":"no-store"}});
+      }catch{return practiceHtml("<h1>Incoming call history is temporarily unavailable</h1>",503);}
+    }
     if(req.method!=="GET")return reply({error:"Method not allowed."},405);
     try{return practiceHtml(await renderInboundVoiceLog(env.PRACTICE_DB,adminWhen,esc),200,"","",{voicemail:true});}
     catch{return practiceHtml("<h1>Incoming call history is temporarily unavailable</h1>",503);}
@@ -3607,6 +3619,7 @@ export default {
     ctx.waitUntil(sendCampaigns(env));
     ctx.waitUntil(courseTick(env).catch(()=>console.error("Course uploads could not be finished")));
     ctx.waitUntil(portalTick(env,{sendMail,origin:LIVE_ORIGIN}).catch(()=>console.error("Portal reminders unavailable")));
+    ctx.waitUntil(runMissedCallMaintenance(env,{origin:LIVE_ORIGIN}).catch(()=>console.error("Missed-call follow-up unavailable")));
     if(feedbackFollowupEnabled(env)&&env.BOOKING_LOCK&&Number.isSafeInteger(event?.scheduledTime))ctx.waitUntil((async()=>{
       const r=await env.BOOKING_LOCK.get(env.BOOKING_LOCK.idFromName("massage-calendar")).fetch(new Request(feedbackFollowupInternal+"?at="+event.scheduledTime,{method:"POST"}));
       if(!r.ok)throw new Error("Visit feedback follow-up unavailable");
@@ -3675,7 +3688,7 @@ export default {
     if(u.pathname.startsWith("/api/twilio/")){
       if(!communicationsOn(env))return reply({error:"Not found."},404);
       try{
-        if(inboundVoicePaths.has(u.pathname))return await inboundVoiceCallback(req,env,LIVE_ORIGIN,{verifyTwilio,loadContact});
+        if(inboundVoicePaths.has(u.pathname))return await inboundVoiceCallback(req,env,LIVE_ORIGIN,{verifyTwilio,loadContact,waitUntil:typeof ctx?.waitUntil==="function"?p=>ctx.waitUntil(p):null});
         return await twilioCallback(req,env,LIVE_ORIGIN);
       }
       catch{return reply({error:"Callback temporarily unavailable."},503);}

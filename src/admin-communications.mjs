@@ -77,6 +77,11 @@ async function hmac(hash,key,value){
  const k=await crypto.subtle.importKey("raw",enc.encode(key),{name:"HMAC",hash},false,["sign"]);
  return new Uint8Array(await crypto.subtle.sign("HMAC",k,enc.encode(value)));
 }
+// Same placeholder ID inbound texts use, so a missed call and a later text land on one lead.
+export async function incomingUnknownLeadId(secret,phone){
+ const key=Array.from(await hmac("SHA-256",secret,"incoming-sms-lead:"+phone),v=>v.toString(16).padStart(2,"0")).join("");
+ return key.slice(0,8)+"-"+key.slice(8,12)+"-4"+key.slice(13,16)+"-8"+key.slice(17,20)+"-"+key.slice(20,32);
+}
 export async function twilioToken(e,id,now=Math.floor(Date.now()/1000)){
  const encode=x=>url64(enc.encode(JSON.stringify(x)));
  const payload=encode({typ:"JWT",alg:"HS256",cty:"twilio-fpa;v=1"})+"."+encode({
@@ -342,8 +347,7 @@ export async function twilioCallback(req,e,origin){
   if(!contact&&reason==="unmatched"){
    // The same previously unseen sender may text twice at once. A keyed,
    // non-phone ID and atomic batch keep those messages on one lead.
-   const key=Array.from(await hmac("SHA-256",e.TWILIO_AUTH_TOKEN,"incoming-sms-lead:"+phone),v=>v.toString(16).padStart(2,"0")).join("");
-   contact={kind:"b2c",id:key.slice(0,8)+"-"+key.slice(8,12)+"-4"+key.slice(13,16)+"-8"+key.slice(17,20)+"-"+key.slice(20,32)};
+   contact={kind:"b2c",id:await incomingUnknownLeadId(e.TWILIO_AUTH_TOKEN,phone)};
    batch.push(db.prepare(`INSERT INTO practice_checkout_leads(id,plan,starts_at,name,email,phone)
     VALUES(?,'browse','','Unnamed lead','',?) ON CONFLICT(id) DO NOTHING`).bind(contact.id,phone));
   }
