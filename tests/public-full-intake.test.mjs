@@ -101,23 +101,8 @@ test("a forged or expired thank-you marker cannot unlock the dedicated page",asy
  }
 });
 
-test("plan of care deck is prefilled from intake answers and escapes them",async()=>{
- const {renderPlanOfCare,planOfCareFields}=await import("../src/plan-of-care.mjs");
- const row={version:2,name:"Jamie <b>Example",answers:JSON.stringify(["Low back <script>","","Can’t sit at work","","Hike Dog Mountain","Keep up with my kids"])};
- const html=renderPlanOfCare(row,{back:"/admin/clients/abc?tab=plan"});
- assert.match(html,/Jamie,<br>your<br><em>path forward/);assert.match(html,/Low back &lt;script&gt;/);assert.doesNotMatch(html,/<script>alert|Low back <script>/);
- assert.match(html,/Can’t sit at work/);assert.match(html,/Hike Dog Mountain/);assert.match(html,/Keep up with my kids/);
- assert.match(html,/Strengthen/);assert.match(html,/Threshold/);
- // One recommended program with two ways to pay. The massage packages are gone.
- assert.match(html,/\$3,950/);assert.match(html,/Save \$550/);assert.match(html,/\$750<small> a month/);assert.match(html,/Six payments<\/b><br>\$4,500 total/);
- assert.doesNotMatch(html,/\$250|\$1,350|\$2,400|60-minute/);
- assert.equal(planOfCareFields({version:1,name:"A",answers:JSON.stringify(["Neck","x","","Run","Family"])}).priority,"Neck");
- assert.equal(renderPlanOfCare({version:9,name:"A",answers:"[]"}),null);
- assert.equal((await worker.fetch(new Request(origin+"/admin/clients/abc/plan-of-care/def"),{})).status,403);
-});
-
 test("v3 scores discomfort only and carries every answer to the record and the deck",async()=>{
- const {renderPlanOfCare}=await import("../src/plan-of-care.mjs");
+ const {deckTags}=await import("../src/plan-of-care.mjs");
  const {questionsV3}=await import("../src/intake-questions.mjs");
  const {db,env,input,submit}=fixture();
  const v3={...input,id:crypto.randomUUID(),version:3,issues:[{area:"Low back <b>",score:8},{area:"Left hip",score:null},{area:"",score:null}],goals:["Since May, worse sitting","Can’t lift my son","Hike Dog Mountain","He turns five in June"]};
@@ -129,30 +114,11 @@ test("v3 scores discomfort only and carries every answer to the record and the d
  assert.match(record,/Low back &lt;b> · <strong>8\/10<\/strong><br>Left hip<\/dd>/);
  for(const q of questionsV3)assert.ok(record.includes(q));
  assert.ok(record.indexOf("Open slide deck")>record.indexOf("</details>"));
- const deck=renderPlanOfCare(rows[0]);
- for(const text of ["Low back &lt;b&gt;","<b>8</b> out of 10","Since May, worse sitting","Can’t lift my son","Hike Dog Mountain","He turns five in June","We’ll track it together"])assert.ok(deck.includes(text),text);
- // No score yet is said plainly; a damaged record has no deck.
- assert.match(renderPlanOfCare({version:3,name:"A",answers:JSON.stringify({issues:[],goals:["","","",""]})}),/We’ll find your start point/);
- assert.equal(renderPlanOfCare({version:3,name:"A",answers:"[]"}),null);
+ const tags=deckTags(rows[0]);
+ assert.deepEqual([tags.main_area,tags.score,tags.pattern,tags.goal,tags.why],["Low back <b>","8","Since May, worse sitting","Hike Dog Mountain","He turns five in June"]);
  const page=await (await worker.fetch(new Request(origin+"/intake"),env)).text();
  for(const q of questionsV3)assert.ok(page.includes(q),q);
 });
-test("the goal slide shows the client’s goal without a photo and shrinks long goals",async()=>{
- const {renderPlanOfCare}=await import("../src/plan-of-care.mjs");
- const slide=goal=>renderPlanOfCare({version:3,name:"Ana",answers:JSON.stringify({issues:[],goals:["","",goal,""]})}).match(/<section class="slide dark center best[^]*?<\/section>/)[0];
- assert.match(slide("Run a 10K"),/center best" id="goal">[^]*“Run a 10K”/);assert.doesNotMatch(slide("Run a 10K"),/url\(/);
- assert.match(slide("a".repeat(66)),/best medium" /);assert.match(slide("word ".repeat(40)),/best long" /);
- // Nothing is put in the client’s mouth when they left it blank.
- assert.match(slide(""),/What do you want to get back to/);assert.doesNotMatch(slide(""),/“/);
-});
-
-test("the deck tidies name capitalization",async()=>{
- const {renderPlanOfCare,planOfCareFields}=await import("../src/plan-of-care.mjs");
- const row=name=>({version:3,name,answers:JSON.stringify({issues:[],goals:["","","",""]})});
- for(const [typed,shown] of [["JOHN SMITH","John"],["john","John"],["MARY-ANN","Mary-Ann"],["JOSÉ","José"],["McKenna","McKenna"],["TJ","TJ"],["","Your"]])assert.equal(planOfCareFields(row(typed)).first,shown);
- assert.match(renderPlanOfCare(row("")),/<title>Your Plan of Care/);
-});
-
 test("an intake waiting for review opens its own deck",async()=>{
  const {adminIntake}=await import("../src/admin-intake.mjs");
  const {env,input,submit}=fixture(),id=crypto.randomUUID();
@@ -160,14 +126,12 @@ test("an intake waiting for review opens its own deck",async()=>{
  const render=(b,status=200)=>new Response(b,{status}),when=String;
  const list=await (await adminIntake(new Request(origin+"/admin/intake-form"),env,{render,when})).text();
  assert.ok(list.includes('/admin/intake-form?plan='+id));
- assert.match(await (await adminIntake(new Request(origin+"/admin/intake-form?plan="+id),env,{render,when})).text(),/Plan of Care/);
+ assert.match(await (await adminIntake(new Request(origin+"/admin/intake-form?plan="+id),env,{render,when,slides:{templateId:"t",decks:async()=>[],check:async()=>{}}})).text(),/<h1>Plan of Care<[^]*Make the deck/);
+ assert.equal((await worker.fetch(new Request(origin+"/admin/clients/abc/plan-of-care/def"),{})).status,403);
  assert.equal((await adminIntake(new Request(origin+"/admin/intake-form?plan=nope"),env,{render,when})).status,404);
 });
 
-test("an invited guest with no discomfort still gets a sensible form and deck",async()=>{
- const {renderPlanOfCare}=await import("../src/plan-of-care.mjs");
+test("an invited guest with no discomfort still gets a sensible form",async()=>{
  const page=await (await worker.fetch(new Request(origin+"/intake"),{})).text();
  assert.doesNotMatch(page,/brought you in/);
- const deck=renderPlanOfCare({version:3,name:"Ana",answers:JSON.stringify({issues:[],goals:["","","Run a 10K",""]})});
- assert.match(deck,/id="told" data-gap/);assert.match(deck,/Run a 10K/);
 });
