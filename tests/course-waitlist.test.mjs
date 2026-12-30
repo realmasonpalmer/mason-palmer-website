@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync,existsSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import worker from "../worker.js";
-import {guidePath,waitlistUnsubscriber} from "../src/course-waitlist.mjs";
+import {waitlistUnsubscriber} from "../src/course-waitlist.mjs";
 import {checkoutLeads} from "../src/checkout-leads.mjs";
 const origin="https://masonpalmer.co",read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
 function fixture(t){
@@ -18,12 +18,12 @@ function fixture(t){
  return {sql,db,env,mail,state,join,call:(path,o)=>worker.fetch(new Request(origin+path,o),env,{})};
 }
 const sam={first:"Sam",email:"Sam@Example.test"};
-test("joining saves one person, one board card and one guide email",async t=>{
+test("joining saves one person, one board card and one confirmation email",async t=>{
  const f=fixture(t);
  for(let i=0;i<3;i++){const r=await f.join(sam);assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,emailed:true});}
  assert.equal(f.sql.prepare("SELECT count(*) n FROM practice_course_waitlist").get().n,1);
  assert.equal(f.mail.length,1);assert.deepEqual(f.mail[0].to,["sam@example.test"]);
- assert.ok(f.mail[0].text.includes(origin+guidePath));assert.match(f.mail[0].text,/1311 SE Miller St/);
+ assert.match(f.mail[0].text,/January 31/);assert.match(f.mail[0].text,/1311 SE Miller St/);
  const leads=await checkoutLeads(f.db,true,true,-1);
  assert.equal(leads.length,1);assert.equal(leads[0].name,"Sam");assert.equal(leads[0].status,"Joined waitlist");
  // Still on the board after the usual 30 days.
@@ -56,9 +56,9 @@ test("bad details, bots, other sites and too many tries save nothing",async t=>{
  assert.equal(await waitlistUnsubscriber(f.db,"0".repeat(32)),null);
  assert.equal(f.sql.prepare("SELECT count(*) n FROM practice_checkout_leads").get().n,0);assert.equal(f.mail.length,0);
 });
-test("every file the page and email point to exists",()=>{
+test("every file the page points to exists, and nothing offers a guide",()=>{
  const html=read("public/low-back-hips/index.html");
  for(const [,p] of html.matchAll(/(?:src|href)="(\/[^"#]*\.[a-z0-9]+)"/g))assert.ok(existsSync(new URL("../public"+p,import.meta.url)),p);
- assert.ok(existsSync(new URL("../public"+guidePath,import.meta.url)));
+ for(const p of ["public/low-back-hips/index.html","public/low-back-hips/page.js","src/course-waitlist.mjs"])assert.doesNotMatch(read(p),/free guide|the guide|\.pdf/i);
  assert.match(read("public/privacy-policy/index.html"),/course waitlist/);
 });

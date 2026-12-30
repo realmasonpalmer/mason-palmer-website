@@ -14,7 +14,7 @@ h3{margin:0 0 6px;font-size:28px;line-height:1.15;letter-spacing:-.02em}
 .bar a{padding:12px 0;font-size:15px;font-weight:600}.bar .wordmark{font-size:14px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;text-decoration:none}
 .split{display:flex;flex-wrap:wrap;align-items:center;gap:clamp(32px,5vw,72px)}.split.top{align-items:flex-start}.split>*{min-width:0}
 .split>h2{flex:1 1 380px;margin:0}.split>h2.slim{flex-basis:300px}.wide{flex:1 1 440px}
-.big{font-size:19px}.narrow{max-width:32em;margin-bottom:28px}
+.big{font-size:19px}
 .hero{padding-block:clamp(28px,4vw,56px) clamp(56px,7vw,96px)}.lede{max-width:32em;margin-bottom:28px;font-size:clamp(18px,1.5vw,20px)}
 .photo{flex:1 1 380px;width:100%;height:auto;object-fit:cover;border-radius:3px}
 .square{max-width:560px;aspect-ratio:1/1.05}.landscape{aspect-ratio:4/3;object-position:60% 50%}.portrait{flex-basis:340px;max-width:480px;aspect-ratio:4/5;object-position:50% 30%}
@@ -23,11 +23,10 @@ label{min-width:0;font-size:15px;font-weight:600}.first{flex:1 1 180px}.email{fl
 input{display:block;width:100%;min-height:52px;margin-top:6px;padding:12px 14px;border:1px solid #f5f1e9;border-radius:2px;background:#fffdf8;color:#252722;font:400 17px var(--practice-text)}
 button,.btn{min-height:54px;padding:14px 26px;border:0;border-radius:2px;font:650 17px/1.5 var(--practice-text);cursor:pointer}
 button{flex:1 1 100%;background:#f1d4ab;color:#252722}button:hover{background:#f7e3c6}button:disabled{opacity:.7;cursor:default}
-.btn{display:inline-flex;align-items:center;background:#f5f1e9;color:#252722;text-decoration:none}.btn:hover{background:#fffdf8}.btn.ink{background:#252722;color:#f5f1e9}.btn.ink:hover{background:#45423a}
+.btn{display:inline-flex;align-items:center;background:#f5f1e9;color:#252722;text-decoration:none}.btn:hover{background:#fffdf8}
 .note{flex:1 1 100%;margin:0;font-size:15px}#error{flex:1 1 100%;margin:0;padding:12px 14px;background:#fffdf8;color:#8a2a16;font-weight:600;border-radius:2px}
 .done{padding:24px;background:#f5f1e9;color:#252722;border-radius:3px}.done h2{margin-bottom:8px;font-size:32px}.done h2:focus{outline:none}
-.card{flex:0 1 360px;padding:32px;background:#fffdf8;color:#252722;border-radius:3px}.card h3{margin-bottom:20px;font-size:34px;line-height:1.05}
-.card ol,.steps{margin:0;padding-left:1.3em;display:flex;flex-direction:column;gap:10px}.steps{margin-bottom:32px;font-size:18px}
+.steps{margin:0;padding-left:1.3em;display:flex;flex-direction:column;gap:10px}.steps{margin-bottom:32px;font-size:18px}
 .weeks{flex:1 1 480px;margin:0;padding:0;list-style:none;border-bottom:1px solid #a99f8f}.weeks li{display:flex;gap:24px;padding:24px 0;border-top:1px solid #a99f8f}.weeks span{flex:0 0 68px;padding-top:5px;font-size:15px;font-weight:650;color:#7a432b}
 dl{margin:0;display:flex;flex-direction:column;gap:22px}dt{font-size:19px;font-weight:650}dd{margin:4px 0 0}
 .cost{flex:1 1 300px;font-size:20px}.price{margin:0 0 14px;font-size:clamp(80px,11vw,144px);line-height:.95;letter-spacing:-.05em;color:#f1d4ab}
