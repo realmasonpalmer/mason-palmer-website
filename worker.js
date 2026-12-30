@@ -13,6 +13,7 @@ import {resendConfirmationScope,confirmationResendForm,resendAppointmentConfirma
 import {clientsWithFullIntake,fullIntakePublic,readFullIntakes,renderFullIntakes} from "./src/public-full-intake.mjs";
 import {parsePromoFit,savePromoFit,readPromoFits,promoFitHtml} from "./src/promo-fit.mjs";
 import {planOfCarePage} from "./src/plan-of-care-page.mjs";
+import {slidesClient} from "./src/plan-of-care-slides.mjs";
 import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList,wallTime} from "./src/admin-calendar-blocks.mjs";
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows,conflictCalendarEvents,subtractWindows} from "./src/booking-conflict-calendar.mjs";
 import {joinWaitlist,waitlistPath} from "./src/course-waitlist.mjs";
@@ -253,6 +254,10 @@ async function googleToken(env, scope = "https://www.googleapis.com/auth/calenda
   if (!r.ok) throw new Fail("google_auth_" + r.status);
   return (await r.json()).access_token;
 }
+
+// Shown to the owner so they know which address to share the deck template with.
+const googleAccount=env=>{try{return JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON).client_email||"";}catch{return "";}};
+const deckSlides=env=>slidesClient((scope,signal)=>googleToken(env,scope,undefined,signal));
 
 async function gcal(env, path, method = "GET", body, {ifMatch, asInviteOrganizer, signal} = {}) {
   const id = encodeURIComponent(env.GOOGLE_CALENDAR_ID || calendar);
@@ -3119,7 +3124,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     return '<li><details><summary>'+esc(stamp)+'</summary><p class="muted">Submitted '+esc(profileTime(r.submitted_at))+'</p>'+answers+'</details></li>';
   }).join("");
   const content={
-    plan:profileSection("Plan of Care",planOfCareLinks?'<p class="muted">Starts from each submitted intake form. Open the deck to add evaluation results and present.</p><ul class="record-list">'+planOfCareLinks+'</ul>':"<p>No Plan of Care yet. One appears here when the client submits the intake form.</p>"),
+    plan:profileSection("Plan of Care",planOfCareLinks?'<p class="muted">Each deck is a Google Slides file filled in from an intake form.</p><ul class="record-list">'+planOfCareLinks+'</ul>':"<p>No Plan of Care yet. One appears here when the client submits the intake form.</p>"),
     intake:(promoFit?profileSection("Promo questions",promoFit):"")+profileSection("Submitted intake forms",(fullIntakeCopies||intakeCopies)?'<ul class="record-list">'+fullIntakeCopies+intakeCopies+'</ul>':"<p>No intake forms submitted yet.</p>"),
     overview:(next?profileSection("Next appointment",`<p><strong>${esc(profileTime(next.starts_at))}</strong> · ${esc(PLANS[next.plan]?.name||next.plan||"Appointment")} · <span class="tag">Confirmed</span></p>
        <p><b>Payment:</b> ${next.has_payment?"Paid checkout recorded":next.package_id?"Package credit":"No paid checkout recorded here"}.</p>
@@ -3422,7 +3427,7 @@ async function adminPageVerified(req,env,ctx) {
     catch{return reply({error:"Revenue actions are unavailable."},503);}
   }
   if(path===adminIntakePath||path===adminIntakePath+"/open")
-    return adminIntake(req,env,{when:adminWhen,loadContact,phone:bookingPhone,render:(body,status)=>practiceHtml(body,status,"intake-form","",{css:adminIntakeCss,script:adminIntakeScript})});
+    return adminIntake(req,env,{slides:deckSlides(env),slidesAccount:googleAccount(env),when:adminWhen,loadContact,phone:bookingPhone,render:(body,status)=>practiceHtml(body,status,"intake-form","",{css:adminIntakeCss,script:adminIntakeScript})});
   if(path===gmailAdminPath||path.startsWith(gmailAdminPath+"/"))return gmailOwnerPage(req,env,body=>practiceHtml(body,200,"",""));
   if(path===legacyClientPath)return legacyClientAdmin(req,env.PRACTICE_DB,{origin:LIVE_ORIGIN,normalizePhone:dialPhone,render:(body,status)=>practiceHtml(body,status,"clients")});
   if(path===clientPhonePath){
@@ -3581,7 +3586,7 @@ async function adminPageVerified(req,env,ctx) {
       if (!["GET","HEAD","POST"].includes(req.method)) return practiceHtml("<p>Method not allowed.</p>",405);
       try {
         const row=(await readFullIntakes(env.PRACTICE_DB,id)).find(r=>r.id===bookingId);
-        return row&&await planOfCarePage(req,env.PRACTICE_DB,row,{origin:LIVE_ORIGIN,back:"/admin/clients/"+encodeURIComponent(id)+"?tab=plan",promo:(await readPromoFits(env.PRACTICE_DB,id)).get(id)})||clientNotFound();
+        return row&&await planOfCarePage(req,row,{origin:LIVE_ORIGIN,back:"/admin/clients/"+encodeURIComponent(id)+"?tab=plan",slides:deckSlides(env),account:googleAccount(env),when:profileTime,render:(body,status)=>practiceHtml(body,status,"clients")})||clientNotFound();
       } catch { return practiceHtml("<h1>This Plan of Care is temporarily unavailable</h1>",503,"clients"); }
     }
     try { return await adminClientProfile(req, env.PRACTICE_DB, id, bookingId, env); }
