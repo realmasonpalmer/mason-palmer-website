@@ -15,6 +15,7 @@ import {parsePromoFit,savePromoFit,readPromoFits,promoFitHtml} from "./src/promo
 import {planOfCarePage} from "./src/plan-of-care-page.mjs";
 import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList,wallTime} from "./src/admin-calendar-blocks.mjs";
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows,conflictCalendarEvents,subtractWindows} from "./src/booking-conflict-calendar.mjs";
+import {joinWaitlist,waitlistPath} from "./src/course-waitlist.mjs";
 import {discoveryCallPath,callAvailability,bookCall,discoveryCallEvents} from "./src/discovery-call.mjs";
 import {dailyCapacityWindows,capacityWindow,capacityBlocks} from "./src/booking-daily-capacity.mjs";
 import {revenueActionsPath,revenueActionsApi} from "./src/admin-revenue-actions.mjs";
@@ -1358,6 +1359,15 @@ const routes = {
     if(env.FULL_INTAKE_RATE&&ip&&!(await env.FULL_INTAKE_RATE.limit({key:"discovery-call:"+ip})).success)
       return reply({error:"Too many tries. Please wait a minute and try again."},429);
     return bookCall(env,input,{occupied:callOccupied,gcal,sendMail,sender:SENDER,parsePhone:bookingPhone,reply});
+  },
+  ["POST "+waitlistPath]:async(req,env,u)=>{
+    const input=await selfPayload(req,u);
+    if(!input)return reply({error:"Open the waitlist page and try again."},403);
+    const ip=req.headers.get("CF-Connecting-IP");
+    if(env.FULL_INTAKE_RATE&&ip&&!(await env.FULL_INTAKE_RATE.limit({key:"waitlist:"+ip})).success)
+      return reply({error:"Too many tries. Please wait a minute and try again."},429);
+    try{return await joinWaitlist(env,input,{sendMail,reply,origin:LIVE_ORIGIN});}
+    catch{return reply({error:"That didn’t go through. Please try again in a minute."},503);}
   },
   "POST /api/booking/invite":compedInviteRequest,
   "POST /api/booking/promo":compedInviteRequest,
@@ -3176,7 +3186,7 @@ async function adminAddLead(req,env){
 }
 const pipelinesOn=env=>env.PRACTICE_LEAD_PIPELINES==="enabled"&&Boolean(env.PRACTICE_DB);
 const pipelinePretty={
-     product:l=>{const p=Object.hasOwn(PLANS,l.plan)?PLANS[l.plan]:null;return p? p.name+" · "+p.label+" · "+p.amount+(p.installments>1?" each":""):({"browse":"Undecided","discovery-call":"Free 15-minute discovery call","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;},
+     product:l=>{const p=Object.hasOwn(PLANS,l.plan)?PLANS[l.plan]:null;return p? p.name+" · "+p.label+" · "+p.amount+(p.installments>1?" each":""):({"browse":"Undecided","discovery-call":"Free 15-minute discovery call","course-waitlist":"Low back and hip course waitlist","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;},
      source:l=>adminSourceLabel(l.entry_cta)||entryOption(l.entry_cta)?.[0]||"Checkout form",
      time:l=>l.starts_at?adminWhen(l.starts_at):"Not selected",
      activity:l=>{const stamp=String(l.created_at||"").replace(" ","T");return stamp?adminWhen(/Z|[+-]\d\d:\d\d$/.test(stamp)?stamp:stamp+"Z"):"";},
@@ -3242,7 +3252,7 @@ async function checkoutLeadsPage(req,env) {
   try {
     const format=(l)=>{
       const p=Object.hasOwn(PLANS,l.plan)?PLANS[l.plan]:null;
-      return p?`${p.name} · ${p.label} · ${p.amount}${p.installments>1?" each":""}`:({"browse":"Undecided","discovery-call":"Free 15-minute discovery call","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;
+      return p?`${p.name} · ${p.label} · ${p.amount}${p.installments>1?" each":""}`:({"browse":"Undecided","discovery-call":"Free 15-minute discovery call","course-waitlist":"Low back and hip course waitlist","6-choice":"6 sessions · payment option not selected","12-choice":"12 sessions · payment option not selected","gift-250":"$250 gift card","gift-500":"$500 gift card","gift-750":"$750 gift card"})[l.plan]||l.plan;
     };
     const leads=await checkoutLeads(env.PRACTICE_DB,leadGateEnabled(env));
     const rows=leads.map(l=>`<tr><td>${esc(l.name)}</td><td>${esc(l.email)}</td><td class="money">${esc(l.phone)}</td><td>${esc(format(l))}</td><td>${esc(adminSourceLabel(l.entry_cta)||entryOption(l.entry_cta)?.[0]||"Checkout form")}</td><td>${esc(l.starts_at?adminWhen(l.starts_at):"Not selected")}</td><td>${esc(l.status)}</td></tr>`).join("");

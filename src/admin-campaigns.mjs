@@ -1,4 +1,5 @@
 import {safeAdminPost,signAdminForm,verifyAdminForm} from "./admin-action-forms.mjs";
+import {waitlistUnsubscriber} from "./course-waitlist.mjs";
 import {holidayGiftEmails} from "./holiday-gift-emails.mjs";
 
 // One-off emails to everyone in the Clients tab. Leads live in other tables and
@@ -175,7 +176,8 @@ export async function unsubscribe(req,env,{now=Date.now()}={}){
  const contact='<p>Email <a href="mailto:hello@masonpalmer.co">hello@masonpalmer.co</a> and I’ll take you off the list.</p>';
  if(!["GET","HEAD","POST"].includes(req.method))return page("This page isn’t available","",405);
  try{
-  const row=db&&tokenFormat.test(token)&&await installed(db)?await first(db,"SELECT email FROM practice_campaign_recipients WHERE token=?",token):null;
+  const known=db&&tokenFormat.test(token);
+  const row=known?(await installed(db)?await first(db,"SELECT email FROM practice_campaign_recipients WHERE token=?",token):null)||await waitlistUnsubscriber(db,token):null;
   if(!row)return page("This link isn’t working",contact,404);
   if(req.method!=="POST")return page("Unsubscribe?",`<p>You won’t get any more news or offers. Emails about your own appointments will still arrive.</p><form method="post" action="${unsubscribePath}?t=${token}"><button>Unsubscribe</button></form>`);
   await run(db,"INSERT INTO practice_email_optouts(email,created_ms) VALUES(?,?) ON CONFLICT(email) DO NOTHING",row.email,now);
