@@ -39,7 +39,7 @@ export async function renderAdminPayments(db,{formatDate,planName}){
     (SELECT 1 FROM practice_payments p WHERE p.stripe_intent_id=g.stripe_intent_id)`:"";
   const staffPayments=tables.has("practice_appointment_checkouts")?` UNION ALL
     SELECT x.stripe_intent_id,x.session_id,x.amount_cents,'usd',x.paid_at,c.id,c.name,x.starts_at,
-    'staff-appointment',0,x.refunded_cents,0
+    CASE WHEN x.operation LIKE 'cash:%' THEN 'staff-cash' ELSE 'staff-appointment' END,0,x.refunded_cents,0
     FROM practice_appointment_checkouts x JOIN clients c ON c.id=x.client_id WHERE x.status='paid'`:"";
   const topups=tables.has("practice_credit_topups")?` UNION ALL
     SELECT t.stripe_intent_id,t.stripe_session_id,t.amount_cents,'usd',t.paid_at,c.id,c.name,NULL,u.plan,0,0,t.state='revoked'
@@ -52,14 +52,15 @@ export async function renderAdminPayments(db,{formatDate,planName}){
   const body=rows.map(r=>{
     const client=r.client_id&&/^[a-z0-9_-]{1,128}$/i.test(r.client_id)?"/admin/clients/"+encodeURIComponent(r.client_id):"";
     const buyer=client?link(client,r.name||"Client"):esc(r.gift?"Gift card purchase":r.name||"Not recorded");
-    const label=r.plan?(planName(r.plan)||"Appointment checkout")+(r.gift?" + gift card":""):"Gift card";
+    const cash=r.plan==="staff-cash";
+    const label=cash?"Cash payment":r.plan?(planName(r.plan)||"Appointment checkout")+(r.gift?" + gift card":""):"Gift card";
     const amount=dollars(r.amount_cents,r.currency);
     const refunded=Math.min(Number(r.refunded_cents)||0,Number(r.amount_cents)||0);
     const state=r.refund_review?"Check refund in Stripe":refunded>=r.amount_cents?"Refund recorded":refunded>0?"Partial refund recorded":"Paid";
     const local=client&&r.starts_at?link(client+"?tab=appointments","Appointments")+' · ':"";
     const provider=/^pi_[A-Za-z0-9]+$/.test(r.stripe_intent_id??"")?stripe+"payments/"+r.stripe_intent_id:stripe;
     return '<tr><td>'+esc(formatDate(utc(r.recorded_at)))+'</td><td>'+buyer+'</td><td>'+esc(label)+'</td><td>'+esc(state)+'</td><td>'+esc(amount)+
-      (refunded>0?'<br><small>Refunded: '+esc(dollars(refunded,r.currency))+'</small>':'')+'</td><td>'+local+external(provider,"View in Stripe")+
+      (refunded>0?'<br><small>Refunded: '+esc(dollars(refunded,r.currency))+'</small>':'')+'</td><td>'+(cash?local.replace(/ · $/,""):local+external(provider,"View in Stripe"))+
       (/^cs_[A-Za-z0-9_]{1,128}$/.test(r.stripe_session_id??"")?'<br><small class="muted payment-reference">'+esc(r.stripe_session_id)+'</small>':'')+'</td></tr>';
   }).join("");
   return header()+'<section id="payments"><h2>Recent checkout payments</h2>'+limits+

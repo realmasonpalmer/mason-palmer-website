@@ -148,3 +148,13 @@ test("an existing 90-minute visit cannot use a 60-minute rate and has the 90-min
  assert.equal(r.status,200);assert.match(await r.text(),/https:\/\/checkout.stripe.com\/c\/pay\/cs_live_manualFixture/);
  assert.equal(f.pending[0].body.get("line_items[0][price_data][unit_amount]"),"15000");
 });
+
+test("a custom amount opens Stripe whatever path Stripe puts in the link, but never another site",async t=>{
+ for(const [url,status] of [["https://checkout.stripe.com/g/pay/cs_live_manualFixture#x",200],["https://checkout.stripe.com.evil.example/c/pay/x",409],["http://checkout.stripe.com/c/pay/x",409]])await t.test(url,async t=>{
+  const f=setup(t),fetchNow=globalThis.fetch;
+  t.mock.method(globalThis,"fetch",async(u,o)=>{const r=await fetchNow(u,o);return String(u).includes("/checkout/sessions")?Response.json({...await r.json(),url}):r;});
+  const r=await f.submit(await f.proof("6323175c7c4b4987996d9f0dc91845ee"),{amount:"120"}),html=await r.text();
+  assert.equal(r.status,status);assert.equal(html.includes('href="'+url+'"'),status===200);
+  assert.equal(f.pending[0].body.get("line_items[0][price_data][unit_amount]"),"12000");
+ });
+});

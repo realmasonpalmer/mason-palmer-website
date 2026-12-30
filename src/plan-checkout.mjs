@@ -8,7 +8,7 @@ import {pendingAppointmentType} from "./admin-appointment-type.mjs";
 import {serviceMinutes} from "./short-booking.mjs";
 import {fixedScheduleParams,validFixedSchedule,monthAfter,STRIPE_SCHEDULE_API_VERSION} from "./fixed-installments.mjs";
 import {enableTopups,topupPlan,creditPurchaseId} from "./credit-topup.mjs";
-import {appointmentCheckoutEnabled,closeUnpaidAppointmentCheckout,ensureAppointmentCheckouts,giftCoveredVisits,readAppointmentCheckout,settledAppointmentPayment} from "./admin-appointment-checkout.mjs";
+import {appointmentCheckoutEnabled,closeUnpaidAppointmentCheckout,ensureAppointmentCheckouts,giftCoveredVisits,readAppointmentCheckout,settledAppointmentPayment,stripeCheckoutUrl} from "./admin-appointment-checkout.mjs";
 
 export const planCheckoutFlow="practice-plan-checkout-v1";
 export const planCheckoutLookup="/admin/api/plan-checkout";
@@ -172,7 +172,7 @@ export async function lookupPlanCheckout(req,env,{stripe,now=Date.now()}){
 const saleMeta=s=>({"metadata[flow]":planCheckoutFlow,"metadata[sale]":s.id});
 const intentMatches=(p,s)=>INTENT.test(p?.id||"")&&p.livemode===true&&p.metadata?.flow===planCheckoutFlow&&p.metadata?.sale===s.id&&p.currency==="usd"&&p.amount===s.cents&&linked(p.customer)===s.customer;
 const sessionMatches=(x,s)=>SESSION.test(x?.id||"")&&(!s.session_id||s.session_id===x.id)&&x.livemode===true&&x.mode==="payment"&&x.currency==="usd"&&x.amount_total===s.cents&&x.metadata?.flow===planCheckoutFlow&&x.metadata?.sale===s.id;
-const stripeUrl=x=>{try{const u=new URL(x?.url);return u.origin==="https://checkout.stripe.com"&&u.pathname.startsWith("/c/pay/")?u.href:null;}catch{return null;}};
+const stripeUrl=x=>stripeCheckoutUrl(x?.url);
 const fail=(db,s)=>run(db,"UPDATE practice_plan_sales SET status='failed' WHERE id=? AND status IN ('creating','open')",s.id);
 
 // One transaction marks the sale paid and delivers what was bought.

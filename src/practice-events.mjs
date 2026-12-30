@@ -52,11 +52,13 @@ export async function readPracticeEvents(db,now=Date.now()){
      detail:[visit(r.starts_at),r.package_id?"package visit":"",r.cancelled?"later canceled":""],tab:"appointments"};
    });
  }
- if(has("clients","practice_appointment_checkouts"))
-  await read(`SELECT x.visit_id AS id,x.client_id,c.name,x.starts_at,x.amount_cents,unixepoch(x.paid_at) AS at
+ if(has("clients","practice_appointment_checkouts")){
+  const cash=(await columns("practice_appointment_checkouts")).has("operation")?"x.operation LIKE 'cash:%'":"0";
+  await read(`SELECT x.visit_id AS id,x.client_id,c.name,x.starts_at,x.amount_cents,${cash} AS cash,unixepoch(x.paid_at) AS at
    FROM practice_appointment_checkouts x JOIN clients c ON c.id=x.client_id
    WHERE x.status='paid' AND unixepoch(x.paid_at) BETWEEN ? AND ? ORDER BY at DESC LIMIT ?`,r=>({type:"payment",
-    text:"paid "+money(r.amount_cents),detail:["for "+visit(r.starts_at)],tab:"billing"}));
+    text:"paid "+money(r.amount_cents)+(r.cash?" in cash":""),detail:["for "+visit(r.starts_at)],tab:"billing"}));
+ }
  if(has("clients","purchases","practice_credit_topups"))
   await read(`SELECT t.purchase_id AS id,t.client_id,c.name,u.plan,u.sessions,t.amount_cents,t.state,unixepoch(t.paid_at) AS at
    FROM practice_credit_topups t JOIN purchases u ON u.id=t.purchase_id JOIN clients c ON c.id=t.client_id
