@@ -10,7 +10,7 @@ import {bookingPublishableKey, embeddedBookingKeyFor, makeEmbeddedCheckout, embe
 import {promoReminderConsentVersion,reminderScope,remindersInternalUrl,remindersInternalOrigin,remindersInternalPath,remindersEnabled,readReminder,saveReminder,renderReminderEditor,reminderNavigation,reminderPreviewScript,reminderHref,runAppointmentReminders} from "./src/appointment-reminders.mjs";
 import {appointmentPaymentFlow,appointmentCheckoutEnabled,readAppointmentCheckout,readAppointmentCheckouts,giftCoveredVisits,appointmentCheckoutForm,beginAppointmentCheckout,acceptAppointmentCheckout,recordAppointmentRefund,appointmentCheckoutStatus,closeUnpaidAppointmentCheckout} from "./src/admin-appointment-checkout.mjs";
 import {resendConfirmationScope,confirmationResendForm,resendAppointmentConfirmation,confirmationResendStatus,confirmationResendCss,confirmationResendScript} from "./src/admin-resend-confirmation.mjs";
-import {fullIntakePublic,readFullIntakes,renderFullIntakes} from "./src/public-full-intake.mjs";
+import {clientsWithFullIntake,fullIntakePublic,readFullIntakes,renderFullIntakes} from "./src/public-full-intake.mjs";
 import {parsePromoFit,savePromoFit,readPromoFits,promoFitHtml} from "./src/promo-fit.mjs";
 import {planOfCarePage} from "./src/plan-of-care-page.mjs";
 import {slidesClient} from "./src/plan-of-care-slides.mjs";
@@ -2650,7 +2650,7 @@ async function ledgerAdmin(req, db, env) {
       FROM practice_bookings b JOIN clients c ON c.id=b.client_id
       LEFT JOIN email_attempts e ON e.id=b.id || ':clientSent'
       WHERE b.starts_at>=? OR b.calendar_status='pending' ORDER BY b.starts_at LIMIT 100`).bind(window);
-  const [bookingList]=await db.batch([query]);
+  const [[bookingList],fullIntakes]=await Promise.all([db.batch([query]),fullIntakeClients(db)]);
   const byDay = (bookingList.results || []).filter(x => dateFormatter.format(new Date(x.starts_at)) === today);
   const upcoming = (bookingList.results || []).filter(x => { const day=dateFormatter.format(new Date(x.starts_at)); return day>today || (day!==today&&x.calendar_status==="pending"); });
   const status = x => ({accepted:"Accepted by Resend", failed:"Needs retry", pending:"Queued"})[x] || "Not sent";
@@ -2661,6 +2661,7 @@ async function ledgerAdmin(req, db, env) {
     const clientPath="/admin/clients/"+encodeURIComponent(x.client_id);
     const intake=x.intake_submitted
       ? `<a href="${esc(clientPath+"/intake/"+encodeURIComponent(x.id)+"?from=today")}" data-client-name="${esc(x.name)}" aria-label="View intake for ${esc(x.name)} on ${esc(adminWhen(x.starts_at))}">View intake</a>`
+      : fullIntakes.has(x.client_id)?`<a href="${esc(profileUrl(clientPath,"intake"))}" data-client-name="${esc(x.name)}" aria-label="View intake for ${esc(x.name)}">View intake</a>`
       : (!x.cancelled_at&&x.calendar_status==="confirmed"?"Intake pending":"—");
     return `<tr id="booking-${esc(x.id)}"><td>${esc(adminWhen(x.starts_at))}</td><td><a href="${esc(visitAdminUrl(x.client_id,x.id))}" data-client-name="${esc(x.name)}" data-client-appointment="${esc(x.id)}">${esc(x.name)}</a></td>${showIntake?`<td>${intake}</td>`:""}<td>${x.cancelled_at?"Canceled":x.calendar_status==="confirmed"?"Confirmed":"Needs calendar review"}</td><td>${esc(status(x.email_status))}</td>${editing?`<td>${buttons}</td>`:""}</tr>`;
   }))).join("");
@@ -2711,6 +2712,8 @@ const profileTab=req=>{
   return Object.hasOwn(profileTabs,tab)?tab:"overview";
 };
 const profileUrl=(base,tab)=>base+(tab==="overview"?"":"?tab="+tab);
+// The intake page saves one full form per client, apart from the short per-visit answers.
+const fullIntakeClients=db=>clientsWithFullIntake(db).catch(()=>new Set());
 const intakeHref=(base,id,from)=>base+"/intake/"+encodeURIComponent(id)+"?from="+from;
 const clientNotFound=()=>practiceHtml('<h1>Record not found</h1><p><a href="/admin/clients">Back to clients</a></p>',404,"clients");
 const clientReadOnly=req=>req.method==="GET"||req.method==="HEAD";
@@ -2858,7 +2861,7 @@ async function renderSelectedAppointment(req,env,client,id,has,hasCancellation,r
   const intakeTable=v.manual?"practice_manual_visit_intake":"practice_booking_intake";
   const intakeIdCol=v.manual?"visit_id":"booking_id";
   const submitted=has.has(intakeTable)&&(await run("SELECT 1 FROM "+intakeTable+" WHERE "+intakeIdCol+"=?",id)).length>0;
-  const intake= submitted?`<a href="${intakeHref("/admin/clients/"+encodeURIComponent(client.id),id,"appointments")}">View intake</a>`:has.has(intakeTable)?"Intake pending":"Not collected";
+  const intake= submitted?`<a href="${intakeHref("/admin/clients/"+encodeURIComponent(client.id),id,"appointments")}">View intake</a>`:(await fullIntakeClients(db)).has(client.id)?`<a href="${profileUrl("/admin/clients/"+encodeURIComponent(client.id),"intake")}" data-client-name="${esc(client.name)}">View intake</a>`:has.has(intakeTable)?"Intake pending":"Not collected";
   let manage="",resend="",checkout="",edit="",pendingType="";
   const [contact,gifts]=await Promise.all([loadContact(db,"client",client.id).catch(()=>null),v.manual?giftCoveredVisits(db,client.id).catch(()=>null):null]);
   const typeInProgress=v.manual?await pendingAppointmentType(db,v.id):null;
@@ -3043,7 +3046,8 @@ async function adminClientProfile(req, db, id, bookingId, env) {
   const fullIntakeCopies=profileTab(req)==="intake"?renderFullIntakes(fullIntakeRows,{esc,when:profileTime,planHref,openNewest:true}):"";
   const promoFit=["overview","intake"].includes(profileTab(req))?promoFitHtml((await readPromoFits(db,id)).get(id)):"";
   const planOfCareLinks=profileTab(req)==="plan"?fullIntakeRows.map(r=>'<li><strong>Plan of Care</strong> · from intake '+esc(profileTime(r.submitted_at))+' · <a class="primary" target="_blank" rel="noopener" href="'+esc(planHref(r))+'">Open deck</a></li>').join(""):"";
-  return renderClientProfile(req,client,{promoFit,checkoutForms,visitPaymentsById,fullIntakeCopies,planOfCareLinks,comm,commRows,textConsent,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
+  const fullIntakeOnFile=(await fullIntakeClients(db)).has(id);
+  return renderClientProfile(req,client,{fullIntakeOnFile,promoFit,checkoutForms,visitPaymentsById,fullIntakeCopies,planOfCareLinks,comm,commRows,textConsent,next,nextIntake,bookings:allAppointments,intakeByBooking,base,prepaid,storage:has.has("practice_booking_intake"),
     payments,refunds,scheduleHistory,rowActions,refundActions,manualIntakeEnabled:has.has("practice_manual_visit_intake"),emails:[...confirmationEmails,...refundEmails,...scheduleEmails]});
 }
 const refundLabel=x=>({succeeded:"Succeeded",pending:"Pending",requires_action:"Needs Stripe review",failed:"Failed",canceled:"Canceled"})[x.stripe_status]||(x.attempted_ms?"Needs Stripe review":"Not submitted");
@@ -3090,7 +3094,7 @@ function renderIntake(req,client,visit,{base,storage,demo=false}){
     ${demo?'<p class="muted">Demo record · Fictional data.</p>':""}
     <h1>Client intake</h1><p>${esc(client.name)} · ${esc(profileTime(visit.starts_at))}</p><section aria-label="Answers for ${esc(heading)}"><h2>Visit answers</h2>${answers}</section>`,200,"clients","",embedded?{embedded:true,css:clientProfileEmbedCss}:{});
 }
-function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),refundActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[],textConsent="",promoFit="",fullIntakeCopies="",planOfCareLinks="",checkoutForms=new Map(),visitPaymentsById=new Map()}){
+function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBooking,base,storage,demo=false,payments,refunds,scheduleHistory,emails,prepaid=[],rowActions=new Map(),refundActions=new Map(),manualIntakeEnabled=false,comm=null,commRows=[],textConsent="",promoFit="",fullIntakeOnFile=false,fullIntakeCopies="",planOfCareLinks="",checkoutForms=new Map(),visitPaymentsById=new Map()}){
   const tab=profileTab(req);
   const embeddedClient=!demo&&new URL(req.url).searchParams.get("panel")==="client"&&req.headers.get("Sec-Fetch-Dest")==="iframe"&&req.headers.get("Sec-Fetch-Site")==="same-origin";
   const tabs=Object.entries(profileTabs).map(([key,label])=>`<a href="${profileUrl(base,key)}"${tab===key?' aria-current="page"':''}>${label}</a>`).join("");
@@ -3107,7 +3111,7 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     return `<tr id="client-appointment-${esc(x.id)}"><td data-label="Appointment"><strong>${demo?esc(profileTime(x.starts_at)):`<a href="${profileUrl(base,"appointments")}#client-appointment-${esc(x.id)}" data-client-appointment="${esc(x.id)}" data-client-name="${esc(client.name)}">${esc(profileTime(x.starts_at))}</a>`}</strong><br>${esc(visitPayment?.status==="paid"?manualVisitMinutes(x)+"-minute massage":PLANS[x.plan]?.name||x.plan||"Appointment")}</td>
       <td data-label="Status"><span class="tag">${state}</span>${history}</td>
       <td data-label="Payment">${paid?`${paid.refunded_cents===paid.amount_cents?"Refunded":"Paid"} ${esc(profileMoney(paid.amount_cents,paid.currency))}${paid.refunded_cents>0&&paid.refunded_cents<paid.amount_cents?" · Partly refunded":""}`:x.package_id?"Package credit":"No payment recorded"}</td>
-      <td data-label="Intake">${submitted?`<a href="${intakeHref(base,x.id,from)}" aria-label="View intake for ${esc(profileTime(x.starts_at))}">View intake</a>`:esc(intakeStatus)}</td>
+      <td data-label="Intake">${submitted?`<a href="${intakeHref(base,x.id,from)}" aria-label="View intake for ${esc(profileTime(x.starts_at))}">View intake</a>`:fullIntakeOnFile?`<a href="${profileUrl(base,"intake")}">View intake</a>`:esc(intakeStatus)}</td>
       ${demo?"":`<td data-label="Actions">${rowActions.get(x.id)||"—"}${checkoutForms.get(x.id)||""}</td>`}</tr>`;
   };
   const paidPackages=prepaid.length?profileSection("Prepaid packages",`<ul>${prepaid.map(p=>`<li>${["legacy-90","legacy-60"].includes(p.plan)?"Imported "+serviceMinutes(p.plan)+"-minute package":esc(PLANS[p.plan]?.name||topupName(p.plan)||p.plan)} · ${esc(p.remaining)} credits after recorded reservations${["legacy-90","legacy-60"].includes(p.plan)?" · Legacy credits; expiration not recorded":p.paid_at?" · Bought in the client portal "+esc(profileTime(p.paid_at))+(p.state==="active"?"":" · Paused: refunded or disputed in Stripe"):" · First appointment: "+esc(profileTime(p.starts_at))+(p.cancelled_at?" (canceled; review credits)":"")}</li>`).join("")}</ul><p class="muted">Confirm usage and any refunds before redeeming subsequent sessions.</p>`):"";
@@ -3124,8 +3128,8 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
     intake:(promoFit?profileSection("Promo questions",promoFit):"")+profileSection("Submitted intake forms",(fullIntakeCopies||intakeCopies)?'<ul class="record-list">'+fullIntakeCopies+intakeCopies+'</ul>':"<p>No intake forms submitted yet.</p>"),
     overview:(next?profileSection("Next appointment",`<p><strong>${esc(profileTime(next.starts_at))}</strong> · ${esc(PLANS[next.plan]?.name||next.plan||"Appointment")} · <span class="tag">Confirmed</span></p>
        <p><b>Payment:</b> ${next.has_payment?"Paid checkout recorded":next.package_id?"Package credit":"No paid checkout recorded here"}.</p>
-       <p><b>Intake:</b> ${!storage?"Intake storage is not connected yet":nextIntake?"Submitted":"Intake pending"}.</p>${summary}
-       ${nextIntake?`<a class="primary" href="${intakeHref(base,next.id,"overview")}">View intake</a>`:""}${demo?"":next.manual?'<a href="/admin#quick-booking">Open scheduling</a>':`<a href="/admin/appointments#booking-${encodeURIComponent(next.id)}">Manage appointment</a>`}`)
+       <p><b>Intake:</b> ${nextIntake||fullIntakeOnFile?"Submitted":!storage?"Intake storage is not connected yet":"Intake pending"}.</p>${summary}
+       ${nextIntake?`<a class="primary" href="${intakeHref(base,next.id,"overview")}">View intake</a>`:fullIntakeOnFile?`<a class="primary" href="${profileUrl(base,"intake")}">View intake</a>`:""}${demo?"":next.manual?'<a href="/admin#quick-booking">Open scheduling</a>':`<a href="/admin/appointments#booking-${encodeURIComponent(next.id)}">Manage appointment</a>`}`)
        :profileSection("Next appointment","<p>No upcoming appointment.</p>"))+(promoFit?profileSection("Promo questions",promoFit):"")+(textConsent?profileSection("Text messages",textConsent):""),
     appointments:profileSection("Appointments",bookings.length?`<table class="booking-records" role="table"><thead><tr><th scope="col">Appointment</th><th scope="col">Status</th><th scope="col">Payment</th><th scope="col">Intake</th>${demo?"":'<th scope="col">Actions</th>'}</tr></thead><tbody>${bookings.map(x=>appointment(x,"appointments")).join("")}</tbody></table>`:"<p>No appointments recorded.</p>"),
     billing:renderBilling(payments,refunds,refundActions)+paidPackages+
