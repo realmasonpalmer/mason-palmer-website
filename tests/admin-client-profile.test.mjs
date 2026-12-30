@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync,sign } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readFile } from "node:fs/promises";
+import { createFullIntakeTable } from "../src/public-full-intake.mjs";
 const src=(await readFile(new URL("../worker.js",import.meta.url),"utf8")).replace(/from "\.\/src\/([^"]+)"/g,(_,file)=>'from "'+new URL("../src/"+file,import.meta.url).href+'"');
 const {default:worker}=await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"));
 const issuer="https://owner.cloudflareaccess.com";
@@ -20,7 +21,7 @@ async function setup(t,extras=true){
   const sql=new DatabaseSync(":memory:");
   for(const name of ["0001_practice.sql","0004_single_booking_admin.sql",...(extras?["0005_admin_refunds.sql","0006_admin_scheduling.sql","0008_admin_action_emails.sql","0010_booking_intake.sql"]:[])])
     sql.exec(await readFile(new URL("../migrations/"+name,import.meta.url),"utf8"));
-  const db={prepare(query){const p=sql.prepare(query);return {run:async()=>({results:p.all()}),bind(...v){return {run:async()=>({results:p.all(...v)})}}}},async batch(ops){return Promise.all(ops.map(x=>x.run()))}};
+  const db={prepare(query){const p=sql.prepare(query);const run=(...v)=>({run:async()=>({results:p.all(...v)}),all:async()=>({results:p.all(...v)}),first:async()=>p.get(...v)??null});return {...run(),bind:run}},async batch(ops){return Promise.all(ops.map(x=>x.run()))}};
   sql.exec(`INSERT INTO clients(id,email,name) VALUES('a','ava@example.invalid','Ava <script>'),('b','bryn@example.invalid','Bryn Secret');
     INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES('p1','a','cs_a','single',1),('p2','b','cs_b','single',1),('p3','a','cs_c','single',1),('p4','a','cs_d','single',1);
     INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) VALUES('b1','a','p1',datetime('now','+2 day'),'confirmed'),('b2','b','p2','2026-12-31T21:00:00Z','confirmed'),('b3','a','p3',datetime('now','-2 day'),'confirmed'),('b4','a','p4',datetime('now','-3 day'),'confirmed');
@@ -274,4 +275,22 @@ test("an exact calendar visit stays isolated; owner can review and safely apply 
  assert.match(standaloneSaved,/visit-service">60-minute massage</);
  assert.doesNotMatch(standaloneSaved,/main#admin-content\{margin:0;padding:0/);
  assert.equal((await post("appointment-edit",{proof:choose,...details,minutes:"90"})).status,409);
+});
+test("a full intake form on file shows as View intake on every appointment view, only for that client",async t=>{
+  const env={...await setup(t),PRACTICE_INTAKE:"enabled",PRACTICE_INTAKE_SECRET:"a".repeat(64)},own="a".repeat(32),other="b".repeat(32),sql=q=>env.PRACTICE_DB.prepare(q).run();
+  await sql("DELETE FROM practice_booking_intake WHERE 1");
+  for(const [id,client,p] of [[own,"a","p5"],[other,"b","p6"]]){
+    await sql(`INSERT INTO purchases(id,client_id,stripe_session_id,plan,sessions) VALUES('${p}','${client}','cs_${p}','single',1)`);
+    await sql(`INSERT INTO practice_bookings(id,client_id,purchase_id,starts_at,calendar_status) VALUES('${id}','${client}','${p}',strftime('%Y-%m-%dT%H:%M:%SZ','now','+1 day'),'confirmed')`);
+  }
+  const page=async path=>(await worker.fetch(req(path),env)).text(),link=/href="\/admin\/clients\/a\?tab=intake"[^>]*>View intake</;
+  const views=["/admin/clients/a?appointment="+own,"/admin/clients/a","/admin/clients/a?tab=appointments","/admin/appointments"];
+  for(const path of views){const html=await page(path);assert.match(html,/Intake pending/,path);assert.doesNotMatch(html,link,path);}
+  await sql(createFullIntakeTable);
+  await sql("INSERT INTO practice_full_intakes(id,client_id,version,name,email,phone,appointment_date,answers,signature) VALUES('f1','a',1,'Ava','ava@example.invalid','+15035550100','','[\"Neck\",\"\",\"\",\"\",\"\"]','{\"mode\":\"type\",\"value\":\"Ava\"}')");
+  for(const path of views)assert.match(await page(path),link,path);
+  for(const path of views.slice(0,3))assert.doesNotMatch(await page(path),/Intake pending/,path);
+  assert.match(await page("/admin/clients/a?tab=intake"),/Full intake form/);
+  const bryn=await page("/admin/clients/b?appointment="+other);
+  assert.match(bryn,/Intake pending/);assert.doesNotMatch(bryn,/View intake/);
 });
