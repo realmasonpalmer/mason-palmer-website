@@ -22,15 +22,23 @@ function fixture(){
 }
 const part=(html,slide)=>html.match(new RegExp('<section class="[^"]*" id="'+slide+'"[^]*?</section>'))[0];
 
-test("slides follow the six-month sequence and the 30-Day Trial starts hidden",()=>{
+const ids=html=>[...html.matchAll(/<section class="[^"]*" id="(\w+)"/g)].map(m=>m[1]),opening=["cover","goal","told","threshold","roadmap","together","portal","measure","trial","weeks"];
+test("everyone starts with the trial, then sees both programs with the trial counted",()=>{
  const html=renderPlanOfCare(row);
- assert.deepEqual([...html.matchAll(/<section class="[^"]*" id="(\w+)"/g)].map(m=>m[1]),["cover","goal","told","threshold","roadmap","together","portal","measure","program","intensive","weeks","onward"]);
- for(const id of ["intensive","weeks","onward"])assert.match(html,new RegExp('id="'+id+'" data-optional hidden>'));
- assert.match(part(html,"intensive"),/The 30-Day Movement \+ Massage Trial[^]*\$750[^]*Two 90-minute/);
- assert.match(part(html,"onward"),/\$3,200<small> left[^]*Save \$550[^]*\$3,950 total[^]*\$3,750<small> left[^]*No discount[^]*5 payments of \$750<br>\$4,500 total/);
- assert.doesNotMatch(html,/30-Day (?:Movement )?Intensive/);
- assert.match(part(html,"threshold"),/Most people stop here/);
- assert.match(part(html,"together"),/12 visits in all/);
+ assert.deepEqual(ids(html),[...opening,"next","months3","months6"]);assert.doesNotMatch(html,/<section[^>]* hidden/);
+ assert.match(part(html,"trial"),/30-Day Movement \+ Massage Trial[^]*4-week[^]*\$750[^]*Two 90-minute/);
+ assert.match(part(html,"next"),/3 months[^]*6 visits[^]*6 months[^]*12 visits/);
+ assert.match(part(html,"months3"),/\$1,275<small> left[^]*Save \$225[^]*\$2,025 total[^]*\$1,500<small> left[^]*No discount[^]*2 payments of \$750<br>\$2,250 total[^]*counts as month 1/);
+ assert.match(part(html,"months6"),/\$3,200<small> left[^]*Save \$550[^]*\$3,950 total[^]*\$3,750<small> left[^]*No discount[^]*5 payments of \$750<br>\$4,500 total/);
+ assert.match(part(html,"threshold"),/Most people stop here/);assert.doesNotMatch(part(html,"roadmap"),/Months/);
+});
+test("the owner can show one program, and a promise gets its own slide",()=>{
+ assert.deepEqual(ids(renderPlanOfCare(row,{edits:{length:"3"}})),[...opening,"months3"]);
+ const six=renderPlanOfCare(row,{edits:{length:"6",promise:"I’ll be honest with you."}});
+ assert.deepEqual(ids(six),[...opening,"months6","promise"]);assert.match(part(six,"roadmap"),/Months 5–6/);
+ // Decks saved earlier drop the old automatic title and keep a custom one.
+ assert.equal(deckValues(row,{title:"Your Six-Month Neck & Shoulders Program"}).title,"Your Neck & Shoulders Program");
+ assert.equal(deckValues(row,{title:"Paddle season"}).title,"Paddle season");
 });
 test("the deck shows only what they wrote on the intake form",()=>{
  const html=renderPlanOfCare(row);
@@ -53,7 +61,7 @@ test("edits save beside the intake, reopen in the deck, and refuse a stale tab",
 test("other sites, and bad fields are refused",async()=>{
  const {sql,save}=fixture();
  assert.equal((await save({},0,"https://other.example")).status,403);
- for(const bad of [{goal:"x".repeat(261)},{program:"constructor"},{score1:"11"},{extra:"x"}])assert.equal((await save(bad)).status,400);
+ for(const bad of [{goal:"x".repeat(261)},{program:"constructor"},{score1:"11"},{length:"4"},{extra:"x"}])assert.equal((await save(bad)).status,400);
  assert.equal(cleanDeck({}),null);
  assert.equal(sql.prepare("SELECT count(*) n FROM sqlite_schema WHERE name='practice_deck_edits'").get().n,0);
 });
@@ -78,8 +86,8 @@ test("every slide reads at a 5th grade level or below",()=>{
  for(const [,slide,body] of html.matchAll(/<section class="[^"]*" id="(\w+)"[^>]*>([^]*?)<\/section>/g)){
   const blocks=body.replace(/<button[^]*?<\/button>/g,"").split(/<\/(?:p|h\d|li|div|blockquote)>|<br>(?=\$|\d)/).map(x=>x.replace(/<[^>]*>/g," ").replace(/&amp;/g,"and").trim()).filter(x=>/[a-z]/i.test(x));
   all.push(...blocks);if(process.env.SHOW_GRADES)console.log(slide,grade(blocks).toFixed(1));
-  // The cover carries the practice and program names, and the optional offer its own name.
-  if(!["cover","intensive"].includes(slide))assert.ok(grade(blocks)<6,slide+" "+grade(blocks));
+  // The cover carries the practice and program names.
+  if(slide!=="cover")assert.ok(grade(blocks)<6,slide+" "+grade(blocks));
  }
  if(process.env.SHOW_GRADES)console.log("whole deck",grade(all).toFixed(1));
  assert.ok(grade(all)<6);

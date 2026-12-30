@@ -14,10 +14,12 @@ const clip=(s,n)=>{s=String(s||"").replace(/\s+/g," ").trim();return s.length>n?
 const nameCase=s=>(s===s.toUpperCase()&&s.length>2)||s===s.toLowerCase()?s.toLowerCase().replace(/(^|[-'’])\p{L}/gu,x=>x.toUpperCase()):s;
 const money=c=>"$"+(c/100).toLocaleString("en-US",{maximumFractionDigits:0});
 
-// The one program the deck recommends, and the optional way to start smaller. The owner calls the
-// second one a trial; clients see "30-Day Movement + Massage Trial".
-export const SIX_MONTH=Object.freeze({fullCents:395000,monthlyCents:75000,payments:6,sessions:12,weeks:24});
-export const INTENSIVE=Object.freeze({name:"30-Day Movement + Massage Trial",cents:75000});
+// Everyone starts with the trial. It is month one of whichever program they go on to, and its price counts toward it.
+export const TRIAL=Object.freeze({name:"30-Day Movement + Massage Trial",cents:75000});
+export const PLANS=Object.freeze({
+ 3:Object.freeze({months:3,payments:3,monthlyCents:75000,offCents:22500,visits:6}),
+ 6:Object.freeze({months:6,payments:6,monthlyCents:75000,offCents:55000,visits:12}),
+});
 
 export const planOfCareHeaders={
  "Content-Type":"text/html; charset=utf-8","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Robots-Tag":"noindex, nofollow",
@@ -45,13 +47,13 @@ export function planOfCareFields(row){
 // Everything the owner can change before presenting: name -> longest text allowed.
 export const DECK_LIMITS=Object.freeze({first:40,title:80,goal:260,goalShort:60,why:220,impact:220,pattern:220,listen:120,lengthen:120,strengthen:120,promise:260,
  ...Object.fromEntries([1,2,3].map(i=>["area"+i,90]))});
-export const DECK_FIELDS=Object.freeze([...Object.keys(DECK_LIMITS),"program",...[1,2,3].map(i=>"score"+i)]);
+export const DECK_FIELDS=Object.freeze([...Object.keys(DECK_LIMITS),"program","length",...[1,2,3].map(i=>"score"+i)]);
 // Only when the intake clearly points one way. Otherwise the owner chooses.
 const programFor=text=>{
  const back=/\b(back|hips?|glutes?|sacrum|sciatica)\b/i.test(text.replace(/\bupper back\b/gi,"")),neck=/\b(neck|shoulders?|upper back|traps?)\b/i.test(text);
  return back===neck?"":back?"lower_back":"neck_shoulders";
 };
-export const programTitle=program=>"Your Six-Month "+(PROGRAMS[program]?PROGRAMS[program].label+" ":"")+"Program";
+export const programTitle=program=>"Your "+(PROGRAMS[program]?PROGRAMS[program].label+" ":"")+"Program";
 // The deck's words: the intake answers, then whatever the owner saved over them. A cleared field stays cleared.
 // Nothing about the client comes from anywhere else.
 export function deckValues(row,edits=null){
@@ -63,6 +65,8 @@ export function deckValues(row,edits=null){
  areas.forEach((x,i)=>{v["area"+(i+1)]=x.area;v["score"+(i+1)]=x.score?String(x.score):"";});
  Object.assign(v,PHASES);
  if(edits)for(const k of DECK_FIELDS)if(typeof edits[k]==="string")v[k]=edits[k];
+ // Decks saved before the three-month program existed carry the old automatic title.
+ if(edits&&!("length" in edits))v.title=v.title.replace(/^Your Six-Month (?=.*Program$)/,"Your ");
  return v;
 }
 // What each two-month phase is for. The owner can reword these for one client.
@@ -77,14 +81,20 @@ export function renderPlanOfCare(row,{back="/admin/clients",promo=null,edits=nul
  const wanted={recurring:"ease something that keeps coming back",move:"move or train better",unwind:"unwind and de-stress"}[promo?.want];
  const areas=three(v,"area","score");
  const sizeOf=t=>t.length>130?" long":t.length>65?" medium":"";
- const slide=(id,look,body,{edit="",style="",hidden=false}={})=>`<section class="slide ${look}" id="${id}"${style?` style="${style}"`:""}${hidden?" data-optional hidden":""}>${body}${edit?`<button type="button" class="tweak" data-edit="${edit}">Edit</button>`:""}</section>`;
+ const slide=(id,look,body,{edit="",style=""}={})=>`<section class="slide ${look}" id="${id}"${style?` style="${style}"`:""}>${body}${edit?`<button type="button" class="tweak" data-edit="${edit}">Edit</button>`:""}</section>`;
  // Seen only by the owner while preparing. Never presented or printed.
  const gap=(id,title,text,edit)=>`<section class="slide gap" id="${id}" data-gap><p class="tiny">Not in the presentation yet</p><h2>${title}</h2><p class="lead">${text}</p><button type="button" class="fill" data-edit="${edit}">Add this</button></section>`;
  const photo=f=>`--p:url(/images/plan-of-care/${f}.webp)`;
  const pillar=(key,label,months)=>`<li><div class="shot" style="${photo(key)}"></div><p class="tiny">${months}</p><h3>${label}</h3>${v[key]?`<p>${esc(v[key])}</p>`:""}</li>`;
  const baseline=areas.filter(x=>x.score).map(x=>`<p class="now"><b>${x.score}<small>/10</small></b> <span>${esc(x.area)}</span></p>`);
- const prices=list=>`<div class="prices">${list.map(([how,amount,per,bold,small],i)=>`<div class="price${i?"":" rec"}"><p class="tiny">${how}</p><p class="amount">${amount}${per?`<small> ${per}</small>`:""}</p><p class="sub"><b>${bold}</b>${small?"<br>"+small:""}</p></div>`).join("")}</div>`;
- const six=SIX_MONTH,total=six.monthlyCents*six.payments;
+ const prices=(list,best=true)=>`<div class="prices">${list.map(([how,amount,per,bold,small],i)=>`<div class="price${i||!best?"":" rec"}">${how?`<p class="tiny">${how}</p>`:""}<p class="amount">${amount}${per?`<small> ${per}</small>`:""}</p><p class="sub"><b>${bold}</b>${small?"<br>"+small:""}</p></div>`).join("")}</div>`;
+ const plans=v.length?[PLANS[v.length]]:Object.values(PLANS);
+ // What is left after the trial, both ways to pay.
+ const planSlide=({months,payments,monthlyCents,offCents,visits})=>{
+  const total=payments*monthlyCents,left=total-TRIAL.cents;
+  return slide("months"+months,"ivory center",`<h2>The <span class="keep">${months}-month</span> program.</h2>${prices([["Pay in full",money(left-offCents),"left",`Save ${money(offCents)}`,money(total-offCents)+" total"],["Pay each month",money(left),"left","No discount",`${payments-1} payments of ${money(monthlyCents)}<br>${money(total)} total`]])}<p class="both">Your ${money(TRIAL.cents)} trial counts as month 1. You get ${visits} visits in all.</p>`,{edit:"program"});
+ };
+ const when=v.length==="6"?["Months 1–2","Months 3–4","Months 5–6"]:["First","Next","Then"];
  const slides=[
 slide("cover","photo",`<p class="eyebrow sand">Mason Palmer · Functional Massage</p><h1${v.first.length>10?` class="long"`:""}>${v.first?esc(v.first)+",<br>your":"Your"}<br><em>path forward.</em></h1><span class="rule"></span>${v.title?`<p class="lead">${esc(v.title)}</p>`:""}`,{edit:"client",style:photo("cover")}),
 // No photo here: the client’s own goal is the picture, so it fits every client.
@@ -99,24 +109,24 @@ slide("threshold","dark center",`<h2>The path to your best self.</h2>
 <div class="threshold"><span>Threshold</span><em>Most people stop here.</em></div>
 <div class="node open" style="left:87.5%"><b>3</b><h3>Strengthen</h3></div>
 <p class="end l">Symptoms</p><p class="end r">Your best self</p></div>`),
-slide("roadmap","ivory",`<p class="eyebrow rust">Your six months</p><h2>Listen. Lengthen. <em>Strengthen.</em></h2><ol class="road">${pillar("listen","Listen","Months 1–2")}${pillar("lengthen","Lengthen","Months 3–4")}${pillar("strengthen","Strengthen","Months 5–6")}</ol>`,{edit:"roadmap"}),
+slide("roadmap","ivory",`<p class="eyebrow rust">Your path</p><h2>Listen. Lengthen. <em>Strengthen.</em></h2><ol class="road">${pillar("listen","Listen",when[0])}${pillar("lengthen","Lengthen",when[1])}${pillar("strengthen","Strengthen",when[2])}</ol>`,{edit:"roadmap"}),
 slide("together","dark",`<h2>I’m with you <em>the whole way.</em></h2><ol class="rhythm">
-<li><h3>Every two weeks</h3><p>We meet for 90 minutes. That’s ${six.sessions} visits in all.</p></li>
+<li><h3>Every two weeks</h3><p>We meet for 90 minutes of massage and movement.</p></li>
 <li><h3>Every week</h3><p>You get moves to do at home. Then we check in.</p></li>
 <li><h3>Every month</h3><p>We look at how far you’ve come and plan what’s next.</p></li></ol>`),
 slide("portal","ivory show",`<div class="copy"><h2>Your plan, on your phone.</h2><p class="lead">See your week. Watch short videos. Check off what you do.</p></div><div class="screens">${screen(portal||portalPreview({first:v.first,program:v.program}))}</div>`,{edit:"client"}),
 slide("measure","ivory center",`<h2>We’ll track it together.</h2><div class="measure"><div><p class="tiny">Now</p>${baseline.join("")||`<p class="goal">We’ll find your start point.</p>`}</div><div><p class="tiny">Your goal</p><p class="goal${!v.goalShort&&v.goal.length>100?" small":""}">${v.goal?esc(v.goalShort||v.goal):"Move through your day with ease."}</p></div><div><p class="tiny">Each month</p><p class="goal">We score it again. Your plan shifts to fit you.</p></div></div>`,{edit:"told"}),
-slide("program","ivory center"+(v.promise.length>120?" dense":""),`<h2>Your <span class="keep">six-month</span> program.</h2>${prices([["Pay in full",money(six.fullCents),"",`Save ${money(total-six.fullCents)}`,""],["Pay each month",money(six.monthlyCents),"a month","Six payments",money(total)+" total"]])}${v.promise?`<div class="promise"><p class="tiny">My promise</p><p>${esc(v.promise)}</p></div>`:`<p class="both">You get the same full program both ways.</p>`}`,{edit:"program"}),
-// Off unless the presenter turns them on, every time the deck is opened.
-slide("intensive","split ivory rev",`<div class="copy"><h2>The ${INTENSIVE.name}.</h2><p class="amount">${money(INTENSIVE.cents)}</p><ul class="ticks"><li>Two 90-minute visits</li><li>A plan and videos picked for you</li><li>A check-in each week</li></ul></div><div class="img" style="${photo("strengthen")}"></div>`,{hidden:true}),
-slide("weeks","dark",`<h2>Four weeks, <em>step by step.</em></h2><ol class="rhythm">
+slide("trial","split ivory rev",`<div class="copy"><p class="eyebrow rust">${TRIAL.name}</p><h2>We start with a <span class="keep">4-week</span> trial.</h2><p class="amount">${money(TRIAL.cents)}</p><ul class="ticks"><li>Two 90-minute visits</li><li>A plan and videos picked for you</li><li>A check-in each week</li></ul></div><div class="img" style="${photo("strengthen")}"></div>`),
+slide("weeks","dark",`<h2>First, we make sure <em>it’s working.</em></h2><ol class="rhythm">
 <li><h3>Week 1</h3><p>Find where you start.</p></li>
 <li><h3>Week 2</h3><p>See what works for you.</p></li>
 <li><h3>Week 3</h3><p>Meet again and add new moves.</p></li>
-<li><h3>Week 4</h3><p>Look back. Pick what’s next.</p></li></ol>`,{hidden:true}),
-slide("onward","ivory center",`<h2>Keep going, and your ${money(INTENSIVE.cents)} counts.</h2>${prices([["Pay in full",money(six.fullCents-INTENSIVE.cents),"left",`Save ${money(total-six.fullCents)}`,money(six.fullCents)+" total"],["Pay each month",money(total-INTENSIVE.cents),"left","No discount",`${six.payments-1} payments of ${money(six.monthlyCents)}<br>${money(total)} total`]])}<p class="both">It’s up to you. You can stop after four weeks.</p>`,{hidden:true}),
+<li><h3>Week 4</h3><p>Check how far you’ve come.</p></li></ol>`),
+...(plans.length>1?[slide("next","ivory center",`<h2>Then we pick what’s next.</h2>${prices(plans.map(x=>["",x.months+" months","",x.visits+" visits",""]),false)}<p class="both">It depends on you and how your trial goes. You can also stop there.</p>`,{edit:"program"})]:[]),
+...plans.map(planSlide),
+...(v.promise?[slide("promise","dark center best"+sizeOf(v.promise),`<p class="eyebrow sand">My promise</p><blockquote>${esc(v.promise)}</blockquote>`,{edit:"program"})]:[]),
  ];
- return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>${name} Plan of Care</title><style>${css}${deckEditorCss}</style></head><body><nav class="bar"><a href="${esc(back)}">Back to client</a><span>${name} Plan of Care</span><div><button type="button" class="quiet" data-edit="client">Edit</button><button type="button" class="quiet" data-reveal aria-pressed="false">Show 30-Day Trial</button><button id="print" type="button" class="quiet">Save as PDF</button><button type="button" id="present">Present</button></div></nav><main>${slides.join("")}</main>${deckEditor(v,revision)}<div class="stage" hidden><button type="button" data-go="-1" aria-label="Previous slide">‹</button><output aria-live="polite"></output><button type="button" data-go="1" aria-label="Next slide">›</button><button type="button" data-reveal aria-pressed="false" aria-label="30-Day Trial" title="30-Day Trial">+</button><button type="button" id="leave" aria-label="Stop presenting">×</button></div><script>${deckScript}</script></body></html>`;
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>${name} Plan of Care</title><style>${css}${deckEditorCss}</style></head><body><nav class="bar"><a href="${esc(back)}">Back to client</a><span>${name} Plan of Care</span><div><button type="button" class="quiet" data-edit="client">Edit</button><button id="print" type="button" class="quiet">Save as PDF</button><button type="button" id="present">Present</button></div></nav><main>${slides.join("")}</main>${deckEditor(v,revision)}<div class="stage" hidden><button type="button" data-go="-1" aria-label="Previous slide">‹</button><output aria-live="polite"></output><button type="button" data-go="1" aria-label="Next slide">›</button><button type="button" id="leave" aria-label="Stop presenting">×</button></div><script>${deckScript}</script></body></html>`;
 }
 // The portal's own page at two sizes. Nothing in it can be pressed.
 const screen=html=>[["desk",1180,"on a computer"],["phone",390,"on a phone"]].map(([k,w,where])=>`<div class="screen ${k}" data-w="${w}"><iframe title="Your portal ${where}" sandbox="allow-same-origin" tabindex="-1" inert srcdoc="${esc(html)}"></iframe></div>`).join("");
@@ -143,7 +153,7 @@ blockquote{font-size:1.9em;font-style:italic;line-height:1.2;margin-top:.8em}
 .why{margin-top:1.6em;font-size:1.05em;color:var(--iv);line-height:1.45}.why span{font-size:.7em;font-weight:700;letter-spacing:.25em;text-transform:uppercase;color:var(--sand);margin-right:.6em}
 .best blockquote{font-size:3.4em;line-height:1.12;max-width:15em;margin-top:.3em;overflow-wrap:anywhere;text-wrap:balance}.best.medium blockquote{font-size:2.7em;max-width:20em}.best.long blockquote{font-size:2.2em;line-height:1.2;max-width:24em}.best .why{max-width:36em;margin-top:.7em;overflow-wrap:anywhere}.best blockquote+.why{margin-top:2.2em}
 .split{flex-direction:row;padding:0}.split .img{flex:0 0 48%;background:center/cover}.split .copy{flex:1;padding:6% 6%;display:flex;flex-direction:column;justify-content:center}
-#told.dense h2{font-size:2.5em}#told.dense .quote{font-size:1.2em}.keep{white-space:nowrap}#program .rec small,#onward .rec small{color:var(--sand)}.center{text-align:center;align-items:center}
+#told.dense h2{font-size:2.5em}#told.dense .quote{font-size:1.2em}.keep{white-space:nowrap}.rec .amount small{color:var(--sand)}.center{text-align:center;align-items:center}
 .path{position:relative;width:100%;height:14em;margin-top:2.8em}
 .track{position:absolute;left:0;right:0;top:6.84em;height:.32em;border-radius:1em;background:#4a3f35}.track .done{position:absolute;left:0;top:0;bottom:0;width:67%;border-radius:1em;background:var(--rust)}
 .node{position:absolute;top:0;transform:translateX(-50%);width:14em}.node h3{font-size:1.7em;margin-top:1.75em}.node p{font-size:.85em;color:var(--dim);margin-top:.3em}
@@ -158,28 +168,28 @@ blockquote{font-size:1.9em;font-style:italic;line-height:1.2;margin-top:.8em}
 .tiny{font-size:.62em;font-weight:700;letter-spacing:.25em;text-transform:uppercase;color:var(--mute)}.rec .tiny,.rec .sub{color:var(--sand)}
 .amount{font-size:3.4em;line-height:1.1;margin:.25em 0 .2em}.amount small{font-size:.38em;color:var(--mute)}.sub{font-size:.95em;color:var(--mute);line-height:1.5}.sub b{color:var(--ink);font-weight:650}.rec .sub b{color:var(--iv)}
 .both{margin-top:1.8em;font-size:1.2em;max-width:40em;line-height:1.5;color:var(--mute)}
-.promise{width:100%;max-width:44em;margin-top:1.1em;padding-top:1em;border-top:1px solid var(--line)}.promise .tiny{color:var(--rust)}.promise p+p{font:italic 400 1.25em/1.35 var(--serif);margin-top:.4em;text-wrap:balance}
+
 .slide[hidden]{display:none}.lead,.also,.quote{overflow-wrap:anywhere}
 .best>h2{max-width:14em}.best .also{color:var(--dim)}
-#told .img{flex-basis:42%;background-position:60% center}#told h2{font-size:2.9em;overflow-wrap:anywhere}.score{margin-top:1em;font-size:1.05em;color:var(--mute)}.score b{font:400 3em/1 var(--serif);color:var(--rust)}#told .also{font-size:1.05em}.quote{font:italic 400 1.5em/1.35 var(--serif);margin-top:1.2em;padding-top:1em;border-top:1px solid var(--line);overflow-wrap:anywhere}#told .ask{margin-top:1.6em}#program.dense{padding-block:3%}#program.dense .prices{margin-top:1em}#program.dense .price{padding-block:1em}#program.dense .both{margin-top:1em}#program.dense .promise p+p{font-size:1.1em}
+#told .img{flex-basis:42%;background-position:60% center}#told h2{font-size:2.9em;overflow-wrap:anywhere}.score{margin-top:1em;font-size:1.05em;color:var(--mute)}.score b{font:400 3em/1 var(--serif);color:var(--rust)}#told .also{font-size:1.05em}.quote{font:italic 400 1.5em/1.35 var(--serif);margin-top:1.2em;padding-top:1em;border-top:1px solid var(--line);overflow-wrap:anywhere}#told .ask{margin-top:1.6em}
 .road{list-style:none;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:0 2em;margin-top:1.8em}#roadmap{padding-block:4%}#roadmap .eyebrow{margin-bottom:.8em}.road .shot{height:11.5em;border-radius:.4em;background:#d8cbb8 center 25%/cover}.road li{position:relative}.road .tiny{position:relative;margin-top:1.3em;padding-top:1.5em;color:var(--rust)}.road .tiny::before{content:"";position:absolute;left:0;right:-3.3em;top:.35em;height:2px;background:var(--line)}.road li:last-child .tiny::before{right:0}.road .tiny::after{content:"";position:absolute;left:0;top:0;width:.9em;height:.9em;border-radius:50%;background:var(--rust)}.road h3{font-size:1.8em;margin-top:.15em}.road li>p:not(.tiny){font-size:1.2em;line-height:1.4;margin-top:.3em;color:var(--mute)}
 #together h2{font-size:3em}.rhythm{list-style:none;padding:0;display:grid;grid-template-columns:repeat(4,1fr);gap:0 2em;margin-top:3em;border-top:2px solid var(--rust)}.rhythm li{position:relative;padding-top:1.5em}.rhythm li::before{content:"";position:absolute;left:0;top:-.45em;width:.8em;height:.8em;border-radius:50%;background:var(--sand)}.rhythm h3{font-size:1.9em;color:var(--sand)}.rhythm p{margin-top:.6em;font-size:1.25em;line-height:1.5;color:#dccfbe}
 .show{flex-direction:row;align-items:center;gap:3em;padding:5% 5%}.show .copy{flex:0 0 30%}.show h2{font-size:2.8em}.ticks{list-style:none;padding:0;margin-top:1.6em}.ticks li{padding:.55em 0;border-top:1px solid var(--line);font-size:1.05em;line-height:1.35}
 .screens{position:relative;flex:1;padding:0 0 2em}.screen{position:relative;overflow:hidden;border-radius:.6em;background:#fbf7f0;box-shadow:0 .6em 2.2em #211b1640,0 0 0 1px #d8cbb8}.screen iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0;transform:scale(var(--s,.5));pointer-events:none}.desk{width:32em;aspect-ratio:1180/800}.desk iframe{width:1180px;height:800px}.phone{position:absolute;right:0;bottom:0;width:10em;aspect-ratio:390/780;border-radius:1.1em;box-shadow:0 .6em 2em #211b1666,0 0 0 .35em #211b16}.phone iframe{width:390px;height:780px}
-#intensive h2{font-size:2.8em}#intensive .amount{font-size:2.4em;margin:.35em 0 0}#intensive .ticks{margin-top:1em}#intensive .ticks li{font-size:1.25em}#together .rhythm{grid-template-columns:repeat(3,1fr);gap:0 3em}#onward h2{font-size:3em}
+#trial h2{font-size:2.8em}#trial .amount{font-size:2.4em;margin:.35em 0 0}#trial .ticks{margin-top:1em}#trial .ticks li{font-size:1.25em}#together .rhythm{grid-template-columns:repeat(3,1fr);gap:0 3em}
 .gap{background:#1b1511;color:var(--dim);box-shadow:inset 0 0 0 2px #4a3f35;align-items:center;text-align:center}.gap .tiny{color:var(--sand);margin-bottom:1em}.gap .lead{color:var(--dim)}
 .tweak,.fill{font:600 .85rem var(--sans);border:0;border-radius:99px;cursor:pointer}.tweak{position:absolute;right:1rem;top:1rem;min-height:36px;padding:.3rem 1rem;background:#211b16cc;color:var(--iv);z-index:2}.fill{margin-top:1.6rem;min-height:44px;padding:.5rem 1.4rem;background:var(--sand);color:var(--ink)}
 :is(button,a,input,textarea,select):focus-visible{outline:3px solid #d39a6b;outline-offset:2px}
 .stage{position:fixed;right:max(1rem,env(safe-area-inset-right));bottom:max(1rem,env(safe-area-inset-bottom));z-index:5;display:flex;align-items:center;gap:.15rem;padding:.2rem .4rem;border-radius:99px;background:#211b16b3;color:var(--iv);font-size:.85rem;opacity:.55;transition:opacity .2s}.stage[hidden]{display:none}.stage:is(:hover,:focus-within){opacity:1}.stage button{width:44px;height:44px;border:0;border-radius:50%;background:none;color:inherit;font:400 1.4rem/1 var(--sans);cursor:pointer}.stage button:disabled{opacity:.3}.stage [aria-pressed=true]{color:var(--sand)}.stage output{min-width:3.4em;text-align:center}
 [data-present]{overflow:hidden}[data-present] :is(.bar,.gap,.tweak){display:none}[data-present] .slide:not(.on){display:none}[data-present] main{height:100vh;height:100dvh;display:grid;place-items:center;overflow:auto}[data-present] .slide{margin:0}
 @media(max-width:700px) and (orientation:portrait){html{scroll-snap-type:none}.bar{flex-wrap:wrap}.bar div{width:100%;justify-content:flex-start}.bar button{min-height:44px}
-.slide{width:100%;aspect-ratio:auto;min-height:min(100svh,44rem);font-size:16px;padding:4.5rem 1.5rem 5rem;overflow:visible}.photo>*{max-width:100%}#program.dense{padding:4.5rem 1.5rem 5rem}h1{font-size:3.3em}h1.long{font-size:2.5em}h2,.show h2,#told h2,.node h3{margin-top:0}#together h2,#onward h2{font-size:2.3em}.eyebrow,.tiny{font-size:.72em;letter-spacing:.2em}.best blockquote{font-size:2.5em}.best.medium blockquote{font-size:2em}.best.long blockquote{font-size:1.6em}
+.slide{width:100%;aspect-ratio:auto;min-height:min(100svh,44rem);font-size:16px;padding:4.5rem 1.5rem 5rem;overflow:visible}.photo>*{max-width:100%}h1{font-size:3.3em}h1.long{font-size:2.5em}h2,.show h2,#told h2,#together h2{font-size:2.3em}.node h3{margin-top:0}.eyebrow,.tiny{font-size:.72em;letter-spacing:.2em}.best blockquote{font-size:2.5em}.best.medium blockquote{font-size:2em}.best.long blockquote{font-size:1.6em}
 .photo{background-image:linear-gradient(#211b1640,#211b1699),var(--p)!important}
-.slide.split{flex-direction:column;justify-content:flex-start;padding:0}.split .img,#told .img{flex:0 0 15rem;width:100%;background-position:center 25%}.split .copy,#intensive .copy{padding:2.2rem 1.5rem 5rem;justify-content:flex-start}.split.rev .img{order:-1}
+.slide.split{flex-direction:column;justify-content:flex-start;padding:0}.split .img,#told .img{flex:0 0 15rem;width:100%;background-position:center 25%}.split .copy,#trial .copy{padding:2.2rem 1.5rem 5rem;justify-content:flex-start}.split.rev .img{order:-1}
 .measure,.road,.rhythm,#together .rhythm{grid-template-columns:1fr;gap:1.8rem}.rhythm{border-top:0;border-left:2px solid var(--rust);padding-left:1.4rem;margin-top:2rem}.rhythm li{padding:0}.rhythm li::before{left:-1.85rem;top:.45em}.road .shot{height:9rem}.road .tiny::before{right:0}
 #roadmap{padding-block:4.5rem 5rem}
 .prices{flex-direction:column;align-items:center;gap:1rem;width:100%}.price{width:100%;max-width:20rem}
-#intensive h2{font-size:2.3em}.show{flex-direction:column;align-items:stretch;gap:2rem}.show .copy{flex:none}.desk{width:88%}.phone{width:7.6rem}.screens{flex:none;padding-bottom:4rem}
+#trial h2{font-size:2.3em}.show{flex-direction:column;align-items:stretch;gap:2rem}.show .copy{flex:none}.desk{width:88%}.phone{width:7.6rem}.screens{flex:none;padding-bottom:4rem}
 .path{height:auto;display:flex;flex-direction:column;gap:2.4rem;padding-left:3.4rem;text-align:left;margin-top:2.4rem}.track{left:1.15rem;right:auto;top:.5rem;bottom:.5rem;width:.3rem;height:auto}.track .done{width:100%;height:57%;bottom:auto}.node{position:relative;left:auto!important;transform:none;width:auto}.node b{left:-2.1rem;top:1.4rem}.threshold{position:relative;left:auto;top:auto;height:auto;border-left:0;border-top:2px solid var(--sand);margin-left:-3.4rem;padding:.8rem 0 0 3.4rem}.threshold span,.threshold em{position:static;display:block;width:auto}.threshold em{margin-top:.3rem}.end{display:none}
 [data-present] main{display:block}[data-present] .slide{min-height:100dvh}}
 @media print{@page{size:13.333in 7.5in;margin:0}html{background:none}.bar,.gap,.tweak,.stage,.editor{display:none!important}.desk{box-shadow:0 0 0 1px #d8cbb8}.phone{box-shadow:0 0 0 .35em #211b16}.desk{--s:.5695!important}.phone{--s:.5385!important}.slide{width:13.333in;height:7.5in;margin:0;font-size:21px;break-after:page;-webkit-print-color-adjust:exact;print-color-adjust:exact}}`;
