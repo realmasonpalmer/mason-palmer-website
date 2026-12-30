@@ -4,6 +4,7 @@ import {shortPackageId} from "./short-booking.mjs";
 import {encodeInviteCash,manualVisitMinutes} from "./invite-cash.mjs";
 import {ensureDurationOverride,storedVisitDuration} from "./admin-appointment-type.mjs";
 import {PRACTICE_OPEN,PRACTICE_CLOSE,PRACTICE_DAYS} from "./practice-hours.mjs";
+import {DEFAULT_BOOKING_HORIZON_DAYS} from "./booking-horizon.mjs";
 const ID = /^[A-Za-z0-9-]{1,128}$/;
 const OP = /^[a-f0-9]{32}$/;
 const DAY = 86400000;
@@ -20,8 +21,9 @@ const tokens=x=>clean(x,128).normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase
 export const quickBookingEnabled=env=>env.PRACTICE_QUICK_BOOKING==="enabled"&&Boolean(env.PRACTICE_DB);
 export const pacificDay=date=>dayFmt.format(date);
 
-export function quickRange(now,start,mode){
-  const today=pacificDay(new Date(now)), max=dateShift(today,29);
+const horizonOrDefault=days=>Number.isSafeInteger(days)&&days>0?days:DEFAULT_BOOKING_HORIZON_DAYS;
+export function quickRange(now,start,mode,horizonDays=DEFAULT_BOOKING_HORIZON_DAYS){
+  const today=pacificDay(new Date(now)), span=horizonOrDefault(horizonDays), max=dateShift(today,span-1);
   const valid=/^\d{4}-\d{2}-\d{2}$/.test(start||"")&&Number.isFinite(Date.parse(start+"T12:00:00Z"))&&dateShift(start,0)===start;
   const first=valid&&start>=today&&start<=max?start:today, view=["day","week","month"].includes(mode)?mode:"week";
   const month=first.slice(0,7)+"-01", nextMonth=new Date(month+"T12:00:00Z");nextMonth.setUTCMonth(nextMonth.getUTCMonth()+1);
@@ -33,7 +35,7 @@ export function quickRange(now,start,mode){
   const prev=view==="month"?today:view==="week"?(fromDay>today?dateShift(fromDay,-7)<today?today:dateShift(fromDay,-7):first):dateShift(first,-days)<today?first:dateShift(first,-days);
   const next=view==="month"?after<=max?after:first:view==="week"?last<=max?last:first:dateShift(first,days)>max?first:dateShift(first,days);
   return {today,first,max,mode:view,days:Array.from({length:days},(_,i)=>dateShift(fromDay,i)).filter(x=>view==="week"||x<=max),prev,next,
-    from:Date.parse(fromDay+"T00:00:00Z"),to:Date.parse(dateShift(last,1)+"T00:00:00Z")};
+    from:Date.parse(fromDay+"T00:00:00Z"),to:Date.parse(dateShift(last,1)+"T00:00:00Z"),horizonDays:span};
 }
 
 const pacificClock=new Intl.DateTimeFormat("en-GB",{timeZone:"America/Los_Angeles",hourCycle:"h23",hour:"2-digit",minute:"2-digit"});
@@ -55,13 +57,13 @@ export function nextDefaultQuickWeek(now,range,appointments){
   const weekday=d=>new Intl.DateTimeFormat("en-US",{weekday:"short",timeZone:"UTC"}).format(utcDate(d));
   const lastWorkingDay=range.days.filter(d=>PRACTICE_DAYS.includes(weekday(d))).at(-1);
   if(!active.length&&(!lastWorkingDay||range.today<lastWorkingDay||range.today===lastWorkingDay&&localMinute(now)<PRACTICE_CLOSE))return range;
-  return quickRange(now,range.next,"week");
+  return quickRange(now,range.next,"week",range.horizonDays);
 }
 
 // Read the actual displayed appointment records before choosing a week.
 // If the read fails, do not mistake missing records for an empty/completed week.
-export async function loadQuickCalendarRange(now,start,mode,readAppointments){
-  let range=quickRange(now,start,mode);
+export async function loadQuickCalendarRange(now,start,mode,readAppointments,horizonDays=DEFAULT_BOOKING_HORIZON_DAYS){
+  let range=quickRange(now,start,mode,horizonDays);
   const automatic=!start&&range.mode==="week";
   const read=async r=>{
     try{const rows=await readAppointments(r);return Array.isArray(rows)?rows:null;}catch{return null;}

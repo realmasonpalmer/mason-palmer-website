@@ -5,7 +5,7 @@ const controls=[...form.querySelectorAll("input,select")];
 async function openGiftBooking(){
  const r=await fetch("/api/gift-card",{cache:"no-store"}),cfg=await r.json();
  if(!r.ok||!cfg.redemptionEnabled){statusText.textContent="Online gift-card booking is not available right now.";return;}
- const availability=await fetch("/api/booking/availability",{cache:"no-store"});
+ const availability=await fetch("/api/booking/availability?days=full",{cache:"no-store"});
  const data=await availability.json();
  if(!availability.ok||!Array.isArray(data.slots))throw Error();
  for(const time of data.slots){

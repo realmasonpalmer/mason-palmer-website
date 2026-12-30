@@ -34,9 +34,19 @@ export async function configuredConflictCalendar(db){
  catch(err){if(missing(err))return "";throw err;}
 }
 
-export async function googleBusyWindows(env,googleToken,ids,from,to,{privateRead=false}={}){
- const unique=[...new Set(ids)];
- const token=await googleToken(env,privateRead?scope:undefined);
+// Google free/busy rejects ranges longer than about three months. Keep each
+// request inside a conservative 60-day window and merge the busy intervals.
+const FREEBUSY_CHUNK_MS=60*86400000;
+const mergeBusyWindows=windows=>{
+ const sorted=windows.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]),out=[];
+ for(const [start,end] of sorted){
+  const last=out.at(-1);
+  if(last&&start<=last[1])last[1]=Math.max(last[1],end);
+  else out.push([start,end]);
+ }
+ return out;
+};
+async function googleBusyWindowsOnce(token,unique,from,to){
  const r=await fetch("https://www.googleapis.com/calendar/v3/freeBusy",{
   method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
   body:JSON.stringify({timeMin:new Date(from).toISOString(),timeMax:new Date(to).toISOString(),items:unique.map(id=>({id}))}),
@@ -52,6 +62,15 @@ export async function googleBusyWindows(env,googleToken,ids,from,to,{privateRead
    return [start,end];
   });
  });
+}
+export async function googleBusyWindows(env,googleToken,ids,from,to,{privateRead=false}={}){
+ const unique=[...new Set(ids)];
+ if(!Number.isFinite(from)||!Number.isFinite(to)||to<=from)throw RangeError("Invalid free/busy range");
+ const token=await googleToken(env,privateRead?scope:undefined);
+ if(to-from<=FREEBUSY_CHUNK_MS)return googleBusyWindowsOnce(token,unique,from,to);
+ const chunks=[];
+ for(let start=from;start<to;start+=FREEBUSY_CHUNK_MS)chunks.push([start,Math.min(to,start+FREEBUSY_CHUNK_MS)]);
+ return mergeBusyWindows((await Promise.all(chunks.map(([start,end])=>googleBusyWindowsOnce(token,unique,start,end)))).flat());
 }
 
 // Event names for the owner-only appointment calendar. Read live, never stored,

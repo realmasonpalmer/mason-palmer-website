@@ -16,6 +16,7 @@ import {planOfCarePage} from "./src/plan-of-care-page.mjs";
 import {slidesClient} from "./src/plan-of-care-slides.mjs";
 import {timeBlockControl,timeBlockStyles,saveTimeBlock,removeTimeBlock,timeBlockList,wallTime} from "./src/admin-calendar-blocks.mjs";
 import {conflictCalendarPath,conflictCalendarSettings,configuredConflictCalendar,googleBusyWindows,conflictCalendarEvents,subtractWindows} from "./src/booking-conflict-calendar.mjs";
+import {bookingHorizonPath,bookingHorizonSettings,readBookingHorizon,extendedAvailabilityRequest,DEFAULT_BOOKING_HORIZON_DAYS} from "./src/booking-horizon.mjs";
 import {joinWaitlist,waitlistPath} from "./src/course-waitlist.mjs";
 import {discoveryCallPath,callAvailability,bookCall,discoveryCallEvents} from "./src/discovery-call.mjs";
 import {dailyCapacityWindows,capacityWindow,capacityBlocks} from "./src/booking-daily-capacity.mjs";
@@ -94,7 +95,8 @@ import { EmailTemplateError, emailTemplateFields, bookingEmailIntakeUrl, hasBook
 const zone = "America/Los_Angeles";
 const calendar = "c_a46c051f3318a9c412dc4146b015d7b554b7957708f9e76133aa2635244e87a1@group.calendar.google.com";
 const ADDRESS = "1311 SE Miller St, Portland, OR 97202";
-const SLOT = 1800000, LENGTH = 5400000, BUFFER = 1800000, DAYS = 30, BOOKING_HORIZON = 90, HOLD_SECONDS = 1920;
+const SLOT = 1800000, LENGTH = 5400000, BUFFER = 1800000, DAYS = 30, HOLD_SECONDS = 1920;
+const bookingHorizonDays=async env=>(await readBookingHorizon(env.PRACTICE_DB)).days;
 
 // One entry per Stripe price. installments > 1 means a monthly plan that stops after that many payments.
 // price null means the sandbox price is not created yet.
@@ -334,26 +336,26 @@ const onlineNoticeOk=(start,now,duration=LENGTH)=>
  (start>=now+ONLINE_BOOKING_NOTICE||(tuesdayShortNotice(start,duration)&&start>=now+LENGTH/2))&&!onlineClosure(start,now,duration);
 const onlineSlotOk=(t,busy,now,days=DAYS,duration=LENGTH)=>onlineNoticeOk(t,now,duration)&&
  (now>=ONLINE_CLOSURE_START&&inTuesdayWindow(t,duration)
-  ?t+duration<=now+days*86400000&&adminFlexibleSlot(t,busy,now,duration)
+  ?t+duration<=now+days*86400000&&adminFlexibleSlot(t,busy,now,duration,days)
   :slotOk(t,busy,now,days,duration));
-const onlineFlexibleSlot=(t,busy,now,duration=LENGTH)=>onlineNoticeOk(t,now,duration)&&adminFlexibleSlot(t,busy,now,duration);
+const onlineFlexibleSlot=(t,busy,now,duration=LENGTH,days=DEFAULT_BOOKING_HORIZON_DAYS)=>onlineNoticeOk(t,now,duration)&&adminFlexibleSlot(t,busy,now,duration,days);
 const onlineNoticeError=(start,now,duration=LENGTH)=>onlineClosure(start,now,duration)
   ?"Online appointments are unavailable for these dates. Choose a later time."
   :"Online bookings need at least 24 hours’ notice. Choose a later time.";
 
-function adminFlexibleSlot(t,busy,now,duration=LENGTH) {
-  if(![30*60000,60*60000,LENGTH].includes(duration)||t%SLOT||t<now+LENGTH/2||t+duration>now+DAYS*86400000)return false;
+function adminFlexibleSlot(t,busy,now,duration=LENGTH,days=DEFAULT_BOOKING_HORIZON_DAYS) {
+  if(![30*60000,60*60000,LENGTH].includes(duration)||t%SLOT||t<now+LENGTH/2||t+duration>now+days*86400000)return false;
   const p=Object.fromEntries(partsFmt.formatToParts(new Date(t)).map(x=>[x.type,x.value]));
   const m=Number(p.hour)*60+Number(p.minute);
   return PRACTICE_DAYS.includes(p.weekday)&&m>=PRACTICE_OPEN&&m+(duration+BUFFER)/60000<=PRACTICE_CLOSE
     &&!busy.some(r=>capacityWindow(r)?capacityBlocks(r,t):r[0]<t+duration+BUFFER&&r[1]>t-BUFFER);
 }
 // Staff may choose any future minute, outside public hours and notice rules.
-function staffSlotOk(t,busy,now,duration=LENGTH){
-  return Number.isSafeInteger(t)&&t%60000===0&&t>now&&t+duration<=now+DAYS*86400000&&
+function staffSlotOk(t,busy,now,duration=LENGTH,days=DEFAULT_BOOKING_HORIZON_DAYS){
+  return Number.isSafeInteger(t)&&t%60000===0&&t>now&&t+duration<=now+days*86400000&&
     !busy.some(r=>capacityWindow(r)?capacityBlocks(r,t):r[0]<t+duration+BUFFER&&r[1]>t-BUFFER);
 }
-const staffSchedulingSlot=(t,busy,now,_days,duration)=>staffSlotOk(t,busy,now,duration);
+const staffSchedulingSlot=(t,busy,now,days,duration)=>staffSlotOk(t,busy,now,duration,days);
 const customTimeFields=(day="")=>'<label>Date (Pacific) <input type="date" name="customDay"'+(day?' value="'+esc(day)+'"':'')+' required></label> '
   +'<label>Start time (Pacific) <input type="time" name="customTime" required></label>';
 const customTimeSelected=f=>f.has("customDay")||f.has("customTime");
@@ -519,7 +521,8 @@ async function giftRedemption(req,env,u){
   const operationId=Array.from(new Uint8Array(hash).slice(0,16),x=>x.toString(16).padStart(2,"0")).join("");
   const funds=await freshGiftRefundState(env,card.stripe_intent_id);
   if(funds.status!=="allocated")return unavailable();
-  const giftSlot=(when,busy,checked)=>onlineSlotOk(when,busy,checked,BOOKING_HORIZON);
+  const horizon=await bookingHorizonDays(env);
+  const giftSlot=(when,busy,checked)=>onlineSlotOk(when,busy,checked,horizon);
   const busyGuard=async(e,from,to)=>{
     const [calendar,manual]=await Promise.all([busyTimes(e,from,to),manualBlockedWindows(db,from,to,{excludeVisit:operationId,includeMoves:true})]);
     return [...calendar,...[...manual,...await invitePaidWindows(db,from,to)].map(([start,end])=>[start,end+BUFFER])];
@@ -761,12 +764,12 @@ async function preparePromoAccess(db){
 
 async function confirmInviteVisit(env,options){
   const {operationId,start,client,phone,minutes,cashTerms,now,customer=false,promo=false}=options;
-  const length=minutes*60000, cash=readInviteCash({invite_cash_terms:cashTerms});
+  const length=minutes*60000, cash=readInviteCash({invite_cash_terms:cashTerms}), horizon=await bookingHorizonDays(env);
   const desc=cash?inviteCashDue(cash.cents):"Complimentary · no payment due";
   const service=cash?`${minutes}-minute massage`:"complimentary 30-minute massage";
   return confirmQuickBooking({db:env.PRACTICE_DB,env,gcal,
     busyTimes:(e,from,to)=>adminOccupied(e,from,to,operationId),
-    slotOk:(t,busy,when)=>(customer?onlineFlexibleSlot:adminFlexibleSlot)(t,busy,when,length),length,buffer:BUFFER,now,sendMail,sendConfirmationText:promo?undefined:manualConfirmationText,
+    slotOk:(t,busy,when)=>(customer?onlineFlexibleSlot:adminFlexibleSlot)(t,busy,when,length,horizon),length,buffer:BUFFER,now,sendMail,sendConfirmationText:promo?undefined:manualConfirmationText,
     eventFactory(v){return {id:v.id,summary:service+" · "+v.name,visibility:"private",status:"confirmed",
       location:ADDRESS,description:(promo?"Massage promotion · ":"Private invitation · ")+desc,
       start:{dateTime:v.starts_at,timeZone:zone},end:{dateTime:new Date(Date.parse(v.starts_at)+length).toISOString(),timeZone:zone},
@@ -797,7 +800,7 @@ async function newInviteCheckout(env,invite,plan,m,now,accessDigest=null,consent
   const price=await stripe(env,"prices/"+offer.price);
   if(price?.id!==offer.price||!validStripePrice(price,plan,{live:true}))throw new Fail("private_upgrade_price_unavailable");
   const busy=await adminOccupied(env,start-LENGTH-BUFFER,start+2*LENGTH);
-  if(!onlineFlexibleSlot(start,busy,now,offer.minutes*60000))return reply({error:"That time is no longer free. Choose another."},409);
+  if(!onlineFlexibleSlot(start,busy,now,offer.minutes*60000,await bookingHorizonDays(env)))return reply({error:"That time is no longer free. Choose another."},409);
   const holdRow=db.prepare("INSERT INTO practice_invite_checkout(invite_id,event_id,plan,starts_at) VALUES(?,?,?,?)").bind(invite,m.event,plan,m.start);
   if(accessDigest)await db.batch([holdRow,db.prepare("INSERT INTO practice_massage_promo_access(event_id,access_digest) VALUES(?,?)").bind(m.event,accessDigest)]);
   else await holdRow.run();
@@ -953,11 +956,11 @@ async function compedInviteRequest(req,env,u) {
   if(!chosen)return reply({error:"Choose one of the session lengths shown."},400);
   const length=minutes*60000;
   if(a.action==="view"||a.action==="cancel"){
-    const stop=now+DAYS*86400000;
+    const horizon=await bookingHorizonDays(env), stop=now+horizon*86400000;
     const busy=await adminOccupied(env,now,stop+BUFFER,operationId),slots=[];
     if(visit)slots.push(visit.starts_at);
     else for(let t=Math.ceil(now/SLOT)*SLOT;t+length<=stop;t+=SLOT)
-      if(onlineFlexibleSlot(t,busy,now,length))slots.push(new Date(t).toISOString());
+      if(onlineFlexibleSlot(t,busy,now,length,horizon))slots.push(new Date(t).toISOString());
     return reply({slots,timeZone:zone,offers,minutes,...(promo?{smsOptInEnabled:optInEnabled}:{}),...(resetAccess?{resetAccess:true}:{})});
   }
   // Paid upgrades skip the questions; the free visit needs them.
@@ -997,7 +1000,8 @@ async function packageRequest(req,env,u){
   const pkg=await eligiblePackage(db,bookingId);
   if(!pkg)return reply({error:"No eligible package was found for this link."},404);
   const minutes=serviceMinutes(pkg.plan), length=minutes*60000;
-  const fits=(t,busy,when)=>onlineSlotOk(t,busy,when,BOOKING_HORIZON,length);
+  const horizon=await bookingHorizonDays(env);
+  const fits=(t,busy,when)=>onlineSlotOk(t,busy,when,horizon,length);
   const operationId=req.method==="POST"&&a.action==="book"?await selfOperationId(pkg.id,a.operation):null;
   const replay=operationId?await db.prepare(`SELECT v.* FROM practice_manual_visits v JOIN practice_self_package_ops o ON o.id=v.id
     WHERE v.id=? AND v.client_id=? AND v.package_id=? AND v.starts_at=?`).bind(operationId,pkg.client_id,pkg.id,a.slot).first():null;
@@ -1016,13 +1020,14 @@ async function packageRequest(req,env,u){
   };
   if(a.action==="view"){
     // The first screen shows 30 days; the full calendar asks for the whole booking window.
-    const end=now+(a.days===BOOKING_HORIZON?BOOKING_HORIZON:DAYS)*86400000;
+    const windowDays=extendedAvailabilityRequest(String(a.days??""),horizon)?horizon:DAYS;
+    const end=now+windowDays*86400000;
     const busy=await busyGuard(env,now,end),slots=[];
     for(let t=Math.ceil(now/SLOT)*SLOT;t+length<=end;t+=SLOT){
       const iso=new Date(t).toISOString();
       if(fits(t,busy,now)&&availableForPackage(pkg,iso))slots.push(iso);
     }
-    return reply({remaining:Math.max(0,pkg.remaining),expires:pkg.expires_on===NO_EXPIRY?null:pkg.expires_on,slots,...(minutes===60?{durationMinutes:minutes}:{})});
+    return reply({remaining:Math.max(0,pkg.remaining),expires:pkg.expires_on===NO_EXPIRY?null:pkg.expires_on,slots,horizonDays:horizon,...(minutes===60?{durationMinutes:minutes}:{})});
   }
   const time=Date.parse(a?.slot||"");
   if(!operationId||!Number.isFinite(time)||new Date(time).toISOString()!==a.slot)return reply({error:"Choose an available time first."},400);
@@ -1113,9 +1118,9 @@ async function rescheduleRequest(req,env,u){
   const length=serviceMinutes(b.plan)*60000;
   if(a.action==="view"){
     if(Date.parse(b.starts_at)<now+LENGTH/2)return reply({error:"This appointment is too close to change online."},409);
-    const end=now+DAYS*86400000;
+    const horizon=await bookingHorizonDays(env), end=now+horizon*86400000;
     const busy=[...await busyTimes(env,now,end+BUFFER,{excludeId:id,exemptStart:b.starts_at}),...await publicManualProtection(env,now,end+BUFFER,{moves:true})],slots=[];
-    for(let t=Math.ceil(now/SLOT)*SLOT;t+length<=end;t+=SLOT)if(onlineSlotOk(t,busy,now,DAYS,length))slots.push(new Date(t).toISOString());
+    for(let t=Math.ceil(now/SLOT)*SLOT;t+length<=end;t+=SLOT)if(onlineSlotOk(t,busy,now,horizon,length))slots.push(new Date(t).toISOString());
     return reply({current:b.starts_at,slots});
   }
   if(a.action!=="change"||!a.expected||!a.target||!a.operation||typeof a.operation!=="string"||
@@ -1127,7 +1132,8 @@ async function rescheduleRequest(req,env,u){
     return reply({error:"This appointment changed or is too close to reschedule online. Refresh your link."},409);
   try{
     const protectedBusy=async(e,from,to)=>[...await busyTimes(e,from,to,{excludeId:id,exemptStart:a.expected}),...await publicManualProtection(e,from,to,{moves:true})];
-    const result=await applySchedulingAction({db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes:protectedBusy,slotOk:onlineSlotOk,now,length},
+    const horizon=await bookingHorizonDays(env);
+    const result=await applySchedulingAction({db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes:protectedBusy,slotOk:(t,busy,when,_days,duration)=>onlineSlotOk(t,busy,when,horizon,duration??length),now,length},
         {actionId:a.operation,action:"reschedule",bookingId:id,expectedStart:a.expected,nextStart:a.target});
     if(result.status!=="completed")return reply({error:"The change isn’t confirmed yet. Try again shortly."},409);
     const mail=await actionEmail(env,"reschedule",a.operation);
@@ -1414,7 +1420,7 @@ const routes = {
   "POST /api/booking/reschedule": rescheduleRequest,
   "POST /api/booking/launch-check": launchCheck,
   "GET /api/booking/availability": async (req, env, u) => {
-    const extended = u.searchParams.get("days")==="90", horizonDays=extended?BOOKING_HORIZON:DAYS;
+    const configured=await bookingHorizonDays(env), extended=extendedAvailabilityRequest(u.searchParams.get("days"),configured), horizonDays=extended?configured:DAYS;
     const config=checkoutConfig(env);
     const shortAvailable=!extended||u.searchParams.get("minutes")==="60"?await shortReady(env,config):false;
     const duration=shortAvailable&&u.searchParams.get("minutes")==="60"?60:90;
@@ -1541,7 +1547,8 @@ const routes = {
       ?await adminOccupied(env,start-LENGTH-BUFFER,start+2*LENGTH,staffAttempt)
       :await busyTimes(env,start-LENGTH,start+2*LENGTH);
     if(!staffAttempt)checkoutBusy.push(...await publicManualProtection(env,start-LENGTH,start+2*LENGTH,{moves:true}));
-    if (!(staffAttempt?staffSlotOk(start,checkoutBusy,now):onlineSlotOk(start,checkoutBusy,now,BOOKING_HORIZON,serviceMinutes(b.plan)*60000))) return reply({ error: "taken" }, 409);
+    const horizon=await bookingHorizonDays(env);
+    if (!(staffAttempt?staffSlotOk(start,checkoutBusy,now,LENGTH,horizon):onlineSlotOk(start,checkoutBusy,now,horizon,serviceMinutes(b.plan)*60000))) return reply({ error: "taken" }, 409);
 
     if(discounted&&!await reserveOffer(env.PRACTICE_DB,email.toLowerCase(),m.event,now,id=>stripe(env,"checkout/sessions/"+id)))
       return reply({error:"This code is for a first visit only. If you have another checkout open, close it before trying again."},400);
@@ -1992,7 +1999,8 @@ async function formatQuickCalendar(req,env){
   if(!quickBookingEnabled(env))return "";
   const query=new URL(req.url).searchParams,now=Date.now();
   try{
-    const {range,appointments}=await loadQuickCalendarRange(now,query.get("quickDate"),query.get("quickView"),r=>visibleCalendarAppointments(env.PRACTICE_DB,r));
+    const horizon=await bookingHorizonDays(env);
+    const {range,appointments}=await loadQuickCalendarRange(now,query.get("quickDate"),query.get("quickView"),r=>visibleCalendarAppointments(env.PRACTICE_DB,r),horizon);
     const conflictId=range.mode==="month"?"":await configuredConflictCalendar(env.PRACTICE_DB);
     const [busy,conflict,manual]=await Promise.all([
       busyTimes(env,range.from-LENGTH-BUFFER,range.to+BUFFER),
@@ -2001,7 +2009,7 @@ async function formatQuickCalendar(req,env){
     ]);
     const unavailable=[...busy,...manual],open=[];
     for(let t=Math.ceil(range.from/SLOT)*SLOT;t<range.to;t+=SLOT)
-      if(adminFlexibleSlot(t,unavailable,now,30*60000))open.push(new Date(t).toISOString());
+      if(adminFlexibleSlot(t,unavailable,now,30*60000,horizon))open.push(new Date(t).toISOString());
     const reserved=appointments.map(a=>[Date.parse(a.start),Date.parse(a.end)]);
     // An appointment that was also invited to the conflict calendar is drawn once.
     const booked=new Set(appointments.flatMap(a=>[a.appointmentId,a.appointmentId+"@google.com"]));
@@ -2015,7 +2023,7 @@ async function formatQuickCalendar(req,env){
     const view=quickBookingCalendar(range,open,await signAdminForm(req,{action:"quick-client"}),true,{appointments,busy:external,events,blockControl,customForm,now});
     if(blockControl&&range.mode==="day")view.calendar+=await timeBlockList(req,env,gcal,range.first).catch(()=>"");
     view.calendar+=await dayBlockControls(req,env,range).catch(()=>"");
-    view.calendar+='<p><a href="'+conflictCalendarPath+'">Conflict calendar</a>'+(conflict?.access==="busy"?' · Showing busy times only. Open it to show event names.':conflict?.access==="unavailable"?' · Event names couldn’t load. Busy times still block bookings.':"")+'</p>';
+    view.calendar+='<p><a href="'+conflictCalendarPath+'">Conflict calendar</a> · <a href="'+bookingHorizonPath+'">Booking horizon</a>'+(conflict?.access==="busy"?' · Showing busy times only. Open it to show event names.':conflict?.access==="unavailable"?' · Event names couldn’t load. Busy times still block bookings.':"")+'</p>';
     return view;
   }catch{return '<section id="quick-booking"><h2>Book a client</h2><p>Availability isn’t ready. <a href="/admin#quick-booking">Try again</a> or <a href="'+conflictCalendarPath+'">check the conflict calendar</a>.</p></section>';}
 }
@@ -2081,7 +2089,8 @@ async function quickChangeAction(req,env,scope,f,a){
   if(!visit)return ownerFailure("Booking not found.",404);
   if(await pendingAppointmentType(db,visit.id))return ownerFailure("Finish the appointment type change before rescheduling or canceling.",409);
   const duration=manualVisitMinutes(visit)*60000;
-  const moveSlotOk=(time,busy,now,length=duration)=>staffSlotOk(time,busy,now,length);
+  const horizon=await bookingHorizonDays(env);
+  const moveSlotOk=(time,busy,now,length=duration)=>staffSlotOk(time,busy,now,length,horizon);
   const context={db,env,gcal,busyTimes:(e,from,to)=>busyTimes(e,from,to,{excludeId:visit.id,exemptStart:visit.starts_at}),slotOk:moveSlotOk,length:LENGTH,buffer:BUFFER,now};
   const format=iso=>esc(adminWhen(iso));
   if(scope==="quick-edit"||scope==="quick-change-review"){
@@ -2094,7 +2103,7 @@ async function quickChangeAction(req,env,scope,f,a){
       const typeChange=requested!==currentMinutes;
       if(typeChange&&!await staffVisitTypeChangeOk(db,visit))return ownerFailure("This appointment type can’t be changed while a package credit, gift card, or cash terms stay attached.",409);
       const moveMinutes=typeChange?requested:currentMinutes,moveDuration=moveMinutes*60000;
-      const from=now,end=now+DAYS*86400000;
+      const from=now,end=now+horizon*86400000;
       const blocked=await adminOccupied(env,from-LENGTH-BUFFER,end,visit.id,{exemptStart:visit.starts_at}),open=[];
       let pkg=null;
       if(visit.package_id){
@@ -2103,7 +2112,7 @@ async function quickChangeAction(req,env,scope,f,a){
       }
       for(let t=Math.ceil(from/SLOT)*SLOT;t<end;t+=SLOT){
         const iso=new Date(t).toISOString();
-        if(iso!==visit.starts_at&&adminFlexibleSlot(t,blocked,now,moveDuration)&&(!pkg||iso>pkg.first_visit&&iso.slice(0,10)<pkg.expires_on))open.push(iso);
+        if(iso!==visit.starts_at&&adminFlexibleSlot(t,blocked,now,moveDuration,horizon)&&(!pkg||iso>pkg.first_visit&&iso.slice(0,10)<pkg.expires_on))open.push(iso);
       }
       const signed=await signAdminForm(req,{action:"quick-change-review",visitId:visit.id,expectedStart:visit.starts_at,kind,listedMinutes:moveMinutes});
       const refresh=await signAdminForm(req,{action:"quick-edit",visitId:visit.id,expectedStart:visit.starts_at});
@@ -2187,7 +2196,8 @@ async function quickAction(req,env,scope,f,a){
     f.set("package",visit.package_id||"none");
   }
   const custom=a.custom===true||scope==="quick-retry"||scope==="quick-client"&&!a.slot&&customTimeSelected(f);
-  const checkSlot=custom?staffSlotOk:adminFlexibleSlot;
+  const horizon=await bookingHorizonDays(env);
+  const checkSlot=custom?(t,busy,when,duration)=>staffSlotOk(t,busy,when,duration,horizon):(t,busy,when,duration)=>adminFlexibleSlot(t,busy,when,duration,horizon);
   const slot=a.slot||(scope==="quick-client"&&custom?customStart(f):f.get("slot")),t=Date.parse(slot||"");
   if(!Number.isFinite(t)||new Date(t).toISOString()!==slot)return ownerFailure("Choose an available appointment time.",400);
   if(scope==="quick-client"){
@@ -2394,7 +2404,7 @@ async function adminAction(req,env,u){
   }
   if(scope==="time-block"||scope==="time-unblock"){
     try{
-      const day=scope==="time-block"?await saveTimeBlock(env,gcal,f,a.id):a.day;
+      const day=scope==="time-block"?await saveTimeBlock(env,gcal,f,a.id,Date.now(),await bookingHorizonDays(env)):a.day;
       if(!day||!/^\d{4}-\d{2}-\d{2}$/.test(day))return ownerFailure("Choose a valid date and an end time after the start.",400);
       if(scope==="time-unblock"&&!await removeTimeBlock(env,gcal,a.id))return ownerFailure("Couldn’t remove that calendar block.",409);
       return new Response(null,{status:303,headers:{Location:"/admin?quickDate="+day+"&quickView=day&block="+(scope==="time-block"?"saved":"removed")+"#quick-booking","Cache-Control":"no-store"}});
@@ -2454,7 +2464,8 @@ async function adminAction(req,env,u){
         return practiceHtml(`<h2>Refund</h2><p>Stripe status: ${esc(result.status||"Check Stripe for the current status")}.</p><p>The appointment was not canceled.</p>${mail}<a href="/admin/payments">Back to Payments</a>`);
       }
       if(a.kind==="cancel"||a.kind==="reschedule"){
-        const result=await applySchedulingAction({db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes:(e,from,to)=>adminOccupied(e,from,to,a.bookingId,{exemptStart:a.expectedStart}),slotOk:staffSchedulingSlot,now:Date.now(),length:LENGTH},{
+        const horizon=await bookingHorizonDays(env);
+        const result=await applySchedulingAction({db,env:{...env,PRACTICE_SCHEDULING_MODE:"enabled"},gcal,busyTimes:(e,from,to)=>adminOccupied(e,from,to,a.bookingId,{exemptStart:a.expectedStart}),slotOk:(t,busy,now,_days,duration)=>staffSchedulingSlot(t,busy,now,horizon,duration??LENGTH),now:Date.now(),length:LENGTH},{
           actionId:a.actionId,action:a.kind,bookingId:a.bookingId,expectedStart:a.expectedStart,nextStart:a.nextStart,actor});
         if(result?.status!=="completed") return ownerFailure(result?.status==="pending"?"Calendar change is pending. Check the result before retrying.":"The appointment was not changed. Check the booking and choose an available time.",409);
         const mail=await actionEmailOutcome(req,await actionEmail(env,a.kind,a.actionId),a.kind,a.actionId);
@@ -2487,13 +2498,14 @@ async function adminAction(req,env,u){
     }
     if(kind==="reschedule"){
       if(!f.get("nextStart")&&!customTimeSelected(f)){
-        const now=Date.now(), end=now+DAYS*86400000, busy=await busyTimes(env,now,end,{excludeId:book.id,exemptStart:book.starts_at}), options=[];
-        for(let t=Math.ceil(now/SLOT)*SLOT;t+LENGTH<=end;t+=SLOT)if(slotOk(t,busy,now,DAYS,serviceMinutes(book.plan)*60000))options.push(new Date(t).toISOString());
+        const now=Date.now(), horizon=await bookingHorizonDays(env), end=now+horizon*86400000, busy=await busyTimes(env,now,end,{excludeId:book.id,exemptStart:book.starts_at}), options=[];
+        for(let t=Math.ceil(now/SLOT)*SLOT;t+LENGTH<=end;t+=SLOT)if(slotOk(t,busy,now,horizon,serviceMinutes(book.plan)*60000))options.push(new Date(t).toISOString());
         return practiceHtml(`<h2>Choose a new time</h2><p>Currently ${esc(adminWhen(book.starts_at))}.</p>${options.length?ownerForm("prepare",f.get("proof"),'<input name="kind" type="hidden" value="reschedule">'+reschedulePicker(options,"nextStart",book.starts_at)):reschedulePicker(options,"nextStart",book.starts_at)}<details class="reschedule-custom"${options.length?"":" open"}><summary>Enter a custom date and time</summary>${ownerForm("prepare",f.get("proof"),'<input name="kind" type="hidden" value="reschedule">'+customTimeFields()+' <button>Review custom time</button>')}</details>`,200,"today","",{css:reschedulePickerCSS,script:reschedulePickerScript});
       }
       const time=Date.parse(customTimeSelected(f)?customStart(f):f.get("nextStart")), now=Date.now(),duration=serviceMinutes(book.plan)*60000;
-      if(!staffSlotOk(time,[],now,duration))return ownerFailure("Choose a valid future Pacific date and time.",400);
-      if(!staffSlotOk(time,await adminOccupied(env,time-duration-BUFFER,time+duration+BUFFER,book.id,{exemptStart:book.starts_at}),now,duration))return ownerFailure("That day is full or the time overlaps an appointment or calendar block.",409);
+      const horizon=await bookingHorizonDays(env);
+      if(!staffSlotOk(time,[],now,duration,horizon))return ownerFailure("Choose a valid future Pacific date and time.",400);
+      if(!staffSlotOk(time,await adminOccupied(env,time-duration-BUFFER,time+duration+BUFFER,book.id,{exemptStart:book.starts_at}),now,duration,horizon))return ownerFailure("That day is full or the time overlaps an appointment or calendar block.",409);
       const nextStart=new Date(time).toISOString(), proof=await signAdminForm(req,{action:"confirm",kind,bookingId:book.id,actionId:crypto.randomUUID(),expectedStart:book.starts_at,nextStart});
       return practiceHtml(`<h2>Review reschedule</h2><p>Move ${esc(book.name)} from ${esc(adminWhen(book.starts_at))} to <b>${esc(adminWhen(nextStart))}</b>.</p><p>The original payment stays with this appointment. ${discloseEmail}${noticeMode==="live"?" A copy will be sent to "+esc(SENDER)+".":""}</p>${confirmForm(proof,"Reschedule appointment")}`);
     }
@@ -3373,14 +3385,14 @@ async function readKanbanDashboard(req,env) {
    part==="cash"?null:readDashboardWeek({weekOffset:+raw,now,
      loadAvailability:async({start,end})=>{
        if(!checkoutConfig(env)?.priceIds.single)throw new Error("Online booking is unavailable");
-       const from=Math.max(start,now),stop=Math.min(end,now+BOOKING_HORIZON*86400000);
+       const horizon=await bookingHorizonDays(env), from=Math.max(start,now),stop=Math.min(end,now+horizon*86400000);
        if(stop<=from)return {slots:[]};
        const [calendarBusy,practiceBusy]=await Promise.all([
          busyTimes(env,from,stop+BUFFER),
          publicManualProtection(env,from,stop+BUFFER,{moves:true}),
        ]);
        const slots=[],busy=calendarBusy.concat(practiceBusy);
-       for(let t=Math.ceil(from/SLOT)*SLOT;t+LENGTH<=stop;t+=SLOT)if(onlineSlotOk(t,busy,now,BOOKING_HORIZON,LENGTH))slots.push(new Date(t).toISOString());
+       for(let t=Math.ceil(from/SLOT)*SLOT;t+LENGTH<=stop;t+=SLOT)if(onlineSlotOk(t,busy,now,horizon,LENGTH))slots.push(new Date(t).toISOString());
        return {slots};
      },
      loadBooked:async({start,end})=>({booked:(await visibleCalendarAppointments(env.PRACTICE_DB,{from:start,to:end})).filter(x=>x.status==="confirmed")}),
@@ -3420,6 +3432,10 @@ async function adminPageVerified(req,env,ctx) {
   if(path===conflictCalendarPath){
     try{return await conflictCalendarSettings(req,env,{origin:LIVE_ORIGIN,bookingCalendar:env.GOOGLE_CALENDAR_ID||calendar,googleToken,render:(body,status)=>practiceHtml(body,status,"today")});}
     catch{return practiceHtml('<h1>Conflict calendar</h1><p>Settings are temporarily unavailable.</p><p><a href="/admin">Back to Calendar</a></p>',503,"today");}
+  }
+  if(path===bookingHorizonPath){
+    try{return await bookingHorizonSettings(req,env,{origin:LIVE_ORIGIN,render:(body,status)=>practiceHtml(body,status,"today")});}
+    catch{return practiceHtml('<h1>Booking horizon</h1><p>Settings are temporarily unavailable.</p><p><a href="/admin">Back to Calendar</a></p>',503,"today");}
   }
   if(path===leadPriorityPath)return leadPriorityApi(req,env.PRACTICE_DB,LIVE_ORIGIN,()=>bellLeadCards(req,env));
   if(path===revenueActionsPath){

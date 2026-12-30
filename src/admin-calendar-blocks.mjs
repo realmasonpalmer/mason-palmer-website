@@ -1,5 +1,6 @@
 import {ownerForm,signAdminForm} from "./admin-action-forms.mjs";
 import {pacificDay,quickRange} from "./admin-quick-booking.mjs";
+import {DEFAULT_BOOKING_HORIZON_DAYS} from "./booking-horizon.mjs";
 
 const escape=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const details=form=>({name:String(form.get("name")||"").trim().slice(0,100),description:String(form.get("description")||"").trim().slice(0,1000)});
@@ -19,8 +20,8 @@ export function wallTime(day,time){
  return matches.length===1?matches[0].toISOString():null;
 }
 
-export function buildTimeBlock(form,now=Date.now()){
- const day=form.get("day"),mode=form.get("mode"),range=quickRange(now,day,"day");
+export function buildTimeBlock(form,now=Date.now(),horizonDays=DEFAULT_BOOKING_HORIZON_DAYS){
+ const day=form.get("day"),mode=form.get("mode"),range=quickRange(now,day,"day",horizonDays);
  if(!validDay(day)||day<range.today||day>range.max||!["hours","day"].includes(mode))return null;
  if(mode==="day")return {day,start:{date:day},end:{date:shift(day,1)}};
  const start=wallTime(day,form.get("start")),end=wallTime(day,form.get("end"));
@@ -45,8 +46,8 @@ const holder=(block,id)=>({id,summary:block.name||"Blocked time",...(block.descr
 const same=(event,block)=>event.start?.date===block.start.date&&event.end?.date===block.end.date&&
  (block.start.date||Date.parse(event.start?.dateTime)===Date.parse(block.start.dateTime)&&Date.parse(event.end?.dateTime)===Date.parse(block.end.dateTime));
 
-export async function saveTimeBlock(env,gcal,form,id,now=Date.now()){
- const times=buildTimeBlock(form,now);
+export async function saveTimeBlock(env,gcal,form,id,now=Date.now(),horizonDays=DEFAULT_BOOKING_HORIZON_DAYS){
+ const times=buildTimeBlock(form,now,horizonDays);
  const block=times&&{...times,...details(form)};
  if(!block||!eventId.test(id||""))return null;
  const find=()=>gcal(env,"/"+id);

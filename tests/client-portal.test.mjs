@@ -217,12 +217,15 @@ test("contact details already given on the booking page carry into the purchase 
  assert.equal(w.sql.prepare("SELECT phone FROM practice_client_phones").get().phone,"+15035550144");
  assert.equal((await checkoutLeads(w.db))[0].status,"Paid");
 });
-test("the full calendar lists and books times up to 90 days out",async t=>{
- const w=fixture(t),[p]=(await w.portal("open",{email})).data.packages,far="2027-02-16T18:00:00.000Z";
+test("the full calendar lists and books times up to six months out",async t=>{
+ const w=fixture(t),[p]=(await w.portal("open",{email})).data.packages,far="2027-02-16T18:00:00.000Z",later="2027-04-06T17:00:00.000Z";
  assert.ok(!(await w.visit({proof:p.proof,action:"view"})).data.slots.includes(far));
- assert.ok((await w.visit({proof:p.proof,action:"view",days:90})).data.slots.includes(far));
+ const full=await w.visit({proof:p.proof,action:"view",days:90});
+ assert.equal(full.data.horizonDays,182);
+ assert.ok(full.data.slots.includes(far));
+ assert.ok(full.data.slots.includes(later));
  assert.equal((await w.visit({proof:p.proof,action:"book",slot:far,operation:attempt})).data.remaining,4);
- assert.equal((await w.visit({proof:p.proof,action:"book",slot:"2027-04-06T17:00:00.000Z",operation:second})).status,409);
+ assert.equal((await w.visit({proof:p.proof,action:"book",slot:"2027-06-22T17:00:00.000Z",operation:second})).status,409);
 });
 
 test("options and contact details share one page, and checkout needs a saved lead",()=>{
