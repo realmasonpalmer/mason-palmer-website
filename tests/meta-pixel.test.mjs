@@ -23,7 +23,7 @@ test("booking pages never load Meta's script and never send private link codes",
   x.window.metaEvent("Schedule");x.window.metaEvent("Anything");
   assert.deepEqual(x.pings.map(p=>p.u.searchParams.get("ev")),["PageView","Schedule"]);
   for(const p of x.pings){
-    assert.equal(p.u.searchParams.get("dl"),"https://masonpalmer.co/book/");
+    assert.equal(p.u.searchParams.get("dl"),"https://masonpalmer.co");
     assert.equal(p.u.searchParams.get("fbp"),"fb.1.2.3");
     assert.doesNotMatch(p.u.href,/cs_secret|proof|0123#|other/);
     assert.equal(p.o.keepalive,true);
