@@ -52,6 +52,7 @@ $("#call-form").onsubmit=async e=>{
     const r=await fetch(api,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...fields,start,id:attempt})});
     const d=await r.json();
     if(r.ok&&d.ok){
+      window.metaEvent?.("Contact");
       $("#booking").hidden=true;$("#done").hidden=false;
       $("#done-when").textContent=full(d.start);
       $("#done-phone").textContent="Mason will call you at "+fields.phone.trim()+".";

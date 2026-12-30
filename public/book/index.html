@@ -236,6 +236,7 @@ button.offer{appearance:none;border:0;font:inherit;color:inherit;text-align:left
 #package-nudge span:last-child{font-weight:600;color:#f1d4ab}#package-nudge:hover{background:#353028}
 #inline-payment{margin-top:1rem;min-width:0}.paying-inline #bar{visibility:hidden}.paying-inline #close-inline{min-height:44px}
 </style>
+<script src="/meta-pixel.js" defer></script>
 </head>
 <body>
 <main>
@@ -877,6 +878,7 @@ async function showConfirmation(id) {
   for (let i = 0; i < 6; i++) {
     const d = await fetch("/api/booking/confirm?session_id=" + encodeURIComponent(id) + "&intake_handoff=thank-you-v2",{cache:"no-store",referrerPolicy:"no-referrer"}).then(r => r.json()).catch(() => ({}));
     if (d.status === "confirmed") {
+      window.metaEvent?.("Schedule");
       if(d.next==="/book/thank-you"){history.replaceState(null,"","/book/");location.replace("/book/thank-you");return;}
       const s = new Date(d.start);
       $("#cWho").textContent = `See you soon, ${d.name.split(" ")[0]}.`;
@@ -1006,6 +1008,7 @@ $("#entry-form").onsubmit=async e=>{
     const data=await response.json();
     if(!response.ok||!data.saved){entryMessage(data.error||"Could not save your details. Try again.");return;}
     entryId=submittedId;
+    window.metaEvent?.("Lead");
     $("#first-name").value=fields.first.trim();$("#last-name").value=fields.last.trim();
     $("#email").value=fields.email.trim();$("#phone").value=fields.phone.trim();
     $("#booking-contact-fields").hidden=true;
