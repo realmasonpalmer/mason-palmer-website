@@ -48,7 +48,7 @@ async function ensure(db){
 }
 export async function readAppointmentCheckouts(db,clientId){
  if(!db||!await exists(db,"practice_appointment_checkouts"))return [];
- const q=await db.prepare("SELECT visit_id,status,starts_at,amount_cents,stripe_intent_id,paid_at,refunded_cents FROM practice_appointment_checkouts WHERE client_id=? ORDER BY created_ms DESC LIMIT 120").bind(clientId).all();
+ const q=await db.prepare("SELECT visit_id,operation,status,starts_at,amount_cents,stripe_intent_id,paid_at,refunded_cents FROM practice_appointment_checkouts WHERE client_id=? ORDER BY created_ms DESC LIMIT 120").bind(clientId).all();
  return q.results||[];
 }
 export async function readAppointmentCheckout(db,id,client){
@@ -80,17 +80,20 @@ export async function appointmentCheckoutForm(req,v,existing,when,env,gift=false
   <input type="hidden" name="proof" value="${esc(proof)}">
   <div><strong>${upgrade?"Upgrade &amp; Pay":"Checkout with Stripe"}</strong><small>${esc(when(v.starts_at))} · ${manualVisitMinutes(v)} minutes</small></div>
   ${pending?`<strong>${esc(money(price))}</strong>`:upgrade?choice:`${choice}<label>Custom amount (USD)<input name="amount" type="number" min="0.50" max="3000" step="0.01" inputmode="decimal" value="${price?(price/100).toFixed(2):""}" placeholder="0.00"></label>`}
-  <button type="submit">${pending?"Resume Stripe checkout":upgrade?"Upgrade &amp; Pay":"Open Stripe checkout"}</button>
-  <small>${pending?"Check the existing checkout before starting another.":upgrade?"Collect payment for a separate session. This does not change the free appointment or book a new time.":"Only use if no payment has already been collected."} Use an eligible saved card or enter a new card in Stripe, with the client’s approval.</small>
+  <button type="submit">${pending?"Resume Stripe checkout":upgrade?"Upgrade &amp; Pay":"Open Stripe checkout"}</button>${pending?'<button name="do" value="restart">Start over</button>':""}
+  <small>${pending?"Start over closes this checkout so you can choose a different amount.":upgrade?"Collect payment for a separate session. This does not change the free appointment or book a new time.":"Only use if no payment has already been collected."} Use an eligible saved card or enter a new card in Stripe, with the client’s approval.</small>
  </form>`;
 }
 const failure=(error,status=409)=>({status,error});
 const loadVisit=(db,id,clientId)=>first(db,`SELECT v.*,c.email FROM practice_manual_visits v JOIN clients c ON c.id=v.client_id
  WHERE v.id=? AND v.client_id=?`,id,clientId);
 const matches=(s,c)=>stripeSession.test(s?.id||"")&&(!c.session_id||s.id===c.session_id)&&s.livemode===true&&s.mode==="payment"&&s.currency==="usd"&&s.amount_total===c.amount_cents&&s.metadata?.flow===appointmentPaymentFlow&&s.metadata?.visit===c.visit_id&&s.metadata?.operation===c.operation;
-const hosted=s=>{
- try{const u=new URL(s?.url);return u.origin==="https://checkout.stripe.com"&&u.pathname.startsWith("/c/pay/")?u.href:null;}catch{return null;}
+// Stripe owns the path and has changed it before; only the host is ours to check.
+export const stripeCheckoutUrl=url=>{
+ try{const u=new URL(url);if(u.origin==="https://checkout.stripe.com"&&!u.username&&!u.password)return u.href;}catch{}
+ return null;
 };
+const hosted=s=>stripeCheckoutUrl(s?.url);
 const piFor=s=>typeof s.payment_intent==="string"?s.payment_intent:s.payment_intent?.id;
 async function recordSession(db,c,s,now){
  if(!matches(s,c))return false;
@@ -204,6 +207,54 @@ export async function beginAppointmentCheckout(env,proof,amount,{stripe,origin,o
  },"POST","practice-appointment-payment-"+c.operation);
  if(!await recordSession(db,c,s,now)||!hosted(s)||s.status!=="open")return failure("Couldn’t verify Stripe checkout. Check Stripe before trying again.");
  return {status:303,url:hosted(s),amountCents:c.amount_cents,upgradeMinutes:c.upgrade_minutes};
+}
+// Cash has no Stripe record, so its operation says so. Everything that reads a
+// paid visit then sees it without a second payments table.
+const cashPrefix="cash:";
+export const isCashPayment=c=>String(c?.operation||"").startsWith(cashPrefix);
+export const cashPaymentScope="appointment-cash",cashUndoScope="appointment-cash-undo";
+export async function cashPaymentForm(req,v,existing,gift,form){
+ if(!allowedVisit(v)||gift)return "";
+ const fields={visitId:v.id,clientId:v.client_id,startsAt:v.starts_at};
+ if(existing?.status==="paid")return isCashPayment(existing)
+  ?'<div class="visit-cash">'+form(cashUndoScope,await signAdminForm(req,{action:cashUndoScope,...fields,operation:existing.operation}),'<button class="visit-cash-undo">Undo cash payment</button>')+"</div>":"";
+ const due=readInviteCash(v)?.cents;
+ return '<div class="visit-cash">'+form(cashPaymentScope,await signAdminForm(req,{action:cashPaymentScope,...fields}),
+  '<label>Cash received (USD)<input name="amount" type="number" min="0.50" max="3000" step="0.01" inputmode="decimal" required value="'+(due?(due/100).toFixed(2):"")+'" placeholder="0.00"></label><button>Paid in cash</button>')+"</div>";
+}
+export async function recordCashPayment(env,proof,amount,{stripe,now=Date.now()}){
+ const db=env.PRACTICE_DB,cents=usdToCents(amount);
+ if(!Number.isSafeInteger(cents)||cents<50||cents>300000)return failure("Enter the cash received, from $0.50 to $3,000.",400);
+ const v=await loadVisit(db,proof.visitId,proof.clientId);
+ if(!allowedVisit(v)||v.starts_at!==proof.startsAt)return failure("This appointment changed. Reopen it before recording cash.");
+ if(await pendingAppointmentType(db,v.id))return failure("An appointment type change is pending. Finish it before recording cash.");
+ if((await giftCoveredVisits(db,v.client_id)).has(v.id))return failure("This visit is covered by a gift card.");
+ if(await exists(db,"practice_plan_sales")&&await first(db,"SELECT 1 AS active FROM practice_plan_sales WHERE visit_id=? AND status IN ('creating','open') LIMIT 1",v.id))return failure("A card checkout is open for this visit. Finish it or start over before recording cash.");
+ await ensure(db);
+ // A card link left open could still be paid, so it has to close first.
+ if(!await closeUnpaidAppointmentCheckout(env,v.id,stripe,now))return failure("An earlier card checkout for this visit needs review in Stripe before recording cash.");
+ // A free visit that was upgraded in person counts the same as a paid upgrade by card.
+ const minutes=manualVisitMinutes(v)===30?Object.values(priceOptions).find(p=>p.cents===cents)?.minutes??null:null;
+ const r=await write(db,`INSERT INTO practice_appointment_checkouts(visit_id,client_id,operation,starts_at,email,amount_cents,created_ms,upgrade_minutes,status,paid_at)
+  VALUES(?,?,?,?,?,?,?,?,'paid',?)
+  ON CONFLICT(visit_id) DO UPDATE SET operation=excluded.operation,starts_at=excluded.starts_at,email=excluded.email,amount_cents=excluded.amount_cents,
+  created_ms=excluded.created_ms,upgrade_minutes=excluded.upgrade_minutes,checkout_customer=NULL,session_id=NULL,stripe_intent_id=NULL,status='paid',paid_at=excluded.paid_at
+  WHERE practice_appointment_checkouts.status='expired'`,v.id,v.client_id,cashPrefix+crypto.randomUUID(),v.starts_at,v.email||"",cents,now,minutes,new Date(now).toISOString());
+ if(r.meta?.changes===1)return {ok:true};
+ const saved=await getCheckout(db,v.id);
+ // A double tap is the same payment, not an error.
+ return isCashPayment(saved)&&saved.amount_cents===cents?{ok:true}:failure("A payment is already recorded for this appointment.");
+}
+export async function undoCashPayment(db,proof){
+ if(!String(proof.operation||"").startsWith(cashPrefix))return failure("That cash payment isn’t available.",404);
+ const r=await write(db,"DELETE FROM practice_appointment_checkouts WHERE visit_id=? AND client_id=? AND operation=? AND status='paid' AND stripe_intent_id IS NULL",proof.visitId,proof.clientId,proof.operation);
+ return r.meta?.changes===1?{ok:true}:failure("That cash payment was already removed or changed.");
+}
+// For the dashboard's cash total, which otherwise only knows Stripe's ledger.
+export async function readCashPayments(db){
+ if(!await exists(db,"practice_appointment_checkouts"))return [];
+ const {results=[]}=await db.prepare("SELECT operation,amount_cents,paid_at FROM practice_appointment_checkouts WHERE status='paid' AND operation LIKE 'cash:%'").all();
+ return results.map(r=>({id:r.operation,status:"verified",currency:"usd",amountCents:r.amount_cents,at:r.paid_at}));
 }
 export async function appointmentCheckoutStatus(env,sessionId,stripe,now=Date.now()){
  const db=env.PRACTICE_DB;

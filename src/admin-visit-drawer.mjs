@@ -91,6 +91,10 @@ export const visitDrawerCss=visitBarCss+`
 [data-selected-appointment] .plan-actions button{border-color:#111;border-radius:4px;background:#111}[data-selected-appointment] .plan-actions button.plan-quiet{background:#fff;color:#111}
 [data-selected-appointment] .plan-actions button:disabled{background:#e4e4e4;border-color:#e4e4e4;color:#666}
 [data-selected-appointment] .plan-link{color:#2b2b2b}[data-selected-appointment] .plan-cover input{accent-color:#111}
+.visit-cash form{display:flex;align-items:end;gap:.6rem;margin:1rem 0 0}.visit-cash label{display:grid;gap:.25rem;font-size:.88rem}
+.visit-cash input[name=amount]{width:8rem;min-height:44px;padding:.4rem .7rem;border:1px solid #c4c4c4;background:#fff;color:inherit;font:inherit}
+.visit-cash button{min-height:44px;padding:.4rem 1rem;border:1px solid #111;border-radius:4px;background:#fff;color:#111;font:inherit;font-weight:600;cursor:pointer}
+.visit-cash .visit-cash-undo{border:0;padding:0;font-size:.88rem;font-weight:400;text-decoration:underline;text-underline-offset:.2em}
 .visit-new{display:inline-block;margin-top:.9rem;font-weight:600}
 `;
 export const visitDrawerScript=`

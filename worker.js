@@ -8,7 +8,7 @@ import {paidBookingIntakeCookie,paidBookingThanks,paidBookingThanksPath} from ".
 import {bookingEmailCopyId,saveBookingEmailCopy,readBookingEmailCopy} from "./src/booking-email-preview.mjs";
 import {bookingPublishableKey, embeddedBookingKeyFor, makeEmbeddedCheckout, embeddedCheckoutReply, embeddedStripeVersion} from "./src/embedded-booking-checkout.mjs";
 import {promoReminderConsentVersion,reminderScope,remindersInternalUrl,remindersInternalOrigin,remindersInternalPath,remindersEnabled,readReminder,saveReminder,renderReminderEditor,reminderNavigation,reminderPreviewScript,reminderHref,runAppointmentReminders} from "./src/appointment-reminders.mjs";
-import {appointmentPaymentFlow,appointmentCheckoutEnabled,readAppointmentCheckout,readAppointmentCheckouts,giftCoveredVisits,appointmentCheckoutForm,beginAppointmentCheckout,acceptAppointmentCheckout,recordAppointmentRefund,appointmentCheckoutStatus,closeUnpaidAppointmentCheckout} from "./src/admin-appointment-checkout.mjs";
+import {appointmentPaymentFlow,appointmentCheckoutEnabled,readAppointmentCheckout,readAppointmentCheckouts,giftCoveredVisits,appointmentCheckoutForm,beginAppointmentCheckout,acceptAppointmentCheckout,recordAppointmentRefund,appointmentCheckoutStatus,closeUnpaidAppointmentCheckout,stripeCheckoutUrl,isCashPayment,cashPaymentScope,cashUndoScope,cashPaymentForm,recordCashPayment,undoCashPayment,readCashPayments} from "./src/admin-appointment-checkout.mjs";
 import {resendConfirmationScope,confirmationResendForm,resendAppointmentConfirmation,confirmationResendStatus,confirmationResendCss,confirmationResendScript} from "./src/admin-resend-confirmation.mjs";
 import {clientsWithFullIntake,fullIntakePublic,readFullIntakes,renderFullIntakes} from "./src/public-full-intake.mjs";
 import {parsePromoFit,savePromoFit,readPromoFits,promoFitHtml} from "./src/promo-fit.mjs";
@@ -2210,8 +2210,7 @@ async function quickAction(req,env,scope,f,a){
         ownerForm("quick-pay",f.get("proof"),'<button>Check again</button>'),503,"today");
     }
     const outcome=await result.json();
-    let checkoutUrl;
-    try{const url=new URL(outcome.url);if(url.origin==="https://checkout.stripe.com"&&url.pathname.startsWith("/c/pay/"))checkoutUrl=url.href;}catch{}
+    const checkoutUrl=stripeCheckoutUrl(outcome.url);
     if(!result.ok||!checkoutUrl)return ownerFailure("Checkout could not be opened. Check calendar and Stripe before starting a new checkout.",409);
     return practiceHtml('<h1>Ready for payment</h1><p>No payment has been taken. The time is held while the customer checks out.</p><p><a class="primary" target="_blank" rel="noopener noreferrer" href="'+esc(checkoutUrl)+'">Open secure card checkout</a></p><p>Stripe collects the card. Nothing was sent automatically.</p>',200,"today");
   }
@@ -2334,7 +2333,7 @@ const planDeps=env=>({
 async function adminAction(req,env,u){
   if (!actionsEnabled(env)||!safeAdminPost(req,LIVE_ORIGIN)||!await adminIdentity(req,env)) return ownerFailure("Admin access required.",403);
   const scope=u.pathname.slice("/admin/actions/".length);
-  if(!["plan-checkout","appointment-checkout","prepare","confirm","template-preview","template-save","template-reset","booking-sms-save","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry",visitEditScope,"appointment-type-apply","day-block","day-unblock","time-block","time-unblock",resendConfirmationScope,reminderScope].includes(scope)) return ownerFailure("Action not found.",404);
+  if(!["plan-checkout","appointment-checkout",cashPaymentScope,cashUndoScope,"prepare","confirm","template-preview","template-save","template-reset","booking-sms-save","notice-retry","quick-client","quick-review","quick-pay","quick-confirm","quick-retry","quick-edit","quick-change-review","quick-change-apply","quick-change-retry",visitEditScope,"appointment-type-apply","day-block","day-unblock","time-block","time-unblock",resendConfirmationScope,reminderScope].includes(scope)) return ownerFailure("Action not found.",404);
   const appointmentType=scope===visitEditScope||scope==="appointment-type-apply";
   const fail=(message,status)=>appointmentType?visitTypeFailure(req,null,message,status):ownerFailure(message,status);
   const postLimit=scope==="template-preview"?40000:22500;
@@ -2368,8 +2367,22 @@ async function adminAction(req,env,u){
     const {status=200,ok,sale,...body}=result;
     return reply(body,status);
   }
+  if(scope===cashPaymentScope||scope===cashUndoScope){
+    try{
+      const result=scope===cashPaymentScope?await recordCashPayment(env,a,f.get("amount"),{stripe}):await undoCashPayment(env.PRACTICE_DB,a);
+      if(!result.ok)return visitTypeFailure(req,a,result.error,result.status,"Cash payment");
+      return new Response(null,{status:303,headers:{Location:visitAdminUrl(a.clientId,a.visitId)+visitTypePanelSuffix(isEmbeddedClient(req))+"&cash="+(scope===cashPaymentScope?"saved":"removed"),"Cache-Control":"no-store"}});
+    }catch{
+      console.error("Cash payment could not be recorded");
+      return visitTypeFailure(req,a,"Couldn’t save the change. Reopen this appointment to check before trying again.",503,"Cash payment");
+    }
+  }
   if(scope==="appointment-checkout"){
     try{
+      if(f.get("do")==="restart"){
+        if(!await closeUnpaidAppointmentCheckout(env,a.visitId,stripe))return ownerFailure("Couldn’t close that checkout. Check Stripe before trying again.",409);
+        return new Response(null,{status:303,headers:{Location:visitAdminUrl(a.clientId,a.visitId),"Cache-Control":"no-store"}});
+      }
       const result=await beginAppointmentCheckout(env,a,f.get("amount"),{stripe,origin:LIVE_ORIGIN,offer:f.get("offer")});
       if(result.url)return practiceHtml('<h1>Ready for payment</h1><p><strong>'+esc(profileMoney(result.amountCents,"usd"))+'</strong>'+(result.upgradeMinutes?' · '+esc(result.upgradeMinutes)+'-minute session. The free appointment stays unchanged.':'')+'</p><p>No payment has been taken. The client can use an eligible saved card or enter a new one in Stripe.</p><p><a class="primary" href="'+esc(result.url)+'">Continue in Stripe</a></p><p><a href="'+esc(visitAdminUrl(a.clientId,a.visitId))+'">Back to appointment</a></p>',200,"today");
       return ownerFailure(result.error,result.status);
@@ -2735,12 +2748,12 @@ const visitAdminUrl=(client,visit)=>"/admin/clients/"+encodeURIComponent(client)
 const visitTypePanelSuffix=panel=>panel?"&panel=client":"";
 const visitTypeForm=(action,proof,content,panel)=>ownerForm(action+(panel?"?panel=client":""),proof,content);
 const visitTypePage=(panel,body,status=200)=>practiceHtml(body,status,"today","",panel?{embedded:true,css:clientProfileEmbedCss}:{});
-function visitTypeFailure(req,a,message,status){
+function visitTypeFailure(req,a,message,status,title="Edit appointment"){
   const panel=isEmbeddedClient(req);
   const back=a&&clientProfileId.test(a.clientId||"")&&bookingFormat.test(a.visitId||"")
     ?'<p><a href="'+esc(visitAdminUrl(a.clientId,a.visitId)+visitTypePanelSuffix(panel))+'">Back to appointment</a></p>'
     :panel?'<p>Close the drawer and reopen this appointment to try again.</p>':'<p><a href="/admin#quick-booking">Back to Calendar</a></p>';
-  return visitTypePage(panel,'<h1>Edit appointment</h1><p role="alert">'+esc(message)+'</p>'+back,status);
+  return visitTypePage(panel,'<h1>'+title+'</h1><p role="alert">'+esc(message)+'</p>'+back,status);
 }
 const editableVisitType=(v,payment,gift)=>v?.state==="confirmed"&&!v.cancelled_at&&!v.package_id&&!readInviteCash(v)
   &&!gift&&(!payment||payment.status==="expired");
@@ -2862,7 +2875,7 @@ async function renderSelectedAppointment(req,env,client,id,has,hasCancellation,r
   const intakeIdCol=v.manual?"visit_id":"booking_id";
   const submitted=has.has(intakeTable)&&(await run("SELECT 1 FROM "+intakeTable+" WHERE "+intakeIdCol+"=?",id)).length>0;
   const intake= submitted?`<a href="${intakeHref("/admin/clients/"+encodeURIComponent(client.id),id,"appointments")}">View intake</a>`:(await fullIntakeClients(db)).has(client.id)?`<a href="${profileUrl("/admin/clients/"+encodeURIComponent(client.id),"intake")}" data-client-name="${esc(client.name)}">View intake</a>`:has.has(intakeTable)?"Intake pending":"Not collected";
-  let manage="",resend="",checkout="",edit="",pendingType="";
+  let manage="",resend="",checkout="",cashForm="",edit="",pendingType="";
   const [contact,gifts]=await Promise.all([loadContact(db,"client",client.id).catch(()=>null),v.manual?giftCoveredVisits(db,client.id).catch(()=>null):null]);
   const typeInProgress=v.manual?await pendingAppointmentType(db,v.id):null;
   if(actionsEnabled(env)&&typeInProgress){
@@ -2877,6 +2890,7 @@ async function renderSelectedAppointment(req,env,client,id,has,hasCancellation,r
       manage=ownerForm(v.manual?"quick-edit":"prepare",form,'<button name="kind" value="'+(v.manual?"move":"reschedule")+'">Reschedule</button><button class="visit-cancel" name="kind" value="cancel" aria-label="Cancel appointment">Cancel</button>').replace("<form ","<form target=\"_top\" ");
     }
     if(v.manual&&gifts&&appointmentCheckoutEnabled(env))checkout=await appointmentCheckoutForm(req,v,payment,adminWhen,env,gifts.has(v.id));
+    if(v.manual&&gifts)cashForm=await cashPaymentForm(req,v,payment,gifts.has(v.id),(action,proof,content)=>visitTypeForm(action,proof,content,panel));
     if(planCheckoutEnabled(env)){
       const plans=await planCheckoutPanel(db,client.id,v.id,{installments:planInstallments(env),fallback:checkout}).catch(()=>{console.error("Plan checkout panel unavailable");return "";});
       if(plans)checkout=plans;
@@ -2891,7 +2905,7 @@ async function renderSelectedAppointment(req,env,client,id,has,hasCancellation,r
   const cash=readInviteCash(v),gift=Boolean(gifts?.has(v.id)),paidUp=payment&&(!v.manual||payment.status==="paid");
   const price=paidUp?esc(profileMoney(payment.amount_cents,payment.currency||"usd")):v.package_id?"Package credit":gift?"Gift card":
     v.manual&&length===30&&!cash?"Complimentary":v.manual&&gifts?profileMoney(cash?.cents??planOption(length+"-1").cents,"usd"):null;
-  const owed=paidUp?(payment.upgrade_minutes?payment.upgrade_minutes+"-minute session paid":"Paid"):payment?.status==="open"?"Checkout in progress":
+  const owed=paidUp?(payment.upgrade_minutes?payment.upgrade_minutes+"-minute session paid":"Paid")+(isCashPayment(payment)?" in cash":""):payment?.status==="open"?"Checkout in progress":
     v.package_id||gift||price==="Complimentary"?"Nothing owed":price?price+(cash?" cash at visit":""):"No payment recorded";
   const near=async(op,order)=>(await run(`SELECT id,starts_at FROM (
       SELECT id,starts_at FROM practice_bookings WHERE client_id=?1 AND calendar_status='confirmed'${hasCancellation?" AND cancelled_at IS NULL":""}
@@ -2906,13 +2920,13 @@ async function renderSelectedAppointment(req,env,client,id,has,hasCancellation,r
   const content=`<article class="client-section" data-selected-appointment="${esc(id)}">
     <div class="visit-bar" data-visit-bar><span data-visit-read><a href="${esc(profileUrl("/admin/clients/"+client.id,"appointments"))}" data-client-name="${esc(client.name)}">History</a>${edit?'<button type="button" data-visit-do="edit">Edit</button>':""}${manage}${started&&checkout?'<button type="button" class="visit-save" data-visit-pay>Check out</button>':""}</span>${
       edit?'<span data-visit-editing hidden><button class="visit-save" form="visit-edit">Save</button><button type="button" class="visit-plain" data-visit-do="stop">Cancel editing</button></span>':""}</div>
-    ${query.get("typeSaved")==="1"?'<p role="status" data-appointment-type-saved>Appointment type saved.</p>':query.get("saved")==="1"?'<p role="status" data-appointment-type-saved>Changes saved.</p>':""}
+    ${query.get("typeSaved")==="1"?'<p role="status" data-appointment-type-saved>Appointment type saved.</p>':query.get("saved")==="1"?'<p role="status" data-appointment-type-saved>Changes saved.</p>':query.get("cash")==="saved"?'<p role="status" data-appointment-type-saved>Cash payment saved.</p>':query.get("cash")==="removed"?'<p role="status" data-appointment-type-saved>Cash payment removed.</p>':""}
     ${edit}<div data-visit-read><h1>${esc(client.name)}</h1>
     <p class="visit-when">${esc(visitDay(v.starts_at))}<br>${esc(visitHours(v.starts_at,length))}<br>${length} min</p><p class="visit-service">${esc(service)}</p>
     <span class="visit-state"${state==="Confirmed"?"":" data-off"}>${state}</span>${pendingType}
     ${visitRows([["Phone",contact?.phone?reach("phone","tel:"+contact.phone,contact.phone,formatEditablePhone(contact.phone)):"Not on file"],["Email",client.email?reach("email","mailto:"+client.email,client.email,client.email):"Not on file"],["Intake",intake]])}
     ${resend||v.booked_at?`<div class="visit-note">${v.booked_at?"Booked "+esc(adminWhen(v.booked_at)):""}${resend}</div>`:""}</div>
-    ${visitBlock("Payment",visitRows([price&&["Total price",price],["Amount owed",esc(owed)]])+collect)}
+    ${visitBlock("Payment",visitRows([price&&["Total price",price],["Amount owed",esc(owed)]])+collect+cashForm)}
     ${notes?visitBlock("Notes",visitNotesView(client.id,id,notes)):""}
     ${visitBlock("History",visitRows([["Previous appointment",visitLink(previous)],["Next appointment",visitLink(next)]])+(quickBookingEnabled(env)?'<a class="visit-new" href="/admin#quick-booking">Schedule new appointment</a>':""))}</article>`;
   return practiceHtml((panel?"":'<p><a href="/admin#quick-booking">← Calendar</a></p>')+content,200,"today","",
@@ -3133,8 +3147,8 @@ function renderClientProfile(req,client,{next,nextIntake,bookings,intakeByBookin
        :profileSection("Next appointment","<p>No upcoming appointment.</p>"))+(promoFit?profileSection("Promo questions",promoFit):"")+(textConsent?profileSection("Text messages",textConsent):""),
     appointments:profileSection("Appointments",bookings.length?`<table class="booking-records" role="table"><thead><tr><th scope="col">Appointment</th><th scope="col">Status</th><th scope="col">Payment</th><th scope="col">Intake</th>${demo?"":'<th scope="col">Actions</th>'}</tr></thead><tbody>${bookings.map(x=>appointment(x,"appointments")).join("")}</tbody></table>`:"<p>No appointments recorded.</p>"),
     billing:renderBilling(payments,refunds,refundActions)+paidPackages+
-      ([...visitPaymentsById.values()].some(p=>p.status==="paid")?profileSection("Stripe appointment payments",'<ul class="record-list">'+[...visitPaymentsById.values()].filter(p=>p.status==="paid").map(p=>'<li><strong>'+esc(profileMoney(p.amount_cents,"usd"))+'</strong> · '+esc(profileTime(p.starts_at))+
-        (/^pi_[a-zA-Z0-9]+$/.test(p.stripe_intent_id||"")?' · <a target="_blank" rel="noopener noreferrer" href="https://dashboard.stripe.com/payments/'+esc(p.stripe_intent_id)+'">View in Stripe</a>':"")+'</li>').join("")+'</ul>'):""),
+      ([...visitPaymentsById.values()].some(p=>p.status==="paid")?profileSection("Appointment payments",'<ul class="record-list">'+[...visitPaymentsById.values()].filter(p=>p.status==="paid").map(p=>'<li><strong>'+esc(profileMoney(p.amount_cents,"usd"))+'</strong> · '+esc(profileTime(p.starts_at))+
+        (/^pi_[a-zA-Z0-9]+$/.test(p.stripe_intent_id||"")?' · <a target="_blank" rel="noopener noreferrer" href="https://dashboard.stripe.com/payments/'+esc(p.stripe_intent_id)+'">View in Stripe</a>':isCashPayment(p)?" · Cash":"")+'</li>').join("")+'</ul>'):""),
     activity:(comm?profileSection("Calls, texts, and emails",renderCommunications(commRows,adminWhen).replace("<h2>Communication activity</h2>","")):"")+renderActivity(scheduleHistory,emails),
   };
   const resendUI=tab==="appointments"&&!demo?{css:confirmationResendCss,script:confirmationResendScript}:textConsent?{script:appointmentTextConsentScript}:{};
@@ -3368,7 +3382,7 @@ async function readKanbanDashboard(req,env) {
    !["cash","all"].includes(part)?null:readAnnualDashboardCash({
      now,goalCents:env.PRACTICE_ANNUAL_REVENUE_GOAL_CENTS,
      listStripe:path=>{if(!isLiveKey(env.STRIPE_SECRET_KEY))throw new Error("Live Stripe ledger required");return stripe(env,path);},
-     loadGifts:()=>readDashboardGifts(env.PRACTICE_DB)
+     loadGifts:()=>readDashboardGifts(env.PRACTICE_DB),loadManualPayments:()=>readCashPayments(env.PRACTICE_DB)
    }),
    part==="cash"?null:readDashboardWeek({weekOffset:+raw,now,
      loadAvailability:async({start,end})=>{
@@ -3423,7 +3437,7 @@ async function adminPageVerified(req,env,ctx) {
   }
   if(path===leadPriorityPath)return leadPriorityApi(req,env.PRACTICE_DB,LIVE_ORIGIN,()=>bellLeadCards(req,env));
   if(path===revenueActionsPath){
-    try{return await revenueActionsApi(req,env.PRACTICE_DB,LIVE_ORIGIN,Date.now(),range=>readAnnualDashboardCash({range,listStripe:path=>{if(!isLiveKey(env.STRIPE_SECRET_KEY))throw new Error("Live Stripe ledger required");return stripe(env,path);}}));}
+    try{return await revenueActionsApi(req,env.PRACTICE_DB,LIVE_ORIGIN,Date.now(),range=>readAnnualDashboardCash({range,loadManualPayments:()=>readCashPayments(env.PRACTICE_DB),listStripe:path=>{if(!isLiveKey(env.STRIPE_SECRET_KEY))throw new Error("Live Stripe ledger required");return stripe(env,path);}}));}
     catch{return reply({error:"Revenue actions are unavailable."},503);}
   }
   if(path===adminIntakePath||path===adminIntakePath+"/open")

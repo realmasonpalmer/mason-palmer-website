@@ -1,3 +1,4 @@
+import {readCashPayments} from "../src/admin-appointment-checkout.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {planFixture,visits} from "./support/plan-checkout-fixture.mjs";
@@ -163,4 +164,58 @@ test("notes save per appointment and per client, never cross clients, and refuse
  assert.equal((await save({kind:"client",body:"x".repeat(5001),revision:"1"})).status,413);
  assert.equal((await save({kind:"client",body:"x",revision:"1"},{Origin:"https://evil.example"})).status,403);
  assert.equal(w.sql.prepare("SELECT body FROM practice_notes WHERE kind='client'").get().body,"Prefers firm pressure");
+});
+
+const panelHeaders={Origin:"https://masonpalmer.co","Sec-Fetch-Dest":"iframe","Sec-Fetch-Site":"same-origin"};
+const cashProof=(html,action="appointment-cash")=>html.match(new RegExp('action="/admin/actions/'+action+'(?:\\?panel=client)?"[\\s\\S]*?name="proof" value="([^"]+)"'))?.[1];
+const act=(w,action,fields)=>w.request("/admin/actions/"+action+"?panel=client",{method:"POST",headers:panelHeaders,body:new URLSearchParams(fields)});
+test("cash typed into the drawer marks the visit paid everywhere, once, and can be undone",async t=>{
+ const w=setup(t),proof=cashProof(await w.panel(visits.long));
+ assert.ok(proof);
+ for(const amount of ["","0","-5","abc","3000.01"])assert.equal((await act(w,"appointment-cash",{proof,amount})).status,400);
+ const r=await act(w,"appointment-cash",{proof,amount:"120.50"});
+ assert.equal(r.status,303);assert.match(r.headers.get("Location"),/panel=client&cash=saved$/);
+ assert.equal((await act(w,"appointment-cash",{proof,amount:"120.50"})).status,303);
+ assert.equal((await act(w,"appointment-cash",{proof,amount:"90"})).status,409);
+ assert.deepEqual({...w.sql.prepare("SELECT COUNT(*) n,SUM(amount_cents) cents FROM practice_appointment_checkouts WHERE status='paid'").get()},{n:1,cents:12050});
+ const paid=await w.panel(visits.long);
+ assert.match(paid,/\$120.50<.*Amount owed<\/dt><dd>Paid in cash</);assert.equal(cashProof(paid),undefined);
+ const billing=await (await w.request("/admin/clients/buyer?tab=billing")).text();assert.match(billing,/\$120.50<\/strong>[^<]*· Cash/);
+ const list=await (await w.request("/admin/payments")).text();assert.match(list,/Cash payment<\/td><td>Paid<\/td><td>\$120.50/);
+ assert.deepEqual((await readCashPayments(w.db)).map(p=>[p.amountCents,p.status]),[[12050,"verified"]]);
+ assert.equal(w.charges.length,0);
+ const undo=cashProof(paid,"appointment-cash-undo");assert.ok(undo);
+ assert.equal((await act(w,"appointment-cash-undo",{proof:undo})).status,303);
+ assert.equal((await act(w,"appointment-cash-undo",{proof:undo})).status,409);
+ assert.deepEqual(await readCashPayments(w.db),[]);assert.ok(cashProof(await w.panel(visits.long)));
+});
+test("cash on a free visit records the upgrade; visits paid online offer no cash button",async t=>{
+ const w=setup(t);
+ assert.equal((await act(w,"appointment-cash",{proof:cashProof(await w.panel(visits.free)),amount:"75"})).status,303);
+ assert.equal(w.sql.prepare("SELECT upgrade_minutes m FROM practice_appointment_checkouts").get().m,60);
+ assert.match(await w.panel(visits.free),/60-minute session paid in cash/);
+ assert.equal(cashProof(await w.panel(visits.online)),undefined);
+});
+test("an open card link closes before cash is saved, and Start over allows a new amount",async t=>{
+ const w=setup(t),card=html=>html.match(/<form data-appointment-checkout[\s\S]*?name="proof" value="([^"]+)"/)?.[1];
+ const pay=fields=>w.request("/admin/actions/appointment-checkout",{method:"POST",headers:{Origin:"https://masonpalmer.co"},body:new URLSearchParams(fields)});
+ assert.equal((await pay({proof:card(await w.panel(visits.long)),amount:"75"})).status,200);
+ let html=await w.panel(visits.long);assert.match(html,/Start over/);
+ assert.equal((await pay({proof:card(html),do:"restart"})).status,303);
+ assert.equal(w.sessions.get("cs_live_plan1").status,"expired");
+ html=await w.panel(visits.long);assert.match(html,/name="amount"/);
+ assert.equal((await pay({proof:card(html),amount:"110"})).status,200);
+ assert.equal(w.sessions.get("cs_live_plan2").amount_total,11000);
+ assert.equal((await act(w,"appointment-cash",{proof:cashProof(await w.panel(visits.long)),amount:"110"})).status,303);
+ assert.equal(w.sessions.get("cs_live_plan2").status,"expired");
+ assert.match(await w.panel(visits.long),/Paid in cash/);
+});
+test("cash is refused while a plan payment is open or already recorded, and from another site",async t=>{
+ const w=setup(t,{cards:0}),proof=cashProof(await w.panel(visits.long));
+ assert.equal((await w.request("/admin/actions/appointment-cash",{method:"POST",headers:{Origin:"https://evil.example"},body:new URLSearchParams({proof,amount:"100"})})).status,403);
+ await w.buy(visits.long,"90-1",25000,{pay:"link"});
+ assert.equal((await act(w,"appointment-cash",{proof,amount:"250"})).status,409);
+ w.payLink("cs_live_plan1");await w.resume(visits.long);
+ assert.equal((await act(w,"appointment-cash",{proof,amount:"250"})).status,409);
+ assert.deepEqual(await readCashPayments(w.db),[]);
 });
