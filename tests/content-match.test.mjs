@@ -4,12 +4,12 @@ import {contentPage} from "../src/job-records.mjs";
 import {originals,shortlist} from "../src/content-match.mjs";
 import {fixtureDb,seed,origin,RECORDS} from "./fixtures/content-board.mjs";
 const headers={"Cf-Access-Jwt-Assertion":"x.y.z",Origin:origin};
-const good={title:"Desk neck check",spoken_hook:"You are turning your head wrong.",on_screen_hook:"Stop doing this",script:"You are turning your head wrong.\nTry it slower.",visual_direction:"Chest up",setup:"Desk",cta:"",caption:"One check.",runtime_seconds:20};
+const good={title:"Desk neck check",spoken_hook:"You are turning your head wrong.",on_screen_hook:"Stop doing this",script:"You are turning your neck wrong at the desk.\nMost desk people snap the turn and lose the check.\nPause when you reach a slow neck turn.\nThen check the desk posture and turn again.",visual_direction:"Desk, chest up\nSlow neck turn\nPause\nTurn again",setup:"Desk",cta:"",caption:"One check.",runtime_seconds:20};
 const pick={original:1,fit:"close",match_reason:"It shows one habit and one small change.",program_id:"neck_shoulders",method:"mobility",place_reason:"A gentle neck movement."};
 const answer=(out,more={})=>Response.json({stop_reason:"end_turn",content:[{type:"text",text:JSON.stringify(out)}],...more});
 function setup(t,{match=()=>answer(pick),write=()=>answer(good),env={ANTHROPIC_API_KEY:"test-key"},records=RECORDS}={}){
  const db=fixtureDb(),calls=[];seed(db,records);t.mock.method(console,"error",()=>{});
- t.mock.method(globalThis,"fetch",async(url,init)=>{const body=JSON.parse(init.body);calls.push(body);return body.system.startsWith("You sort")?match():write();});
+ t.mock.method(globalThis,"fetch",async(url,init)=>{if(String(url).includes("youtube.com"))return new Response("",{status:404});const body=JSON.parse(init.body);calls.push(body);return body.system.startsWith("You sort")?match():write();});
  const all={PRACTICE_DB:db,PRACTICE_CONTENT_CURRICULUM:"enabled",...env};
  const ask=(q,init={})=>contentPage(new Request(origin+"/admin/content"+q,{headers,...init}),all,origin,(b,status=200)=>new Response(b,{status}));
  const proof=async()=>(await (await ask("?capture=1")).json()).proof;
@@ -24,10 +24,10 @@ test("an idea is matched to a real original, written, and filed as one draft",as
  const [match,write]=x.calls.map(c=>c.messages[0].content);
  assert.match(match,/1\. READY outlier 9\.1x\nTitle: Why your back hates chairs\nSpoken hook: You are standing up wrong/);
  assert.match(match,/quick neck turn check/);assert.doesNotMatch(match,/@movewell|Old hook, no labels/);
- assert.match(write,/You are standing up wrong/);assert.match(write,/quick neck turn check/);assert.match(write,/picked for its format/);
- assert.doesNotMatch(write,/current_version|front of the chair/,"an older take on the same reel stays out");
+ assert.match(write,/You are standing up wrong/);assert.match(write,/Most people rock back and throw their hands out/);assert.match(write,/quick neck turn check/);assert.match(write,/Fill the original beats/);assert.match(write,/<beats>/);
+ assert.doesNotMatch(write,/current_version|Sit near the front of the chair/,"an older take on the same reel stays out");
  const [card]=x.made();
- assert.equal(card.source_hook_id,"H-1");assert.equal(card.repackaged_from,"hook:H-1");assert.equal(card.status,"DRAFT");assert.equal(card.spoken_hook,good.spoken_hook);
+ assert.equal(card.source_hook_id,"H-1");assert.equal(card.repackaged_from,"hook:H-1");assert.equal(card.status,"DRAFT");assert.equal(card.spoken_hook,good.script.split("\n")[0]);assert.equal(card.original_script.includes("Most people rock back"),true);
  assert.deepEqual([card.program_id,card.pillar,card.sub_pillar,card.classification_state,card.week_number,card.mapping_locked],["neck_shoulders","lengthen","mobility","proposed",undefined,undefined]);
  assert.equal(r.note,"Matched: It shows one habit and one small change. Filed in Neck & Shoulders · Lengthen · Mobility.");
  assert.match(r.task.source.embed,/aqz-KE-bpKQ/);assert.equal(x.old(),before);
@@ -62,6 +62,12 @@ test("ready originals lead, rejected ones drop out, and one reel counts once",()
   videos:[{key:"V1",original_script:"Used by H1"},{key:"V2",video_title:"Only a title"}]},deps);
  assert.deepEqual(list.map(o=>[o.type,o.row.key,o.ready]),[["hook","H1",true],["script","C",true],["hook","H2",false],["hook","H4",false]]);
  assert.deepEqual(shortlist(list,"stretching my neck",3).map(o=>o.row.key),["H1","C","H2"]);
+});
+
+test("a matched original with only a summary stops instead of writing a generic script",async t=>{
+ const records={...RECORDS,hook:RECORDS.hook.map(h=>h.key==="H-1"?{...h,original_script:"Beat breakdown (paraphrased, not word for word; full transcript is at the source URL):\n0:00 habit, then change."}:h),video:RECORDS.video.map(v=>{const {original_script,...rest}=v;return rest;})};
+ const x=setup(t,{records}),r=await x.go();
+ assert.equal(r.code,409);assert.match(r.message,/full original script isn’t available/);assert.equal(x.made().length,0);assert.equal(x.calls.length,1);
 });
 
 test("the box sits at the top of Film and Scripts only",async t=>{

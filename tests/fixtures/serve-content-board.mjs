@@ -11,7 +11,14 @@ const db=fixtureDb();seed(db);
 if(process.argv.includes("demo"))await demoCourse(db);
 const {worker,token,env,fetch:stub}=await ownerWorker();
 // A stand-in for Claude, so the AI button can be tried without a key or a bill.
-const spun={title:"Counter stand",spoken_hook:"Watch your feet at the counter.",on_screen_hook:"Try this while you cook",script:"Watch your feet at the counter.\nLet one hip soften.\nShift side to side, then stand tall.",visual_direction:"Knee height, then wide",setup:"Kitchen counter",cta:"Save this for later",caption:"While the kettle boils.",runtime_seconds:31};
+const spun={title:"Counter stand",spoken_hook:"Watch your feet at the counter.",on_screen_hook:"Try this while you cook",script:"Watch your feet at the counter.\nMost people lock their knees and hold the edge.\nPause when the kettle starts to boil.\nThen shift side to side and stand tall.",visual_direction:"Feet at the counter\nKnees locked\nPause at the kettle\nShift, then stand",setup:"Kitchen counter",cta:"Save this for later",caption:"While the kettle boils.",runtime_seconds:31};
+const spunFor=prompt=>{
+ const idea=(String(prompt).match(/<masons_idea>\n([\s\S]*?)\n<\/masons_idea>/)||[])[1]||"kitchen counter";
+ const keys=(idea.toLowerCase().match(/[a-z]{4,}/g)||["counter"]);
+ const [a,b,c]=[keys[0]||"counter",keys[1]||keys[0]||"counter",keys[2]||keys[0]||"counter"];
+ const script=`Watch your ${a} at the counter.\nMost people rush the ${b} and hold the edge.\nPause when you reach the ${c} and wait.\nThen check the ${a} again and stand tall.`;
+ return {...spun,spoken_hook:script.split("\n")[0],script};
+};
 // One upload link that goes nowhere: the page's upload is answered here.
 const stream=fakeStream();let filedCount=0;
 const places=[["lesson",1,"body_scan","Heavy shoulders"],["practice",1,"breathwork","Slow breath reset"],["practice",2,"somatic_awareness","Shoulder drops"]];
@@ -26,7 +33,7 @@ globalThis.fetch=async(url,init)=>{
  if(body.tools)return body.messages.length===1?uses(["search_library",{query:"",kind:"script"}]):body.messages.length===3?uses(["write_week",{week_id:"N01",overview:"This week is about noticing. Nothing to fix, just a lighter way to reach.",practice:"Pick one movement a day. Two minutes is plenty.",checkin:"Hi, it’s Mason. When did your shoulders feel lightest this week?"}],["write_week",{week_id:"N02",overview:"Catch your shoulders on the way up."}]):said("I wrote weeks 1 and 2 for Neck & Shoulders, including a check-in message. Week 1 still needs a lesson video.");
  if(JSON.stringify(body.system).includes("You sort video ideas"))return said({original:1,fit:"close",match_reason:"It shows one daily habit, then one small change.",program_id:"lower_back",method:"mobility",place_reason:"A gentle standing movement."});
  if(JSON.stringify(body.system).includes("You file videos")){const [role,week_number,sub_pillar,title]=places[filedCount++%places.length];return said({...filed,role,week_number,sub_pillar,title,sure:filedCount!==3});}
- return said(spun);
+ return said(spunFor(body.messages[0].content));
 };
 for(const [port,flag] of [[18791,"disabled"],[18792,"enabled"]])createServer(async(q,s)=>{
  try{
