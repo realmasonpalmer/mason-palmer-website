@@ -1,5 +1,6 @@
 // Owner-only priority feed and notification archives. No outreach or revenue credits.
 import {readPracticeEvents} from "./practice-events.mjs";
+import {readUnhandledCallAlerts,readSpamCallNotes} from "./admin-missed-call.mjs";
 export const leadPriorityPath="/admin/api/lead-priorities";
 const DAY=86_400_000;
 const KINDS=["b2b","b2c","instagram","client"];
@@ -83,8 +84,8 @@ export async function leadPriorityApi(req,db,origin=new URL(req.url).origin,load
  if(req.method==="GET"){
   try{
    if(new URL(req.url).searchParams.has("cards"))return json({cards:loadCards?await loadCards():[]});
-   const now=Date.now(),[feed,events]=await Promise.all([readLeadPrioritySignals(db,now),readPracticeEvents(db,now).catch(()=>{console.error("Booking notifications unavailable");return null;})]);
-   return json({...feed,events:events||[],eventsUnavailable:events===null});
+   const now=Date.now(),[feed,events,callAlerts,spamCalls]=await Promise.all([readLeadPrioritySignals(db,now),readPracticeEvents(db,now).catch(()=>{console.error("Booking notifications unavailable");return null;}),readUnhandledCallAlerts(db,now).catch(()=>[]),readSpamCallNotes(db,now).catch(()=>[])]);
+   return json({...feed,events:events||[],eventsUnavailable:events===null,callAlerts:callAlerts||[],spamCalls:spamCalls||[]});
   }
   catch{return json({error:"Priority feed unavailable"},503);}
  }
@@ -243,10 +244,10 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
  for(const node of board?board.querySelectorAll("[data-kanban-inline][data-task]"):[]){
   try{const info=JSON.parse(node.dataset.task), key=info.kind+":"+info.id;if(!cardNodes.has(key)){cards.push(info);cardNodes.set(key,node);}}catch{}
  }
- let pending=null, queue=[], shown=12, events=[], seenAt=0, newSince=0, view="activity", loaded=false, cardsReady=Boolean(board), newest=0, asOf=0;
+ let pending=null, queue=[], shown=12, events=[], callAlerts=[], spamCalls=[], seenAt=0, newSince=0, view="activity", loaded=false, cardsReady=Boolean(board), newest=0, asOf=0;
  const tabs={activity:modal.querySelector("[data-lead-priority-tab-activity]"),followups:modal.querySelector("[data-lead-priority-tab-followups]")}, due=modal.querySelector("[data-lead-priority-due]"), toast=document.querySelector("[data-lead-priority-toast]");
  const isFollowUpButton=bell=>Boolean(bell.classList?.contains("lead-priority-mobile-button"));
- const icons={booking:"📅",package:"💰",payment:"💵",gift:"🎁","Text reply":"💬","Email reply":"✉️","Missed call":"📞"};
+ const icons={booking:"📅",package:"💰",payment:"💵",gift:"🎁","Text reply":"💬","Email reply":"✉️","Missed call":"📞",Voicemail:"📞","Likely spam":"🚫"};
  const replyText={"Text reply":"sent you a text","Email reply":"emailed you","Missed call":"called you"};
  // Other pages borrow the board's lead cards, kept for five minutes in this tab.
  let cardsPending=null, eventsDown=false;
@@ -263,7 +264,7 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
    cards.push(...saved.cards);cardsReady=true;
   })().finally(()=>{cardsPending=null;});
  }
- const activity=()=>events.concat(queue.filter(x=>replyText[x.reason]).map(x=>({...x,type:x.reason,text:replyText[x.reason],lead:x}))).sort((a,b)=>b.at-a.at);
+ const activity=()=>callAlerts.concat(spamCalls).concat(events).concat(queue.filter(x=>replyText[x.reason]).map(x=>({...x,type:x.reason,text:replyText[x.reason],lead:x}))).sort((a,b)=>b.at-a.at);
  const ago=at=>{const m=Math.max(0,Math.floor((asOf-at)/60000));return m<1?"Just now":m<60?m+"m ago":m<1440?Math.floor(m/60)+"h ago":m<10080?Math.floor(m/1440)+"d ago":Math.floor(m/10080)+"w ago";};
  function face(item){
   const el=document.createElement("span"),badge=document.createElement("i");
@@ -299,7 +300,17 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
   actions.className="lead-priority-actions";action.type="button";action.className="lead-priority-go";action.textContent="Open";
   action.setAttribute("aria-label",(item.at>newSince?"New: ":"")+item.name+" "+item.text+", "+ago(item.at));
   action.addEventListener("click",()=>item.lead?openCard(item.lead):openEvent(item));
-  actions.append(action);row.append(detail,actions,face(item));return row;
+  actions.append(action);
+  if(item.needsAction&&item.id){
+   const handled=document.createElement("button");handled.type="button";handled.className="lead-priority-archive";handled.textContent="Mark handled";
+   handled.setAttribute("aria-label","Mark handled for "+item.name);
+   handled.addEventListener("click",async event=>{event.stopPropagation();handled.disabled=true;
+    try{const response=await fetch("/admin/api/missed-calls",{method:"POST",cache:"no-store",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({callSid:item.id,handled:true})});
+     if(!response.ok)throw Error("handle failed");callAlerts=callAlerts.filter(x=>x.id!==item.id);render();}
+    catch{handled.disabled=false;}});
+   actions.append(handled);
+  }
+  row.append(detail,actions,face(item));return row;
  }
  const section=title=>{const row=document.createElement("li");row.className="lead-priority-section";row.textContent=title;return row;};
  const savedArchives=new Map(), archiving=new Set();
@@ -344,7 +355,7 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
   const n=queue.length;
   const items=activity();announce(items);
   if(modal.open&&view==="activity")markSeen();
-  const unseen=items.filter(x=>x.at>seenAt).length;
+  const unseen=items.filter(x=>x.needsAction||x.at>seenAt).length;
   for(const bell of bells){
    const badge=bell.querySelector("[data-lead-priority-count]");if(!badge)continue;
    const followUps=isFollowUpButton(bell),count=followUps?n:unseen;
@@ -392,6 +403,7 @@ export const leadPriorityScript="(()=>{const __name=(fn)=>fn;const rank="+rankLe
    if(!Array.isArray(data.signals)||!Number.isFinite(data.asOf))throw Error("bad response");
    for(const record of data.archives||[])rememberArchive(record);
    asOf=data.asOf;seenAt=Math.max(seenAt,Number(data.seenAt)||0);events=Array.isArray(data.events)?data.events:[];eventsDown=Boolean(data.eventsUnavailable);
+   callAlerts=Array.isArray(data.callAlerts)?data.callAlerts:[];spamCalls=Array.isArray(data.spamCalls)?data.spamCalls:[];
    const update=()=>{queue=cardsReady?rank(cards,data.signals,data.asOf,Array.from(savedArchives.values())):[];render();};
    update();
    if(!cardsReady)loadCards().then(update,()=>{if(modal.open)status.textContent="Couldn’t load lead follow-ups. Bookings and purchases are up to date.";});

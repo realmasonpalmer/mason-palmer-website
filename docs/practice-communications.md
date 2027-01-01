@@ -7,6 +7,29 @@ Twilio, not from the browser; calls are not recorded. Activity stores the exact
 outbound message, without claiming that a provider acceptance is delivery.
 Communications performed outside Practice Admin are not imported.
 
+## Missed calls, voicemail, and text-back
+
+Inbound calls still ring Practice Admin first. Unanswered calls go to voicemail.
+The portal waits until the call and any voicemail have finished, then classifies
+the caller. Real missed calls stay flagged in the bell until someone marks them
+handled. Likely spam is logged in call history with the reason, and is not
+texted or flagged as needs-action.
+
+When a real caller is missed, the business number sends one text-back, at most
+once per number per 24 hours, and never to an opted-out number. The default
+message is stored as `DEFAULT_MISSED_CALL_TEXTBACK` and can be edited on
+`/admin/communications/incoming`. Calls between 9pm and 8am Pacific wait until
+8am. Past missed calls are flagged and transcribed, but they are not texted.
+
+Voicemail transcription uses Twilio `<Record transcribe="true">`. Existing
+recordings are fetched from Twilio's stored transcriptions, or submitted to
+Batch Transcription when a configuration is available. Transcripts are saved on
+`practice_inbound_calls.transcript`.
+
+Owner JSON: `GET /admin/api/missed-calls` with the existing Cloudflare Access
+admin session. D1 columns of note: `handled_at`, `transcript`, `spam_label`,
+`spam_reason`, `textback_status`, `textback_reason`.
+
 ## Production setup
 
 1. The enabled feature initializes its two new tables on the first owner-only

@@ -2,9 +2,9 @@ import {hasClientPhones} from "./admin-client-phone.mjs";
 import {exactPhoneGroupContact} from "./contact-phone-group.mjs";
 // Inbound telephony is separate from the existing outbound dialer.
 const START="/api/twilio/inbound-voice";
-const RESULT=START+"-result", STATUS=START+"-status", RECORDING=START+"-recording", END=START+"-end";
+const RESULT=START+"-result", STATUS=START+"-status", RECORDING=START+"-recording", END=START+"-end", TRANSCRIBE=START+"-transcription";
 const MEDIA="/admin/communications/voicemail";
-export const inboundVoicePaths=new Set([START,RESULT,STATUS,RECORDING,END]);
+export const inboundVoicePaths=new Set([START,RESULT,STATUS,RECORDING,END,TRANSCRIBE]);
 export const inboundVoiceMediaPath=MEDIA;
 export const inboundVoiceLogPath="/admin/communications/incoming";
 export const inboundVoiceTokenPath="/admin/communications/incoming-token";
@@ -58,28 +58,38 @@ export function inboundVoiceReady(e){
   !!sid(e.TWILIO_ACCOUNT_SID,"AC")&&!!e.TWILIO_AUTH_TOKEN&&!!e.PRACTICE_DB;
 }
 const voicemail=(origin,call)=>xml('<Say>You reached Mason Palmer Massage. Please leave a message after the tone.</Say>'+
- '<Record maxLength="90" timeout="5" finishOnKey="#" playBeep="true" trim="trim-silence" action="'+origin+END+
+ '<Record maxLength="90" timeout="5" finishOnKey="#" playBeep="true" trim="trim-silence" transcribe="true" transcribeCallback="'+origin+TRANSCRIBE+
+ '?call='+call+'" action="'+origin+END+
  '?call='+call+'" method="POST" recordingStatusCallback="'+origin+RECORDING+'?call='+call+
  '" recordingStatusCallbackMethod="POST" recordingStatusCallbackEvent="completed absent"/><Hangup/>');
-export async function inboundVoiceCallback(req,e,origin,{verifyTwilio,loadContact}){
+async function afterMissed(e,call,origin,waitUntil){
+ const {finishMissedCall}=await import("./admin-missed-call.mjs");
+ const work=finishMissedCall(e,call,{origin}).catch(()=>{});
+ if(typeof waitUntil==="function")waitUntil(work);else await work;
+}
+export async function inboundVoiceCallback(req,e,origin,{verifyTwilio,loadContact,waitUntil}={}){
  const u=new URL(req.url),{pathname}=u;
  if(req.method!=="POST"||u.origin!==origin||!inboundVoicePaths.has(pathname)||!inboundVoiceReady(e))return reply(404);
- if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers.get("Content-Type")||"")||Number(req.headers.get("Content-Length")||0)>12000)return reply(400);
- const raw=await req.text();if(raw.length>12000)return reply(400);
+ if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers.get("Content-Type")||"")||Number(req.headers.get("Content-Length")||0)>64000)return reply(400);
+ const raw=await req.text();if(raw.length>64000)return reply(400);
  const p=new URLSearchParams(raw);
  if(!await verifyTwilio(req,p,e.TWILIO_AUTH_TOKEN)||p.get("AccountSid")!==e.TWILIO_ACCOUNT_SID)return reply(403);
  const call=sid(p.get("CallSid"),"CA"),db=e.PRACTICE_DB;
  if(!call)return reply(400);
+ const {ensureMissedCallSchema}=await import("./admin-missed-call.mjs");
+ await ensureMissedCallSchema(db);
  if(pathname===START){
   if(p.get("Direction")!=="inbound"||p.get("To")!==e.TWILIO_FROM_NUMBER)return reply(403);
   const caller=phone(p.get("From"));
   // Keep unrecognized callers unassigned; never guess which contact should see the record.
   const contact=await inboundContact(db,caller,loadContact).catch(()=>null);
+  const {noteInboundSignals}=await import("./admin-missed-call.mjs");
   const row=await first(db,`INSERT INTO practice_inbound_calls(call_sid,caller_phone,kind,contact_id,created_at)
     VALUES(?,?,?,?,?) ON CONFLICT(call_sid) DO UPDATE SET call_sid=excluded.call_sid RETURNING status,kind,contact_id`,call,caller,contact?.kind??null,contact?.id??null,Date.now());
+  await noteInboundSignals(db,call,p);
   if(row?.status!=="ringing")return hangup();
   if(e.TWILIO_INBOUND_VOICE_MODE==="voicemail"){
-   const opened=await first(db,"UPDATE practice_inbound_calls SET status='missed',voicemail_attempt=1 WHERE call_sid=? AND voicemail_attempt=0 RETURNING call_sid",call);
+   const opened=await first(db,"UPDATE practice_inbound_calls SET status='missed',voicemail_attempt=1,miss_reason='voicemail' WHERE call_sid=? AND voicemail_attempt=0 RETURNING call_sid",call);
    return opened?voicemail(origin,call):hangup();
   }
   const matched=row.kind&&row.contact_id?await loadContact(db,row.kind,row.contact_id).catch(()=>null):null;
@@ -92,8 +102,15 @@ export async function inboundVoiceCallback(req,e,origin,{verifyTwilio,loadContac
   // Twilio number-level callback covers the caller hanging up during ringing.
   if(!["completed","busy","failed","no-answer","canceled"].includes(p.get("CallStatus")))return reply(204);
   const end=p.get("CallStatus");
-  if(end==="completed"&&seconds(p.get("CallDuration"),3600)>0)return reply(204);
+  const {noteCallEnded}=await import("./admin-missed-call.mjs");
+  if(end==="completed"&&seconds(p.get("CallDuration"),3600)>0){
+   await noteCallEnded(db,call,p);
+   await afterMissed(e,call,origin,waitUntil);
+   return reply(204);
+  }
   await run(db,"UPDATE practice_inbound_calls SET status='missed' WHERE call_sid=? AND status='ringing'",call);
+  await noteCallEnded(db,call,p);
+  await afterMissed(e,call,origin,waitUntil);
   return reply(204);
  }
  if(pathname===RESULT){
@@ -105,23 +122,53 @@ export async function inboundVoiceCallback(req,e,origin,{verifyTwilio,loadContac
   }
   if(!["busy","failed","no-answer","canceled"].includes(outcome))return hangup();
   const eligible=outcome!=="canceled";
-  const row=await first(db,`UPDATE practice_inbound_calls SET status='missed',voicemail_attempt=?
-   WHERE call_sid=? AND status<>'answered' AND voicemail_attempt=0 RETURNING call_sid`,eligible?1:0,call);
+  const row=await first(db,`UPDATE practice_inbound_calls SET status='missed',voicemail_attempt=?,miss_reason=?
+   WHERE call_sid=? AND status<>'answered' AND voicemail_attempt=0 RETURNING call_sid`,eligible?1:0,outcome,call);
+  if(row&&!eligible){
+   const {noteCallEnded,noteVoicemailOutcome}=await import("./admin-missed-call.mjs");
+   await noteVoicemailOutcome(db,call,"none");
+   await noteCallEnded(db,call,p);
+   await afterMissed(e,call,origin,waitUntil);
+  }
   return row&&eligible?voicemail(origin,call):hangup();
  }
  if(u.searchParams.get("call")!==call)return reply(403);
- if(pathname===END)return hangup();
+ if(pathname===END){
+  const {noteCallEnded}=await import("./admin-missed-call.mjs");
+  await noteCallEnded(db,call,p);
+  await afterMissed(e,call,origin,waitUntil);
+  return hangup();
+ }
+ if(pathname===TRANSCRIBE){
+  const {storeTranscript}=await import("./admin-missed-call.mjs");
+  const status=p.get("TranscriptionStatus"), text=String(p.get("TranscriptionText")||"").slice(0,4000);
+  const tsid=sid(p.get("TranscriptionSid"),"TR");
+  if(status==="completed"||status==="failed"){
+   await storeTranscript(db,call,{sid:tsid,status,text:status==="completed"?text:null});
+   await afterMissed(e,call,origin,waitUntil);
+  }
+  return reply(204);
+ }
  const recording=sid(p.get("RecordingSid"),"RE"),duration=seconds(p.get("RecordingDuration"),95);
+ const {noteVoicemailOutcome}=await import("./admin-missed-call.mjs");
+ if(p.get("RecordingStatus")==="absent"){
+  await noteVoicemailOutcome(db,call,"absent");
+  await afterMissed(e,call,origin,waitUntil);
+ }
  if(p.get("RecordingStatus")==="completed"&&recording&&duration>0&&(!p.get("RecordingSource")||p.get("RecordingSource")==="RecordVerb")){
   await run(db,`UPDATE OR IGNORE practice_inbound_calls SET recording_sid=?,recording_seconds=?
     WHERE call_sid=? AND voicemail_attempt=1 AND status='missed' AND recording_sid IS NULL`,recording,duration,call);
+  await noteVoicemailOutcome(db,call,"completed");
+  await afterMissed(e,call,origin,waitUntil);
  }
  return reply(204);
 }
 export async function inboundVoiceHistory(db,c,enabled){
  if(!enabled||!c?.kind||!c.id)return [];
  const currentPhone=normalizePhone(c.phone);
- const query=`SELECT call_sid,status,duration_seconds,recording_seconds,created_at,recording_sid FROM practice_inbound_calls`;
+ const {ensureMissedCallSchema}=await import("./admin-missed-call.mjs");
+ await ensureMissedCallSchema(db);
+ const query=`SELECT call_sid,status,duration_seconds,recording_seconds,created_at,recording_sid,transcript,spam_label,spam_reason,handled_at,classified_at FROM practice_inbound_calls`;
  const sameGroup=currentPhone&&c.email&&["client","b2c"].includes(c.kind);
  const calls=sameGroup?await all(db,query+` WHERE (kind=? AND contact_id=?) OR
    (kind='b2c' AND caller_phone=? AND contact_id IN (SELECT id FROM practice_checkout_leads WHERE lower(email)=lower(?) AND ${normSql("phone")} IN (?,?)))
@@ -129,18 +176,24 @@ export async function inboundVoiceHistory(db,c,enabled){
    await all(db,query+" WHERE kind=? AND contact_id=? ORDER BY created_at DESC LIMIT 50",c.kind,c.id);
  return calls.flatMap(call=>[
   {id:"incoming-"+call.call_sid,channel:"call",direction:"inbound",status:call.status==="answered"?"Answered":call.status==="missed"?"Missed call":"Ringing",created_at:call.created_at,duration_seconds:call.duration_seconds},
-  ...(call.recording_sid?[{id:"voicemail-"+call.call_sid,channel:"call",direction:"inbound",status:"Voicemail",created_at:call.created_at+1,duration_seconds:call.recording_seconds,voicemail_url:MEDIA+"?call="+call.call_sid}]:[])
+  ...(call.recording_sid?[{id:"voicemail-"+call.call_sid,channel:"call",direction:"inbound",status:"Voicemail",created_at:call.created_at+1,duration_seconds:call.recording_seconds,voicemail_url:MEDIA+"?call="+call.call_sid,body:[call.spam_label==="likely_spam"?"Likely spam"+(call.spam_reason?": "+call.spam_reason:""):"",call.transcript||""].filter(Boolean).join("\n")||null}]:[])
  ]);
 }
 // This covers unassigned callers without displaying their calls on any contact.
 export async function renderInboundVoiceLog(db,when,escape){
- const calls=await all(db,"SELECT call_sid,caller_phone,kind,contact_id,status,created_at,duration_seconds,recording_sid,recording_seconds FROM practice_inbound_calls ORDER BY created_at DESC LIMIT 50");
+ const {ensureMissedCallSchema,renderMissedCallBits,missedCallTextbackMessage}=await import("./admin-missed-call.mjs");
+ await ensureMissedCallSchema(db);
+ const calls=await all(db,"SELECT call_sid,caller_phone,kind,contact_id,status,created_at,duration_seconds,call_seconds,recording_sid,recording_seconds,transcript,transcription_status,spam_label,spam_reason,handled_at,classified_at,caller_name,line_type,textback_status,textback_reason FROM practice_inbound_calls ORDER BY created_at DESC LIMIT 50");
+ const message=await missedCallTextbackMessage(db);
  return '<h1>Incoming calls</h1><p>Recent calls to the business number.</p>'+
+ '<form method="POST" action="/admin/communications/incoming"><p><label>Missed-call text-back <textarea name="textback" maxlength="480" rows="3">'+escape(message)+'</textarea></label></p><button type="submit" name="save_textback" value="1">Save text-back message</button></form>'+
  (calls.length?'<ol class="record-list">'+calls.map(c=>{
   const call=sid(c.call_sid,"CA");
   const contact=c.contact_id&&["b2b","b2c","client"].includes(c.kind)?' · <a href="/admin/contact?kind='+c.kind+'&amp;id='+escape(encodeURIComponent(c.contact_id))+'">Open contact</a>':' · Unassigned';
   const player=call&&sid(c.recording_sid,"RE")?'<p><audio controls preload="none" aria-label="Play voicemail" src="'+MEDIA+'?call='+call+'"></audio></p>':"";
-  return '<li><strong>'+escape(phone(c.caller_phone)||"Unknown caller")+'</strong> · '+escape(c.status==="missed"?"Missed call":c.status==="answered"?"Answered":"Ringing")+' · '+escape(when(new Date(c.created_at).toISOString()))+contact+player+'</li>';
+  const handle=c.status==="missed"&&c.classified_at&&!c.handled_at&&c.spam_label!=="likely_spam"?'<form method="POST" action="/admin/communications/incoming"><input type="hidden" name="handled" value="'+escape(call)+'"><button type="submit">Mark handled</button></form>':"";
+  const label=c.spam_label==="likely_spam"?"Likely spam":c.status==="missed"?"Missed call":c.status==="answered"?"Answered":"Ringing";
+  return '<li><strong>'+escape(phone(c.caller_phone)||"Unknown caller")+'</strong> · '+escape(label)+' · '+escape(when(new Date(c.created_at).toISOString()))+(c.recording_seconds?' · '+escape(c.recording_seconds)+' sec voicemail':c.call_seconds?' · '+escape(c.call_seconds)+' sec':"")+contact+player+renderMissedCallBits(c)+handle+'</li>';
  }).join("")+'</ol>':'<p>No incoming calls yet.</p>');
 }
 // Call only from the owner-verified admin router. Resolve the provider SID from D1;

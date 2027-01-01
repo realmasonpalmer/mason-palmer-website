@@ -55,6 +55,7 @@ test("answered calls show duration, missed calls record voicemail only, duplicat
  await post("",{...start,CallSid:miss});
  const fallback=await (await post("-result",{CallSid:miss,DialCallStatus:"busy"})).text();
  assert.match(fallback,/<Record[^>]*recordingStatusCallback=/);
+ assert.match(fallback,/transcribe="true"/);
  assert.doesNotMatch(await (await post("-result",{CallSid:miss,DialCallStatus:"busy"})).text(),/<Record/);
  const callback={CallSid:miss,RecordingSid:recording,RecordingDuration:"12",RecordingStatus:"completed",RecordingSource:"RecordVerb"};
  assert.equal((await post("-recording?call="+call,callback)).status,403);
